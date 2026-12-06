@@ -14,10 +14,12 @@ import math
 import mujoco
 import numpy as np
 
-from spider.model import JOINT_RANGES, SERVO_SPEED, build_xml, stand_pose
+from spider.model import JOINT_RANGES, LEGS, SERVO_SPEED, build_xml, stand_pose
 
 CONTROL_HZ = 25
 CLOCK_HZ = 1.5
+# Walking faster earns nothing: the first gait sped up to 0.5 m/s by hopping and skidding, which no real servo can.
+TARGET_SPEED = 0.2
 MAX_OFFSET = 0.7
 INPUTS = 2 + 18 + 3 + 3
 OUTPUTS = 18
@@ -59,8 +61,34 @@ class Walker:
             "dof_damping": m.dof_damping.copy(),
         }
         self.body = m.body("body").id
+        self.feet = {m.geom(name).id for name in (f"{leg}_foot" for leg in self.leg_names())}
         self.gyro = m.sensor("gyro").adr[0]
         self.substeps = round(1 / CONTROL_HZ / m.opt.timestep)
+
+    @staticmethod
+    def leg_names():
+        return [name for name, _, _ in LEGS]
+
+    def ground_contacts(self):
+        """The feet on the ground, how fast they slide (m/s, summed) and whether any other part touches the ground."""
+        m, d = self.model, self.data
+        feet = set()
+        other = False
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if m.geom_bodyid[c.geom1] != 0 and m.geom_bodyid[c.geom2] != 0:
+                continue
+            g = c.geom2 if m.geom_bodyid[c.geom1] == 0 else c.geom1
+            if g in self.feet:
+                feet.add(g)
+            else:
+                other = True
+        slip = 0.0
+        v = np.zeros(6)
+        for g in feet:
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_GEOM, g, v, 0)
+            slip += math.hypot(v[3], v[4])
+        return len(feet), slip, other
 
     def randomise(self, rng):
         """Sets up the physics of an episode; with rng None, the nominal one. Returns the servo speed, delay and noise."""
@@ -81,7 +109,11 @@ class Walker:
         return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None):
-        """Fitness of a brain in one episode: metres forward, minus drift sideways, energy and a fall."""
+        """
+        Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
+        and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
+        touches the ground, and seconds fewer than three feet stand on it.
+        """
         rng = np.random.default_rng(seed)
         speed, delay, noise = self.randomise(rng if randomise else None)
         m, d = self.model, self.data
@@ -99,6 +131,7 @@ class Walker:
         pending = []
         max_move = speed * m.opt.timestep
         energy = 0.0
+        slid = touched = unstable = 0.0
         fell = False
         t0 = d.time
         steps = int(seconds * CONTROL_HZ)
@@ -119,13 +152,18 @@ class Walker:
                 d.ctrl[:] = target
                 mujoco.mj_step(m, d)
                 energy += np.abs(d.actuator_force * d.qvel[6:]).sum() * m.opt.timestep
+            feet, slip, other = self.ground_contacts()
+            slid += slip / CONTROL_HZ
+            touched += other / CONTROL_HZ
+            unstable += (feet < 3) / CONTROL_HZ
             if on_step is not None:
                 on_step(d)
             if d.xmat[self.body][8] < 0.3 or d.qpos[2] < 0.04:
                 fell = True
                 break
         moved = d.qpos[:2] - start
-        return moved[0] - 0.5 * abs(moved[1]) - 0.002 * energy - (1.0 if fell else 0.0)
+        return (min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]) - 0.002 * energy - (1.0 if fell else 0.0)
+                - slid - 0.5 * touched - 0.5 * unstable)
 
 
 _walker = None
