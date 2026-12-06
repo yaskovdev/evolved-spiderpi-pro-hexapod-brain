@@ -3,8 +3,9 @@ An approximate MuJoCo model of the Hiwonder SpiderPi Pro hexapod.
 
 Known: the mass (about 3.1 kg), the leg servos (LX-224HV: 62 g, about 20 kg*cm, that is 1.96 N*m, at 11.1 V, about
 0.18 s per 60 degrees), 3 joints per leg, and where the feet stand in the default pose of the Hiwonder SDK (in mm, x
-forward, y left: the corner legs at (+-199.53, +-177.73), the middle ones at (0, +-211.27), 100 mm below the hips).
-Guessed, to be measured on the real robot: the lengths of the leg segments, where the hips are, the masses of the parts.
+forward, y left: the corner legs at (+-199.53, +-177.73), the middle ones at (0, +-211.27), 100 mm below the hips), the
+lengths of the leg segments (44.6, 75 and 126.5 mm, from the inverse kinematics of github.com/IanSMoyes/SpiderPi).
+Guessed, to be measured on the real robot: where the hips are, the masses of the parts, the dynamics of the servos.
 The 5-DOF arm is not modelled yet: its mass is part of the body.
 
 Frames: x forward, y left, z up. Joint angles are 0 with the leg stretched out horizontally, away from the body; the

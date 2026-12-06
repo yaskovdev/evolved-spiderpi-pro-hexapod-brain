@@ -9,8 +9,9 @@ an evolved neural network, then transfer to the real robot.
 ## Model
 
 `spider/model.py` builds an approximate [MuJoCo](https://mujoco.org) model: 18 position-controlled servos (LX-224HV,
-1.96 N*m), IMU, ultrasonic range finder, foot contacts. Known: the total mass (3.1 kg) and the default stand of the
-Hiwonder SDK. Guessed, to measure on the real robot: segment lengths, hip positions, part masses, servo dynamics. The
+1.96 N*m), IMU, ultrasonic range finder, foot contacts. Known: the total mass (3.1 kg), the default stand of the
+Hiwonder SDK and the leg segment lengths (44.6, 75, 126.5 mm). Guessed, to measure on the real robot: hip positions, part
+masses, servo dynamics. The
 arm is only a mass on the body so far.
 
 ## Goals
