@@ -64,5 +64,19 @@ stance feet sliding about 1.5 cm/s, nothing but the feet touching the ground, th
 
 ![Evolved gait](gaits/gait4.gif)
 
+### Gaits from scratch
+
+Can evolution find a gait without being shown one? Experiments, results in `gaits/`:
+
+| Run | Idea | Test | Result |
+|-----|------|------|--------|
+| mod1 | `--brain modular`: one small network (8 hidden) shared by all six legs, each seeing its own angles, its neighbours and the clock shifted by an evolved per-leg phase; right legs mirrored. 177 parameters | 1.62 | From zero weights. A tripod gait at the cap: the phases evolved into exactly the two classic tripods ({lf, lb, rm} and {lm, rb, rf}), 3.2 feet down, slip 1.3–1.7 cm/s, body level. Positive from generation ~90, plateau by 600 |
+
+```
+.venv/bin/python -m spider.evolve --run runs/mod1 --brain modular --hidden 8 --generations 2000 --population 48 --episodes 4
+```
+
+![Modular gait from scratch](gaits/mod1.gif)
+
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
