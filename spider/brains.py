@@ -71,9 +71,13 @@ class ModularBrain:
         self.mirror = np.array([[1.0 if s > 0 else -1.0, 1.0, 1.0] for s in self.SIDE])
 
     def __call__(self, x):
+        return self._outputs(x, self.phase)[:, :3].ravel() * self.mirror.ravel()
+
+    def _outputs(self, x, phase):
+        """The modules' outputs (mirrored back for the right legs is up to the caller) for the clock shifted by phase."""
         legs = x[2:20].reshape(6, 3) * self.mirror
         gravity, gyro = x[20:23], x[23:26]
-        cos, sin = np.cos(self.phase), np.sin(self.phase)
+        cos, sin = np.cos(phase), np.sin(phase)
         m = np.empty((6, self.MODULE_INPUTS))
         m[:, 0] = x[0] * cos + x[1] * sin
         m[:, 1] = x[1] * cos - x[0] * sin
@@ -89,8 +93,45 @@ class ModularBrain:
             m[i, 14:16] = legs[b, :2] if b is not None else 0.0
             m[i, 16] = legs[self.OPPOSITE[i], 1]
         h = np.tanh(m @ self.w1[:, 1:].T + self.w1[:, 0])
-        out = MAX_OFFSET * np.tanh(h @ self.w2[:, 1:].T + self.w2[:, 0])
-        return (out * self.mirror).ravel()
+        return MAX_OFFSET * np.tanh(h @ self.w2[:, 1:].T + self.w2[:, 0])
 
 
-BRAINS = {"flat": FlatBrain, "modular": ModularBrain}
+class CpgBrain(ModularBrain):
+    """
+    ModularBrain without the shared clock: each leg has its own oscillator, as central pattern generators in animals.
+    The oscillators run at an evolved frequency, pull towards an evolved phase difference from the legs next to them
+    on the same side and from the leg opposite (Kuramoto coupling), and each leg's module has a fourth output that
+    speeds up or slows down its own oscillator, so what the leg feels can shift its rhythm. The oscillators start
+    almost in phase: any coordination between the legs is what the coupling and the feedback make of it. The state
+    lives in the brain, which is built anew for every episode.
+    """
+    DT = 1 / 25
+
+    @classmethod
+    def parameter_count(cls, hidden):
+        return (cls.MODULE_INPUTS + 1) * hidden + (hidden + 1) * 4 + 5
+
+    def __init__(self, params, hidden):
+        k = (self.MODULE_INPUTS + 1) * hidden
+        self.w1 = params[:k].reshape(hidden, self.MODULE_INPUTS + 1)
+        self.w2 = params[k:k + (hidden + 1) * 4].reshape(4, hidden + 1)
+        rate, self.coupling, side_bias, opposite_bias, self.feedback = params[-5:]
+        self.omega = 2 * math.pi * 1.5 * math.exp(np.clip(rate, -2, 2))
+        self.side_bias, self.opposite_bias = math.pi * side_bias, math.pi * opposite_bias
+        self.mirror = np.array([[1.0 if s > 0 else -1.0, 1.0, 1.0] for s in self.SIDE])
+        self.oscillator = 0.01 * np.arange(6)
+
+    def __call__(self, x):
+        # The modules get the oscillator as if it were the clock at phase 0.
+        out = self._outputs(np.concatenate(([0.0, 1.0], x[2:])), self.oscillator)
+        drive = np.full(6, self.omega) + 2 * math.pi * self.feedback * out[:, 3] / MAX_OFFSET
+        for i in range(6):
+            for j, bias in ((self.FRONT[i], -self.side_bias), (self.BACK[i], self.side_bias),
+                            (self.OPPOSITE[i], self.opposite_bias)):
+                if j is not None:
+                    drive[i] += 2 * math.pi * self.coupling * math.sin(self.oscillator[j] - self.oscillator[i] - bias)
+        self.oscillator += drive * self.DT
+        return (out[:, :3] * self.mirror).ravel()
+
+
+BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain}
