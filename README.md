@@ -31,4 +31,4 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 `spider.check` writes `spiderpi_pro.xml`, checks that the robot stands and that a plain tripod gait moves it, and
-renders `stand.png` and `walk.png`. `spider.gif` records `spider.gif`.
+renders `stand.png` and `walk.png`. `.venv/bin/python -m spider.gif` records `spider.gif`.
