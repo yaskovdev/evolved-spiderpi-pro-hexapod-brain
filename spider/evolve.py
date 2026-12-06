@@ -3,8 +3,9 @@ Evolves a walking brain with separable CMA-ES (pycma with a diagonal covariance)
 the same randomised episodes, and the distribution moves towards the better ones. Every --test-every generations the
 mean walks fixed test episodes; the best tested mean becomes champion.npz. Resumes from the run directory.
 
-The penalties for unrealistic walking are off for the first --warmup generations and then grow over --ramp generations:
-from the start they make standing still the best a random brain can do, and the search never leaves it. Tests always use the full penalties.
+The penalties for unrealistic walking are off for --warmup generations (none by default) and then grow over --ramp
+generations: at full strength from the start they make standing still the best a random brain can do. Tests always use
+the full penalties.
 """
 import argparse
 import json
@@ -36,8 +37,8 @@ def main():
     parser.add_argument("--test-every", type=int, default=10)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--warmup", type=int, default=200)
-    parser.add_argument("--ramp", type=int, default=800)
+    parser.add_argument("--warmup", type=int, default=0)
+    parser.add_argument("--ramp", type=int, default=300)
     args = parser.parse_args()
 
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))

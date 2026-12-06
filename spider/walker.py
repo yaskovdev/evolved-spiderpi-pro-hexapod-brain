@@ -72,7 +72,7 @@ class Walker:
     def ground_contacts(self):
         """The feet on the ground, how fast they slide (m/s, summed) and whether any other part touches the ground."""
         m, d = self.model, self.data
-        feet = set()
+        feet = {}
         other = False
         for i in range(d.ncon):
             c = d.contact[i]
@@ -80,14 +80,16 @@ class Walker:
                 continue
             g = c.geom2 if m.geom_bodyid[c.geom1] == 0 else c.geom1
             if g in self.feet:
-                feet.add(g)
+                feet[g] = c.pos
             else:
                 other = True
         slip = 0.0
         v = np.zeros(6)
-        for g in feet:
+        for g, point in feet.items():
+            # The velocity of the foot at the contact point: a foot that rolls over the ground does not slide.
             mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_GEOM, g, v, 0)
-            slip += math.hypot(v[3], v[4])
+            u = v[3:] + np.cross(v[:3], point - d.geom_xpos[g])
+            slip += math.hypot(u[0], u[1])
         return len(feet), slip, other
 
     def randomise(self, rng):
@@ -163,7 +165,7 @@ class Walker:
                 break
         moved = d.qpos[:2] - start
         return (min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]) - 0.002 * energy - (1.0 if fell else 0.0)
-                - strictness * (slid + 0.5 * touched + 0.5 * unstable))
+                - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
 
 _walker = None

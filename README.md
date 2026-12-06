@@ -41,16 +41,19 @@ renders `stand.png` and `walk.png`. `.venv/bin/python -m spider.gif` records `sp
 servo angles, the IMU (gravity in the body frame, gyro) and a clock (sin and cos of a 1.5 Hz phase). At 25 Hz it sets
 the servo targets as offsets from the stand. Commands arrive with a delay, and the servo targets move no faster than
 the servos. Every episode randomises masses, friction, servo strength and speed, damping, delay and sensor noise.
-Fitness: metres forward in 10 s (up to 0.2 m/s), minus sideways drift, energy, a fall, metres the stance feet slide,
-seconds anything but the feet touches the ground and seconds fewer than three feet stand on it.
+Fitness: metres forward in 10 s (up to 0.2 m/s), minus sideways drift, energy and a fall, and what a real robot could
+not get away with: 0.3 per metre the stance feet slide, 1 per second anything but the feet touches the ground, 0.2 per
+second fewer than three feet stand on it.
 
 The first run, rewarded for speed alone, reached 0.5 m/s by hopping on about two feet with the stance feet skidding:
-the physics allows it, a real servo robot would not. Hence the speed cap and the penalties. They are off for the first
-200 generations and grow over the next 800; from the start they made standing still the best a random brain could do.
+the physics allows it, a real servo robot would not. Hence the speed cap and the penalties. Their weights are calibrated
+on a hand-made tripod gait with inverse kinematics (8 cm steps): it scores about +1, the hopper about -3, standing 0.
+They grow from zero over the first 300 generations: at full strength from the start they make standing still the best
+a random brain can do.
 
 ```
-.venv/bin/python -m spider.evolve --run runs/gait2 --generations 3000 --population 64 --episodes 4
-.venv/bin/python -m spider.show runs/gait2/champion.npz
+.venv/bin/python -m spider.evolve --run runs/gait3 --generations 3000 --population 64 --episodes 4
+.venv/bin/python -m spider.show runs/gait3/champion.npz
 ```
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
