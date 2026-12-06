@@ -108,11 +108,11 @@ class Walker:
         m.dof_damping[6:] *= rng.uniform(0.5, 2.0)
         return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
 
-    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None):
+    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
-        touches the ground, and seconds fewer than three feet stand on it.
+        touches the ground, and seconds fewer than three feet stand on it. These penalties are scaled by strictness.
         """
         rng = np.random.default_rng(seed)
         speed, delay, noise = self.randomise(rng if randomise else None)
@@ -163,16 +163,16 @@ class Walker:
                 break
         moved = d.qpos[:2] - start
         return (min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]) - 0.002 * energy - (1.0 if fell else 0.0)
-                - slid - 0.5 * touched - 0.5 * unstable)
+                - strictness * (slid + 0.5 * touched + 0.5 * unstable))
 
 
 _walker = None
 
 
 def evaluate(job):
-    """For a process pool: (params, hidden, seed, seconds) -> fitness."""
+    """For a process pool: (params, hidden, seed, seconds, strictness) -> fitness."""
     global _walker
     if _walker is None:
         _walker = Walker()
-    params, hidden, seed, seconds = job
-    return _walker.episode(params, hidden, seed, seconds)
+    params, hidden, seed, seconds, strictness = job
+    return _walker.episode(params, hidden, seed, seconds, strictness=strictness)

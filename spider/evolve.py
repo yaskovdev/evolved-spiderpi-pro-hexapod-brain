@@ -2,6 +2,9 @@
 Evolves a walking brain with separable CMA-ES (pycma with a diagonal covariance): every generation all candidates walk
 the same randomised episodes, and the distribution moves towards the better ones. Every --test-every generations the
 mean walks fixed test episodes; the best tested mean becomes champion.npz. Resumes from the run directory.
+
+The penalties for unrealistic walking are off for the first --warmup generations and then grow over --ramp generations:
+from the start they make standing still the best a random brain can do, and the search never leaves it. Tests always use the full penalties.
 """
 import argparse
 import json
@@ -33,6 +36,8 @@ def main():
     parser.add_argument("--test-every", type=int, default=10)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--warmup", type=int, default=200)
+    parser.add_argument("--ramp", type=int, default=800)
     args = parser.parse_args()
 
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
@@ -42,6 +47,8 @@ def main():
             es, best_test = pickle.load(f)
         settings = json.loads((run / "args.json").read_text())
         args.hidden = settings["hidden"]
+        args.warmup = settings.get("warmup", 0)
+        args.ramp = settings.get("ramp", 0)
         print(f"Resuming {run} at generation {es.countiter}")
     else:
         run.mkdir(parents=True, exist_ok=True)
@@ -62,7 +69,8 @@ def main():
             rng = np.random.default_rng(args.seed * 1_000_003 + generation)
             seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
             candidates = es.ask()
-            jobs = [(np.asarray(c), args.hidden, s, args.seconds) for c in candidates for s in seeds]
+            strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
+            jobs = [(np.asarray(c), args.hidden, s, args.seconds, strictness) for c in candidates for s in seeds]
             scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
             fitness = scores.mean(axis=1)
             es.tell(candidates, (-fitness).tolist())
@@ -70,7 +78,7 @@ def main():
             test = ""
             if generation % args.test_every == 0 or es.countiter == args.generations:
                 mean = np.asarray(es.mean)
-                test_value = float(np.mean(pool.map(evaluate, [(mean, args.hidden, s, args.seconds) for s in TEST_SEEDS])))
+                test_value = float(np.mean(pool.map(evaluate, [(mean, args.hidden, s, args.seconds, 1.0) for s in TEST_SEEDS])))
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value
