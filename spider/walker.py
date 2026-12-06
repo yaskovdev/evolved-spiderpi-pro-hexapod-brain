@@ -14,34 +14,13 @@ import math
 import mujoco
 import numpy as np
 
+from spider.brains import BRAINS, INPUTS
 from spider.model import JOINT_RANGES, LEGS, SERVO_SPEED, build_xml, stand_pose
 
 CONTROL_HZ = 25
 CLOCK_HZ = 1.5
 # Walking faster earns nothing: the first gait sped up to 0.5 m/s by hopping and skidding, which no real servo can.
 TARGET_SPEED = 0.2
-MAX_OFFSET = 0.7
-INPUTS = 2 + 18 + 3 + 3
-OUTPUTS = 18
-
-
-def parameter_count(hidden):
-    return (INPUTS + 1) * hidden + (hidden + 1) * OUTPUTS
-
-
-class Brain:
-    """One hidden layer of tanh units; the outputs are the offsets of the servo targets from the stand, in radians."""
-
-    def __init__(self, params, hidden):
-        k = (INPUTS + 1) * hidden
-        self.w1 = params[:k].reshape(hidden, INPUTS + 1)
-        self.w2 = params[k:].reshape(OUTPUTS, hidden + 1)
-
-    def __call__(self, x):
-        h = np.tanh(self.w1[:, 0] + self.w1[:, 1:] @ x)
-        return MAX_OFFSET * np.tanh(self.w2[:, 0] + self.w2[:, 1:] @ h)
-
-
 class Walker:
     def __init__(self):
         self.model = mujoco.MjModel.from_xml_string(build_xml())
@@ -110,7 +89,7 @@ class Walker:
         m.dof_damping[6:] *= rng.uniform(0.5, 2.0)
         return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
 
-    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0):
+    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat"):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -119,7 +98,7 @@ class Walker:
         rng = np.random.default_rng(seed)
         speed, delay, noise = self.randomise(rng if randomise else None)
         m, d = self.model, self.data
-        brain = Brain(params, hidden)
+        brain = BRAINS[kind](params, hidden)
         mujoco.mj_resetData(m, d)
         d.qpos[2] = 0.15
         d.qpos[7:] = self.stand
@@ -172,9 +151,9 @@ _walker = None
 
 
 def evaluate(job):
-    """For a process pool: (params, hidden, seed, seconds, strictness) -> fitness."""
+    """For a process pool: (kind, params, hidden, seed, seconds, strictness) -> fitness."""
     global _walker
     if _walker is None:
         _walker = Walker()
-    params, hidden, seed, seconds, strictness = job
-    return _walker.episode(params, hidden, seed, seconds, strictness=strictness)
+    kind, params, hidden, seed, seconds, strictness = job
+    return _walker.episode(params, hidden, seed, seconds, strictness=strictness, kind=kind)

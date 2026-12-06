@@ -24,7 +24,9 @@ def main(path, out=None, seconds=8.0, fps=CONTROL_HZ, width=560, height=360):
         renderer.update_scene(d, camera)
         frames.append(Image.fromarray(renderer.render()).quantize(colors=128, method=Image.Quantize.MEDIANCUT))
 
-    fitness = walker.episode(saved["params"], int(saved["hidden"]), 0, seconds, randomise=False, on_step=on_step)
+    kind = str(saved["brain"]) if "brain" in saved else "flat"
+    fitness = walker.episode(saved["params"], int(saved["hidden"]), 0, seconds, randomise=False, on_step=on_step,
+                             kind=kind)
     renderer.close()
     out = Path(out or Path(path).with_suffix(".gif"))
     frames[0].save(out, save_all=True, append_images=frames[1:], duration=int(1000 / fps), loop=0, optimize=True)

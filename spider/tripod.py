@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from spider.model import COXA, LEGS, STAND_HEIGHT, leg_ik, leg_yaw, stand_pose
-from spider.walker import INPUTS, MAX_OFFSET, OUTPUTS, parameter_count
+from spider.brains import INPUTS, MAX_OFFSET, OUTPUTS, FlatBrain
 
 STEP = 0.08
 LIFT = 0.04
@@ -62,5 +62,5 @@ def imitate(hidden, iterations=20000, seed=0):
     full_w1 = np.zeros((hidden, INPUTS + 1))
     full_w1[:, :3] = w1
     result = np.concatenate([full_w1.ravel(), w2.ravel()])
-    assert len(result) == parameter_count(hidden)
+    assert len(result) == FlatBrain.parameter_count(hidden)
     return result, float(np.sqrt((error ** 2).mean()))

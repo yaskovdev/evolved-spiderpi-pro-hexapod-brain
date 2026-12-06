@@ -21,7 +21,8 @@ import cma  # noqa: E402
 import numpy as np
 
 from spider.tripod import imitate
-from spider.walker import evaluate, parameter_count
+from spider.brains import BRAINS
+from spider.walker import evaluate
 
 TEST_SEEDS = list(range(1_000_000, 1_000_016))
 
@@ -31,6 +32,7 @@ def main():
     parser.add_argument("--run", default=None, help="the run directory; continues the run in it if there is one")
     parser.add_argument("--generations", type=int, default=1000)
     parser.add_argument("--population", type=int, default=48)
+    parser.add_argument("--brain", choices=sorted(BRAINS), default="flat")
     parser.add_argument("--hidden", type=int, default=16)
     parser.add_argument("--sigma", type=float, default=0.3)
     parser.add_argument("--episodes", type=int, default=3)
@@ -51,6 +53,7 @@ def main():
             es, best_test = pickle.load(f)
         settings = json.loads((run / "args.json").read_text())
         args.hidden = settings["hidden"]
+        args.brain = settings.get("brain", "flat")
         args.warmup = settings.get("warmup", 0)
         args.ramp = settings.get("ramp", 0)
         print(f"Resuming {run} at generation {es.countiter}")
@@ -58,7 +61,9 @@ def main():
         run.mkdir(parents=True, exist_ok=True)
         (run / "args.json").write_text(json.dumps(vars(args), indent=2))
         (run / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
-        n = parameter_count(args.hidden)
+        n = BRAINS[args.brain].parameter_count(args.hidden)
+        if args.start == "tripod" and args.brain != "flat":
+            parser.error("--start tripod needs --brain flat")
         x0 = np.zeros(n) if args.start == "zero" else imitate(args.hidden)[0]
         es = cma.CMAEvolutionStrategy(
             x0, args.sigma,
@@ -75,7 +80,7 @@ def main():
             seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
             candidates = es.ask()
             strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
-            jobs = [(np.asarray(c), args.hidden, s, args.seconds, strictness) for c in candidates for s in seeds]
+            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness) for c in candidates for s in seeds]
             scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
             fitness = scores.mean(axis=1)
             es.tell(candidates, (-fitness).tolist())
@@ -83,12 +88,13 @@ def main():
             test = ""
             if generation % args.test_every == 0 or es.countiter == args.generations:
                 mean = np.asarray(es.mean)
-                test_value = float(np.mean(pool.map(evaluate, [(mean, args.hidden, s, args.seconds, 1.0) for s in TEST_SEEDS])))
+                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0) for s in TEST_SEEDS])))
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value
-                    np.savez(run / "champion.npz", params=mean, hidden=args.hidden, generation=generation, test=test_value)
-            np.savez(run / "best.npz", params=np.asarray(candidates[int(fitness.argmax())]), hidden=args.hidden)
+                    np.savez(run / "champion.npz", params=mean, hidden=args.hidden, brain=args.brain, generation=generation, test=test_value)
+            np.savez(run / "best.npz", params=np.asarray(candidates[int(fitness.argmax())]), hidden=args.hidden,
+                     brain=args.brain)
             seconds = time.time() - start
             with open(run / "fitness.csv", "a") as f:
                 f.write(f"{generation},{fitness.max():.4f},{fitness.mean():.4f},{test},{es.sigma:.4f},{seconds:.1f}\n")
