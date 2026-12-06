@@ -71,6 +71,7 @@ Can evolution find a gait without being shown one? Experiments, results in `gait
 | Run | Idea | Test | Result |
 |-----|------|------|--------|
 | mod1 | `--brain modular`: one small network (8 hidden) shared by all six legs, each seeing its own angles, its neighbours and the clock shifted by an evolved per-leg phase; right legs mirrored. 177 parameters | 1.62 | From zero weights. A tripod gait at the cap: the phases evolved into exactly the two classic tripods ({lf, lb, rm} and {lm, rb, rf}), 3.2 feet down, slip 1.3–1.7 cm/s, body level. Positive from generation ~90, plateau by 600 |
+| assist1 | `--brain flat --assist-fade 600`: the usual 26→16→18 network from zero weights, with a hand holding the body up and level that weakens to nothing by generation 600 | −0.05 | Failed. While the hand was strong the search leaned on it (−9.3 on the tests without it); around generation 380 it switched to standing still and stayed there |
 
 ```
 .venv/bin/python -m spider.evolve --run runs/mod1 --brain modular --hidden 8 --generations 2000 --population 48 --episodes 4
