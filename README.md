@@ -58,5 +58,11 @@ imitate the tripod gait from the clock; evolution then improves it and can chang
 .venv/bin/python -m spider.show runs/gait4/champion.npz
 ```
 
+The result, `gaits/gait4.npz` (run 4, generation 1700): a tripod gait at the 0.2 m/s cap, on 3.1 feet on average, the
+stance feet sliding about 1.5 cm/s, nothing but the feet touching the ground, the body level within 1 degree. It scores
+1.50 on the test episodes, the imitated hand-made gait 0.9.
+
+![Evolved gait](gaits/gait4.gif)
+
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
