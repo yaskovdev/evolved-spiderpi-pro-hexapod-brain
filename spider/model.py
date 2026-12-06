@@ -5,7 +5,9 @@ Known: the mass (about 3.1 kg), the leg servos (LX-224HV: 62 g, about 20 kg*cm, 
 0.18 s per 60 degrees), 3 joints per leg, and where the feet stand in the default pose of the Hiwonder SDK (in mm, x
 forward, y left: the corner legs at (+-199.53, +-177.73), the middle ones at (0, +-211.27), 100 mm below the hips), the
 lengths of the leg segments (44.6, 75 and 126.5 mm, from the inverse kinematics of github.com/IanSMoyes/SpiderPi).
-Guessed, to be measured on the real robot: where the hips are, the masses of the parts, the dynamics of the servos.
+The hip mounts come from github.com/chenpeiting/spider (SpiderPi in Isaac Lab, made from its URDF): corner hips at
+(+-119, +-58.5), middle ones at (0, +-91.5), 25 mm below the body centre.
+Guessed, to be measured on the real robot: the masses of the parts, the dynamics of the servos.
 The 5-DOF arm is not modelled yet: its mass is part of the body.
 
 Frames: x forward, y left, z up. Joint angles are 0 with the leg stretched out horizontally, away from the body; the
@@ -19,13 +21,14 @@ TIBIA = 0.1265
 
 # Leg name, hip position on the body, foot position in the default stand (both in metres, relative to the body centre).
 LEGS = [
-    ("lf", (0.093, 0.060), (0.19953, 0.17773)),
-    ("lm", (0.000, 0.075), (0.00000, 0.21127)),
-    ("lb", (-0.093, 0.060), (-0.19953, 0.17773)),
-    ("rb", (-0.093, -0.060), (-0.19953, -0.17773)),
-    ("rm", (0.000, -0.075), (0.00000, -0.21127)),
-    ("rf", (0.093, -0.060), (0.19953, -0.17773)),
+    ("lf", (0.119, 0.0585), (0.19953, 0.17773)),
+    ("lm", (0.000, 0.0915), (0.00000, 0.21127)),
+    ("lb", (-0.119, 0.0585), (-0.19953, 0.17773)),
+    ("rb", (-0.119, -0.0585), (-0.19953, -0.17773)),
+    ("rm", (0.000, -0.0915), (0.00000, -0.21127)),
+    ("rf", (0.119, -0.0585), (0.19953, -0.17773)),
 ]
+HIP_Z = -0.025
 STAND_HEIGHT = 0.100
 
 BODY_MASS = 1.75
@@ -73,7 +76,7 @@ def build_xml():
     for name, hip, foot in LEGS:
         yaw = math.degrees(leg_yaw(hip, foot))
         legs.append(f"""
-      <body name="{name}_coxa" pos="{hip[0]} {hip[1]} 0" euler="0 0 {yaw:.4f}">
+      <body name="{name}_coxa" pos="{hip[0]} {hip[1]} {HIP_Z}" euler="0 0 {yaw:.4f}">
         <joint name="{name}_coxa" class="coxa"/>
         <geom type="capsule" fromto="0 0 0 {COXA} 0 0" size="0.012" mass="{COXA_MASS}"/>
         <body name="{name}_femur" pos="{COXA} 0 0">
@@ -117,9 +120,9 @@ def build_xml():
     <body name="body" pos="0 0 0.2">
       <freejoint name="root"/>
       <site name="imu" pos="0 0 0"/>
-      <geom name="body" type="box" size="0.11 0.07 0.025" mass="{BODY_MASS}" rgba="0.2 0.45 0.8 1"/>
+      <geom name="body" type="box" size="0.12 0.085 0.025" mass="{BODY_MASS}" rgba="0.2 0.45 0.8 1"/>
       <geom name="arm" type="box" pos="0.02 0 0.07" size="0.02 0.02 0.045" mass="0" rgba="0.2 0.2 0.2 1"/>
-      <site name="sonar" pos="0.111 0 0.01" zaxis="1 0 0" size="0.006"/>{"".join(legs)}
+      <site name="sonar" pos="0.121 0 0.01" zaxis="1 0 0" size="0.006"/>{"".join(legs)}
     </body>
   </worldbody>
   <actuator>
