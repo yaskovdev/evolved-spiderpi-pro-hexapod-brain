@@ -48,12 +48,14 @@ second fewer than three feet stand on it.
 The first run, rewarded for speed alone, reached 0.5 m/s by hopping on about two feet with the stance feet skidding:
 the physics allows it, a real servo robot would not. Hence the speed cap and the penalties. Their weights are calibrated
 on a hand-made tripod gait with inverse kinematics (8 cm steps): it scores about +1, the hopper about -3, standing 0.
-They grow from zero over the first 300 generations: at full strength from the start they make standing still the best
-a random brain can do.
+
+From zero weights, even with the penalties growing slowly, the search settled on standing still: a random network only
+shuffles and slides. So `--start tripod` starts it from a network taught (by gradient descent, `spider/tripod.py`) to
+imitate the tripod gait from the clock; evolution then improves it and can change anything, using all the inputs.
 
 ```
-.venv/bin/python -m spider.evolve --run runs/gait3 --generations 3000 --population 64 --episodes 4
-.venv/bin/python -m spider.show runs/gait3/champion.npz
+.venv/bin/python -m spider.evolve --run runs/gait4 --start tripod --sigma 0.05 --ramp 0 --generations 3000 --population 64 --episodes 4
+.venv/bin/python -m spider.show runs/gait4/champion.npz
 ```
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as

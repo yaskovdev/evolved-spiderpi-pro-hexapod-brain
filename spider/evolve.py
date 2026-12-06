@@ -20,6 +20,7 @@ warnings.filterwarnings("ignore", message="Could not import matplotlib")
 import cma  # noqa: E402
 import numpy as np
 
+from spider.tripod import imitate
 from spider.walker import evaluate, parameter_count
 
 TEST_SEEDS = list(range(1_000_000, 1_000_016))
@@ -39,6 +40,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--ramp", type=int, default=300)
+    parser.add_argument("--start", choices=["zero", "tripod"], default="zero",
+                        help="where the search starts: zero weights, or a brain imitating spider/tripod.py")
     args = parser.parse_args()
 
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
@@ -56,8 +59,9 @@ def main():
         (run / "args.json").write_text(json.dumps(vars(args), indent=2))
         (run / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         n = parameter_count(args.hidden)
+        x0 = np.zeros(n) if args.start == "zero" else imitate(args.hidden)[0]
         es = cma.CMAEvolutionStrategy(
-            np.zeros(n), args.sigma,
+            x0, args.sigma,
             {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},
         )
         best_test = -float("inf")
