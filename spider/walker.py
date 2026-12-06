@@ -41,6 +41,8 @@ class Walker:
         }
         self.body = m.body("body").id
         self.feet = {m.geom(name).id for name in (f"{leg}_foot" for leg in self.leg_names())}
+        self.foot_order = [m.geom(f"{leg}_foot").id for leg in self.leg_names()]
+        self.feet_down = set()
         self.gyro = m.sensor("gyro").adr[0]
         self.substeps = round(1 / CONTROL_HZ / m.opt.timestep)
 
@@ -49,7 +51,10 @@ class Walker:
         return [name for name, _, _ in LEGS]
 
     def ground_contacts(self):
-        """The feet on the ground, how fast they slide (m/s, summed) and whether any other part touches the ground."""
+        """
+        The feet on the ground, how fast they slide (m/s, summed) and whether any other part touches the ground. Keeps
+        which feet are down in feet_down.
+        """
         m, d = self.model, self.data
         feet = {}
         other = False
@@ -69,6 +74,7 @@ class Walker:
             mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_GEOM, g, v, 0)
             u = v[3:] + np.cross(v[:3], point - d.geom_xpos[g])
             slip += math.hypot(u[0], u[1])
+        self.feet_down = set(feet)
         return len(feet), slip, other
 
     def hold(self, height, strength):

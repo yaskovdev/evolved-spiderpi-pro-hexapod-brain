@@ -72,12 +72,19 @@ Can evolution find a gait without being shown one? Experiments, results in `gait
 |-----|------|------|--------|
 | mod1 | `--brain modular`: one small network (8 hidden) shared by all six legs, each seeing its own angles, its neighbours and the clock shifted by an evolved per-leg phase; right legs mirrored. 177 parameters | 1.62 | From zero weights. A tripod gait at the cap: the phases evolved into exactly the two classic tripods ({lf, lb, rm} and {lm, rb, rf}), 3.2 feet down, slip 1.3–1.7 cm/s, body level. Positive from generation ~90, plateau by 600 |
 | assist1 | `--brain flat --assist-fade 600`: the usual 26→16→18 network from zero weights, with a hand holding the body up and level that weakens to nothing by generation 600 | −0.05 | Failed. While the hand was strong the search leaned on it (−9.3 on the tests without it); around generation 380 it switched to standing still and stayed there |
+| cpg1 | `--brain cpg`: the modular brain without the shared clock. Each leg has its own oscillator with an evolved frequency, Kuramoto-coupled to its neighbours and the leg opposite with evolved phase differences, and a fourth module output that speeds up or slows down its own oscillator. 185 parameters | 1.49 | From zero weights. Not a tripod but a metachronal wave, as insects walk: on each side the phase runs from front to back 0.69π apart, the sides in antiphase. The oscillators' own frequency evolved to 0.9 Hz; the feedback from the legs drives them at 1.56 Hz. 3.2 feet down, slip 2.4–2.6 cm/s, body level. Positive from generation ~150, still creeping up at 840 |
 
 ```
 .venv/bin/python -m spider.evolve --run runs/mod1 --brain modular --hidden 8 --generations 2000 --population 48 --episodes 4
 ```
 
 ![Modular gait from scratch](gaits/mod1.gif)
+
+```
+.venv/bin/python -m spider.evolve --run runs/cpg1 --brain cpg --hidden 8 --generations 2000 --population 48 --episodes 4
+```
+
+![CPG gait from scratch](gaits/cpg1.gif)
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
