@@ -4,8 +4,8 @@ the same randomised episodes, and the distribution moves towards the better ones
 mean walks fixed test episodes; the best tested mean becomes champion.npz. Resumes from the run directory.
 
 The penalties for unrealistic walking are off for --warmup generations (none by default) and then grow over --ramp
-generations: at full strength from the start they make standing still the best a random brain can do. Tests always use
-the full penalties.
+generations: at full strength from the start they make standing still the best a random brain can do. With
+--assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
 """
 import argparse
 import json
@@ -42,6 +42,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--ramp", type=int, default=300)
+    parser.add_argument("--assist-fade", type=int, default=0,
+                        help="a hand holds the body up, at first fully, letting go over this many generations")
     parser.add_argument("--start", choices=["zero", "tripod"], default="zero",
                         help="where the search starts: zero weights, or a brain imitating spider/tripod.py")
     args = parser.parse_args()
@@ -54,6 +56,7 @@ def main():
         settings = json.loads((run / "args.json").read_text())
         args.hidden = settings["hidden"]
         args.brain = settings.get("brain", "flat")
+        args.assist_fade = settings.get("assist_fade", 0)
         args.warmup = settings.get("warmup", 0)
         args.ramp = settings.get("ramp", 0)
         print(f"Resuming {run} at generation {es.countiter}")
@@ -80,7 +83,9 @@ def main():
             seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
             candidates = es.ask()
             strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
-            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness) for c in candidates for s in seeds]
+            assist = max(0.0, 1 - generation / args.assist_fade) if args.assist_fade else 0.0
+            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist)
+                    for c in candidates for s in seeds]
             scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
             fitness = scores.mean(axis=1)
             es.tell(candidates, (-fitness).tolist())
@@ -88,7 +93,7 @@ def main():
             test = ""
             if generation % args.test_every == 0 or es.countiter == args.generations:
                 mean = np.asarray(es.mean)
-                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0) for s in TEST_SEEDS])))
+                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0, 0.0) for s in TEST_SEEDS])))
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value

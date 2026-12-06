@@ -71,6 +71,17 @@ class Walker:
             slip += math.hypot(u[0], u[1])
         return len(feet), slip, other
 
+    def hold(self, height, strength):
+        """Pushes the body towards the height and level with springs, carrying its weight at 2 cm below the height."""
+        m, d = self.model, self.data
+        weight = -m.opt.gravity[2] * m.body_subtreemass[self.body]
+        rotation = d.xmat[self.body].reshape(3, 3)
+        up = rotation[:, 2]
+        spin = rotation @ d.qvel[3:6]
+        lift = weight / 0.02 * (height - d.qpos[2]) - weight / 0.2 * d.qvel[2]
+        d.xfrc_applied[self.body, :3] = (0.0, 0.0, strength * max(0.0, lift))
+        d.xfrc_applied[self.body, 3:] = strength * (5.0 * np.array([up[1], -up[0], 0.0]) - 0.2 * spin)
+
     def randomise(self, rng):
         """Sets up the physics of an episode; with rng None, the nominal one. Returns the servo speed, delay and noise."""
         m = self.model
@@ -89,11 +100,15 @@ class Walker:
         m.dof_damping[6:] *= rng.uniform(0.5, 2.0)
         return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
 
-    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat"):
+    def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
+                assist=0.0):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
         touches the ground, and seconds fewer than three feet stand on it. These penalties are scaled by strictness.
+
+        With assist above 0 a hand holds the body up at the height of the stand and level, with that share of the
+        strength needed to carry it (like a parent holding a child learning to walk).
         """
         rng = np.random.default_rng(seed)
         speed, delay, noise = self.randomise(rng if randomise else None)
@@ -107,6 +122,7 @@ class Walker:
         while d.time < 0.5:
             mujoco.mj_step(m, d)
         start = d.qpos[:2].copy()
+        height = d.qpos[2]
         target = self.stand.copy()
         command = self.stand.copy()
         pending = []
@@ -131,6 +147,8 @@ class Walker:
                     command = pending.pop(0)
                 target += np.clip(command - target, -max_move, max_move)
                 d.ctrl[:] = target
+                if assist:
+                    self.hold(height, assist)
                 mujoco.mj_step(m, d)
                 energy += np.abs(d.actuator_force * d.qvel[6:]).sum() * m.opt.timestep
             feet, slip, other = self.ground_contacts()
@@ -151,9 +169,9 @@ _walker = None
 
 
 def evaluate(job):
-    """For a process pool: (kind, params, hidden, seed, seconds, strictness) -> fitness."""
+    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist) -> fitness."""
     global _walker
     if _walker is None:
         _walker = Walker()
-    kind, params, hidden, seed, seconds, strictness = job
-    return _walker.episode(params, hidden, seed, seconds, strictness=strictness, kind=kind)
+    kind, params, hidden, seed, seconds, strictness, assist = job
+    return _walker.episode(params, hidden, seed, seconds, strictness=strictness, kind=kind, assist=assist)
