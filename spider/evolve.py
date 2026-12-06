@@ -1,0 +1,91 @@
+"""
+Evolves a walking brain with separable CMA-ES (pycma with a diagonal covariance): every generation all candidates walk
+the same randomised episodes, and the distribution moves towards the better ones. Every --test-every generations the
+mean walks fixed test episodes; the best tested mean becomes champion.npz. Resumes from the run directory.
+"""
+import argparse
+import json
+import os
+import pickle
+import time
+import warnings
+from multiprocessing import Pool
+from pathlib import Path
+
+warnings.filterwarnings("ignore", message="Could not import matplotlib")
+import cma  # noqa: E402
+import numpy as np
+
+from spider.walker import evaluate, parameter_count
+
+TEST_SEEDS = list(range(1_000_000, 1_000_016))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", default=None, help="the run directory; continues the run in it if there is one")
+    parser.add_argument("--generations", type=int, default=1000)
+    parser.add_argument("--population", type=int, default=48)
+    parser.add_argument("--hidden", type=int, default=16)
+    parser.add_argument("--sigma", type=float, default=0.3)
+    parser.add_argument("--episodes", type=int, default=3)
+    parser.add_argument("--seconds", type=float, default=10.0)
+    parser.add_argument("--test-every", type=int, default=10)
+    parser.add_argument("--workers", type=int, default=os.cpu_count())
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+
+    run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
+    state_file = run / "es.pkl"
+    if state_file.exists():
+        with open(state_file, "rb") as f:
+            es, best_test = pickle.load(f)
+        settings = json.loads((run / "args.json").read_text())
+        args.hidden = settings["hidden"]
+        print(f"Resuming {run} at generation {es.countiter}")
+    else:
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "args.json").write_text(json.dumps(vars(args), indent=2))
+        (run / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
+        n = parameter_count(args.hidden)
+        es = cma.CMAEvolutionStrategy(
+            np.zeros(n), args.sigma,
+            {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},
+        )
+        best_test = -float("inf")
+    print(f"Run {run}: {es.N} parameters, population {es.popsize}, {args.workers} workers")
+
+    with Pool(args.workers) as pool:
+        while es.countiter < args.generations:
+            generation = es.countiter
+            start = time.time()
+            rng = np.random.default_rng(args.seed * 1_000_003 + generation)
+            seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
+            candidates = es.ask()
+            jobs = [(np.asarray(c), args.hidden, s, args.seconds) for c in candidates for s in seeds]
+            scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
+            fitness = scores.mean(axis=1)
+            es.tell(candidates, (-fitness).tolist())
+
+            test = ""
+            if generation % args.test_every == 0 or es.countiter == args.generations:
+                mean = np.asarray(es.mean)
+                test_value = float(np.mean(pool.map(evaluate, [(mean, args.hidden, s, args.seconds) for s in TEST_SEEDS])))
+                test = f"{test_value:.4f}"
+                if test_value > best_test:
+                    best_test = test_value
+                    np.savez(run / "champion.npz", params=mean, hidden=args.hidden, generation=generation, test=test_value)
+            np.savez(run / "best.npz", params=np.asarray(candidates[int(fitness.argmax())]), hidden=args.hidden)
+            seconds = time.time() - start
+            with open(run / "fitness.csv", "a") as f:
+                f.write(f"{generation},{fitness.max():.4f},{fitness.mean():.4f},{test},{es.sigma:.4f},{seconds:.1f}\n")
+            print(f"gen {generation}: best {fitness.max():.3f} mean {fitness.mean():.3f} sigma {es.sigma:.3f}"
+                  + (f" test {test}" if test else "") + f" ({seconds:.1f} s)", flush=True)
+            with open(state_file.with_suffix(".tmp"), "wb") as f:
+                pickle.dump((es, best_test), f)
+            state_file.with_suffix(".tmp").replace(state_file)
+    print(f"Best test {best_test:.4f}, champion in {run}/champion.npz")
+
+
+if __name__ == "__main__":
+    main()

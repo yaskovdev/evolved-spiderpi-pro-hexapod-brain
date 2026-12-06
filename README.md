@@ -34,3 +34,19 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 `spider.check` writes `spiderpi_pro.xml`, checks that the robot stands and that a plain tripod gait moves it, and
 renders `stand.png` and `walk.png`. `.venv/bin/python -m spider.gif` records `spider.gif`.
+
+## Evolving a gait
+
+`spider/walker.py` is the task. The brain (a network with one hidden layer) sees only what the real robot can sense:
+servo angles, the IMU (gravity in the body frame, gyro) and a clock (sin and cos of a 1.5 Hz phase). At 25 Hz it sets
+the servo targets as offsets from the stand. Commands arrive with a delay, and the servo targets move no faster than
+the servos. Every episode randomises masses, friction, servo strength and speed, damping, delay and sensor noise.
+Fitness: metres forward in 10 s, minus sideways drift, energy and a fall.
+
+```
+.venv/bin/python -m spider.evolve --run runs/gait1 --generations 3000 --population 64 --episodes 4
+.venv/bin/python -m spider.show runs/gait1/champion.npz
+```
+
+`spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
+`champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
