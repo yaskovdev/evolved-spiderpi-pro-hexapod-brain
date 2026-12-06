@@ -95,7 +95,7 @@ def build_xml():
     return f"""<mujoco model="spiderpi_pro">
   <compiler angle="degree"/>
   <option timestep="0.002" integrator="implicitfast"/>
-  <visual><global offwidth="1280" offheight="720"/></visual>
+  <visual><global offwidth="1280" offheight="720"/><headlight ambient="0.35 0.35 0.35" diffuse="0.5 0.5 0.5"/></visual>
   <default>
     <joint damping="0.15" armature="0.005" limited="true"/>
     <geom rgba="0.15 0.15 0.18 1" friction="1.0 0.02 0.001"/>
@@ -106,11 +106,12 @@ def build_xml():
     <default class="servo"><position kp="{SERVO_KP}" forcerange="-{SERVO_TORQUE} {SERVO_TORQUE}" ctrlrange="-3.14 3.14"/></default>
   </default>
   <asset>
-    <texture name="grid" type="2d" builtin="checker" rgb1="0.75 0.75 0.75" rgb2="0.65 0.65 0.65" width="512" height="512"/>
-    <material name="grid" texture="grid" texrepeat="8 8" texuniform="true"/>
+    <texture type="skybox" builtin="gradient" rgb1="0.55 0.7 0.9" rgb2="0.95 0.95 1" width="256" height="256"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.85 0.85 0.82" rgb2="0.6 0.6 0.58" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="10 10" texuniform="true"/>
   </asset>
   <worldbody>
-    <light pos="0 0 3" dir="0 0 -1" directional="true"/>
+    <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" diffuse="0.6 0.6 0.6"/>
     <geom name="floor" type="plane" size="5 5 0.1" material="grid"/>
     <body name="body" pos="0 0 0.2">
       <freejoint name="root"/>
