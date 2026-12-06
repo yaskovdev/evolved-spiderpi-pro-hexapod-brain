@@ -71,16 +71,19 @@ class ModularBrain:
         self.mirror = np.array([[1.0 if s > 0 else -1.0, 1.0, 1.0] for s in self.SIDE])
 
     def __call__(self, x):
-        return self._outputs(x, self.phase)[:, :3].ravel() * self.mirror.ravel()
+        cos, sin = np.cos(self.phase), np.sin(self.phase)
+        clock = np.stack((x[0] * cos + x[1] * sin, x[1] * cos - x[0] * sin), axis=1)
+        return self._outputs(x, clock)[:, :3].ravel() * self.mirror.ravel()
 
-    def _outputs(self, x, phase):
-        """The modules' outputs (mirrored back for the right legs is up to the caller) for the clock shifted by phase."""
+    def _outputs(self, x, clock):
+        """
+        The modules' outputs (mirroring them back for the right legs is up to the caller), each module getting its row
+        of clock (6 x 2) as its first two inputs.
+        """
         legs = x[2:20].reshape(6, 3) * self.mirror
         gravity, gyro = x[20:23], x[23:26]
-        cos, sin = np.cos(phase), np.sin(phase)
         m = np.empty((6, self.MODULE_INPUTS))
-        m[:, 0] = x[0] * cos + x[1] * sin
-        m[:, 1] = x[1] * cos - x[0] * sin
+        m[:, 0:2] = clock
         m[:, 2:5] = legs
         for i in range(6):
             left = self.SIDE[i] > 0
@@ -122,8 +125,7 @@ class CpgBrain(ModularBrain):
         self.oscillator = 0.01 * np.arange(6)
 
     def __call__(self, x):
-        # The modules get the oscillator as if it were the clock at phase 0.
-        out = self._outputs(np.concatenate(([0.0, 1.0], x[2:])), self.oscillator)
+        out = self._outputs(x, np.stack((np.sin(self.oscillator), np.cos(self.oscillator)), axis=1))
         drive = np.full(6, self.omega) + 2 * math.pi * self.feedback * out[:, 3] / MAX_OFFSET
         for i in range(6):
             for j, bias in ((self.FRONT[i], -self.side_bias), (self.BACK[i], self.side_bias),
@@ -134,4 +136,29 @@ class CpgBrain(ModularBrain):
         return (out[:, :3] * self.mirror).ravel()
 
 
-BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain}
+class ReflexBrain(ModularBrain):
+    """
+    ModularBrain with no rhythm given at all: no clock, no oscillators. Instead of the clock each leg's module sees two
+    values of its own memory, which it writes as two more outputs, so a leg can keep a state (say, swinging or
+    standing). Any rhythm is what the loop through the body, the senses and the neighbouring legs makes, as in the
+    reflex-based models of stick insects (Cruse's Walknet). The memory starts at zero for every episode.
+    """
+
+    @classmethod
+    def parameter_count(cls, hidden):
+        return (cls.MODULE_INPUTS + 1) * hidden + (hidden + 1) * 5
+
+    def __init__(self, params, hidden):
+        k = (self.MODULE_INPUTS + 1) * hidden
+        self.w1 = params[:k].reshape(hidden, self.MODULE_INPUTS + 1)
+        self.w2 = params[k:].reshape(5, hidden + 1)
+        self.mirror = np.array([[1.0 if s > 0 else -1.0, 1.0, 1.0] for s in self.SIDE])
+        self.memory = np.zeros((6, 2))
+
+    def __call__(self, x):
+        out = self._outputs(x, self.memory)
+        self.memory = out[:, 3:] / MAX_OFFSET
+        return (out[:, :3] * self.mirror).ravel()
+
+
+BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex": ReflexBrain}

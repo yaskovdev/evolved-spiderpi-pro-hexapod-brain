@@ -71,7 +71,13 @@ def stand_pose(height=STAND_HEIGHT):
     return pose
 
 
-def build_xml():
+# Rough ground: a height field 6 x 3 m with 2 cm cells, its heights set for every episode (walker.Walker.terrain).
+TERRAIN_SIZE = (3.0, 1.5)
+TERRAIN_CELLS = (301, 151)
+TERRAIN_MAX = 0.06
+
+
+def build_xml(rough=False):
     legs = []
     for name, hip, foot in LEGS:
         yaw = math.degrees(leg_yaw(hip, foot))
@@ -96,6 +102,10 @@ def build_xml():
     )
     touch = "\n".join(f'    <touch name="{name}_touch" site="{name}_foot"/>' for name, _, _ in LEGS)
     ranges = {part: f"{lo} {hi}" for part, (lo, hi) in JOINT_RANGES.items()}
+    hfield = (f'\n    <hfield name="terrain" nrow="{TERRAIN_CELLS[1]}" ncol="{TERRAIN_CELLS[0]}" '
+              f'size="{TERRAIN_SIZE[0]} {TERRAIN_SIZE[1]} {TERRAIN_MAX} 0.05"/>')
+    floor = ('<geom name="floor" type="hfield" hfield="terrain" material="grid"/>' if rough
+             else '<geom name="floor" type="plane" size="5 5 0.1" material="grid"/>')
     return f"""<mujoco model="spiderpi_pro">
   <compiler angle="degree"/>
   <option timestep="0.002" integrator="implicitfast"/>
@@ -112,11 +122,11 @@ def build_xml():
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.55 0.7 0.9" rgb2="0.95 0.95 1" width="256" height="256"/>
     <texture name="grid" type="2d" builtin="checker" rgb1="0.85 0.85 0.82" rgb2="0.6 0.6 0.58" width="512" height="512"/>
-    <material name="grid" texture="grid" texrepeat="10 10" texuniform="true"/>
+    <material name="grid" texture="grid" texrepeat="10 10" texuniform="true"/>{hfield if rough else ""}
   </asset>
   <worldbody>
     <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" diffuse="0.6 0.6 0.6"/>
-    <geom name="floor" type="plane" size="5 5 0.1" material="grid"/>
+    {floor}
     <body name="body" pos="0 0 0.2">
       <freejoint name="root"/>
       <site name="imu" pos="0 0 0"/>

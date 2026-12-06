@@ -6,6 +6,7 @@ mean walks fixed test episodes; the best tested mean becomes champion.npz. Resum
 The penalties for unrealistic walking are off for --warmup generations (none by default) and then grow over --ramp
 generations: at full strength from the start they make standing still the best a random brain can do. With
 --assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
+With --terrain, training and tests are on rough ground with bumps up to that height (m).
 """
 import argparse
 import json
@@ -44,8 +45,10 @@ def main():
     parser.add_argument("--ramp", type=int, default=300)
     parser.add_argument("--assist-fade", type=int, default=0,
                         help="a hand holds the body up, at first fully, letting go over this many generations")
-    parser.add_argument("--start", choices=["zero", "tripod"], default="zero",
-                        help="where the search starts: zero weights, or a brain imitating spider/tripod.py")
+    parser.add_argument("--terrain", type=float, default=0.0, help="the height of the bumps of rough ground (m)")
+    parser.add_argument("--start", default="zero",
+                        help="where the search starts: zero weights, tripod (a brain imitating spider/tripod.py) or "
+                             "the path of a saved brain of the same kind")
     args = parser.parse_args()
 
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
@@ -59,6 +62,7 @@ def main():
         args.assist_fade = settings.get("assist_fade", 0)
         args.warmup = settings.get("warmup", 0)
         args.ramp = settings.get("ramp", 0)
+        args.terrain = settings.get("terrain", 0.0)
         print(f"Resuming {run} at generation {es.countiter}")
     else:
         run.mkdir(parents=True, exist_ok=True)
@@ -67,7 +71,15 @@ def main():
         n = BRAINS[args.brain].parameter_count(args.hidden)
         if args.start == "tripod" and args.brain != "flat":
             parser.error("--start tripod needs --brain flat")
-        x0 = np.zeros(n) if args.start == "zero" else imitate(args.hidden)[0]
+        if args.start == "zero":
+            x0 = np.zeros(n)
+        elif args.start == "tripod":
+            x0 = imitate(args.hidden)[0]
+        else:
+            saved = np.load(args.start)
+            if str(saved["brain"]) != args.brain or int(saved["hidden"]) != args.hidden:
+                parser.error(f"{args.start} is not a {args.brain} brain with {args.hidden} hidden units")
+            x0 = saved["params"]
         es = cma.CMAEvolutionStrategy(
             x0, args.sigma,
             {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},
@@ -84,7 +96,7 @@ def main():
             candidates = es.ask()
             strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
             assist = max(0.0, 1 - generation / args.assist_fade) if args.assist_fade else 0.0
-            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist)
+            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain)
                     for c in candidates for s in seeds]
             scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
             fitness = scores.mean(axis=1)
@@ -93,7 +105,8 @@ def main():
             test = ""
             if generation % args.test_every == 0 or es.countiter == args.generations:
                 mean = np.asarray(es.mean)
-                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0, 0.0) for s in TEST_SEEDS])))
+                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0, 0.0, args.terrain)
+                                                          for s in TEST_SEEDS])))
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value

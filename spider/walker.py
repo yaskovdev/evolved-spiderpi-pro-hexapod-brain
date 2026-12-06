@@ -15,15 +15,17 @@ import mujoco
 import numpy as np
 
 from spider.brains import BRAINS, INPUTS
-from spider.model import JOINT_RANGES, LEGS, SERVO_SPEED, build_xml, stand_pose
+from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
+                          stand_pose)
 
 CONTROL_HZ = 25
 CLOCK_HZ = 1.5
 # Walking faster earns nothing: the first gait sped up to 0.5 m/s by hopping and skidding, which no real servo can.
 TARGET_SPEED = 0.2
 class Walker:
-    def __init__(self):
-        self.model = mujoco.MjModel.from_xml_string(build_xml())
+    def __init__(self, rough=False):
+        self.rough = rough
+        self.model = mujoco.MjModel.from_xml_string(build_xml(rough))
         self.data = mujoco.MjData(self.model)
         self.stand = np.array(stand_pose()).ravel()
         lows = [math.radians(JOINT_RANGES[p][0]) for _ in range(6) for p in ("coxa", "femur", "tibia")]
@@ -88,6 +90,21 @@ class Walker:
         d.xfrc_applied[self.body, :3] = (0.0, 0.0, strength * max(0.0, lift))
         d.xfrc_applied[self.body, 3:] = strength * (5.0 * np.array([up[1], -up[0], 0.0]) - 0.2 * spin)
 
+    def terrain(self, rng, height):
+        """
+        Lays random rough ground up to the height (m): smooth bumps about 10 cm across, with a flat patch where the
+        robot starts. With height 0, flat ground.
+        """
+        nx, ny = TERRAIN_CELLS
+        coarse = rng.uniform(0, 1, (ny // 5 + 2, nx // 5 + 2))
+        xs, ys = np.linspace(0, coarse.shape[1] - 1, nx), np.linspace(0, coarse.shape[0] - 1, ny)
+        rows = np.array([np.interp(xs, np.arange(coarse.shape[1]), r) for r in coarse])
+        field = np.array([np.interp(ys, np.arange(coarse.shape[0]), c) for c in rows.T]).T
+        x, y = np.meshgrid(np.linspace(-TERRAIN_SIZE[0], TERRAIN_SIZE[0], nx),
+                           np.linspace(-TERRAIN_SIZE[1], TERRAIN_SIZE[1], ny))
+        flat = np.clip((np.hypot(x, y) - 0.2) / 0.2, 0, 1)
+        self.model.hfield_data[:] = (height / TERRAIN_MAX * field * flat).ravel()
+
     def randomise(self, rng):
         """Sets up the physics of an episode; with rng None, the nominal one. Returns the servo speed, delay and noise."""
         m = self.model
@@ -107,7 +124,7 @@ class Walker:
         return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
-                assist=0.0):
+                assist=0.0, terrain=0.0):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -115,11 +132,18 @@ class Walker:
 
         With assist above 0 a hand holds the body up at the height of the stand and level, with that share of the
         strength needed to carry it (like a parent holding a child learning to walk).
+
+        With terrain above 0 (needs a rough Walker) the ground is rough, the bumps up to a random height between a
+        quarter of terrain and terrain (m).
         """
         rng = np.random.default_rng(seed)
         speed, delay, noise = self.randomise(rng if randomise else None)
         m, d = self.model, self.data
         brain = BRAINS[kind](params, hidden)
+        if self.rough:
+            # A separate stream, so that the physics of a seed stay the same as on flat ground.
+            ground = np.random.default_rng([seed, 1])
+            self.terrain(ground, terrain * ground.uniform(0.25, 1) if terrain else 0.0)
         mujoco.mj_resetData(m, d)
         d.qpos[2] = 0.15
         d.qpos[7:] = self.stand
@@ -171,13 +195,15 @@ class Walker:
                 - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
 
-_walker = None
+_walkers = {}
 
 
 def evaluate(job):
-    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist) -> fitness."""
-    global _walker
-    if _walker is None:
-        _walker = Walker()
-    kind, params, hidden, seed, seconds, strictness, assist = job
-    return _walker.episode(params, hidden, seed, seconds, strictness=strictness, kind=kind, assist=assist)
+    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist[, terrain]) -> fitness."""
+    kind, params, hidden, seed, seconds, strictness, assist, *rest = job
+    terrain = rest[0] if rest else 0.0
+    rough = terrain > 0
+    if rough not in _walkers:
+        _walkers[rough] = Walker(rough)
+    return _walkers[rough].episode(params, hidden, seed, seconds, strictness=strictness, kind=kind, assist=assist,
+                                   terrain=terrain)
