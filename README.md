@@ -93,6 +93,11 @@ the real robot, 4 s each (the model's distance with nominal physics in brackets)
 and 54 cm with the real one (48.6), rough-mod1 42 cm with the real IMU (38.5), all about straight (`robot/captures/walk_*.json`). On flat ground they
 hardly need the IMU, in the model as well. The real robot again walks 10–30% farther than the model.
 
+mod2 (`gaits/mod2.npz`) is mod1's brain evolved again from zero weights on the fitted servos, on the GPU (population
+48 × 4 episodes, 400 generations): test 1.52, where mod1 gets 0.56 with these servos. In the model it walks 88 cm in
+4 s with nominal physics (85 ± 8 cm randomised), the real robot 87 cm, about straight with a slight turn to the left
+(`robot/captures/walk_mod2_imu.json`): a gait evolved on the fitted servos walks on the real robot as in the model.
+
 ## Goals
 
 To live on its own, the robot needs motivation. Candidates from the research on intrinsic motivation:
