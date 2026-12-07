@@ -1,0 +1,4 @@
+-r requirements.txt
+jax[cuda12]
+mujoco-mjx
+warp-lang

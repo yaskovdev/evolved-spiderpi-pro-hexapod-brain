@@ -84,7 +84,11 @@ TERRAIN_CELLS = (301, 151)
 TERRAIN_MAX = 0.06
 
 
-def build_xml(rough=False):
+def build_xml(rough=False, tiles=(1, 1)):
+    """
+    The MJCF of the robot on flat ground or, rough, on a height field. With tiles (columns, rows), the height field is
+    that many fields of TERRAIN_CELLS side by side, with the same spacing: the ground of many episodes at once.
+    """
     legs = []
     for name, hip, foot in LEGS:
         yaw = math.degrees(leg_yaw(hip, foot))
@@ -97,7 +101,7 @@ def build_xml(rough=False):
           <geom type="capsule" fromto="0 0 0 {FEMUR} 0 0" size="0.011" mass="{FEMUR_MASS}"/>
           <body name="{name}_tibia" pos="{FEMUR} 0 0">
             <joint name="{name}_tibia" class="tibia"/>
-            <geom type="capsule" fromto="0 0 0 {TIBIA - 0.012} 0 0" size="0.008" mass="{TIBIA_MASS}"/>
+            <geom name="{name}_tibia" type="capsule" fromto="0 0 0 {TIBIA - 0.012} 0 0" size="0.008" mass="{TIBIA_MASS}"/>
             <geom name="{name}_foot" class="foot" pos="{TIBIA - 0.012} 0 0"/>
             <site name="{name}_foot" pos="{TIBIA - 0.012} 0 0" size="0.013" type="sphere" rgba="0 0 0 0"/>
           </body>
@@ -107,19 +111,31 @@ def build_xml(rough=False):
         f'    <position name="{name}_{part}" joint="{name}_{part}" class="servo"/>'
         for name, _, _ in LEGS for part in ("coxa", "femur", "tibia")
     )
+    # Everything collides with the ground, and the lower legs and feet with those of the next leg on the same side: the
+    # only legs that can reach each other. Fewer pairs to check keeps the simulation fast on the GPU (spider/mjx_walker.py).
+    names = [name for name, _, _ in LEGS]
+    neighbours = [(a, b) for side in (names[:3], names[3:]) for a, b in zip(side, side[1:])]
+    pairs = "\n".join(f'    <pair geom1="{a}_{p}" geom2="{b}_{q}"/>' for a, b in neighbours
+                      for p in ("tibia", "foot") for q in ("tibia", "foot"))
     touch = "\n".join(f'    <touch name="{name}_touch" site="{name}_foot"/>' for name, _, _ in LEGS)
+    # The contacts with the ground, for the GPU, where the list of contacts is shared by all episodes.
+    ground = "\n".join(f'    <contact name="{name}_ground" geom1="{name}_foot" geom2="floor" num="1" data="found pos"/>'
+                        for name, _, _ in LEGS)
+    ground += '\n    <contact name="ground" subtree1="body" geom2="floor" data="found"/>'
     ranges = {part: f"{lo} {hi}" for part, (lo, hi) in JOINT_RANGES.items()}
-    hfield = (f'\n    <hfield name="terrain" nrow="{TERRAIN_CELLS[1]}" ncol="{TERRAIN_CELLS[0]}" '
-              f'size="{TERRAIN_SIZE[0]} {TERRAIN_SIZE[1]} {TERRAIN_MAX} 0.05"/>')
-    floor = ('<geom name="floor" type="hfield" hfield="terrain" material="grid"/>' if rough
-             else '<geom name="floor" type="plane" size="5 5 0.1" material="grid"/>')
+    cells = [n * k for n, k in zip(TERRAIN_CELLS, tiles)]
+    size = [half / (n - 1) * (m - 1) for half, n, m in zip(TERRAIN_SIZE, TERRAIN_CELLS, cells)]
+    hfield = (f'\n    <hfield name="terrain" nrow="{cells[1]}" ncol="{cells[0]}" '
+              f'size="{size[0]} {size[1]} {TERRAIN_MAX} 0.05"/>')
+    floor = ('<geom name="floor" type="hfield" hfield="terrain" contype="1" conaffinity="2" material="grid"/>' if rough
+             else '<geom name="floor" type="plane" size="5 5 0.1" contype="1" conaffinity="2" material="grid"/>')
     return f"""<mujoco model="spiderpi_pro">
   <compiler angle="degree"/>
   <option timestep="0.002" integrator="implicitfast"/>
   <visual><global offwidth="1280" offheight="720"/><headlight ambient="0.35 0.35 0.35" diffuse="0.5 0.5 0.5"/></visual>
   <default>
     <joint damping="0.15" armature="0.005" limited="true"/>
-    <geom rgba="0.15 0.15 0.18 1" friction="1.0 0.02 0.001"/>
+    <geom contype="2" conaffinity="1" rgba="0.15 0.15 0.18 1" friction="1.0 0.02 0.001"/>
     <default class="coxa"><joint axis="0 0 1" range="{ranges['coxa']}"/></default>
     <default class="femur"><joint axis="0 -1 0" range="{ranges['femur']}"/></default>
     <default class="tibia"><joint axis="0 -1 0" range="{ranges['tibia']}"/></default>
@@ -142,6 +158,9 @@ def build_xml(rough=False):
       <site name="sonar" pos="0.115 0 0.01" zaxis="1 0 0" size="0.006"/>{"".join(legs)}
     </body>
   </worldbody>
+  <contact>
+{pairs}
+  </contact>
   <actuator>
 {actuators}
   </actuator>
@@ -151,6 +170,7 @@ def build_xml(rough=False):
     <framequat name="orientation" objtype="site" objname="imu"/>
     <rangefinder name="sonar" site="sonar" cutoff="4"/>
 {touch}
+{ground}
   </sensor>
 </mujoco>
 """

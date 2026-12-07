@@ -7,6 +7,9 @@ The penalties for unrealistic walking are off for --warmup generations (none by 
 generations: at full strength from the start they make standing still the best a random brain can do. With
 --assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
 With --terrain, training and tests are on rough ground with bumps up to that height (m).
+
+With --gpu the episodes walk on the GPU (spider/mjx_walker.py): thousands at once, so a population in the thousands
+costs little more than one of 48. Stopping a run at any time loses at most the generation it was in.
 """
 import argparse
 import json
@@ -14,6 +17,7 @@ import os
 import pickle
 import time
 import warnings
+from contextlib import nullcontext
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -46,6 +50,7 @@ def main():
     parser.add_argument("--assist-fade", type=int, default=0,
                         help="a hand holds the body up, at first fully, letting go over this many generations")
     parser.add_argument("--terrain", type=float, default=0.0, help="the height of the bumps of rough ground (m)")
+    parser.add_argument("--gpu", action="store_true", help="walk the episodes on the GPU with MJX")
     parser.add_argument("--start", default="zero",
                         help="where the search starts: zero weights, tripod (a brain imitating spider/tripod.py) or "
                              "the path of a saved brain of the same kind")
@@ -56,13 +61,13 @@ def main():
     if state_file.exists():
         with open(state_file, "rb") as f:
             es, best_test = pickle.load(f)
-        settings = json.loads((run / "args.json").read_text())
-        args.hidden = settings["hidden"]
-        args.brain = settings.get("brain", "flat")
-        args.assist_fade = settings.get("assist_fade", 0)
-        args.warmup = settings.get("warmup", 0)
-        args.ramp = settings.get("ramp", 0)
-        args.terrain = settings.get("terrain", 0.0)
+        # The run goes on as it started; only how long, and on what, can change. Runs older than some settings
+        # had them off.
+        settings = {"brain": "flat", "assist_fade": 0, "warmup": 0, "ramp": 0, "terrain": 0.0}
+        settings.update(json.loads((run / "args.json").read_text()))
+        for key, value in settings.items():
+            if key not in ("run", "generations", "workers", "gpu"):
+                setattr(args, key, value)
         print(f"Resuming {run} at generation {es.countiter}")
     else:
         run.mkdir(parents=True, exist_ok=True)
@@ -85,9 +90,23 @@ def main():
             {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},
         )
         best_test = -float("inf")
-    print(f"Run {run}: {es.N} parameters, population {es.popsize}, {args.workers} workers")
+    print(f"Run {run}: {es.N} parameters, population {es.popsize}, "
+          + ("on the GPU" if args.gpu else f"{args.workers} workers"))
 
-    with Pool(args.workers) as pool:
+    with (nullcontext() if args.gpu else Pool(args.workers)) as pool:
+        if args.gpu:
+            from spider.mjx_walker import gpu_walker
+            walker = gpu_walker(args.terrain > 0)
+
+        def walk(candidates, seeds, strictness, assist):
+            """Fitness of each candidate in each seed's episode: candidates x seeds."""
+            if args.gpu:
+                return walker.evaluate(args.brain, args.hidden, candidates, seeds, args.seconds, strictness, assist,
+                                       args.terrain)
+            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain)
+                    for c in candidates for s in seeds]
+            return np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
+
         while es.countiter < args.generations:
             generation = es.countiter
             start = time.time()
@@ -96,17 +115,14 @@ def main():
             candidates = es.ask()
             strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
             assist = max(0.0, 1 - generation / args.assist_fade) if args.assist_fade else 0.0
-            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain)
-                    for c in candidates for s in seeds]
-            scores = np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
+            scores = walk(candidates, seeds, strictness, assist)
             fitness = scores.mean(axis=1)
             es.tell(candidates, (-fitness).tolist())
 
             test = ""
             if generation % args.test_every == 0 or es.countiter == args.generations:
                 mean = np.asarray(es.mean)
-                test_value = float(np.mean(pool.map(evaluate, [(args.brain, mean, args.hidden, s, args.seconds, 1.0, 0.0, args.terrain)
-                                                          for s in TEST_SEEDS])))
+                test_value = float(np.mean(walk([mean], TEST_SEEDS, 1.0, 0.0)))
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value
