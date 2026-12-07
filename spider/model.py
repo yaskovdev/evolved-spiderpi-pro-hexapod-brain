@@ -3,10 +3,12 @@ An approximate MuJoCo model of the Hiwonder SpiderPi Pro hexapod.
 
 Known: the mass (about 3.1 kg), the leg servos (LX-224HV: 62 g, about 20 kg*cm, that is 1.96 N*m, at 11.1 V, about
 0.18 s per 60 degrees), 3 joints per leg, and where the feet stand in the default pose of the Hiwonder SDK (in mm, x
-forward, y left: the corner legs at (+-199.53, +-177.73), the middle ones at (0, +-211.27), 100 mm below the hips), the
-lengths of the leg segments (44.6, 75 and 126.5 mm, from the inverse kinematics of github.com/IanSMoyes/SpiderPi).
-The hip mounts come from github.com/chenpeiting/spider (SpiderPi in Isaac Lab, made from its URDF): corner hips at
-(+-119, +-58.5), middle ones at (0, +-91.5), 25 mm below the body centre.
+forward, y left: the corner legs at (+-199.53, +-177.73), the middle ones at (0, +-211.27), 100 mm below the hips).
+The geometry is checked against the CAD assembly (STEP) from Hiwonder: the hips at (+-119, +-58.5) for the corner legs
+and (0, +-91.5) for the middle ones (as in github.com/chenpeiting/spider), at the height of the body centre (halfway
+between the body plates), the coxa and the femur 44.5 and 75.2 mm long (44.6 and 75 in the inverse kinematics of
+github.com/IanSMoyes/SpiderPi), the tibia 137.7 mm from the knee axis to the tip of the foot (126.5 there), the body
+plates about 228 x 150 mm, 44 mm apart.
 Guessed, to be measured on the real robot: the masses of the parts, the dynamics of the servos.
 The 5-DOF arm is not modelled yet: its mass is part of the body.
 
@@ -17,7 +19,7 @@ import math
 
 COXA = 0.0446
 FEMUR = 0.075
-TIBIA = 0.1265
+TIBIA = 0.1377
 
 # Leg name, hip position on the body, foot position in the default stand (both in metres, relative to the body centre).
 LEGS = [
@@ -28,7 +30,7 @@ LEGS = [
     ("rm", (0.000, -0.0915), (0.00000, -0.21127)),
     ("rf", (0.119, -0.0585), (0.19953, -0.17773)),
 ]
-HIP_Z = -0.025
+HIP_Z = 0.0
 STAND_HEIGHT = 0.100
 
 BODY_MASS = 1.75
@@ -130,9 +132,9 @@ def build_xml(rough=False):
     <body name="body" pos="0 0 0.2">
       <freejoint name="root"/>
       <site name="imu" pos="0 0 0"/>
-      <geom name="body" type="box" size="0.12 0.085 0.025" mass="{BODY_MASS}" rgba="0.2 0.45 0.8 1"/>
+      <geom name="body" type="box" size="0.114 0.075 0.022" mass="{BODY_MASS}" rgba="0.2 0.45 0.8 1"/>
       <geom name="arm" type="box" pos="0.02 0 0.07" size="0.02 0.02 0.045" mass="0" rgba="0.2 0.2 0.2 1"/>
-      <site name="sonar" pos="0.121 0 0.01" zaxis="1 0 0" size="0.006"/>{"".join(legs)}
+      <site name="sonar" pos="0.115 0 0.01" zaxis="1 0 0" size="0.006"/>{"".join(legs)}
     </body>
   </worldbody>
   <actuator>
