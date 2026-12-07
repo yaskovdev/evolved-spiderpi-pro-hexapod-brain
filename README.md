@@ -139,11 +139,15 @@ a third (1.52 → 1.05 flat, 1.42 → 0.80 on bumps): on rough ground the legs r
 
 ![CPG gait evolved on rough ground](gaits/rough-cpg1.gif)
 
-For comparison, the plain tripod gait (an open-loop clock, like the walking of the Hiwonder SDK) on the same episodes:
-0.61 on flat ground, then 0.53, 0.50, 0.44, 0.23. It is slower to begin with, and on 6 cm bumps loses 62% of that
-(rough-mod1 12%, rough-cpg1 9%, mod1 evolved on flat ground 74%). `python -m spider.baseline [gif]`:
+For comparison, tripod gaits that follow a clock and ignore the senses, on the same episodes (`python -m spider.baseline
+[gif]`). The plain one of `spider.check` (the coxa swings, the femur lifts) gets 0.61 on flat ground: its stance feet
+move in arcs around the coxa while the body goes straight, so they slide 2.4 m in 10 s, and it often stands on fewer
+than three feet. With inverse kinematics (the stance feet move in straight lines, a 7 cm stride, lifted 3 cm, as a
+textbook gait or the Hiwonder SDK would) it gets 1.26, then 1.27, 1.21, 0.97, 0.50 on bumps: on flat ground it is
+close to the evolved gaits, on 6 cm bumps it loses 60% (rough-mod1 12%, rough-cpg1 9%, mod1 evolved on flat ground
+74%), stubbing its feet against the bumps:
 
-![Plain tripod gait on rough ground](gaits/tripod-rough.gif)
+![Tripod gait with inverse kinematics on rough ground](gaits/ik-tripod-rough.gif)
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
