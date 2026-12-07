@@ -69,6 +69,13 @@ its stance feet sliding 6.4 cm/s, on more than four feet on average. The two for
 groups `go_forward_low` and `go_forward_middle`, 4 keyframes without inverse kinematics) score -0.03 and 0.18: the
 middle one walks 12 cm/s but slides 26 cm/s.
 
+The first evolved gait on the real robot: `robot/walk_brain.py` runs gait4 on the Raspberry Pi itself, 25 times a
+second as in the simulation (with the `spider` package copied next to it). Reading all 18 servos takes the whole 40 ms
+period, so each period reads half of them in turn; the IMU is fed as level for now. gait4 turns out not to use its
+senses at all (the model walks the same with them fixed), so neither costs it anything. It walked 63.5 cm in 4 s and
+127 cm in 8 s, about straight: 16 cm/s, four times the stock gait and faster than the model's 12.8 cm/s (logs in
+`robot/captures/walk_gait4*.json`).
+
 ## Goals
 
 To live on its own, the robot needs motivation. Candidates from the research on intrinsic motivation:
