@@ -3,7 +3,7 @@
 Runs on the SpiderPi Pro: stands up and walks with an evolved brain for some seconds, the brain running on the robot
 25 times a second as in the simulation. Stop the Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 walk_brain.py gaits/gait4.npz 4 [level]
+    python3 walk_brain.py gaits/gait4.npz 4 [level] [hold]
 
 Needs the spider package (brains.py, model.py, stock.py) next to it. Reading a servo takes about 2 ms, so all 18 would
 take the whole control period: each period reads half of them, in turn (the simulation walks the same with that).
@@ -14,6 +14,9 @@ reads g, the gyro degrees a second. The gyro about y (the body's roll) comes onl
 apparently the low byte lost by the board, and the one about x drifts by a few degrees a second, so its bias is measured
 while the robot stands. The brain gets the direction of gravity (from the accelerometer, which also feels the body
 accelerating) and the turn rates in the body's frame, as in the simulation; with "level" it gets a level, still body.
+
+After the walk the robot lowers its body to the floor and releases its servos, to save the battery (released, it would
+stand on the friction of its gears, but falls over when touched). With "hold" it keeps standing.
 """
 import json
 import math
@@ -31,6 +34,8 @@ from spider.stock import CALIBRATION
 
 CONTROL_HZ = 25
 CLOCK_HZ = 1.5
+# The hips' height lying down: the body, 44 mm thick, just above the floor.
+LIE_HEIGHT = 0.03
 
 SERVOS = [s for servos, _, _ in CALIBRATION for s in servos]
 K = np.array([k for _, ks, _ in CALIBRATION for k in ks])
@@ -78,7 +83,16 @@ def body_imu(sample, bias):
     return gravity / np.linalg.norm(gravity), np.array([gy, -gx, gz]) / 5
 
 
-def main(path, seconds, level=False):
+def lie_down(board):
+    """Lowers the body to the floor and releases the servos."""
+    command(board, np.array(stand_pose(LIE_HEIGHT)).ravel(), 1.5)
+    time.sleep(1.7)
+    for s in SERVOS:
+        # The SDK has it the other way round: enable releases the servo.
+        board.bus_servo_enable_torque(s, 1)
+
+
+def main(path, seconds, level=False, hold=False):
     saved = np.load(path, allow_pickle=True)
     kind = str(saved["brain"]) if "brain" in saved.files else "flat"
     brain = BRAINS[kind](saved["params"], int(saved["hidden"]))
@@ -121,6 +135,8 @@ def main(path, seconds, level=False):
     walked = time.time() - start
     command(board, stand, 0.5)
     time.sleep(0.6)
+    if not hold:
+        lie_down(board)
     print("walked", round(walked, 2), "s,", len(log), "periods")
     with open("walk_brain.json", "w") as f:
         json.dump({"gait": path, "seconds": seconds, "level": level, "gyro_bias": np.round(bias, 3).tolist(),
@@ -128,4 +144,4 @@ def main(path, seconds, level=False):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in sys.argv[3:])
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in sys.argv[3:], "hold" in sys.argv[3:])
