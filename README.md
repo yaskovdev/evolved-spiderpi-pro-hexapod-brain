@@ -28,6 +28,16 @@ The CAD check made the tibia 11 mm longer (126.5 mm came from the inverse kinema
 
 ## The real robot
 
+### Connecting to it
+
+Out of the box the robot is its own WiFi access point, so a computer on it loses the internet. The WonderPi app (iOS)
+moved it to the home WiFi: in its LAN mode, with the phone on the home 2.4 GHz network, the app writes the network into
+`/etc/wifi/wifi_conf.py` on the robot. Then, with the IP address the robot got there, `ssh pi@<ip>` (the default
+password of the image; `ssh-copy-id` for a key). Nothing else needed changing: after a reboot the robot joins the home network
+by itself, at the same address (if it cannot, it falls back to its own access point).
+
+### Matching the model to it
+
 `robot/capture_sdk_gait.py` runs on the robot (Raspberry Pi 5, over ssh, with the Hiwonder service stopped) and
 records into `robot/captures/sdk_gait_capture.json` the stand of the SDK, every servo command of its walking
 (`ik.go_forward(ik.initial_pos, 2, 50, 80, 2)`, what the joystick and the remote control of the app use), and servos
