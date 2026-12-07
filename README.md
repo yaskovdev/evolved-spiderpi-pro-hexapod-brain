@@ -84,7 +84,8 @@ second as in the simulation (with the `spider` package copied next to it). Readi
 period, so each period reads half of them in turn. gait4 turns out not to use its senses at all (the model walks the
 same with them fixed), so this costs it nothing. It walked 63.5 cm in 4 s and 127 cm in 8 s, about straight: 16 cm/s,
 four times the stock gait at its default settings (stride 50 mm) and faster than the model's 12.8 cm/s (logs in
-`robot/captures/walk_gait4*.json`).
+`robot/captures/walk_gait4*.json`). Before switching the robot off, `python3 robot/shutdown.py` on it prints the battery
+voltage and powers the Raspberry Pi off.
 
 The IMU's axes, found by tilting and turning the robot by hand: x right, y forward, z up, the gyro in degrees a second.
 Its roll rate comes only in steps of 15.6 degrees a second (apparently the board loses the low byte), and its pitch rate
