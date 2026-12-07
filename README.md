@@ -83,7 +83,7 @@ The first evolved gait on the real robot: `robot/walk_brain.py` runs gait4 on th
 second as in the simulation (with the `spider` package copied next to it). Reading all 18 servos takes the whole 40 ms
 period, so each period reads half of them in turn; the IMU is fed as level for now. gait4 turns out not to use its
 senses at all (the model walks the same with them fixed), so neither costs it anything. It walked 63.5 cm in 4 s and
-127 cm in 8 s, about straight: 16 cm/s, four times the stock gait and faster than the model's 12.8 cm/s (logs in
+127 cm in 8 s, about straight: 16 cm/s, four times the stock gait at its default settings (stride 50 mm) and faster than the model's 12.8 cm/s (logs in
 `robot/captures/walk_gait4*.json`).
 
 ## Goals
@@ -210,3 +210,7 @@ bumps, with the fitted servos:
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
+
+## Acknowledgements
+
+Thanks to [Hiwonder](https://www.hiwonder.com) for the CAD assembly of the SpiderPi Pro, used to check the model.
