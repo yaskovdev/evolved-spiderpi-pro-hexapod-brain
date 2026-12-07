@@ -1,0 +1,21 @@
+# Instructions for agents
+
+## The aim
+
+The robot is to become a continuous evolutionary experiment: it lives on a bench power supply (no battery wear),
+watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
+model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
+model is not enough, on the robot itself. The README's Goals say what it should learn to want.
+
+## Looking after the robot
+
+The servos (Hiwonder LX-224HV, 11.1 V bus servos; replacements are sold singly, but only the HV model fits) wear out,
+and a long experiment can overheat them. During any experiment longer than a few walks:
+
+- Read the temperature and voltage of every servo between runs (the SDK in
+  `/usr/local/lib/python3.11/dist-packages/common-1.0-py3.11.egg/common/ros_robot_controller_sdk.py`, e.g.
+  `bus_servo_read_temp`), log them with the run, and pause while any servo is hot (well before its over-temperature
+  protection trips, about 85 °C), with the servos released (`walk_brain.py` lies down after a walk).
+- Watch the supply voltage (`robot/shutdown.py`'s `battery`); on the battery, stop at 11.1 V.
+- Prefer smooth brains (`--smooth`): jerky commands wear the gears and draw current spikes.
+- Note a servo whose tracking error or temperature keeps growing compared with the others: it is wearing out.

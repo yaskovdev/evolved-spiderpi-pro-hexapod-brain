@@ -101,6 +101,9 @@ mod2 (`gaits/mod2.npz`) is mod1's brain evolved again from zero weights on the f
 
 ## Goals
 
+The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
+brains on it, refits the model to what it did and evolves on, in simulation or on the robot itself (see `AGENTS.md`).
+
 To live on its own, the robot needs motivation. Candidates from the research on intrinsic motivation:
 
 - **Homeostasis:** "hunger" grows with time, "food" is coloured blocks it finds with the camera and picks up with the
