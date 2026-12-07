@@ -75,6 +75,7 @@ Can evolution find a gait without being shown one? Experiments, results in `gait
 | cpg1 | `--brain cpg`: the modular brain without the shared clock. Each leg has its own oscillator with an evolved frequency, Kuramoto-coupled to its neighbours and the leg opposite with evolved phase differences, and a fourth module output that speeds up or slows down its own oscillator. 185 parameters | 1.49 | From zero weights. Not a tripod but a metachronal wave, as insects walk: on each side the phase runs from front to back 0.69π apart, the sides in antiphase. The oscillators' own frequency evolved to 0.9 Hz; the feedback from the legs drives them at 1.56 Hz. 3.2 feet down, slip 2.4–2.6 cm/s, body level. Positive from generation ~150, still creeping up at 840 |
 | me1 | `spider.map_elites --brain flat`: MAP-Elites (Cully et al. 2015) with the flat network. The archive keeps the best brain for each share of time each foot is down (5 levels per leg); penalties at full strength from the start | −0.05 | Failed. In 685 iterations (165k brains) the archive filled 12 000 of 15 625 cells with different ways of shuffling, but none walked: the best stand still, the very best on one tripod with the other three legs lifted. Variety of contact patterns alone is not a stepping stone to walking |
 | reflex1 | `--brain reflex`: the modular brain with no rhythm given at all, no clock and no oscillators; instead each leg's module keeps two values of memory (its own outputs fed back). 189 parameters | 0.05 | Failed, though not quite standing: a slow rhythm (0.25 Hz) emerged, but the robot crept at 2 cm/s with the body pitched 30°, stuck there from generation 400 to 1100 |
+| rough-cpg1 | `--brain cpg --terrain 0.05`: cpg1's brain, from zero weights on rough ground (bumps up to 1.25–5 cm) | 1.21 | Walks on bumps up to 6 cm (see Rough ground). The feedback came alive: its output swings between −1 and +1 (cpg1's sat at +0.98), and without it the test drops from 1.19 to 0.76. Positive from generation ~150, plateau about 1.21 by 1300 |
 
 What made walking evolvable was the build of the brain, not help in the search: with one module for all legs and
 a rhythm per leg (a phase of the clock, or an oscillator), a gait appears from zero weights; the flat network finds
@@ -99,6 +100,17 @@ On flat ground the brains hardly need their senses: cpg1's feedback output stays
 across, up to a random height between H/4 and H, new in every episode (training and tests). The gaits evolved on flat
 ground break on it (tests at bumps up to 0, 2, 4, 6 cm): mod1 1.62, 1.54, 0.95, 0.30; cpg1 1.49, 1.21, 0.29, -0.39.
 `python -m spider.show <npz> <gif> <terrain>` shows a brain on rough ground.
+
+Evolved on rough ground from zero weights, the CPG brain gets a gait that hardly cares about the bumps (rough-cpg1:
+1.29, 1.32, 1.25, 1.14) and finally uses its feedback: the output that speeds up or slows down each leg's oscillator
+swings over its whole range within a step (cpg1's was stuck at the maximum), and fixing it at zero costs a third of
+the test (1.19 → 0.76 on 5 cm bumps). The rhythm is slower than cpg1's, 0.86 Hz.
+
+```
+.venv/bin/python -m spider.evolve --run runs/rough-cpg1 --brain cpg --hidden 8 --terrain 0.05 --generations 2000 --population 48 --episodes 4
+```
+
+![CPG gait evolved on rough ground](gaits/rough-cpg1.gif)
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
