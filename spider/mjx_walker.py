@@ -20,9 +20,9 @@ import mujoco
 import numpy as np
 from mujoco import mjx
 
-from spider.brains import INPUTS, MAX_OFFSET, ModularBrain
+from spider.brains import COMMAND, INPUTS, MAX_OFFSET, ModularBrain
 from spider.model import TERRAIN_CELLS, TERRAIN_SIZE, build_xml
-from spider.walker import CLOCK_HZ, CONTROL_HZ, TARGET_SPEED, Walker
+from spider.walker import CLOCK_HZ, CONTROL_HZ, SEGMENTS, TARGET_SPEED, TURN_RATE, Walker, commands, segments
 
 RANDOMISED = ("body_mass", "body_inertia", "geom_friction", "actuator_gainprm", "actuator_biasprm",
               "actuator_forcerange", "dof_damping")
@@ -36,7 +36,7 @@ def _flat(hidden):
         k = (INPUTS + 1) * hidden
         w1 = p[:k].reshape(hidden, INPUTS + 1)
         w2 = p[k:].reshape(18, hidden + 1)
-        h = jnp.tanh(w1[:, 0] + w1[:, 1:] @ x)
+        h = jnp.tanh(w1[:, 0] + w1[:, 1:] @ x[:INPUTS])
         return state, MAX_OFFSET * jnp.tanh(w2[:, 0] + w2[:, 1:] @ h)
 
     return init, step
@@ -50,10 +50,14 @@ _INDEX = {name: np.array([0 if j is None else j for j in getattr(ModularBrain, n
 OPPOSITE = np.array(ModularBrain.OPPOSITE)
 
 
-def _modules(p, hidden, outputs, x, clock):
-    """ModularBrain._outputs: the outputs of the six modules (6 x outputs), each getting its row of clock."""
-    k = (ModularBrain.MODULE_INPUTS + 1) * hidden
-    w1 = p[:k].reshape(hidden, ModularBrain.MODULE_INPUTS + 1)
+def _modules(p, hidden, outputs, x, clock, steers=False):
+    """
+    ModularBrain._outputs: the outputs of the six modules (6 x outputs), each getting its row of clock; with steers,
+    each also hears the command, mirrored (SteerBrain).
+    """
+    inputs = ModularBrain.MODULE_INPUTS + steers
+    k = (inputs + 1) * hidden
+    w1 = p[:k].reshape(hidden, inputs + 1)
     w2 = p[k:k + (hidden + 1) * outputs].reshape(outputs, hidden + 1)
     legs = x[2:20].reshape(6, 3) * MIRROR
     gravity, gyro = x[20:23], x[23:26]
@@ -67,12 +71,12 @@ def _modules(p, hidden, outputs, x, clock):
         legs[_INDEX["FRONT"], :2] * _HAS["FRONT"][:, None],
         legs[_INDEX["BACK"], :2] * _HAS["BACK"][:, None],
         legs[OPPOSITE, 1:2],
-    ], axis=1)
+    ] + ([x[COMMAND] * SIDE[:, None]] if steers else []), axis=1)
     h = jnp.tanh(m @ w1[:, 1:].T + w1[:, 0])
     return MAX_OFFSET * jnp.tanh(h @ w2[:, 1:].T + w2[:, 0])
 
 
-def _modular(hidden):
+def _modular(hidden, steers=False):
     def init(p):
         return ()
 
@@ -80,7 +84,7 @@ def _modular(hidden):
         phase = math.pi * p[-6:]
         cos, sin = jnp.cos(phase), jnp.sin(phase)
         clock = jnp.stack((x[0] * cos + x[1] * sin, x[1] * cos - x[0] * sin), axis=1)
-        return state, (_modules(p, hidden, 3, x, clock) * MIRROR).ravel()
+        return state, (_modules(p, hidden, 3, x, clock, steers) * MIRROR).ravel()
 
     return init, step
 
@@ -114,7 +118,8 @@ def _reflex(hidden):
     return init, step
 
 
-BRAINS = {"flat": _flat, "modular": _modular, "cpg": _cpg, "reflex": _reflex}
+BRAINS = {"flat": _flat, "modular": _modular, "cpg": _cpg, "reflex": _reflex,
+          "steer": functools.partial(_modular, steers=True)}
 
 
 class GpuWalker:
@@ -151,7 +156,7 @@ class GpuWalker:
             self.models[tiles] = m, d, mjx.put_model(m, impl="warp")
         return self.models[tiles]
 
-    def setup(self, seeds, seconds, terrain, randomise=True):
+    def setup(self, seeds, seconds, terrain, randomise=True, task="walk"):
         """
         The physics, ground and sensor noise of each seed, drawn as walker.Walker.episode draws them. On rough ground
         the ground of each seed is a tile of one large height field (Warp has one for all episodes), and the robot
@@ -163,7 +168,7 @@ class GpuWalker:
         nx, ny = TERRAIN_CELLS
         field = np.zeros((rows * ny, columns * nx))
         spacing = 2 * TERRAIN_SIZE[0] / (nx - 1)
-        out = {name: [] for name in RANDOMISED + ("speed", "tau", "delay", "noise", "start")}
+        out = {name: [] for name in RANDOMISED + ("speed", "tau", "delay", "noise", "start", "commands")}
         for k, seed in enumerate(seeds):
             rng = np.random.default_rng(seed)
             speed, tau, delay, noise = w.randomise(rng if randomise else None)
@@ -173,6 +178,7 @@ class GpuWalker:
             out["tau"].append(tau)
             out["delay"].append(delay)
             out["noise"].append(rng.normal(0, noise, (steps, 18)) if noise else np.zeros((steps, 18)))
+            out["commands"].append(commands(seed) if task == "turn" else np.zeros(SEGMENTS))
             column, row = k % columns, k // columns
             out["start"].append([spacing * (column * nx - (columns * nx - nx) / 2),
                                  spacing * (row * ny - (rows * ny - ny) / 2)])
@@ -187,7 +193,7 @@ class GpuWalker:
             s["hfield_data"] = jnp.asarray(field.ravel(), jnp.float32)
         return s
 
-    def _episodes(self, kind, hidden, steps, tiles, seeds, candidates):
+    def _episodes(self, kind, hidden, steps, tiles, seeds, candidates, task="walk"):
         """A function of (setup, candidates, strictness, assist) -> fitness (candidates x seeds)."""
         init_brain, step_brain = BRAINS[kind](hidden)
         m, d0, mx0 = self.model(tiles)
@@ -200,6 +206,11 @@ class GpuWalker:
         substeps, settle = w.substeps, self.settle
         weight = float(-m.opt.gravity[2] * m.body_subtreemass[body])
         worlds = seeds * candidates
+        part = jnp.asarray(segments(steps))
+        seconds = jnp.asarray(np.bincount(segments(steps), minlength=SEGMENTS) / CONTROL_HZ, jnp.float32)
+
+        def heading(rotation):
+            return jnp.arctan2(rotation[1, 0], rotation[0, 0])
 
         def hold(d, height, strength):
             rotation = d.xmat[body]
@@ -233,14 +244,16 @@ class GpuWalker:
             delay, noise = s["delay"][seed], s["noise"][seed]
 
             def control(carry, k):
-                d, target, command, brain, energy, slid, touched, unstable, alive, end = carry
+                d, target, command, brain, energy, slid, touched, unstable, alive, end, track = carry
                 t = d.time - t0
                 up = d.xmat[body]
+                before, facing = d.qpos[:2], heading(up)
                 x = jnp.concatenate([
                     jnp.stack([jnp.sin(2 * math.pi * CLOCK_HZ * t), jnp.cos(2 * math.pi * CLOCK_HZ * t)]),
                     d.qpos[7:] - stand + noise[k],
                     -up[2, :],
                     d.qvel[3:6] / 5,
+                    s["commands"][seed][part[k]][None],
                 ])
                 brain, out = step_brain(params, brain, x)
                 new = jnp.clip(stand + out, low, high)
@@ -262,17 +275,30 @@ class GpuWalker:
                 touched = touched + jnp.where(alive, other / CONTROL_HZ, 0.0)
                 unstable = unstable + jnp.where(alive, (feet_down < 3) / CONTROL_HZ, 0.0)
                 end = jnp.where(alive, d.qpos[:2], end)
+                step = d.qpos[:2] - before
+                cos, sin = jnp.cos(facing), jnp.sin(facing)
+                turn = (heading(d.xmat[body]) - facing + math.pi) % (2 * math.pi) - math.pi
+                moved = jnp.stack([step[0] * cos + step[1] * sin, step[1] * cos - step[0] * sin, turn])
+                track = track + jnp.where(alive, moved[:, None] * (jnp.arange(SEGMENTS) == part[k]), 0.0)
                 fell = (d.xmat[body][2, 2] < 0.3) | (d.qpos[2] < 0.04)
                 alive = alive & ~fell
-                return (d, target, command, brain, energy, slid, touched, unstable, alive, end), None
+                return (d, target, command, brain, energy, slid, touched, unstable, alive, end, track), None
 
             zero = jnp.float32(0)
-            carry = (d, stand, stand, init_brain(params), zero, zero, zero, zero, jnp.array(True), start)
+            carry = (d, stand, stand, init_brain(params), zero, zero, zero, zero, jnp.array(True), start,
+                     jnp.zeros((3, SEGMENTS), jnp.float32))
             carry, _ = jax.lax.scan(control, carry, jnp.arange(steps))
-            _, _, _, _, energy, slid, touched, unstable, alive, end = carry
-            moved = end - start
-            return (jnp.minimum(moved[0], TARGET_SPEED * steps / CONTROL_HZ) - 0.5 * jnp.abs(moved[1])
-                    - 0.002 * energy - jnp.where(alive, 0.0, 1.0)
+            _, _, _, _, energy, slid, touched, unstable, alive, end, track = carry
+            if task == "turn":
+                # walker.turning_fitness
+                forward, sideways, turned = track
+                asked = s["commands"][seed] * TURN_RATE * seconds
+                task_fitness = (jnp.minimum(forward, TARGET_SPEED * seconds) - 0.5 * jnp.abs(sideways)
+                                - jnp.abs(turned - asked)).sum()
+            else:
+                moved = end - start
+                task_fitness = jnp.minimum(moved[0], TARGET_SPEED * steps / CONTROL_HZ) - 0.5 * jnp.abs(moved[1])
+            return (task_fitness - 0.002 * energy - jnp.where(alive, 0.0, 1.0)
                     - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
         def run(s, candidates, strictness, assist):
@@ -285,15 +311,15 @@ class GpuWalker:
         return jax.jit(run)
 
     def evaluate(self, kind, hidden, candidates, seeds, seconds=10.0, strictness=1.0, assist=0.0, terrain=0.0,
-                 randomise=True):
+                 randomise=True, task="walk"):
         """Fitness of each candidate (rows of candidates) in each seed's episode: candidates x seeds."""
         steps = int(seconds * CONTROL_HZ)
         candidates = np.asarray(candidates)
         tiles = self.tiles(seeds)
-        key = (kind, hidden, steps, tiles, len(seeds), len(candidates))
+        key = (kind, hidden, steps, tiles, len(seeds), len(candidates), task)
         if key not in self.compiled:
-            self.compiled[key] = self._episodes(kind, hidden, steps, tiles, len(seeds), len(candidates))
-        s = self.setup(seeds, seconds, terrain, randomise)
+            self.compiled[key] = self._episodes(kind, hidden, steps, tiles, len(seeds), len(candidates), task)
+        s = self.setup(seeds, seconds, terrain, randomise, task)
         scores = self.compiled[key](s, jnp.asarray(candidates, jnp.float32), jnp.float32(strictness),
                                     jnp.float32(assist))
         return np.asarray(scores)

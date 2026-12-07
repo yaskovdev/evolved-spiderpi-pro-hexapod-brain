@@ -3,6 +3,9 @@ The brains a walker can have. Each control period a brain gets the same inputs, 
 the phase of a clock (sin, cos), the 18 servo angles as offsets from the stand, gravity in the body frame and the gyro.
 It returns the 18 servo targets as offsets from the stand, in radians. Each kind is built from a flat parameter vector,
 which is what the evolution searches.
+
+The inputs x hold the INPUTS senses and then a command: the rate to turn at, from -1 (right) to 1 (left). Only
+SteerBrain listens to it.
 """
 import math
 
@@ -12,6 +15,7 @@ from spider.model import LEGS
 
 MAX_OFFSET = 0.7
 INPUTS = 2 + 18 + 3 + 3
+COMMAND = INPUTS
 OUTPUTS = 18
 
 
@@ -28,7 +32,7 @@ class FlatBrain:
         self.w2 = params[k:].reshape(OUTPUTS, hidden + 1)
 
     def __call__(self, x):
-        h = np.tanh(self.w1[:, 0] + self.w1[:, 1:] @ x)
+        h = np.tanh(self.w1[:, 0] + self.w1[:, 1:] @ x[:INPUTS])
         return MAX_OFFSET * np.tanh(self.w2[:, 0] + self.w2[:, 1:] @ h)
 
 
@@ -56,6 +60,7 @@ class ModularBrain:
     in its build, though not necessarily in its phases.
     """
     MODULE_INPUTS = 2 + 3 + 3 + 3 + 1 + 2 + 2 + 1
+    STEERS = False
     SIDE, FRONT, BACK, OPPOSITE = _neighbours()
     POSITION = [float(np.sign(round(hip[0], 3))) for _, hip, _ in LEGS]
 
@@ -95,6 +100,9 @@ class ModularBrain:
             m[i, 12:14] = legs[f, :2] if f is not None else 0.0
             m[i, 14:16] = legs[b, :2] if b is not None else 0.0
             m[i, 16] = legs[self.OPPOSITE[i], 1]
+            if self.STEERS:
+                # Mirrored, turning left is turning right.
+                m[i, 17] = x[COMMAND] * self.SIDE[i]
         h = np.tanh(m @ self.w1[:, 1:].T + self.w1[:, 0])
         return MAX_OFFSET * np.tanh(h @ self.w2[:, 1:].T + self.w2[:, 0])
 
@@ -161,4 +169,20 @@ class ReflexBrain(ModularBrain):
         return (out[:, :3] * self.mirror).ravel()
 
 
-BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex": ReflexBrain}
+class SteerBrain(ModularBrain):
+    """
+    ModularBrain that also hears the command, the rate to turn at, each module mirrored like the rest of its inputs:
+    to turn, the legs of one side have to step differently from those of the other.
+    """
+    MODULE_INPUTS = ModularBrain.MODULE_INPUTS + 1
+    STEERS = True
+
+    @classmethod
+    def from_modular(cls, params, hidden):
+        """The parameters of a ModularBrain as a SteerBrain that walks the same, deaf to the command."""
+        k = (ModularBrain.MODULE_INPUTS + 1) * hidden
+        w1 = params[:k].reshape(hidden, ModularBrain.MODULE_INPUTS + 1)
+        return np.concatenate([np.hstack([w1, np.zeros((hidden, 1))]).ravel(), params[k:]])
+
+
+BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex": ReflexBrain, "steer": SteerBrain}

@@ -6,7 +6,9 @@ mean walks fixed test episodes; the best tested mean becomes champion.npz. Resum
 The penalties for unrealistic walking are off for --warmup generations (none by default) and then grow over --ramp
 generations: at full strength from the start they make standing still the best a random brain can do. With
 --assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
-With --terrain, training and tests are on rough ground with bumps up to that height (m).
+With --terrain, training and tests are on rough ground with bumps up to that height (m). With --task turn, the brain
+(--brain steer) is asked to turn left, go straight and turn right in turn (spider/walker.py); --start with a modular
+brain starts it from that brain, deaf to the command at first.
 
 With --gpu the episodes walk on the GPU (spider/mjx_walker.py): thousands at once, so a population in the thousands
 costs little more than one of 48. Stopping a run at any time loses at most the generation it was in.
@@ -26,7 +28,7 @@ import cma  # noqa: E402
 import numpy as np
 
 from spider.tripod import imitate
-from spider.brains import BRAINS
+from spider.brains import BRAINS, SteerBrain
 from spider.walker import evaluate
 
 TEST_SEEDS = list(range(1_000_000, 1_000_016))
@@ -50,6 +52,7 @@ def main():
     parser.add_argument("--assist-fade", type=int, default=0,
                         help="a hand holds the body up, at first fully, letting go over this many generations")
     parser.add_argument("--terrain", type=float, default=0.0, help="the height of the bumps of rough ground (m)")
+    parser.add_argument("--task", choices=("walk", "turn"), default="walk")
     parser.add_argument("--gpu", action="store_true", help="walk the episodes on the GPU with MJX")
     parser.add_argument("--start", default="zero",
                         help="where the search starts: zero weights, tripod (a brain imitating spider/tripod.py) or "
@@ -63,7 +66,7 @@ def main():
             es, best_test = pickle.load(f)
         # The run goes on as it started; only how long, and on what, can change. Runs older than some settings
         # had them off.
-        settings = {"brain": "flat", "assist_fade": 0, "warmup": 0, "ramp": 0, "terrain": 0.0}
+        settings = {"brain": "flat", "assist_fade": 0, "warmup": 0, "ramp": 0, "terrain": 0.0, "task": "walk"}
         settings.update(json.loads((run / "args.json").read_text()))
         for key, value in settings.items():
             if key not in ("run", "generations", "workers", "gpu"):
@@ -76,15 +79,19 @@ def main():
         n = BRAINS[args.brain].parameter_count(args.hidden)
         if args.start == "tripod" and args.brain != "flat":
             parser.error("--start tripod needs --brain flat")
+        if args.task == "turn" and args.brain != "steer":
+            parser.error("--task turn needs --brain steer")
         if args.start == "zero":
             x0 = np.zeros(n)
         elif args.start == "tripod":
             x0 = imitate(args.hidden)[0]
         else:
             saved = np.load(args.start)
-            if str(saved["brain"]) != args.brain or int(saved["hidden"]) != args.hidden:
+            kind = str(saved["brain"]) if "brain" in saved.files else "flat"
+            if int(saved["hidden"]) != args.hidden or not (
+                    kind == args.brain or (kind, args.brain) == ("modular", "steer")):
                 parser.error(f"{args.start} is not a {args.brain} brain with {args.hidden} hidden units")
-            x0 = saved["params"]
+            x0 = saved["params"] if kind == args.brain else SteerBrain.from_modular(saved["params"], args.hidden)
         es = cma.CMAEvolutionStrategy(
             x0, args.sigma,
             {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},
@@ -102,8 +109,9 @@ def main():
             """Fitness of each candidate in each seed's episode: candidates x seeds."""
             if args.gpu:
                 return walker.evaluate(args.brain, args.hidden, candidates, seeds, args.seconds, strictness, assist,
-                                       args.terrain)
-            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain)
+                                       args.terrain, task=args.task)
+            jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain,
+                     args.task)
                     for c in candidates for s in seeds]
             return np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
 
@@ -126,9 +134,10 @@ def main():
                 test = f"{test_value:.4f}"
                 if test_value > best_test:
                     best_test = test_value
-                    np.savez(run / "champion.npz", params=mean, hidden=args.hidden, brain=args.brain, generation=generation, test=test_value)
+                    np.savez(run / "champion.npz", params=mean, hidden=args.hidden, brain=args.brain, task=args.task,
+                             generation=generation, test=test_value)
             np.savez(run / "best.npz", params=np.asarray(candidates[int(fitness.argmax())]), hidden=args.hidden,
-                     brain=args.brain)
+                     brain=args.brain, task=args.task)
             seconds = time.time() - start
             with open(run / "fitness.csv", "a") as f:
                 f.write(f"{generation},{fitness.max():.4f},{fitness.mean():.4f},{test},{es.sigma:.4f},{seconds:.1f}\n")

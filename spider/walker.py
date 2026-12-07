@@ -2,7 +2,8 @@
 The walking task: an evolved network drives the model the way the real robot can be driven.
 
 The brain sees only what the real SpiderPi Pro can sense: the angles of its 18 servos (the bus servos report them),
-the IMU (gravity in the body frame and the gyro) and the phase of a clock (sin, cos). It does not see foot contacts.
+the IMU (gravity in the body frame and the gyro) and the phase of a clock (sin, cos), and in the turning task a command.
+It does not see foot contacts.
 Every control period it sets the target angles of the servos, as offsets from the default stand.
 
 The servos are modelled beyond the position actuators of MuJoCo: a command arrives after a delay, and the target
@@ -14,7 +15,7 @@ import math
 import mujoco
 import numpy as np
 
-from spider.brains import BRAINS, INPUTS
+from spider.brains import BRAINS, COMMAND, INPUTS
 from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
                           stand_pose)
 
@@ -22,6 +23,36 @@ CONTROL_HZ = 25
 CLOCK_HZ = 1.5
 # Walking faster earns nothing: the first gait sped up to 0.5 m/s by hopping and skidding, which no real servo can.
 TARGET_SPEED = 0.2
+# The turning task: the episode falls into SEGMENTS parts, each with its own command, and command 1 asks for TURN_RATE
+# (rad/s) to the left.
+SEGMENTS = 3
+TURN_RATE = 0.5
+
+
+def commands(seed):
+    """The commands of the turning task in a seed's episode, one per segment: left, straight and right in some order."""
+    return np.random.default_rng([seed, 2]).permutation([-1.0, 0.0, 1.0])
+
+
+def segments(steps):
+    """The segment of each control step."""
+    return np.minimum(np.arange(steps) * SEGMENTS // steps, SEGMENTS - 1)
+
+
+def heading(rotation):
+    return math.atan2(rotation[1, 0], rotation[0, 0])
+
+
+def turning_fitness(forward, sideways, turned, steps, seed):
+    """
+    The turning task's part of the fitness, from what the body did in each segment: metres forward along its heading
+    (up to TARGET_SPEED), minus drift sideways and how far (rad) it turned from the turn the command asked for.
+    """
+    seconds = np.bincount(segments(steps), minlength=SEGMENTS) / CONTROL_HZ
+    asked = commands(seed) * TURN_RATE * seconds
+    return (np.minimum(forward, TARGET_SPEED * seconds) - 0.5 * np.abs(sideways) - np.abs(turned - asked)).sum()
+
+
 class Walker:
     def __init__(self, rough=False):
         self.rough = rough
@@ -128,7 +159,7 @@ class Walker:
                 0.01)
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
-                assist=0.0, terrain=0.0):
+                assist=0.0, terrain=0.0, task="walk"):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -139,6 +170,10 @@ class Walker:
 
         With terrain above 0 (needs a rough Walker) the ground is rough, the bumps up to a random height between a
         quarter of terrain and terrain (m).
+
+        The task "turn" gives the brain a command, the rate to turn at, which changes between the segments of the
+        episode (see commands); instead of metres forward and drift, the fitness counts them along the body's heading in
+        each segment and how far the turn missed the command (turning_fitness).
         """
         rng = np.random.default_rng(seed)
         speed, tau, delay, noise = self.randomise(rng if randomise else None)
@@ -167,10 +202,16 @@ class Walker:
         fell = False
         t0 = d.time
         steps = int(seconds * CONTROL_HZ)
+        turning = task == "turn"
+        asked = commands(seed) if turning else np.zeros(SEGMENTS)
+        part = segments(steps)
+        forward, sideways, turned = np.zeros(SEGMENTS), np.zeros(SEGMENTS), np.zeros(SEGMENTS)
         for k in range(steps):
             t = d.time - t0
             up = d.xmat[self.body].reshape(3, 3)
-            x = np.empty(INPUTS)
+            before, facing = d.qpos[:2].copy(), heading(up)
+            x = np.empty(INPUTS + 1)
+            x[COMMAND] = asked[part[k]]
             x[0] = math.sin(2 * math.pi * CLOCK_HZ * t)
             x[1] = math.cos(2 * math.pi * CLOCK_HZ * t)
             x[2:20] = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand
@@ -186,6 +227,10 @@ class Walker:
                     self.hold(height, assist)
                 mujoco.mj_step(m, d)
                 energy += np.abs(d.actuator_force * d.qvel[6:]).sum() * m.opt.timestep
+            step = d.qpos[:2] - before
+            forward[part[k]] += step[0] * math.cos(facing) + step[1] * math.sin(facing)
+            sideways[part[k]] += step[1] * math.cos(facing) - step[0] * math.sin(facing)
+            turned[part[k]] += (heading(d.xmat[self.body].reshape(3, 3)) - facing + math.pi) % (2 * math.pi) - math.pi
             feet, slip, other = self.ground_contacts()
             slid += slip / CONTROL_HZ
             touched += other / CONTROL_HZ
@@ -196,7 +241,9 @@ class Walker:
                 fell = True
                 break
         moved = d.qpos[:2] - start
-        return (min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]) - 0.002 * energy - (1.0 if fell else 0.0)
+        task_fitness = (turning_fitness(forward, sideways, turned, steps, seed) if turning
+                        else min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]))
+        return (task_fitness - 0.002 * energy - (1.0 if fell else 0.0)
                 - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
 
@@ -204,11 +251,12 @@ _walkers = {}
 
 
 def evaluate(job):
-    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist[, terrain]) -> fitness."""
+    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist[, terrain[, task]]) -> fitness."""
     kind, params, hidden, seed, seconds, strictness, assist, *rest = job
     terrain = rest[0] if rest else 0.0
+    task = rest[1] if len(rest) > 1 else "walk"
     rough = terrain > 0
     if rough not in _walkers:
         _walkers[rough] = Walker(rough)
     return _walkers[rough].episode(params, hidden, seed, seconds, strictness=strictness, kind=kind, assist=assist,
-                                   terrain=terrain)
+                                   terrain=terrain, task=task)

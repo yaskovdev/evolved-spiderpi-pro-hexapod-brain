@@ -31,8 +31,9 @@ def main(path, out=None, terrain=0.0, seconds=8.0, fps=CONTROL_HZ, width=560, he
         frames.append(Image.fromarray(renderer.render()))
 
     kind = str(saved["brain"]) if "brain" in saved else "flat"
+    task = str(saved["task"]) if "task" in saved else "walk"
     fitness = walker.episode(saved["params"], int(saved["hidden"]), 0, seconds, randomise=False, on_step=on_step,
-                             kind=kind, terrain=terrain)
+                             kind=kind, terrain=terrain, task=task)
     renderer.close()
     out = Path(out or Path(path).with_suffix(".gif"))
     save_gif(frames, out, fps)
