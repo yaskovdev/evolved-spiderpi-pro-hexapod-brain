@@ -1,4 +1,4 @@
-"""Checks the model: does it stand in the default pose, and does a plain open-loop tripod gait move it forward?"""
+"""Checks the model: does it stand in the default pose, and does the stock gait of the Hiwonder SDK move it forward?"""
 import math
 import sys
 from pathlib import Path
@@ -7,6 +7,7 @@ import mujoco
 import numpy as np
 
 from spider.model import LEGS, SERVO_TORQUE, build_xml, stand_pose
+from spider.stock import Gait
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,17 +31,6 @@ def tilt_degrees(data):
     w, x, y, z = data.qpos[3:7]
     up_z = 1 - 2 * (x * x + y * y)
     return math.degrees(math.acos(max(-1.0, min(1.0, up_z))))
-
-
-def tripod(pose, t, frequency=1.5, swing=0.25, lift=0.35):
-    """Legs lf, lb, rm step together, then lm, rb, rf: the coxa swings, the femur lifts the leg while it swings forward."""
-    ctrl = pose.copy()
-    for i, (name, _, _) in enumerate(LEGS):
-        phase = 2 * math.pi * frequency * t + (0 if i % 2 == 0 else math.pi)
-        side = 1 if name.startswith("l") else -1
-        ctrl[3 * i] = pose[3 * i] + side * swing * math.cos(phase)
-        ctrl[3 * i + 1] = pose[3 * i + 1] + lift * max(0.0, math.sin(phase))
-    return ctrl
 
 
 def render(model, data, path, distance=0.9):
@@ -76,15 +66,16 @@ def main():
           f"{len(touching)}, max servo torque {torques.max():.2f} N*m of {SERVO_TORQUE}")
     render(model, data, ROOT / "stand.png")
 
+    gait = Gait("sdk")
     start = data.qpos[:2].copy()
     t0 = data.time
     peak = 0.0
     while data.time < t0 + 5:
-        data.ctrl[:] = tripod(pose, data.time - t0)
+        data.ctrl[:] = gait(data.time - t0)
         mujoco.mj_step(model, data)
         peak = max(peak, np.abs(data.actuator_force).max())
     moved = data.qpos[:2] - start
-    print(f"Tripod gait for 5 s: moved {moved[0] * 1000:.0f} mm forward, {moved[1] * 1000:.0f} mm sideways, "
+    print(f"Gait of the SDK for 5 s: moved {moved[0] * 1000:.0f} mm forward, {moved[1] * 1000:.0f} mm sideways, "
           f"tilt {tilt_degrees(data):.1f} deg, height {data.qpos[2] * 1000:.0f} mm, peak torque {peak:.2f} N*m")
     render(model, data, ROOT / "walk.png")
 

@@ -5,8 +5,8 @@ The brain sees only what the real SpiderPi Pro can sense: the angles of its 18 s
 the IMU (gravity in the body frame and the gyro) and the phase of a clock (sin, cos). It does not see foot contacts.
 Every control period it sets the target angles of the servos, as offsets from the default stand.
 
-The servos are modelled beyond the position actuators of MuJoCo: a command arrives after a delay, and the target moves
-towards it no faster than the servo can turn. Every episode the physics is randomised (masses, friction, servo strength
+The servos are modelled beyond the position actuators of MuJoCo: a command arrives after a delay, and the target
+follows it with a first-order lag (as the real servos do), no faster than the servo can turn. Every episode the physics is randomised (masses, friction, servo strength
 and speed, damping, delay, sensor noise), so that what evolves does not depend on the details the model gets wrong.
 """
 import math
@@ -15,7 +15,7 @@ import mujoco
 import numpy as np
 
 from spider.brains import BRAINS, INPUTS
-from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
+from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
                           stand_pose)
 
 CONTROL_HZ = 25
@@ -106,12 +106,15 @@ class Walker:
         self.model.hfield_data[:] = (height / TERRAIN_MAX * field * flat).ravel()
 
     def randomise(self, rng):
-        """Sets up the physics of an episode; with rng None, the nominal one. Returns the servo speed, delay and noise."""
+        """
+        Sets up the physics of an episode; with rng None, the nominal one. Returns the servo speed, lag (time constant),
+        delay and noise.
+        """
         m = self.model
         for name, value in self.nominal.items():
             getattr(m, name)[:] = value
         if rng is None:
-            return SERVO_SPEED, self.substeps // 2, 0.0
+            return SERVO_SPEED, SERVO_TAU, self.substeps // 2, 0.0
         scale = rng.uniform(0.85, 1.15, m.nbody)
         m.body_mass[:] *= scale
         m.body_inertia[:] *= scale[:, None]
@@ -121,7 +124,8 @@ class Walker:
         m.actuator_biasprm[:, 1] = -kp
         m.actuator_forcerange[:] *= rng.uniform(0.75, 1.1)
         m.dof_damping[6:] *= rng.uniform(0.5, 2.0)
-        return SERVO_SPEED * rng.uniform(0.7, 1.2), int(rng.integers(0, self.substeps)), 0.01
+        return (SERVO_SPEED * rng.uniform(0.7, 1.2), SERVO_TAU * rng.uniform(0.7, 1.3), int(rng.integers(0, self.substeps)),
+                0.01)
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
                 assist=0.0, terrain=0.0):
@@ -137,7 +141,7 @@ class Walker:
         quarter of terrain and terrain (m).
         """
         rng = np.random.default_rng(seed)
-        speed, delay, noise = self.randomise(rng if randomise else None)
+        speed, tau, delay, noise = self.randomise(rng if randomise else None)
         m, d = self.model, self.data
         brain = BRAINS[kind](params, hidden)
         if self.rough:
@@ -157,6 +161,7 @@ class Walker:
         command = self.stand.copy()
         pending = []
         max_move = speed * m.opt.timestep
+        lag = min(1.0, m.opt.timestep / tau) if tau else 1.0
         energy = 0.0
         slid = touched = unstable = 0.0
         fell = False
@@ -175,7 +180,7 @@ class Walker:
             for s in range(self.substeps):
                 if s == delay and pending:
                     command = pending.pop(0)
-                target += np.clip(command - target, -max_move, max_move)
+                target += np.clip((command - target) * lag, -max_move, max_move)
                 d.ctrl[:] = target
                 if assist:
                     self.hold(height, assist)

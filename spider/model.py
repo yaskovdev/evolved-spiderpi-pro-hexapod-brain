@@ -41,6 +41,9 @@ TIBIA_MASS = 0.070
 SERVO_TORQUE = 1.96
 SERVO_KP = 20.0
 SERVO_SPEED = math.radians(60) / 0.18
+# The servos lag behind their commands like a first-order system with this time constant (s), measured on the real
+# robot walking the gait of the SDK (robot/captures/sdk_gait_capture.json).
+SERVO_TAU = 0.14
 
 JOINT_RANGES = {
     "coxa": (-60, 60),

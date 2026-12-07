@@ -4,15 +4,15 @@ An attempt to evolve the behaviour of a real [Hiwonder SpiderPi Pro](https://git
 in simulation, with the approach of [evolved-robocode-robot](https://github.com/yaskovdev/evolved-robocode-robot):
 an evolved neural network, then transfer to the real robot.
 
-![The model walking with a plain tripod gait](spider.gif)
+![The model walking with the stock gait of the Hiwonder SDK](spider.gif)
 
 ## Model
 
 `spider/model.py` builds an approximate [MuJoCo](https://mujoco.org) model: 18 position-controlled servos (LX-224HV,
 1.96 N*m), IMU, ultrasonic range finder, foot contacts. Known: the total mass (3.1 kg), the default stand of the
 Hiwonder SDK, the hip mounts, the leg segment lengths (44.5, 75.2, 137.7 mm) and the body size, checked against the CAD
-assembly (STEP) from Hiwonder. Guessed, to measure on the real robot: part masses, servo dynamics (Hiwonder has no data
-on either beyond the servo datasheet). The arm is only a mass on the body so far.
+assembly (STEP) from Hiwonder, and the servo lag, measured on the real robot (see below). Guessed: the part masses.
+The arm is only a mass on the body so far.
 
 The CAD check made the tibia 11 mm longer (126.5 mm came from the inverse kinematics of the SDK) and raised the hips
 25 mm, to the middle of the body. The gaits below were evolved on the old model; on the refined one they lose little
@@ -25,6 +25,42 @@ The CAD check made the tibia 11 mm longer (126.5 mm came from the inverse kinema
 | rough-cpg1 | 1.29, bumps 1.14 | 1.25, bumps 1.14 |
 | rough-cpg1-ft | 1.22, bumps 0.72 | 1.18, bumps 0.81 |
 | rough-mod1 | 1.53, bumps 1.30 | 1.47, bumps 1.30 |
+
+## The real robot
+
+`robot/capture_sdk_gait.py` runs on the robot (Raspberry Pi 5, over ssh, with the Hiwonder service stopped) and
+records into `robot/captures/sdk_gait_capture.json` the stand of the SDK, every servo command of its walking
+(`ik.go_forward(ik.initial_pos, 2, 50, 80, 2)`, what the joystick and the remote control of the app use), and servos
+1-3 (one leg) read back while it walks. The inverse kinematics of the SDK is compiled, but it takes the legs 44.6, 75.0
+and 136.5 mm long, as the CAD check found. Run on the robot with a fake servo board (`robot/calibrate_sdk_ik.py`), it gives the servo positions for
+27 positions of each foot: a linear fit turns positions into the joint angles of the model within 3 positions (0.7°).
+
+The walking of the SDK is a tripod with inverse kinematics: 10 commands per cycle, 80 ms each, 50 mm steps; each leg
+is in the air for 3 of the 10, so all six feet stand for a fifth of the cycle. The servos do not keep up: they lag
+behind the commands like a first-order system with a time constant of 0.12-0.17 s and cover only 55-65% of the
+commanded swing at this 1.25 Hz rhythm. The model followed its commands almost exactly, so it now has a first-order lag,
+`SERVO_TAU` = 0.14 s (randomised ±30% per episode); with it the simulated leg follows the recorded one within 4-7
+positions (1-1.7°) instead of 12-16. Under load the femur of the real robot sags twice as far as in the model (14
+positions in the stand against 7), so the servos are probably also weaker than modelled.
+
+All gaits below were evolved with the old, fast servos. With the measured lag they lose a lot (test on flat ground and
+on bumps up to 2, 4, 6 cm):
+
+| Gait | Fast servos | Measured lag |
+|---|---|---|
+| sdk (stock, `spider/stock.py`) | 0.50, 0.48, 0.25, -0.02 | 0.32, 0.30, 0.04, -0.25 |
+| ik-tripod (`spider/baseline.py`) | 1.26, 1.21, 0.97, 0.50 | 0.89, 0.88, 0.63, 0.21 |
+| gait4 | 1.50 (flat) | 0.94, 0.95, 0.77, 0.23 |
+| mod1 | 1.60, 1.54, 1.18, 0.42 | 0.91, 0.84, 0.22, -0.23 |
+| rough-cpg1 | 1.25, 1.27, 1.23, 1.14 | 0.74, 0.73, 0.58, 0.38 |
+| rough-cpg1-ft | 1.18, 1.11, 0.96, 0.81 | 0.66, 0.62, 0.40, 0.10 |
+| rough-mod1 | 1.47, 1.46, 1.41, 1.30 | 0.72, 0.71, 0.45, 0.16 |
+
+The evolved gaits step at 1.5 Hz and counted on servos reaching their targets: with the lag their steps get shorter,
+their feet hit the bumps. The stock gait loses less, being slow: in the model it walks 4.8 cm/s (6.25 by design), its
+stance feet sliding 4.6 cm/s, always on three feet or more. The two forward gaits of the app buttons (action groups
+`go_forward_low` and `go_forward_middle`, 4 keyframes without inverse kinematics) score 0.10 and -0.22: the middle one
+walks 10 cm/s but slides 26 cm/s and stands on fewer than three feet for 1.7 s in 10.
 
 ## Goals
 
@@ -43,15 +79,15 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m spider.check
 ```
 
-`spider.check` writes `spiderpi_pro.xml`, checks that the robot stands and that a plain tripod gait moves it, and
-renders `stand.png` and `walk.png`. `.venv/bin/python -m spider.gif` records `spider.gif`.
+`spider.check` writes `spiderpi_pro.xml`, checks that the robot stands and that the stock gait of the SDK moves it,
+and renders `stand.png` and `walk.png`. `.venv/bin/python -m spider.baseline sdk spider.gif` records `spider.gif`.
 
 ## Evolving a gait
 
 `spider/walker.py` is the task. The brain (a network with one hidden layer) sees only what the real robot can sense:
 servo angles, the IMU (gravity in the body frame, gyro) and a clock (sin and cos of a 1.5 Hz phase). At 25 Hz it sets
-the servo targets as offsets from the stand. Commands arrive with a delay, and the servo targets move no faster than
-the servos. Every episode randomises masses, friction, servo strength and speed, damping, delay and sensor noise.
+the servo targets as offsets from the stand. Commands arrive with a delay, and the servos follow them with the
+measured lag, no faster than they can turn. Every episode randomises masses, friction, servo strength and speed, damping, delay and sensor noise.
 Fitness: metres forward in 10 s (up to 0.2 m/s), minus sideways drift, energy and a fall, and what a real robot could
 not get away with: 0.3 per metre the stance feet slide, 1 per second anything but the feet touches the ground, 0.2 per
 second fewer than three feet stand on it.
@@ -139,15 +175,14 @@ a third (1.52 → 1.05 flat, 1.42 → 0.80 on bumps): on rough ground the legs r
 
 ![CPG gait evolved on rough ground](gaits/rough-cpg1.gif)
 
-For comparison, tripod gaits that follow a clock and ignore the senses, on the same episodes (`python -m spider.baseline
-[gif]`). The plain one of `spider.check` (the coxa swings, the femur lifts) gets 0.61 on flat ground: its stance feet
-move in arcs around the coxa while the body goes straight, so they slide 2.4 m in 10 s, and it often stands on fewer
-than three feet. With inverse kinematics (the stance feet move in straight lines, a 7 cm stride, lifted 3 cm, as a
-textbook gait or the Hiwonder SDK would) it gets 1.26, then 1.27, 1.21, 0.97, 0.50 on bumps: on flat ground it is
-close to the evolved gaits, on 6 cm bumps it loses 60% (rough-mod1 12%, rough-cpg1 9%, mod1 evolved on flat ground
-74%), stubbing its feet against the bumps:
+For comparison, gaits that follow a clock and ignore the senses, on the same episodes (`python -m spider.baseline`;
+`python -m spider.baseline KIND GIF [TERRAIN]` records one): the stock gaits of the robot (see The real robot) and a
+tripod with inverse kinematics (the stance feet move in straight lines, a 7 cm stride, lifted 3 cm). With the fast
+servos the tripod got 1.26 on flat ground, close to the evolved gaits, and lost 60% on 6 cm bumps (rough-mod1 12%,
+rough-cpg1 9%, mod1 evolved on flat ground 74%), stubbing its feet against them. The stock gait of the SDK on 5 cm
+bumps, with the measured lag:
 
-![Tripod gait with inverse kinematics on rough ground](gaits/ik-tripod-rough.gif)
+![Stock gait of the SDK on rough ground](gaits/sdk-rough.gif)
 
 `spider.evolve` uses separable CMA-ES (pycma), tests the mean every 10 generations on fixed episodes, keeps the best as
 `champion.npz` and continues a run from its directory. `spider.show` records a GIF of a brain with nominal physics.
