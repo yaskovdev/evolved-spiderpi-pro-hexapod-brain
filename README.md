@@ -112,6 +112,33 @@ To live on its own, the robot needs motivation. Candidates from the research on 
 - **Empowerment:** a drive towards states where it can influence more, such as not falling over or getting stuck
   (Klyubin, Polani, Nehaniv; Salge).
 
+### Plan
+
+Optimistic: possible in principle, but with no guarantees on this hardware.
+
+1. **Smooth walking and turning, then any direction on command.**
+   - Smoothness as in CAPS ([arXiv:2012.06644](https://arxiv.org/abs/2012.06644)): besides the jerk penalty, penalise
+     jumps of the outputs under small sensor noise, and add the same low-pass filter on the outputs in the model and on
+     the robot.
+   - Style commands next to speed and turn (step frequency, step height), as in Walk These Ways
+     ([arXiv:2212.03238](https://arxiv.org/abs/2212.03238)).
+2. **Robustness and getting up after a fall.**
+3. **Automatic sim-to-real:** an overhead camera with ArUco markers, refitting the model to what the robot did, perhaps
+   learning on the robot itself.
+   - A small network as the servo model ([arXiv:1901.08652](https://arxiv.org/abs/1901.08652)), refitted every night
+     to the camera data.
+   - On the robot, tune only a few parameters, for example by choosing from a repertoire of gaits as in "Robots that can
+     adapt like animals" ([arXiv:1407.3501](https://arxiv.org/abs/1407.3501)) and learning without resets
+     ([arXiv:2204.03655](https://arxiv.org/abs/2204.03655)); full learning on the robot is too hard on its servos.
+4. **Senses:** wandering with the ultrasonic sensor, chasing a ball with the camera.
+5. **A hierarchy of brains:** a higher brain gives commands to the walking brain (football with a ball, following a
+   person, tag).
+   - A repertoire of gaits from MAP-Elites ([QDax](https://github.com/adaptive-intelligent-robotics/QDax)) as the lower
+     level, as in hierarchical quality-diversity ([arXiv:2204.05726](https://arxiv.org/abs/2204.05726)).
+
+Throughout: if the CPU side of evolution becomes the bottleneck, move CMA-ES to the GPU next to MJX with
+[evosax](https://github.com/RobertTLange/evosax).
+
 ## Run
 
 ```
