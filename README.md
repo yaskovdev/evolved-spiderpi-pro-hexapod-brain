@@ -81,10 +81,17 @@ middle one walks 12 cm/s but slides 26 cm/s.
 
 The first evolved gait on the real robot: `robot/walk_brain.py` runs gait4 on the Raspberry Pi itself, 25 times a
 second as in the simulation (with the `spider` package copied next to it). Reading all 18 servos takes the whole 40 ms
-period, so each period reads half of them in turn; the IMU is fed as level for now. gait4 turns out not to use its
-senses at all (the model walks the same with them fixed), so neither costs it anything. It walked 63.5 cm in 4 s and
-127 cm in 8 s, about straight: 16 cm/s, four times the stock gait at its default settings (stride 50 mm) and faster than the model's 12.8 cm/s (logs in
+period, so each period reads half of them in turn. gait4 turns out not to use its senses at all (the model walks the
+same with them fixed), so this costs it nothing. It walked 63.5 cm in 4 s and 127 cm in 8 s, about straight: 16 cm/s,
+four times the stock gait at its default settings (stride 50 mm) and faster than the model's 12.8 cm/s (logs in
 `robot/captures/walk_gait4*.json`).
+
+The IMU's axes, found by tilting and turning the robot by hand: x right, y forward, z up, the gyro in degrees a second.
+Its roll rate comes only in steps of 15.6 degrees a second (apparently the board loses the low byte), and its pitch rate
+drifts by a few degrees a second, so `walk_brain.py` measures the bias while the robot stands. The gaits from scratch on
+the real robot, 4 s each (the model's distance with nominal physics in brackets): mod1 58 cm with the IMU fed as level
+and 54 cm with the real one (48.6), rough-mod1 42 cm with the real IMU (38.5), all about straight (`robot/captures/walk_*.json`). On flat ground they
+hardly need the IMU, in the model as well. The real robot again walks 10–30% farther than the model.
 
 ## Goals
 

@@ -3,12 +3,17 @@
 Runs on the SpiderPi Pro: stands up and walks with an evolved brain for some seconds, the brain running on the robot
 25 times a second as in the simulation. Stop the Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 walk_brain.py gaits/gait4.npz 4
+    python3 walk_brain.py gaits/gait4.npz 4 [level]
 
 Needs the spider package (brains.py, model.py, stock.py) next to it. Reading a servo takes about 2 ms, so all 18 would
-take the whole control period: each period reads half of them, in turn (the simulation walks the same with that). The
-IMU is fed as level and still for now, until its axes are matched to the body's (the gaits so far walk the same
-without it). Writes what it read and commanded to walk_brain.json.
+take the whole control period: each period reads half of them, in turn (the simulation walks the same with that).
+Writes what it read and commanded to walk_brain.json.
+
+The IMU of the board, measured by tilting and turning the robot: its x points right, y forward, z up; the accelerometer
+reads g, the gyro degrees a second. The gyro about y (the body's roll) comes only in steps of 15.6 degrees a second,
+apparently the low byte lost by the board, and the one about x drifts by a few degrees a second, so its bias is measured
+while the robot stands. The brain gets the direction of gravity (from the accelerometer, which also feels the body
+accelerating) and the turn rates in the body's frame, as in the simulation; with "level" it gets a level, still body.
 """
 import json
 import math
@@ -42,7 +47,38 @@ def command(board, angles, seconds):
     board.bus_servo_set_position(seconds, [[s, int(p)] for s, p in zip(SERVOS, pulses(angles))])
 
 
-def main(path, seconds):
+def imu(board, wait=0.1):
+    """The latest sample of the IMU: (ax, ay, az, gx, gy, gz). The board keeps one sample and drops newer ones until it
+    is read, so read it once beforehand to get a fresh one."""
+    end = time.time() + wait
+    while time.time() < end:
+        sample = board.get_imu()
+        if sample:
+            return np.array(sample)
+        time.sleep(0.002)
+    return None
+
+
+def gyro_bias(board, seconds=1.0):
+    samples = []
+    end = time.time() + seconds
+    while time.time() < end:
+        sample = imu(board)
+        if sample is not None:
+            samples.append(sample[3:])
+    return np.mean(samples, axis=0)
+
+
+def body_imu(sample, bias):
+    """Gravity's direction and the turn rates (radians a second, divided by 5 as the simulation feeds them) in the
+    body's frame: x forward, y left, z up."""
+    ax, ay, az = sample[:3]
+    gravity = -np.array([ay, -ax, az])
+    gx, gy, gz = np.radians(sample[3:] - bias)
+    return gravity / np.linalg.norm(gravity), np.array([gy, -gx, gz]) / 5
+
+
+def main(path, seconds, level=False):
     saved = np.load(path, allow_pickle=True)
     kind = str(saved["brain"]) if "brain" in saved.files else "flat"
     brain = BRAINS[kind](saved["params"], int(saved["hidden"]))
@@ -52,12 +88,15 @@ def main(path, seconds):
     time.sleep(0.5)
     command(board, stand, 1.0)
     time.sleep(1.5)
+    bias = gyro_bias(board)
+    sense = None
     angles = stand.copy()
     log = []
     period = 1 / CONTROL_HZ
     start = time.time()
     for k in range(int(seconds * CONTROL_HZ)):
         t = k * period
+        board.get_imu()
         for i in range(k % 2, 18, 2):
             p = board.bus_servo_read_position(SERVOS[i])
             if p:
@@ -65,11 +104,17 @@ def main(path, seconds):
         x = np.empty(INPUTS)
         x[0], x[1] = math.sin(2 * math.pi * CLOCK_HZ * t), math.cos(2 * math.pi * CLOCK_HZ * t)
         x[2:20] = angles - stand
-        x[20:23] = (0.0, 0.0, -1.0)
-        x[23:26] = 0.0
+        sample = None if level else imu(board, 0.012)
+        if sample is not None:
+            sense = body_imu(sample, bias)
+        if sense is None:
+            x[20:23], x[23:26] = (0.0, 0.0, -1.0), 0.0
+        else:
+            x[20:23], x[23:26] = sense
         target = np.clip(stand + brain(x), LOW, HIGH)
         command(board, target, period)
-        log.append([round(time.time() - start, 4), pulses(angles).tolist(), pulses(target).tolist()])
+        log.append([round(time.time() - start, 4), pulses(angles).tolist(), pulses(target).tolist(),
+                    None if sample is None else np.round(sample, 3).tolist()])
         delay = start + (k + 1) * period - time.time()
         if delay > 0:
             time.sleep(delay)
@@ -78,8 +123,9 @@ def main(path, seconds):
     time.sleep(0.6)
     print("walked", round(walked, 2), "s,", len(log), "periods")
     with open("walk_brain.json", "w") as f:
-        json.dump({"gait": path, "seconds": seconds, "servos": SERVOS, "log": log}, f)
+        json.dump({"gait": path, "seconds": seconds, "level": level, "gyro_bias": np.round(bias, 3).tolist(),
+                   "servos": SERVOS, "log": log}, f)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0)
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in sys.argv[3:])
