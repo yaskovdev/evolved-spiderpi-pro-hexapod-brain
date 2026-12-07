@@ -19,3 +19,13 @@ and a long experiment can overheat them. During any experiment longer than a few
 - Watch the supply voltage (`robot/shutdown.py`'s `battery`); on the battery, stop at 11.1 V.
 - Prefer smooth brains (`--smooth`): jerky commands wear the gears and draw current spikes.
 - Note a servo whose tracking error or temperature keeps growing compared with the others: it is wearing out.
+
+## The stand
+
+Improve the stand when it becomes the bottleneck, not before. So far:
+
+- A Logitech Brio 305 (1080p at 30 fps, 70° diagonal, fixed focus, no infrared) on the Mac: OpenCV index 0 with
+  `cv2.CAP_AVFOUNDATION`. With the dimmest floor lamp on it sees the robot well; in the dark it sees nothing, so night
+  runs need a lamp. Still to do: mount it high, looking down (from 2.5 m it covers about 3.0 × 1.7 m), clear about
+  1.5 × 1.5 m of floor of cables, and print ArUco markers for the robot's back and the corners of the floor.
+- A bench power supply is to replace the battery for long experiments.
