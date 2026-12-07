@@ -6,6 +6,7 @@ import mujoco
 from PIL import Image
 
 from spider.check import load, put_in_stand, tripod
+from spider.show import save_gif
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,10 +33,10 @@ def main(seconds=6.0, fps=25, width=560, height=360):
             camera.lookat[:] = (data.qpos[0], data.qpos[1], 0.08)
             camera.azimuth = 150 - 40 * t / seconds
             renderer.update_scene(data, camera)
-            frames.append(Image.fromarray(renderer.render()).quantize(colors=128, method=Image.Quantize.MEDIANCUT))
+            frames.append(Image.fromarray(renderer.render()))
     renderer.close()
     path = ROOT / "spider.gif"
-    frames[0].save(path, save_all=True, append_images=frames[1:], duration=int(1000 / fps), loop=0, optimize=True)
+    save_gif(frames, path, fps)
     print(f"{path}: {len(frames)} frames, {path.stat().st_size // 1024} KB")
     return 0
 
