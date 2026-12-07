@@ -136,6 +136,9 @@ Optimistic: possible in principle, but with no guarantees on this hardware.
    person, tag).
    - A repertoire of gaits from MAP-Elites ([QDax](https://github.com/adaptive-intelligent-robotics/QDax)) as the lower
      level, as in hierarchical quality-diversity ([arXiv:2204.05726](https://arxiv.org/abs/2204.05726)).
+   - Signs that the higher brain lacks a command: it keeps a command at its limit, switches quickly between commands to
+     make up a missing one, does better on an ideal body that does any command exactly than on the walking brain, or,
+     given a spare output that costs it something, uses it. Then teach the walking brain the missing command.
 6. **Optional: imagining the future.** A predictor learned from the robot's own data ("after command X I will be
    there") built into the higher brain, which tries commands in it before acting; evolution shapes how the brain uses
    it, as World Models evolved a controller on top of a learned predictor
