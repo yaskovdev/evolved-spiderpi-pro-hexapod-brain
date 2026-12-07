@@ -7,6 +7,13 @@ watched by the agent, which closes the loop on its own: runs brains on the real 
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
 model is not enough, on the robot itself. The README's Goals say what it should learn to want.
 
+## Choosing methods
+
+Evolution is not a goal in itself: use the method that suits the task best. Gradient descent suits what has a right
+answer to learn from (the servo model, a predictor of the future, distilling evolved brains into one), evolution suits
+behaviour judged only by its outcome over a walk, and reinforcement learning (e.g. PPO) is the fallback where evolution
+stalls.
+
 ## Looking after the robot
 
 The servos (Hiwonder LX-224HV, 11.1 V bus servos; replacements are sold singly, but only the HV model fits) wear out,
