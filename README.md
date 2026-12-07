@@ -135,6 +135,10 @@ Optimistic: possible in principle, but with no guarantees on this hardware.
    person, tag).
    - A repertoire of gaits from MAP-Elites ([QDax](https://github.com/adaptive-intelligent-robotics/QDax)) as the lower
      level, as in hierarchical quality-diversity ([arXiv:2204.05726](https://arxiv.org/abs/2204.05726)).
+6. **Optional: imagining the future.** A predictor learned from the robot's own data ("after command X I will be
+   there") built into the higher brain, which tries commands in it before acting; evolution shapes how the brain uses
+   it. Its errors drive curiosity: disagreement of several predictors shows where they are unsure before acting
+   ([arXiv:1906.04161](https://arxiv.org/abs/1906.04161)).
 
 Throughout: if the CPU side of evolution becomes the bottleneck, move CMA-ES to the GPU next to MJX with
 [evosax](https://github.com/RobertTLange/evosax).
