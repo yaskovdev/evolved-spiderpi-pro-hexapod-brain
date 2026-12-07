@@ -159,7 +159,7 @@ class Walker:
                 0.01)
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
-                assist=0.0, terrain=0.0, task="walk"):
+                assist=0.0, terrain=0.0, task="walk", smooth=0.0):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -174,6 +174,9 @@ class Walker:
         The task "turn" gives the brain a command, the rate to turn at, which changes between the segments of the
         episode (see commands); instead of metres forward and drift, the fitness counts them along the body's heading in
         each segment and how far the turn missed the command (turning_fitness).
+
+        smooth weighs a penalty for jerky commands: the squared second differences of the targets the brain sets, summed
+        over the joints and the steps, per second. Real servos cannot follow what the model's can.
         """
         rng = np.random.default_rng(seed)
         speed, tau, delay, noise = self.randomise(rng if randomise else None)
@@ -198,7 +201,8 @@ class Walker:
         max_move = speed * m.opt.timestep
         lag = min(1.0, m.opt.timestep / tau) if tau else 1.0
         energy = 0.0
-        slid = touched = unstable = 0.0
+        slid = touched = unstable = jerk = 0.0
+        last, before_last = self.stand.copy(), self.stand.copy()
         fell = False
         t0 = d.time
         steps = int(seconds * CONTROL_HZ)
@@ -217,7 +221,10 @@ class Walker:
             x[2:20] = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand
             x[20:23] = -up[2, :]
             x[23:26] = d.sensordata[self.gyro:self.gyro + 3] / 5
-            pending.append(np.clip(self.stand + brain(x), self.low, self.high))
+            new = np.clip(self.stand + brain(x), self.low, self.high)
+            jerk += np.square(new - 2 * last + before_last).sum() / CONTROL_HZ
+            before_last, last = last, new
+            pending.append(new)
             for s in range(self.substeps):
                 if s == delay and pending:
                     command = pending.pop(0)
@@ -243,7 +250,7 @@ class Walker:
         moved = d.qpos[:2] - start
         task_fitness = (turning_fitness(forward, sideways, turned, steps, seed) if turning
                         else min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]))
-        return (task_fitness - 0.002 * energy - (1.0 if fell else 0.0)
+        return (task_fitness - 0.002 * energy - smooth * jerk - (1.0 if fell else 0.0)
                 - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
 
@@ -251,12 +258,16 @@ _walkers = {}
 
 
 def evaluate(job):
-    """For a process pool: (kind, params, hidden, seed, seconds, strictness, assist[, terrain[, task]]) -> fitness."""
+    """
+    For a process pool: (kind, params, hidden, seed, seconds, strictness, assist[, terrain[, task[, smooth]]]) ->
+    fitness.
+    """
     kind, params, hidden, seed, seconds, strictness, assist, *rest = job
     terrain = rest[0] if rest else 0.0
     task = rest[1] if len(rest) > 1 else "walk"
+    smooth = rest[2] if len(rest) > 2 else 0.0
     rough = terrain > 0
     if rough not in _walkers:
         _walkers[rough] = Walker(rough)
     return _walkers[rough].episode(params, hidden, seed, seconds, strictness=strictness, kind=kind, assist=assist,
-                                   terrain=terrain, task=task)
+                                   terrain=terrain, task=task, smooth=smooth)

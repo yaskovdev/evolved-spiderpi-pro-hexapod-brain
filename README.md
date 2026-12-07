@@ -253,6 +253,10 @@ turn1 (`gaits/turn1.npz`) is mod2 trained on from there on the GPU (population 9
 but jerkily: its targets change 1.6 times as much from one period to the next as mod2's walking straight
 (`robot/captures/walk_turn1_*.json`).
 
+The model's servos follow anything, so jerks cost a brain nothing there. `--smooth` weighs a penalty for them: the
+squared second differences of the brain's targets, summed over the joints and the steps, per second. Over 10 s mod2
+scores 1.89 on it and turn1 2.97.
+
 ```
 .venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
 ```

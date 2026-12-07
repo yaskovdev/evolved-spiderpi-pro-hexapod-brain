@@ -6,7 +6,8 @@ mean walks fixed test episodes; the best tested mean becomes champion.npz. Resum
 The penalties for unrealistic walking are off for --warmup generations (none by default) and then grow over --ramp
 generations: at full strength from the start they make standing still the best a random brain can do. With
 --assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
-With --terrain, training and tests are on rough ground with bumps up to that height (m). With --task turn, the brain
+With --terrain, training and tests are on rough ground with bumps up to that height (m). --smooth penalises jerky
+commands (in training and tests). With --task turn, the brain
 (--brain steer) is asked to turn left, go straight and turn right in turn (spider/walker.py); --start with a modular
 brain starts it from that brain, deaf to the command at first.
 
@@ -53,6 +54,8 @@ def main():
                         help="a hand holds the body up, at first fully, letting go over this many generations")
     parser.add_argument("--terrain", type=float, default=0.0, help="the height of the bumps of rough ground (m)")
     parser.add_argument("--task", choices=("walk", "turn"), default="walk")
+    parser.add_argument("--smooth", type=float, default=0.0,
+                        help="the weight of the penalty for jerky commands (spider/walker.py)")
     parser.add_argument("--gpu", action="store_true", help="walk the episodes on the GPU with MJX")
     parser.add_argument("--start", default="zero",
                         help="where the search starts: zero weights, tripod (a brain imitating spider/tripod.py) or "
@@ -66,7 +69,8 @@ def main():
             es, best_test = pickle.load(f)
         # The run goes on as it started; only how long, and on what, can change. Runs older than some settings
         # had them off.
-        settings = {"brain": "flat", "assist_fade": 0, "warmup": 0, "ramp": 0, "terrain": 0.0, "task": "walk"}
+        settings = {"brain": "flat", "assist_fade": 0, "warmup": 0, "ramp": 0, "terrain": 0.0, "task": "walk",
+                    "smooth": 0.0}
         settings.update(json.loads((run / "args.json").read_text()))
         for key, value in settings.items():
             if key not in ("run", "generations", "workers", "gpu"):
@@ -109,9 +113,9 @@ def main():
             """Fitness of each candidate in each seed's episode: candidates x seeds."""
             if args.gpu:
                 return walker.evaluate(args.brain, args.hidden, candidates, seeds, args.seconds, strictness, assist,
-                                       args.terrain, task=args.task)
+                                       args.terrain, task=args.task, smooth=args.smooth)
             jobs = [(args.brain, np.asarray(c), args.hidden, s, args.seconds, strictness, assist, args.terrain,
-                     args.task)
+                     args.task, args.smooth)
                     for c in candidates for s in seeds]
             return np.array(pool.map(evaluate, jobs, chunksize=2)).reshape(len(candidates), len(seeds))
 

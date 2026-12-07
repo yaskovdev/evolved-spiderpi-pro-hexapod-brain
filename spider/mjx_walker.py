@@ -194,7 +194,7 @@ class GpuWalker:
         return s
 
     def _episodes(self, kind, hidden, steps, tiles, seeds, candidates, task="walk"):
-        """A function of (setup, candidates, strictness, assist) -> fitness (candidates x seeds)."""
+        """A function of (setup, candidates, strictness, assist, smooth) -> fitness (candidates x seeds)."""
         init_brain, step_brain = BRAINS[kind](hidden)
         m, d0, mx0 = self.model(tiles)
         w = self.walker
@@ -231,7 +231,7 @@ class GpuWalker:
             slip = jnp.where(down, jnp.hypot(u[:, 0], u[:, 1]), 0.0).sum()
             return down.sum(), slip, d.sensordata[ground_sensor] > found.sum()
 
-        def episode(mx, s, world, candidates, strictness, assist):
+        def episode(mx, s, world, candidates, strictness, assist, smooth):
             seed, params = world % seeds, candidates[world // seeds]
             d = mjx.put_data(m, d0, impl="warp", naconmax=worlds * 48, njmax=256, dummy_arg_for_batching=world)
             d = d.replace(qpos=d.qpos.at[:2].add(s["start"][seed]))
@@ -244,7 +244,8 @@ class GpuWalker:
             delay, noise = s["delay"][seed], s["noise"][seed]
 
             def control(carry, k):
-                d, target, command, brain, energy, slid, touched, unstable, alive, end, track = carry
+                (d, target, command, brain, energy, slid, touched, unstable, alive, end, track, jerk, last,
+                 before_last) = carry
                 t = d.time - t0
                 up = d.xmat[body]
                 before, facing = d.qpos[:2], heading(up)
@@ -257,6 +258,7 @@ class GpuWalker:
                 ])
                 brain, out = step_brain(params, brain, x)
                 new = jnp.clip(stand + out, low, high)
+                jerk = jerk + jnp.where(alive, jnp.square(new - 2 * last + before_last).sum() / CONTROL_HZ, 0.0)
 
                 def substep(inner, i):
                     d, target, command, energy = inner
@@ -282,13 +284,14 @@ class GpuWalker:
                 track = track + jnp.where(alive, moved[:, None] * (jnp.arange(SEGMENTS) == part[k]), 0.0)
                 fell = (d.xmat[body][2, 2] < 0.3) | (d.qpos[2] < 0.04)
                 alive = alive & ~fell
-                return (d, target, command, brain, energy, slid, touched, unstable, alive, end, track), None
+                return (d, target, command, brain, energy, slid, touched, unstable, alive, end, track, jerk, new,
+                        last), None
 
             zero = jnp.float32(0)
             carry = (d, stand, stand, init_brain(params), zero, zero, zero, zero, jnp.array(True), start,
-                     jnp.zeros((3, SEGMENTS), jnp.float32))
+                     jnp.zeros((3, SEGMENTS), jnp.float32), zero, stand, stand)
             carry, _ = jax.lax.scan(control, carry, jnp.arange(steps))
-            _, _, _, _, energy, slid, touched, unstable, alive, end, track = carry
+            _, _, _, _, energy, slid, touched, unstable, alive, end, track, jerk, _, _ = carry
             if task == "turn":
                 # walker.turning_fitness
                 forward, sideways, turned = track
@@ -298,20 +301,20 @@ class GpuWalker:
             else:
                 moved = end - start
                 task_fitness = jnp.minimum(moved[0], TARGET_SPEED * steps / CONTROL_HZ) - 0.5 * jnp.abs(moved[1])
-            return (task_fitness - 0.002 * energy - jnp.where(alive, 0.0, 1.0)
+            return (task_fitness - 0.002 * energy - smooth * jerk - jnp.where(alive, 0.0, 1.0)
                     - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
-        def run(s, candidates, strictness, assist):
+        def run(s, candidates, strictness, assist, smooth):
             # The randomised physics per seed: Warp takes world i's from row i % seeds.
             mx = mx0.tree_replace({name: s[name] for name in RANDOMISED + (("hfield_data",) if "hfield_data" in s else ())})
-            fitness = jax.vmap(episode, in_axes=(None, None, 0, None, None, None))(
-                mx, s, jnp.arange(worlds), candidates, strictness, assist)
+            fitness = jax.vmap(episode, in_axes=(None, None, 0, None, None, None, None))(
+                mx, s, jnp.arange(worlds), candidates, strictness, assist, smooth)
             return fitness.reshape(candidates.shape[0], seeds)
 
         return jax.jit(run)
 
     def evaluate(self, kind, hidden, candidates, seeds, seconds=10.0, strictness=1.0, assist=0.0, terrain=0.0,
-                 randomise=True, task="walk"):
+                 randomise=True, task="walk", smooth=0.0):
         """Fitness of each candidate (rows of candidates) in each seed's episode: candidates x seeds."""
         steps = int(seconds * CONTROL_HZ)
         candidates = np.asarray(candidates)
@@ -321,7 +324,7 @@ class GpuWalker:
             self.compiled[key] = self._episodes(kind, hidden, steps, tiles, len(seeds), len(candidates), task)
         s = self.setup(seeds, seconds, terrain, randomise, task)
         scores = self.compiled[key](s, jnp.asarray(candidates, jnp.float32), jnp.float32(strictness),
-                                    jnp.float32(assist))
+                                    jnp.float32(assist), jnp.float32(smooth))
         return np.asarray(scores)
 
 
