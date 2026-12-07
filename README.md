@@ -107,7 +107,8 @@ brains on it, refits the model to what it did and evolves on, in simulation or o
 To live on its own, the robot needs motivation. Candidates from the research on intrinsic motivation:
 
 - **Homeostasis:** "hunger" grows with time, "food" is coloured blocks it finds with the camera and picks up with the
-  arm.
+  arm. "Fatigue" is the temperature of the servos: a natural need to rest that also looks after the hardware. On the
+  power supply there is no charge to keep up, but later it could save energy, or "charge" at a certain place.
 - **Curiosity:** a reward for what it cannot predict yet (Schmidhuber; Oudeyer).
 - **Empowerment:** a drive towards states where it can influence more, such as not falling over or getting stuck
   (Klyubin, Polani, Nehaniv; Salge).
@@ -138,10 +139,14 @@ Optimistic: possible in principle, but with no guarantees on this hardware.
 6. **Optional: imagining the future.** A predictor learned from the robot's own data ("after command X I will be
    there") built into the higher brain, which tries commands in it before acting; evolution shapes how the brain uses
    it, as World Models evolved a controller on top of a learned predictor
-   ([arXiv:1803.10122](https://arxiv.org/abs/1803.10122)). A first step: an ensemble of small networks predicting the
-   robot's shift and IMU over 1–2 s of a command, with commands chosen by sampling them in it as in PETS
-   ([arXiv:1805.12114](https://arxiv.org/abs/1805.12114)). Its errors drive curiosity: disagreement of the ensemble
-   shows where it is unsure before acting ([arXiv:1906.04161](https://arxiv.org/abs/1906.04161)).
+   ([arXiv:1803.10122](https://arxiv.org/abs/1803.10122)). Its errors drive curiosity: disagreement of several
+   predictors shows where they are unsure before acting ([arXiv:1906.04161](https://arxiv.org/abs/1906.04161)).
+   A first step, after PETS ([arXiv:1805.12114](https://arxiv.org/abs/1805.12114)):
+   1. The robot walks for an hour or two on random commands of 1–2 s each, logging the command, the IMU and its shift
+      seen by the camera.
+   2. An ensemble of about five small networks learns to predict the IMU and the shift after a command.
+   3. The higher brain samples a few commands in the ensemble and picks the best, on the Pi itself.
+   4. Evolution tunes how it picks: the weights of the goals and of curiosity, how far ahead it looks.
 
 Throughout: if the CPU side of evolution becomes the bottleneck, move CMA-ES to the GPU next to MJX with
 [evosax](https://github.com/RobertTLange/evosax).
