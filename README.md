@@ -137,8 +137,11 @@ Optimistic: possible in principle, but with no guarantees on this hardware.
      level, as in hierarchical quality-diversity ([arXiv:2204.05726](https://arxiv.org/abs/2204.05726)).
 6. **Optional: imagining the future.** A predictor learned from the robot's own data ("after command X I will be
    there") built into the higher brain, which tries commands in it before acting; evolution shapes how the brain uses
-   it. Its errors drive curiosity: disagreement of several predictors shows where they are unsure before acting
-   ([arXiv:1906.04161](https://arxiv.org/abs/1906.04161)).
+   it, as World Models evolved a controller on top of a learned predictor
+   ([arXiv:1803.10122](https://arxiv.org/abs/1803.10122)). A first step: an ensemble of small networks predicting the
+   robot's shift and IMU over 1–2 s of a command, with commands chosen by sampling them in it as in PETS
+   ([arXiv:1805.12114](https://arxiv.org/abs/1805.12114)). Its errors drive curiosity: disagreement of the ensemble
+   shows where it is unsure before acting ([arXiv:1906.04161](https://arxiv.org/abs/1906.04161)).
 
 Throughout: if the CPU side of evolution becomes the bottleneck, move CMA-ES to the GPU next to MJX with
 [evosax](https://github.com/RobertTLange/evosax).
