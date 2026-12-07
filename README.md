@@ -239,6 +239,24 @@ Warp collides with height fields a little differently: on 4 cm bumps the GPU sco
 .venv/bin/python -m spider.evolve --gpu --run runs/mod-gpu --brain modular --hidden 8 --population 2048 --episodes 8
 ```
 
+## Turning on command
+
+The first behaviour beyond walking: the brain gets a command, turn left (1), go straight (0) or turn right (-1), and
+`--task turn` scores it on doing what it is told, 0.5 rad/s, in three parts of an episode with the commands in a random
+order (`walker.turning_fitness`). `--brain steer` is the modular brain with the command as one more input of every leg
+(mirrored for the right legs); `--start` with a modular brain begins from its gait, the command's weights at zero.
+
+turn1 (`gaits/turn1.npz`) is mod2 trained on from there on the GPU (population 96 × 8 episodes, 500 generations, test
+1.33): in the model it turns 96° and -98° where the command asks for 95°, goes straight within 1° and slides sideways
+1 cm. From zero weights the same brain reached 1.24 in as many generations. On the real robot
+(`robot/walk_brain.py gaits/turn1.npz 4 turn=L`, `turn=R`) it turned about 90° left and 95° right in 4 s (115° asked),
+but jerkily: its targets change 1.6 times as much from one period to the next as mod2's walking straight
+(`robot/captures/walk_turn1_*.json`).
+
+```
+.venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
+```
+
 ## Acknowledgements
 
 Thanks to [Hiwonder](https://www.hiwonder.com) for the CAD assembly of the SpiderPi Pro, used to check the model.
