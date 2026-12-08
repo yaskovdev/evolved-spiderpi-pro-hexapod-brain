@@ -104,6 +104,10 @@ mod3 (`gaits/mod3.npz`) is the same from zero weights with a population of 384 �
 weights without the test falling, so its units probably work as switches, which do not care how large the weights are.
 Not tried on the real robot yet.
 
+mod4 (`gaits/mod4.npz`) is mod3 trained on with `--smooth 0.3` (sigma 0.05: 0.3 broke it, its weights are large; 1000
+generations): nearly as fast (1.72 without the penalty against 1.75) with a third of the jerk (0.66 against 1.87). Not
+tried on the real robot yet.
+
 ## Goals
 
 The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
@@ -314,7 +318,8 @@ scores 1.89 on it and turn1 2.97.
 
 turn2 (`gaits/turn2.npz`) is turn1 trained on with `--smooth 0.3` (sigma 0.08, 1000 generations): its jerk fell to
 0.98, a third of turn1's, while it turns as well (96° and -96° where 95° is asked; 1.37 without the penalty against
-turn1's 1.33). With `--smooth 0.1` the jerk fell to 1.50 at 1.42. Not tried on the real robot yet.
+turn1's 1.33). With `--smooth 0.1` the jerk fell to 1.50 at 1.42. A steer brain trained from mod3 the same way did worse
+(test 0.81 with the penalty against turn2's 1.08). Not tried on the real robot yet.
 
 ```
 .venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
