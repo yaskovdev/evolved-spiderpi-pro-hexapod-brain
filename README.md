@@ -137,6 +137,12 @@ RMS of the second difference of the commands in servo pulses:
 
 Their commands' jerk is now at or below what the real robot showed walking smoothly with `level` (15–19).
 
+On the real robot they walk as smoothly as in the model, now without `level` too (`robot/captures/walk_mod5*.json`,
+`walk_turn3_*.json`, `walk_omni2_square.json`; the commands' jerk, the model's in brackets): mod5 10.9 (11), 10.8 with
+`level`, where mod4 without it showed 93–109, going almost straight (-7° in 6 s, 6° in 4 s); turn3 17.5 and 19.5 (16),
+turning 24 °/s left and 31 °/s right where 28.6 °/s is asked; omni2 14.9 (12) going forward, back, left and right for
+2 s each, its heading off by 2° at the end.
+
 ## Goals
 
 The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
