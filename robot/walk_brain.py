@@ -3,7 +3,7 @@
 Runs on the SpiderPi Pro: stands up and walks with an evolved brain for some seconds, the brain running on the robot
 25 times a second as in the simulation. Stop the Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 walk_brain.py gaits/gait4.npz 4 [level] [hold] [turn=L,0,R]
+    python3 walk_brain.py gaits/gait4.npz 4 [level] [hold] [turn=L,0,R] [ahead=1,0,-1] [aside=0.5,-1]
 
 Needs the spider package (brains.py, model.py, stock.py) next to it. Reading a servo takes about 2 ms, so all 18 would
 take the whole control period: each period reads half of them, in turn (the simulation walks the same with that).
@@ -19,7 +19,9 @@ After the walk the robot lowers its body to the floor and releases its servos, t
 stand on the friction of its gears, but falls over when touched). With "hold" it keeps standing.
 
 A brain that steers (evolved for the turning task) gets a command: turn=L,0,R splits the walk into equal parts, turning
-left (L), going straight (0) and turning right (R) in turn, by default straight all the way.
+left (L), going straight (0) and turning right (R) in turn, by default straight all the way. An omni brain also gets
+the speed forward (ahead=, 1 forward, -1 back, by default 1) and sideways (aside=, 1 left, by default 0), each a list
+that splits the walk into equal parts the same way; turn= takes numbers too.
 """
 import json
 import math
@@ -31,7 +33,7 @@ import numpy as np
 sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board
 
-from spider.brains import BRAINS, COMMAND, INPUTS
+from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS
 from spider.model import JOINT_RANGES, stand_pose
 from spider.stock import CALIBRATION
 
@@ -95,7 +97,12 @@ def lie_down(board):
         board.bus_servo_enable_torque(s, 1)
 
 
-def main(path, seconds, level=False, hold=False, turns="0"):
+def plan(values):
+    """A list of commands, one per equal part of the walk: numbers, or L (1) and R (-1)."""
+    return [{"L": 1.0, "R": -1.0}.get(c) or float(c) for c in values.split(",")]
+
+
+def main(path, seconds, level=False, hold=False, turns="0", ahead="1", aside="0"):
     saved = np.load(path, allow_pickle=True)
     kind = str(saved["brain"]) if "brain" in saved.files else "flat"
     brain = BRAINS[kind](saved["params"], int(saved["hidden"]))
@@ -106,7 +113,7 @@ def main(path, seconds, level=False, hold=False, turns="0"):
     command(board, stand, 1.0)
     time.sleep(1.5)
     bias = gyro_bias(board)
-    plan = [{"L": 1.0, "0": 0.0, "R": -1.0}[c] for c in turns.split(",")]
+    plans = [plan(turns), plan(ahead), plan(aside)]
     steps = int(seconds * CONTROL_HZ)
     sense = None
     angles = stand.copy()
@@ -120,8 +127,8 @@ def main(path, seconds, level=False, hold=False, turns="0"):
             p = board.bus_servo_read_position(SERVOS[i])
             if p:
                 angles[i] = (p[0] - B[i]) / K[i]
-        x = np.empty(INPUTS + 1)
-        x[COMMAND] = plan[min(k * len(plan) // steps, len(plan) - 1)]
+        x = np.empty(INPUTS + COMMANDS)
+        x[COMMAND:] = [p[min(k * len(p) // steps, len(p) - 1)] for p in plans]
         x[0], x[1] = math.sin(2 * math.pi * CLOCK_HZ * t), math.cos(2 * math.pi * CLOCK_HZ * t)
         x[2:20] = angles - stand
         sample = None if level else imu(board, 0.012)
@@ -145,11 +152,13 @@ def main(path, seconds, level=False, hold=False, turns="0"):
         lie_down(board)
     print("walked", round(walked, 2), "s,", len(log), "periods")
     with open("walk_brain.json", "w") as f:
-        json.dump({"gait": path, "seconds": seconds, "level": level, "turns": turns, "gyro_bias": np.round(bias, 3).tolist(),
+        json.dump({"gait": path, "seconds": seconds, "level": level, "turns": turns, "ahead": ahead, "aside": aside,
+                   "gyro_bias": np.round(bias, 3).tolist(),
                    "servos": SERVOS, "log": log}, f)
 
 
 if __name__ == "__main__":
     options = sys.argv[3:]
-    turns = next((o[len("turn="):] for o in options if o.startswith("turn=")), "0")
-    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in options, "hold" in options, turns)
+    given = {o.split("=")[0]: o.split("=")[1] for o in options if "=" in o}
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in options, "hold" in options,
+         given.get("turn", "0"), given.get("ahead", "1"), given.get("aside", "0"))

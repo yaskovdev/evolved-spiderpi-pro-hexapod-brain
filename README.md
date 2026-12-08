@@ -320,6 +320,20 @@ turn1's 1.33). With `--smooth 0.1` the jerk fell to 1.50 at 1.42. Not tried on t
 .venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
 ```
 
+## Going any way on command
+
+`--task omni` asks for any move: in each segment a turn rate, a speed forward (or back) and a speed sideways, each from
+-1 to 1 (1 is 0.5 rad/s left, 0.2 m/s forward, 0.1 m/s left), the speed of the move at most 1. The fitness is how far
+the body went the way asked: the distance asked minus how far from where it was asked to it ended up (standing still
+scores 0), minus how far the turn missed (`walker.omni_fitness`). `--brain omni` is the modular brain hearing all three
+commands, mirrored for the right legs (the turn and sideways change sign); `--start` with a steer or modular brain
+begins from its gait, the new commands' weights at zero. On the robot: `robot/walk_brain.py gaits/X.npz 6 turn=0
+ahead=1,-1,0 aside=0,0,1`.
+
+```
+.venv/bin/python -m spider.evolve --gpu --run runs/omni --brain omni --task omni --hidden 8 --start gaits/turn2.npz --sigma 0.05 --ramp 0 --population 96 --episodes 8 --smooth 0.3
+```
+
 ## Acknowledgements
 
 Thanks to [Hiwonder](https://www.hiwonder.com) for the CAD assembly of the SpiderPi Pro, used to check the model.

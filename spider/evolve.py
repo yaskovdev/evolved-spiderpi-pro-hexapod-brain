@@ -8,8 +8,9 @@ generations: at full strength from the start they make standing still the best a
 --assist-fade, a hand holds the body up at first and lets go gradually. Tests always use the full penalties and no hand.
 With --terrain, training and tests are on rough ground with bumps up to that height (m). --smooth penalises jerky
 commands (in training and tests). With --task turn, the brain
-(--brain steer) is asked to turn left, go straight and turn right in turn (spider/walker.py); --start with a modular
-brain starts it from that brain, deaf to the command at first.
+(--brain steer) is asked to turn left, go straight and turn right in turn (spider/walker.py); with --task omni, the
+brain (--brain omni) is asked for any turn and move. --start with a brain that hears fewer commands (modular, steer)
+starts from that brain, deaf to the new commands at first.
 
 With --gpu the episodes walk on the GPU (spider/mjx_walker.py): thousands at once, so a population in the thousands
 costs little more than one of 48. Stopping a run at any time loses at most the generation it was in.
@@ -29,7 +30,7 @@ import cma  # noqa: E402
 import numpy as np
 
 from spider.tripod import imitate
-from spider.brains import BRAINS, SteerBrain
+from spider.brains import BRAINS, WIDER
 from spider.walker import evaluate
 
 TEST_SEEDS = list(range(1_000_000, 1_000_016))
@@ -53,7 +54,7 @@ def main():
     parser.add_argument("--assist-fade", type=int, default=0,
                         help="a hand holds the body up, at first fully, letting go over this many generations")
     parser.add_argument("--terrain", type=float, default=0.0, help="the height of the bumps of rough ground (m)")
-    parser.add_argument("--task", choices=("walk", "turn"), default="walk")
+    parser.add_argument("--task", choices=("walk", "turn", "omni"), default="walk")
     parser.add_argument("--smooth", type=float, default=0.0,
                         help="the weight of the penalty for jerky commands (spider/walker.py)")
     parser.add_argument("--gpu", action="store_true", help="walk the episodes on the GPU with MJX")
@@ -83,8 +84,10 @@ def main():
         n = BRAINS[args.brain].parameter_count(args.hidden)
         if args.start == "tripod" and args.brain != "flat":
             parser.error("--start tripod needs --brain flat")
-        if args.task == "turn" and args.brain != "steer":
-            parser.error("--task turn needs --brain steer")
+        if args.task == "turn" and args.brain not in ("steer", "omni"):
+            parser.error("--task turn needs --brain steer or omni")
+        if args.task == "omni" and args.brain != "omni":
+            parser.error("--task omni needs --brain omni")
         if args.start == "zero":
             x0 = np.zeros(n)
         elif args.start == "tripod":
@@ -92,10 +95,9 @@ def main():
         else:
             saved = np.load(args.start)
             kind = str(saved["brain"]) if "brain" in saved.files else "flat"
-            if int(saved["hidden"]) != args.hidden or not (
-                    kind == args.brain or (kind, args.brain) == ("modular", "steer")):
+            if int(saved["hidden"]) != args.hidden or not (kind == args.brain or (kind, args.brain) in WIDER):
                 parser.error(f"{args.start} is not a {args.brain} brain with {args.hidden} hidden units")
-            x0 = saved["params"] if kind == args.brain else SteerBrain.from_modular(saved["params"], args.hidden)
+            x0 = saved["params"] if kind == args.brain else WIDER[kind, args.brain](saved["params"], args.hidden)
         es = cma.CMAEvolutionStrategy(
             x0, args.sigma,
             {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed, "verbose": -9},

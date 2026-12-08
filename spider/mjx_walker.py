@@ -22,7 +22,8 @@ from mujoco import mjx
 
 from spider.brains import COMMAND, INPUTS, MAX_OFFSET, ModularBrain
 from spider.model import TERRAIN_CELLS, TERRAIN_SIZE, build_xml
-from spider.walker import CLOCK_HZ, CONTROL_HZ, SEGMENTS, TARGET_SPEED, TURN_RATE, Walker, commands, segments
+from spider.walker import (CLOCK_HZ, CONTROL_HZ, SEGMENTS, SIDE_SPEED, TARGET_SPEED, TURN_RATE, Walker, commands,
+                           segments)
 
 RANDOMISED = ("body_mass", "body_inertia", "geom_friction", "actuator_gainprm", "actuator_biasprm",
               "actuator_forcerange", "dof_damping")
@@ -50,12 +51,12 @@ _INDEX = {name: np.array([0 if j is None else j for j in getattr(ModularBrain, n
 OPPOSITE = np.array(ModularBrain.OPPOSITE)
 
 
-def _modules(p, hidden, outputs, x, clock, steers=False):
+def _modules(p, hidden, outputs, x, clock, heard=0):
     """
-    ModularBrain._outputs: the outputs of the six modules (6 x outputs), each getting its row of clock; with steers,
-    each also hears the command, mirrored (SteerBrain).
+    ModularBrain._outputs: the outputs of the six modules (6 x outputs), each getting its row of clock and hearing the
+    first heard commands, mirrored (SteerBrain one, OmniBrain three).
     """
-    inputs = ModularBrain.MODULE_INPUTS + steers
+    inputs = ModularBrain.MODULE_INPUTS + heard
     k = (inputs + 1) * hidden
     w1 = p[:k].reshape(hidden, inputs + 1)
     w2 = p[k:k + (hidden + 1) * outputs].reshape(outputs, hidden + 1)
@@ -71,12 +72,12 @@ def _modules(p, hidden, outputs, x, clock, steers=False):
         legs[_INDEX["FRONT"], :2] * _HAS["FRONT"][:, None],
         legs[_INDEX["BACK"], :2] * _HAS["BACK"][:, None],
         legs[OPPOSITE, 1:2],
-    ] + ([x[COMMAND] * SIDE[:, None]] if steers else []), axis=1)
+    ] + [x[COMMAND + i] * (np.ones(6) if i == 1 else SIDE)[:, None] for i in range(heard)], axis=1)
     h = jnp.tanh(m @ w1[:, 1:].T + w1[:, 0])
     return MAX_OFFSET * jnp.tanh(h @ w2[:, 1:].T + w2[:, 0])
 
 
-def _modular(hidden, steers=False):
+def _modular(hidden, heard=0):
     def init(p):
         return ()
 
@@ -84,7 +85,7 @@ def _modular(hidden, steers=False):
         phase = math.pi * p[-6:]
         cos, sin = jnp.cos(phase), jnp.sin(phase)
         clock = jnp.stack((x[0] * cos + x[1] * sin, x[1] * cos - x[0] * sin), axis=1)
-        return state, (_modules(p, hidden, 3, x, clock, steers) * MIRROR).ravel()
+        return state, (_modules(p, hidden, 3, x, clock, heard) * MIRROR).ravel()
 
     return init, step
 
@@ -119,7 +120,7 @@ def _reflex(hidden):
 
 
 BRAINS = {"flat": _flat, "modular": _modular, "cpg": _cpg, "reflex": _reflex,
-          "steer": functools.partial(_modular, steers=True)}
+          "steer": functools.partial(_modular, heard=1), "omni": functools.partial(_modular, heard=3)}
 
 
 class GpuWalker:
@@ -178,7 +179,7 @@ class GpuWalker:
             out["tau"].append(tau)
             out["delay"].append(delay)
             out["noise"].append(rng.normal(0, noise, (steps, 18)) if noise else np.zeros((steps, 18)))
-            out["commands"].append(commands(seed) if task == "turn" else np.zeros(SEGMENTS))
+            out["commands"].append(commands(seed, task))
             column, row = k % columns, k // columns
             out["start"].append([spacing * (column * nx - (columns * nx - nx) / 2),
                                  spacing * (row * ny - (rows * ny - ny) / 2)])
@@ -254,7 +255,7 @@ class GpuWalker:
                     d.qpos[7:] - stand + noise[k],
                     -up[2, :],
                     d.qvel[3:6] / 5,
-                    s["commands"][seed][part[k]][None],
+                    s["commands"][seed][part[k]],
                 ])
                 brain, out = step_brain(params, brain, x)
                 new = jnp.clip(stand + out, low, high)
@@ -295,9 +296,16 @@ class GpuWalker:
             if task == "turn":
                 # walker.turning_fitness
                 forward, sideways, turned = track
-                asked = s["commands"][seed] * TURN_RATE * seconds
+                asked = s["commands"][seed][:, 0] * TURN_RATE * seconds
                 task_fitness = (jnp.minimum(forward, TARGET_SPEED * seconds) - 0.5 * jnp.abs(sideways)
                                 - jnp.abs(turned - asked)).sum()
+            elif task == "omni":
+                # walker.omni_fitness
+                forward, sideways, turned = track
+                c = s["commands"][seed]
+                ahead, aside = c[:, 1] * TARGET_SPEED * seconds, c[:, 2] * SIDE_SPEED * seconds
+                task_fitness = (jnp.hypot(ahead, aside) - jnp.hypot(forward - ahead, sideways - aside)
+                                - jnp.abs(turned - c[:, 0] * TURN_RATE * seconds)).sum()
             else:
                 moved = end - start
                 task_fitness = jnp.minimum(moved[0], TARGET_SPEED * steps / CONTROL_HZ) - 0.5 * jnp.abs(moved[1])

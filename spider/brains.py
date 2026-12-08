@@ -4,8 +4,8 @@ the phase of a clock (sin, cos), the 18 servo angles as offsets from the stand, 
 It returns the 18 servo targets as offsets from the stand, in radians. Each kind is built from a flat parameter vector,
 which is what the evolution searches.
 
-The inputs x hold the INPUTS senses and then a command: the rate to turn at, from -1 (right) to 1 (left). Only
-SteerBrain listens to it.
+The inputs x hold the INPUTS senses and then COMMANDS commands, each from -1 to 1: the rate to turn at (1 left), the
+speed forward (1 forward) and the speed sideways (1 left). SteerBrain listens to the first, OmniBrain to all three.
 """
 import math
 
@@ -16,6 +16,7 @@ from spider.model import LEGS
 MAX_OFFSET = 0.7
 INPUTS = 2 + 18 + 3 + 3
 COMMAND = INPUTS
+COMMANDS = 3
 OUTPUTS = 18
 
 
@@ -60,7 +61,8 @@ class ModularBrain:
     in its build, though not necessarily in its phases.
     """
     MODULE_INPUTS = 2 + 3 + 3 + 3 + 1 + 2 + 2 + 1
-    STEERS = False
+    # How many of the commands the modules hear.
+    COMMANDS = 0
     SIDE, FRONT, BACK, OPPOSITE = _neighbours()
     POSITION = [float(np.sign(round(hip[0], 3))) for _, hip, _ in LEGS]
 
@@ -100,9 +102,12 @@ class ModularBrain:
             m[i, 12:14] = legs[f, :2] if f is not None else 0.0
             m[i, 14:16] = legs[b, :2] if b is not None else 0.0
             m[i, 16] = legs[self.OPPOSITE[i], 1]
-            if self.STEERS:
-                # Mirrored, turning left is turning right.
+            if self.COMMANDS:
+                # Mirrored, turning left is turning right, and going left is going right.
                 m[i, 17] = x[COMMAND] * self.SIDE[i]
+            if self.COMMANDS > 1:
+                m[i, 18] = x[COMMAND + 1]
+                m[i, 19] = x[COMMAND + 2] * self.SIDE[i]
         h = np.tanh(m @ self.w1[:, 1:].T + self.w1[:, 0])
         return MAX_OFFSET * np.tanh(h @ self.w2[:, 1:].T + self.w2[:, 0])
 
@@ -175,14 +180,43 @@ class SteerBrain(ModularBrain):
     to turn, the legs of one side have to step differently from those of the other.
     """
     MODULE_INPUTS = ModularBrain.MODULE_INPUTS + 1
-    STEERS = True
+    COMMANDS = 1
 
     @classmethod
     def from_modular(cls, params, hidden):
         """The parameters of a ModularBrain as a SteerBrain that walks the same, deaf to the command."""
-        k = (ModularBrain.MODULE_INPUTS + 1) * hidden
-        w1 = params[:k].reshape(hidden, ModularBrain.MODULE_INPUTS + 1)
-        return np.concatenate([np.hstack([w1, np.zeros((hidden, 1))]).ravel(), params[k:]])
+        return _deaf(params, hidden, ModularBrain.MODULE_INPUTS, cls.MODULE_INPUTS)
 
 
-BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex": ReflexBrain, "steer": SteerBrain}
+class OmniBrain(ModularBrain):
+    """
+    ModularBrain that hears all three commands (turn, forward, sideways), so it can be asked to go any way. The
+    commands are mirrored for the right legs like the rest of their inputs: the turn and the sideways speed change sign,
+    the forward speed does not.
+    """
+    MODULE_INPUTS = ModularBrain.MODULE_INPUTS + 3
+    COMMANDS = 3
+
+    @classmethod
+    def from_modular(cls, params, hidden):
+        """The parameters of a ModularBrain as an OmniBrain that walks the same, deaf to the commands."""
+        return _deaf(params, hidden, ModularBrain.MODULE_INPUTS, cls.MODULE_INPUTS)
+
+    @classmethod
+    def from_steer(cls, params, hidden):
+        """The parameters of a SteerBrain as an OmniBrain that walks the same, deaf to the new commands."""
+        return _deaf(params, hidden, SteerBrain.MODULE_INPUTS, cls.MODULE_INPUTS)
+
+
+def _deaf(params, hidden, inputs, wider):
+    """The parameters of a modular brain whose modules have more inputs, the weights from the new ones zero."""
+    k = (inputs + 1) * hidden
+    w1 = params[:k].reshape(hidden, inputs + 1)
+    return np.concatenate([np.hstack([w1, np.zeros((hidden, wider - inputs))]).ravel(), params[k:]])
+
+
+BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex": ReflexBrain, "steer": SteerBrain,
+          "omni": OmniBrain}
+# Brains a run can start from, as another kind: (from, to) -> conversion of the parameters.
+WIDER = {("modular", "steer"): SteerBrain.from_modular, ("modular", "omni"): OmniBrain.from_modular,
+         ("steer", "omni"): OmniBrain.from_steer}

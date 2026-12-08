@@ -2,7 +2,8 @@
 The walking task: an evolved network drives the model the way the real robot can be driven.
 
 The brain sees only what the real SpiderPi Pro can sense: the angles of its 18 servos (the bus servos report them),
-the IMU (gravity in the body frame and the gyro) and the phase of a clock (sin, cos), and in the turning task a command.
+the IMU (gravity in the body frame and the gyro) and the phase of a clock (sin, cos), and the commands (to turn, to go
+forward and sideways).
 It does not see foot contacts.
 Every control period it sets the target angles of the servos, as offsets from the default stand.
 
@@ -15,7 +16,7 @@ import math
 import mujoco
 import numpy as np
 
-from spider.brains import BRAINS, COMMAND, INPUTS
+from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS
 from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
                           stand_pose)
 
@@ -23,15 +24,27 @@ CONTROL_HZ = 25
 CLOCK_HZ = 1.5
 # Walking faster earns nothing: the first gait sped up to 0.5 m/s by hopping and skidding, which no real servo can.
 TARGET_SPEED = 0.2
-# The turning task: the episode falls into SEGMENTS parts, each with its own command, and command 1 asks for TURN_RATE
-# (rad/s) to the left.
+# The turning and omni tasks: the episode falls into SEGMENTS parts, each with its own commands. A turn command of 1
+# asks for TURN_RATE (rad/s) to the left, forward 1 for TARGET_SPEED and sideways 1 for SIDE_SPEED (m/s) to the left.
 SEGMENTS = 3
 TURN_RATE = 0.5
+SIDE_SPEED = 0.1
 
 
-def commands(seed):
-    """The commands of the turning task in a seed's episode, one per segment: left, straight and right in some order."""
-    return np.random.default_rng([seed, 2]).permutation([-1.0, 0.0, 1.0])
+def commands(seed, task="turn"):
+    """
+    The commands (turn, forward, sideways) of each segment of a seed's episode: SEGMENTS x COMMANDS. Walking, forward;
+    in the turning task, forward while turning left, going straight and turning right in some order; in the omni task,
+    anything between -1 and 1, the speed of the move (forward and sideways) at most 1.
+    """
+    c = np.zeros((SEGMENTS, COMMANDS))
+    c[:, 1] = 1.0
+    if task == "turn":
+        c[:, 0] = np.random.default_rng([seed, 2]).permutation([-1.0, 0.0, 1.0])
+    elif task == "omni":
+        c = np.random.default_rng([seed, 3]).uniform(-1, 1, (SEGMENTS, COMMANDS))
+        c[:, 1:] /= np.maximum(1.0, np.hypot(c[:, 1], c[:, 2]))[:, None]
+    return c
 
 
 def segments(steps):
@@ -49,8 +62,20 @@ def turning_fitness(forward, sideways, turned, steps, seed):
     (up to TARGET_SPEED), minus drift sideways and how far (rad) it turned from the turn the command asked for.
     """
     seconds = np.bincount(segments(steps), minlength=SEGMENTS) / CONTROL_HZ
-    asked = commands(seed) * TURN_RATE * seconds
+    asked = commands(seed)[:, 0] * TURN_RATE * seconds
     return (np.minimum(forward, TARGET_SPEED * seconds) - 0.5 * np.abs(sideways) - np.abs(turned - asked)).sum()
+
+
+def omni_fitness(forward, sideways, turned, steps, seed):
+    """
+    The omni task's part of the fitness, from what the body did in each segment (along its heading): how far it went
+    the way asked, that is the distance asked minus how far it ended up from where it was asked to (so standing still
+    scores 0), and minus how far (rad) it turned from the turn asked.
+    """
+    seconds = np.bincount(segments(steps), minlength=SEGMENTS) / CONTROL_HZ
+    c = commands(seed, "omni")
+    ahead, aside, turn = c[:, 1] * TARGET_SPEED * seconds, c[:, 2] * SIDE_SPEED * seconds, c[:, 0] * TURN_RATE * seconds
+    return (np.hypot(ahead, aside) - np.hypot(forward - ahead, sideways - aside) - np.abs(turned - turn)).sum()
 
 
 class Walker:
@@ -173,7 +198,8 @@ class Walker:
 
         The task "turn" gives the brain a command, the rate to turn at, which changes between the segments of the
         episode (see commands); instead of metres forward and drift, the fitness counts them along the body's heading in
-        each segment and how far the turn missed the command (turning_fitness).
+        each segment and how far the turn missed the command (turning_fitness). The task "omni" asks for any turn and
+        move, forward or back and sideways (omni_fitness).
 
         smooth weighs a penalty for jerky commands: the squared second differences of the targets the brain sets, summed
         over the joints and the steps, per second. Real servos cannot follow what the model's can.
@@ -206,16 +232,15 @@ class Walker:
         fell = False
         t0 = d.time
         steps = int(seconds * CONTROL_HZ)
-        turning = task == "turn"
-        asked = commands(seed) if turning else np.zeros(SEGMENTS)
+        asked = commands(seed, task)
         part = segments(steps)
         forward, sideways, turned = np.zeros(SEGMENTS), np.zeros(SEGMENTS), np.zeros(SEGMENTS)
         for k in range(steps):
             t = d.time - t0
             up = d.xmat[self.body].reshape(3, 3)
             before, facing = d.qpos[:2].copy(), heading(up)
-            x = np.empty(INPUTS + 1)
-            x[COMMAND] = asked[part[k]]
+            x = np.empty(INPUTS + COMMANDS)
+            x[COMMAND:] = asked[part[k]]
             x[0] = math.sin(2 * math.pi * CLOCK_HZ * t)
             x[1] = math.cos(2 * math.pi * CLOCK_HZ * t)
             x[2:20] = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand
@@ -248,8 +273,12 @@ class Walker:
                 fell = True
                 break
         moved = d.qpos[:2] - start
-        task_fitness = (turning_fitness(forward, sideways, turned, steps, seed) if turning
-                        else min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1]))
+        if task == "turn":
+            task_fitness = turning_fitness(forward, sideways, turned, steps, seed)
+        elif task == "omni":
+            task_fitness = omni_fitness(forward, sideways, turned, steps, seed)
+        else:
+            task_fitness = min(moved[0], TARGET_SPEED * seconds) - 0.5 * abs(moved[1])
         return (task_fitness - 0.002 * energy - smooth * jerk - (1.0 if fell else 0.0)
                 - strictness * (0.3 * slid + touched + 0.2 * unstable))
 
