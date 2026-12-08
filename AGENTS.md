@@ -9,7 +9,7 @@ model is not enough, on the robot itself. The README's Goals say what it should 
 
 ## Priorities
 
-Prefer a vertical slice over polishing one layer: once the runs under way end, get every layer working together on the
+Prefer a walking skeleton over polishing one layer: once the runs under way end, get every layer working together on the
 robot in its simplest form (the README's Goals > Plan), then improve the layer that limits it most.
 
 ## Choosing methods

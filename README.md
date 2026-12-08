@@ -183,9 +183,9 @@ Later a network can learn to give a good command at once, without the search: a 
 
 Optimistic: possible in principle, but with no guarantees on this hardware.
 
-Next, once the runs under way end (omni on flat ground, omni on bumps, modular walk from zero on bumps): a vertical
-slice, every layer below in its simplest form, working together on the robot, to find where the real bottlenecks are.
-Then improve one layer at a time.
+Next, once the runs under way end (omni on flat ground, omni on bumps, modular walk from zero on bumps): a walking
+skeleton, every layer below in its simplest form, working together on the robot end to end, to find where the real
+bottlenecks are. Then improve one layer at a time.
 
 - Sense: the ultrasonic range finder (simpler than the camera).
 - Drive: one, wandering without bumping into things (the distance covered, minus collisions).
