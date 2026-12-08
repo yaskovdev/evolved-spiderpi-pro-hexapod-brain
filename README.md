@@ -134,7 +134,10 @@ To live on its own, the robot needs motivation. Candidates from the research on 
 
 - **Homeostasis:** "hunger" grows with time, "food" is coloured blocks it finds with the camera and picks up with the
   arm. "Fatigue" is the temperature of the servos: a natural need to rest that also looks after the hardware. On the
-  power supply there is no charge to keep up, but later it could save energy, or "charge" at a certain place.
+  power supply there is no charge to keep up, so a virtual battery stands in for it: it drains even at rest (so that
+  standing still is not the best strategy), faster when walking, and fills when the robot "eats": stands close to an
+  AprilTag ("food") for a few seconds, as its own camera sees. The brain sees only the charge, not the rule, which must
+  be strict, or evolution will cheat it. The model gets the same battery and food.
 - **Curiosity:** a reward for what it cannot predict yet (Schmidhuber; Oudeyer).
 - **Empowerment:** a drive towards states where it can influence more, such as not falling over or getting stuck
   (Klyubin, Polani, Nehaniv; Salge).
