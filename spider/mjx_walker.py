@@ -20,10 +20,10 @@ import mujoco
 import numpy as np
 from mujoco import mjx
 
-from spider.brains import COMMAND, INPUTS, MAX_OFFSET, ModularBrain
+from spider.brains import COMMAND, GRAVITY_SMOOTHING, INPUTS, MAX_OFFSET, ModularBrain
 from spider.model import TERRAIN_CELLS, TERRAIN_SIZE, build_xml
-from spider.walker import (CLOCK_HZ, CONTROL_HZ, SEGMENTS, SIDE_SPEED, TARGET_SPEED, TURN_RATE, Walker, commands,
-                           segments)
+from spider.walker import (CLOCK_HZ, CONTROL_HZ, ROLL_STEP, SEGMENTS, SIDE_SPEED, TARGET_SPEED, TURN_RATE, Walker,
+                           commands, segments, sensing)
 
 RANDOMISED = ("body_mass", "body_inertia", "geom_friction", "actuator_gainprm", "actuator_biasprm",
               "actuator_forcerange", "dof_damping")
@@ -169,7 +169,7 @@ class GpuWalker:
         nx, ny = TERRAIN_CELLS
         field = np.zeros((rows * ny, columns * nx))
         spacing = 2 * TERRAIN_SIZE[0] / (nx - 1)
-        out = {name: [] for name in RANDOMISED + ("speed", "tau", "delay", "noise", "start", "commands")}
+        out = {name: [] for name in RANDOMISED + ("speed", "tau", "delay", "noise", "shaking", "start", "commands")}
         for k, seed in enumerate(seeds):
             rng = np.random.default_rng(seed)
             speed, tau, delay, noise = w.randomise(rng if randomise else None)
@@ -180,6 +180,7 @@ class GpuWalker:
             out["delay"].append(delay)
             out["noise"].append(rng.normal(0, noise, (steps, 18)) if noise else np.zeros((steps, 18)))
             out["commands"].append(commands(seed, task))
+            out["shaking"].append(sensing(seed, steps, randomise))
             column, row = k % columns, k // columns
             out["start"].append([spacing * (column * nx - (columns * nx - nx) / 2),
                                  spacing * (row * ny - (rows * ny - ny) / 2)])
@@ -202,6 +203,8 @@ class GpuWalker:
         stand = jnp.asarray(w.stand, dtype=jnp.float32)
         low, high = jnp.asarray(w.low, jnp.float32), jnp.asarray(w.high, jnp.float32)
         body, tibia = self.body, jnp.asarray(self.tibia)
+        accelerometer = int(w.accelerometer)
+        odd = jnp.arange(18) % 2
         foot_sensors, ground_sensor = jnp.asarray(self.foot_sensors), self.ground_sensor
         dt = float(m.opt.timestep)
         substeps, settle = w.substeps, self.settle
@@ -242,19 +245,25 @@ class GpuWalker:
             t0 = d.time
             max_move = s["speed"][seed] * dt
             lag = jnp.minimum(1.0, dt / s["tau"][seed])
-            delay, noise = s["delay"][seed], s["noise"][seed]
+            delay, noise, shaking = s["delay"][seed], s["noise"][seed], s["shaking"][seed]
 
             def control(carry, k):
                 (d, target, command, brain, energy, slid, touched, unstable, alive, end, track, jerk, last,
-                 before_last) = carry
+                 before_last, angles, gravity) = carry
                 t = d.time - t0
                 up = d.xmat[body]
                 before, facing = d.qpos[:2], heading(up)
+                # walker.Walker.episode: half the servos read, the accelerometer's gravity smoothed, the roll rate in steps.
+                angles = jnp.where(odd == k % 2, d.qpos[7:] - stand + noise[k], angles)
+                acceleration = d.sensordata[accelerometer:accelerometer + 3] / 9.81 + shaking[k]
+                sample = -acceleration / jnp.linalg.norm(acceleration)
+                gravity = jnp.where(k == 0, sample, gravity + GRAVITY_SMOOTHING * (sample - gravity))
+                spin = d.qvel[3:6].at[0].set(ROLL_STEP * jnp.round(d.qvel[3] / ROLL_STEP))
                 x = jnp.concatenate([
                     jnp.stack([jnp.sin(2 * math.pi * CLOCK_HZ * t), jnp.cos(2 * math.pi * CLOCK_HZ * t)]),
-                    d.qpos[7:] - stand + noise[k],
-                    -up[2, :],
-                    d.qvel[3:6] / 5,
+                    angles,
+                    gravity,
+                    spin / 5,
                     s["commands"][seed][part[k]],
                 ])
                 brain, out = step_brain(params, brain, x)
@@ -286,13 +295,14 @@ class GpuWalker:
                 fell = (d.xmat[body][2, 2] < 0.3) | (d.qpos[2] < 0.04)
                 alive = alive & ~fell
                 return (d, target, command, brain, energy, slid, touched, unstable, alive, end, track, jerk, new,
-                        last), None
+                        last, angles, gravity), None
 
             zero = jnp.float32(0)
             carry = (d, stand, stand, init_brain(params), zero, zero, zero, zero, jnp.array(True), start,
-                     jnp.zeros((3, SEGMENTS), jnp.float32), zero, stand, stand)
+                     jnp.zeros((3, SEGMENTS), jnp.float32), zero, stand, stand, d.qpos[7:] - stand,
+                     jnp.array([0.0, 0.0, -1.0], jnp.float32))
             carry, _ = jax.lax.scan(control, carry, jnp.arange(steps))
-            _, _, _, _, energy, slid, touched, unstable, alive, end, track, jerk, _, _ = carry
+            _, _, _, _, energy, slid, touched, unstable, alive, end, track, jerk, _, _, _, _ = carry
             if task == "turn":
                 # walker.turning_fitness
                 forward, sideways, turned = track

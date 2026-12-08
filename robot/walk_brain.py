@@ -13,7 +13,8 @@ The IMU of the board, measured by tilting and turning the robot: its x points ri
 reads g, the gyro degrees a second. The gyro about y (the body's roll) comes only in steps of 15.6 degrees a second,
 apparently the low byte lost by the board, and the one about x drifts by a few degrees a second, so its bias is measured
 while the robot stands. The brain gets the direction of gravity (from the accelerometer, which also feels the body
-accelerating) and the turn rates in the body's frame, as in the simulation; with "level" it gets a level, still body.
+accelerating, smoothed as in the simulation) and the turn rates in the body's frame; with "level" it gets a level,
+still body (the IMU is still read and logged).
 
 After the walk the robot lowers its body to the floor and releases its servos, to save the battery (released, it would
 stand on the friction of its gears, but falls over when touched). With "hold" it keeps standing.
@@ -33,7 +34,7 @@ import numpy as np
 sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board
 
-from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS
+from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS, smoothed_gravity
 from spider.model import JOINT_RANGES, stand_pose
 from spider.stock import CALIBRATION
 
@@ -80,12 +81,11 @@ def gyro_bias(board, seconds=1.0):
 
 
 def body_imu(sample, bias):
-    """Gravity's direction and the turn rates (radians a second, divided by 5 as the simulation feeds them) in the
+    """The acceleration (g) and the turn rates (radians a second, divided by 5 as the simulation feeds them) in the
     body's frame: x forward, y left, z up."""
     ax, ay, az = sample[:3]
-    gravity = -np.array([ay, -ax, az])
     gx, gy, gz = np.radians(sample[3:] - bias)
-    return gravity / np.linalg.norm(gravity), np.array([gy, -gx, gz]) / 5
+    return np.array([ay, -ax, az]), np.array([gy, -gx, gz]) / 5
 
 
 def lie_down(board):
@@ -115,7 +115,7 @@ def main(path, seconds, level=False, hold=False, turns="0", ahead="1", aside="0"
     bias = gyro_bias(board)
     plans = [plan(turns), plan(ahead), plan(aside)]
     steps = int(seconds * CONTROL_HZ)
-    sense = None
+    gravity, spin = None, np.zeros(3)
     angles = stand.copy()
     log = []
     period = 1 / CONTROL_HZ
@@ -131,13 +131,12 @@ def main(path, seconds, level=False, hold=False, turns="0", ahead="1", aside="0"
         x[COMMAND:] = [p[min(k * len(p) // steps, len(p) - 1)] for p in plans]
         x[0], x[1] = math.sin(2 * math.pi * CLOCK_HZ * t), math.cos(2 * math.pi * CLOCK_HZ * t)
         x[2:20] = angles - stand
-        sample = None if level else imu(board, 0.012)
-        if sample is not None:
-            sense = body_imu(sample, bias)
-        if sense is None:
-            x[20:23], x[23:26] = (0.0, 0.0, -1.0), 0.0
-        else:
-            x[20:23], x[23:26] = sense
+        sample = imu(board, 0.012)
+        if sample is not None and not level:
+            acceleration, spin = body_imu(sample, bias)
+            gravity = smoothed_gravity(gravity, acceleration)
+        x[20:23] = (0.0, 0.0, -1.0) if gravity is None else gravity
+        x[23:26] = spin
         target = np.clip(stand + brain(x), LOW, HIGH)
         command(board, target, period)
         log.append([round(time.time() - start, 4), pulses(angles).tolist(), pulses(target).tolist(),

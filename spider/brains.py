@@ -6,6 +6,9 @@ which is what the evolution searches.
 
 The inputs x hold the INPUTS senses and then COMMANDS commands, each from -1 to 1: the rate to turn at (1 left), the
 speed forward (1 forward) and the speed sideways (1 left). SteerBrain listens to the first, OmniBrain to all three.
+
+Gravity comes from the accelerometer, which also feels the body shaking at every step, so it is smoothed the same way in
+the model and on the robot: each sample moves the estimate GRAVITY_SMOOTHING of the way to it.
 """
 import math
 
@@ -17,6 +20,7 @@ MAX_OFFSET = 0.7
 INPUTS = 2 + 18 + 3 + 3
 COMMAND = INPUTS
 COMMANDS = 3
+GRAVITY_SMOOTHING = 0.3
 OUTPUTS = 18
 
 
@@ -220,3 +224,9 @@ BRAINS = {"flat": FlatBrain, "modular": ModularBrain, "cpg": CpgBrain, "reflex":
 # Brains a run can start from, as another kind: (from, to) -> conversion of the parameters.
 WIDER = {("modular", "steer"): SteerBrain.from_modular, ("modular", "omni"): OmniBrain.from_modular,
          ("steer", "omni"): OmniBrain.from_steer}
+
+
+def smoothed_gravity(estimate, acceleration):
+    """The next estimate of gravity's direction (body frame) from an accelerometer sample (g, body frame); None at first."""
+    sample = -np.asarray(acceleration) / np.linalg.norm(acceleration)
+    return sample if estimate is None else estimate + GRAVITY_SMOOTHING * (sample - estimate)

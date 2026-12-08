@@ -10,13 +10,17 @@ Every control period it sets the target angles of the servos, as offsets from th
 The servos are modelled beyond the position actuators of MuJoCo: a command arrives after a delay, and the target
 follows it with a first-order lag (as the real servos do), no faster than the servo can turn. Every episode the physics is randomised (masses, friction, servo strength
 and speed, damping, delay, sensor noise), so that what evolves does not depend on the details the model gets wrong.
+
+The senses are as the robot's (sensing): each period only half the servos are read, in turn; gravity comes from the
+accelerometer, which also feels the body shaking (the real one shakes more than the model, so a random vibration is
+added), smoothed as on the robot; the gyro's roll rate comes in steps of 15.6 degrees a second.
 """
 import math
 
 import mujoco
 import numpy as np
 
-from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS
+from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS, smoothed_gravity
 from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
                           stand_pose)
 
@@ -29,6 +33,8 @@ TARGET_SPEED = 0.2
 SEGMENTS = 3
 TURN_RATE = 0.5
 SIDE_SPEED = 0.1
+# The real gyro's roll rate comes only in these steps (rad/s): the board loses the low byte.
+ROLL_STEP = math.radians(15.6)
 
 
 def commands(seed, task="turn"):
@@ -45,6 +51,19 @@ def commands(seed, task="turn"):
         c = np.random.default_rng([seed, 3]).uniform(-1, 1, (SEGMENTS, COMMANDS))
         c[:, 1:] /= np.maximum(1.0, np.hypot(c[:, 1], c[:, 2]))[:, None]
     return c
+
+
+def sensing(seed, steps, randomise=True):
+    """
+    The accelerometer's error in each control step of a seed's episode (g, body frame): a vibration the model's body
+    does not have (white, its strength drawn per episode; standing still the real one is 50 times quieter) and a
+    small offset (the board not quite level). From a stream of its own, so that the other draws stay as they were.
+    """
+    rng = np.random.default_rng([seed, 4])
+    strength, offset, white = rng.uniform(0.05, 0.2), rng.normal(0, 0.02, 3), rng.normal(0, 1, (steps, 3))
+    if not randomise:
+        strength, offset = 0.12, np.zeros(3)
+    return offset + strength * white
 
 
 def segments(steps):
@@ -102,6 +121,7 @@ class Walker:
         self.foot_order = [m.geom(f"{leg}_foot").id for leg in self.leg_names()]
         self.feet_down = set()
         self.gyro = m.sensor("gyro").adr[0]
+        self.accelerometer = m.sensor("accelerometer").adr[0]
         self.substeps = round(1 / CONTROL_HZ / m.opt.timestep)
 
     @staticmethod
@@ -235,6 +255,9 @@ class Walker:
         asked = commands(seed, task)
         part = segments(steps)
         forward, sideways, turned = np.zeros(SEGMENTS), np.zeros(SEGMENTS), np.zeros(SEGMENTS)
+        shaking = sensing(seed, steps, randomise)
+        angles = d.qpos[7:] - self.stand
+        gravity = None
         for k in range(steps):
             t = d.time - t0
             up = d.xmat[self.body].reshape(3, 3)
@@ -243,9 +266,15 @@ class Walker:
             x[COMMAND:] = asked[part[k]]
             x[0] = math.sin(2 * math.pi * CLOCK_HZ * t)
             x[1] = math.cos(2 * math.pi * CLOCK_HZ * t)
-            x[2:20] = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand
-            x[20:23] = -up[2, :]
-            x[23:26] = d.sensordata[self.gyro:self.gyro + 3] / 5
+            read = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand
+            angles[k % 2::2] = read[k % 2::2]
+            x[2:20] = angles
+            acceleration = d.sensordata[self.accelerometer:self.accelerometer + 3] / 9.81 + shaking[k]
+            gravity = smoothed_gravity(gravity, acceleration)
+            x[20:23] = gravity
+            spin = d.sensordata[self.gyro:self.gyro + 3].copy()
+            spin[0] = ROLL_STEP * np.round(spin[0] / ROLL_STEP)
+            x[23:26] = spin / 5
             new = np.clip(self.stand + brain(x), self.low, self.high)
             jerk += np.square(new - 2 * last + before_last).sum() / CONTROL_HZ
             before_last, last = last, new

@@ -105,8 +105,25 @@ weights without the test falling, so its units probably work as switches, which 
 Not tried on the real robot yet.
 
 mod4 (`gaits/mod4.npz`) is mod3 trained on with `--smooth 0.3` (sigma 0.05: 0.3 broke it, its weights are large; 1000
-generations): nearly as fast (1.72 without the penalty against 1.75) with a third of the jerk (0.66 against 1.87). Not
-tried on the real robot yet.
+generations): nearly as fast (1.72 without the penalty against 1.75) with a third of the jerk (0.66 against 1.87).
+
+On the real robot mod4, turn2 and omni1 (below) twitched and floundered instead of walking. Its logs show why: the
+commands changed about ten times as sharply as in the model (the RMS of their second difference 93–109 servo pulses
+against 10.5), and replaying the logged senses through the brain offline, the jerk goes with gravity. The model fed the
+body's exact orientation, the robot the accelerometer, which also feels every foot landing: from one period to the next
+its gravity changed by 0.2–0.35, the model's by 0.003. The brains evolved for many episodes have strong weights, and the
+noise drives them into a loop with the body's shaking. With gravity fed as level (`level`) the same brains walked
+smoothly on the real robot: RMS 15–19 (`robot/captures/walk_*_level.json`). Walking that way the real accelerometer
+still shakes more than the model's (its steps 0.14–0.2 g against 0.06–0.09), standing it is quiet (0.002 g;
+`imu_standing.json`).
+
+So now the model senses as the robot does: gravity comes from the model's accelerometer with an added vibration
+(0.05–0.2 g, drawn per episode) and a small offset, smoothed the same way in the model and on the robot
+(`GRAVITY_SMOOTHING` in `spider/brains.py`: each sample moves the estimate 0.3 of the way); each period only half the
+servos are read, in turn, as `walk_brain.py` does; the roll rate comes in the gyro's steps. Without the smoothing the
+model now reproduces the real jerk (mod4 76–86, mod2 42–170); with it, 25–31. The gaits' scores with these senses are
+a little lower (mod4 1.43 against 1.50 on the first test seed with nominal physics), as they were evolved with the
+clean ones.
 
 ## Goals
 
