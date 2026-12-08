@@ -339,6 +339,24 @@ ahead=1,-1,0 aside=0,0,1`.
 .venv/bin/python -m spider.evolve --gpu --run runs/omni --brain omni --task omni --hidden 8 --start gaits/turn2.npz --sigma 0.05 --ramp 0 --population 96 --episodes 8 --smooth 0.3
 ```
 
+omni1 (`gaits/omni1.npz`) is the run above, 1500 generations: test 0.50 (from about -1.5 at the start), 0.63 without
+the penalty, jerk 0.45, half of turn2's. In the model, asked each command for 10 s (asked in brackets):
+
+| command | forward, cm/s | sideways, cm/s | turn, °/s |
+|---|---|---|---|
+| forward | 18.9 (20) | 0.0 (0) | 0.0 (0) |
+| back | -15.5 (-20) | 0.2 (0) | 0.0 (0) |
+| left | -0.6 (0) | 7.7 (10) | -0.3 (0) |
+| right | -0.5 (0) | -7.7 (-10) | 0.4 (0) |
+| forward-left | 13.3 (14) | 7.1 (7) | 0.0 (0) |
+| turn left | 0.9 (0) | -1.2 (0) | 28.0 (28.6) |
+| turn right | 1.0 (0) | 1.1 (0) | -27.7 (-28.6) |
+| forward, turning left | 17.3 (20) | 0.0 (0) | 26.2 (28.6) |
+| stand | 0.0 (0) | 0.0 (0) | 0.1 (0) |
+
+With `--smooth 0.1` and sigma 0.1 it followed the commands a little more closely (back -16.1, sideways 8.6) with more
+jerk (0.56). Not tried on the real robot yet.
+
 ## Acknowledgements
 
 Thanks to [Hiwonder](https://www.hiwonder.com) for the CAD assembly of the SpiderPi Pro, used to check the model.
