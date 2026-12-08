@@ -7,6 +7,11 @@ watched by the agent, which closes the loop on its own: runs brains on the real 
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
 model is not enough, on the robot itself. The README's Goals say what it should learn to want.
 
+## Priorities
+
+Prefer a vertical slice over polishing one layer: once the runs under way end, get every layer working together on the
+robot in its simplest form (the README's Goals > Plan), then improve the layer that limits it most.
+
 ## Choosing methods
 
 Evolution is not a goal in itself: use the method that suits the task best. Gradient descent suits what has a right
@@ -35,4 +40,9 @@ Improve the stand when it becomes the bottleneck, not before. So far:
   `cv2.CAP_AVFOUNDATION`. With the dimmest floor lamp on it sees the robot well; in the dark it sees nothing, so night
   runs need a lamp. Still to do: mount it high, looking down (from 2.5 m it covers about 3.0 × 1.7 m), clear about
   1.5 × 1.5 m of floor of cables, and print ArUco markers for the robot's back and the corners of the floor.
+- A Canyon CNS-CWC5 (1080p, a 1/4" tripod thread). Uncompressed it gives 1080p at only 5 fps over USB 2.0, and ffmpeg
+  picks that format; AVFoundation's `420v` format (decoded on the Mac) gives 1080p at up to 30 fps (19 fps in dim
+  light), recorded with an `AVCaptureMovieFileOutput`.
+- An iPhone as a Continuity Camera (1920 × 1440 at 60 fps through ffmpeg's avfoundation with
+  `-use_wallclock_as_timestamps 1`); only its 1× lens is available on the Mac.
 - A bench power supply is to replace the battery for long experiments.

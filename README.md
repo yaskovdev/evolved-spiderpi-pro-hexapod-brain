@@ -183,6 +183,18 @@ Later a network can learn to give a good command at once, without the search: a 
 
 Optimistic: possible in principle, but with no guarantees on this hardware.
 
+Next, once the runs under way end (omni on flat ground, omni on bumps, modular walk from zero on bumps): a vertical
+slice, every layer below in its simplest form, working together on the robot, to find where the real bottlenecks are.
+Then improve one layer at a time.
+
+- Sense: the ultrasonic range finder (simpler than the camera).
+- Drive: one, wandering without bumping into things (the distance covered, minus collisions).
+- Higher brain: a tiny network from the range to the turn, forward and sideways commands, evolved in a flat world on the
+  GPU where the robot is a disc moving as omni2 does the commands (with its measured errors as noise).
+- Walking brain: omni2 as it is.
+- On the robot: both brains on the Pi in one loop.
+- The overhead camera only records the path, to compare it with the flat world.
+
 1. **Smooth walking and turning, then any direction on command.**
    - Smoothness as in CAPS ([arXiv:2012.06644](https://arxiv.org/abs/2012.06644)): besides the jerk penalty, penalise
      jumps of the outputs under small sensor noise, and add the same low-pass filter on the outputs in the model and on
