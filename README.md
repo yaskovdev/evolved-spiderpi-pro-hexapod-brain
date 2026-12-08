@@ -432,9 +432,11 @@ jerk (0.56). On the real robot omni1 twitched (see Matching the model to it). om
 trained on with the robot's senses: it follows the commands as well or a little better (back -16.6, sideways 8.3, turns
 28.8 and -28.6, turning at most 0.4 °/s while asked to go straight) with half the jerk.
 
-Of the IMU, only the gyro's yaw rate matters, and only to omni2: with it held at zero omni2 scores 0.38 instead of 0.67
-(0.30 instead of 0.52 on 3 cm bumps), so it steers by how fast it turns; with gravity or the other gyro axes held at
-standing, or for mod5 with the whole IMU held, the scores stay within 0.015 (`walk_brain.py` subtracts the gyro's bias).
+Of the IMU, only the gyro's yaw rate matters, and only to the brains asked to turn: with it held at zero omni2 scores 0.38
+instead of 0.67 (0.30 instead of 0.52 on 3 cm bumps) and turn3 1.18 instead of 1.38, so they steer by how fast they
+turn; with gravity or the other gyro axes held at standing, or for mod5 with the whole IMU held, the scores on flat ground stay within
+0.03 (`walk_brain.py` subtracts the gyro's bias). On bumps, which it never met, turn3 does better without gravity (0.31
+against 0.19).
 
 ## Acknowledgements
 
