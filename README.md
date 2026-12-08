@@ -142,6 +142,23 @@ To live on its own, the robot needs motivation. Candidates from the research on 
 - **Empowerment:** a drive towards states where it can influence more, such as not falling over or getting stuck
   (Klyubin, Polani, Nehaniv; Salge).
 
+Curiosity and empowerment serve survival too, but their worth cannot be computed, so they are drives of their own
+whose weights evolution tunes, as in "Where do rewards come from?" (Singh, Lewis, Barto): the fitness is how long the
+robot lives, the drives only help it. They conflict (to explore or to eat while the battery is low), so their weights
+depend on the robot's state, a small evolved module like neuromodulation.
+
+The drives give no commands themselves; they are terms of one cost, and the higher brain plans with the world model
+(step 6 of the plan) every 1–2 s:
+
+1. Sample a few dozen commands (turn, forward, sideways).
+2. Imagine where each leads: the next state from the world model.
+3. Score each: hunger (how much nearer the food), fatigue (how much it heats the servos), curiosity (how much the
+   ensemble's predictions disagree), empowerment (how different the states reachable from there are), weighted by
+   the state.
+4. Send the best to the walking brain, as the commands now given by hand.
+
+Later a network can learn to give a good command at once, without the search: a habit learned from planning.
+
 ### Plan
 
 Optimistic: possible in principle, but with no guarantees on this hardware.
