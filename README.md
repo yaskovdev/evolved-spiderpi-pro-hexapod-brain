@@ -143,6 +143,8 @@ On the real robot they walk as smoothly as in the model, now without `level` too
 turning 24 °/s left and 31 °/s right where 28.6 °/s is asked; omni2 14.9 (12) going forward, back, left and right for
 2 s each, its heading off by 2° at the end.
 
+![mod4 before the robot's senses, twitching, and mod5 after them, on the real robot](gaits/mod4-mod5-real.gif)
+
 ## Goals
 
 The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
