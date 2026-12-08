@@ -125,6 +125,18 @@ model now reproduces the real jerk (mod4 76–86, mod2 42–170); with it, 25–
 a little lower (mod4 1.43 against 1.50 on the first test seed with nominal physics), as they were evolved with the
 clean ones.
 
+Trained on with these senses (`--smooth 0.3`, sigma 0.05, 1500 generations, population 96 × 8 episodes), the three
+brains got both faster and smoother. On the 16 test seeds, without the jerk penalty, with the penalty itself, and the
+RMS of the second difference of the commands in servo pulses:
+
+| gait | from (its fitness, jerk, commands' jerk) | fitness | jerk | commands' jerk |
+|---|---|---|---|---|
+| mod5 (`gaits/mod5.npz`) | mod4: 1.30, 2.27, 28 | 1.71 | 0.63 | 11 |
+| turn3 (`gaits/turn3.npz`) | turn2: 1.17, 1.92, 24 | 1.38 | 0.85 | 16 |
+| omni2 (`gaits/omni2.npz`) | omni1: 0.45, 1.05, 20 | 0.67 | 0.46 | 12 |
+
+Their commands' jerk is now at or below what the real robot showed walking smoothly with `level` (15–19).
+
 ## Goals
 
 The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
@@ -359,7 +371,8 @@ scores 1.89 on it and turn1 2.97.
 turn2 (`gaits/turn2.npz`) is turn1 trained on with `--smooth 0.3` (sigma 0.08, 1000 generations): its jerk fell to
 0.98, a third of turn1's, while it turns as well (96° and -96° where 95° is asked; 1.37 without the penalty against
 turn1's 1.33). With `--smooth 0.1` the jerk fell to 1.50 at 1.42. A steer brain trained from mod3 the same way did worse
-(test 0.81 with the penalty against turn2's 1.08). Not tried on the real robot yet.
+(test 0.81 with the penalty against turn2's 1.08). On the real robot it twitched (see Matching the model to it);
+turn3 (`gaits/turn3.npz`) is turn2 trained on with the robot's senses.
 
 ```
 .venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
@@ -395,7 +408,9 @@ the penalty, jerk 0.45, half of turn2's. In the model, asked each command for 10
 | stand | 0.0 (0) | 0.0 (0) | 0.1 (0) |
 
 With `--smooth 0.1` and sigma 0.1 it followed the commands a little more closely (back -16.1, sideways 8.6) with more
-jerk (0.56). Not tried on the real robot yet.
+jerk (0.56). On the real robot omni1 twitched (see Matching the model to it). omni2 (`gaits/omni2.npz`) is omni1
+trained on with the robot's senses: it follows the commands as well or a little better (back -16.6, sideways 8.3, turns
+28.8 and -28.6, turning at most 0.4 °/s while asked to go straight) with half the jerk.
 
 ## Acknowledgements
 
