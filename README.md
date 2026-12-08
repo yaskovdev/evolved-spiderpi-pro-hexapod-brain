@@ -190,6 +190,9 @@ Optimistic: possible in principle, but with no guarantees on this hardware.
      ([arXiv:1905.11874](https://arxiv.org/abs/1905.11874)) or skills that only have to differ, as in DIAYN
      ([arXiv:1802.06070](https://arxiv.org/abs/1802.06070)) and DADS
      ([arXiv:1907.01657](https://arxiv.org/abs/1907.01657)); we look at what they do and name them.
+   - The higher brain does not need the legs, so it evolves in a flat world on the GPU, millions of steps a second: the
+     robot a disc that moves as the walking brain does the commands (as measured, with its errors as noise), with the
+     virtual battery, the servos' heat, food tags and the camera's field of view. Only the walking brain needs MuJoCo.
 6. **Optional: imagining the future.** A predictor learned from the robot's own data ("after command X I will be
    there") built into the higher brain, which tries commands in it before acting; evolution shapes how the brain uses
    it, as World Models evolved a controller on top of a learned predictor
