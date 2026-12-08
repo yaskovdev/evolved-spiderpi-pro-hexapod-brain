@@ -99,6 +99,11 @@ mod2 (`gaits/mod2.npz`) is mod1's brain evolved again from zero weights on the f
 4 s with nominal physics (85 ± 8 cm randomised), the real robot 87 cm, about straight with a slight turn to the left
 (`robot/captures/walk_mod2_imu.json`): a gait evolved on the fitted servos walks on the real robot as in the model.
 
+mod3 (`gaits/mod3.npz`) is the same from zero weights with a population of 384 × 8 episodes, 800 generations: test
+1.75, as jerky as mod2 (1.87 against 1.89 on `--smooth`'s measure, below). Its step size grew to over 20 times the
+weights without the test falling, so its units probably work as switches, which do not care how large the weights are.
+Not tried on the real robot yet.
+
 ## Goals
 
 The robot is to become a continuous evolutionary experiment: living on a power supply, watched by an agent that runs
@@ -306,6 +311,10 @@ but jerkily: its targets change 1.6 times as much from one period to the next as
 The model's servos follow anything, so jerks cost a brain nothing there. `--smooth` weighs a penalty for them: the
 squared second differences of the brain's targets, summed over the joints and the steps, per second. Over 10 s mod2
 scores 1.89 on it and turn1 2.97.
+
+turn2 (`gaits/turn2.npz`) is turn1 trained on with `--smooth 0.3` (sigma 0.08, 1000 generations): its jerk fell to
+0.98, a third of turn1's, while it turns as well (96° and -96° where 95° is asked; 1.37 without the penalty against
+turn1's 1.33). With `--smooth 0.1` the jerk fell to 1.50 at 1.42. Not tried on the real robot yet.
 
 ```
 .venv/bin/python -m spider.evolve --gpu --run runs/turn --brain steer --task turn --hidden 8 --start gaits/mod2.npz --sigma 0.1 --ramp 0 --population 96 --episodes 8
