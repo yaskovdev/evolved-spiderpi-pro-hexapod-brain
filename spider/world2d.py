@@ -8,7 +8,8 @@ The drive is to wander without bumping into things: the fitness is the floor are
 COLLISION square metres for every second in contact with a wall or an obstacle. The distance walked would be cheated by
 circling in the open.
 
-The disc's speeds for commands of 1 are omni3's in MuJoCo (wiki, Walking on command); every episode scales them
+The disc's speeds for commands of 1 are omni3's on the real robot (wiki, Robot sessions, session 0; MuJoCo's are
+0.195, 0.168, 0.088 m/s and 29 degrees a second, about 20 % slower straight ahead); every episode scales them
 by its own errors and adds a drift, and the robot reaches a new command with a lag. The walking brain was evolved with
 commands held for seconds, so the higher brain decides every DECIDE seconds.
 
@@ -31,7 +32,7 @@ DT = 0.1
 SECONDS = 60.0
 DECIDE = 1.0
 RADIUS = 0.28
-FORWARD, BACK, SIDE, TURN = 0.195, 0.168, 0.088, math.radians(29.0)
+FORWARD, BACK, SIDE, TURN = 0.24, 0.20, 0.093, math.radians(31.0)
 LAG = 0.5
 SPEED_ERROR = 0.1
 DRIFT, TURN_DRIFT = 0.01, math.radians(1.0)
