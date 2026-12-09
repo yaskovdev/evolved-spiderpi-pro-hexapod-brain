@@ -1,0 +1,19 @@
+== side-tread 1796816943.861742869
+walked 8.0 s, 200 periods
+== side-back 1796816964.056444320
+walked 1.48 s, 37 periods
+== side-forward 1796816989.364313634
+walked 3.48 s, 87 periods
+== servo-step 1796817153.592216149
+air-coxa 673 reads
+air-coxa-at-once 655 reads
+air-femur 663 reads
+air-tibia 654 reads
+floor-femurs 659 reads
+floor-coxas 661 reads
+== side-turn 1796817716.536361131
+walked 2.88 s, 72 periods
+== side-aside 1796817742.393869710
+walked 4.0 s, 100 periods
+== side-aside-left 1796817772.721778394
+walked 6.0 s, 150 periods
