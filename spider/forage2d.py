@@ -117,14 +117,17 @@ def world(seeds, foods=FOODS):
 
 BARRIER_POST = 0.12
 BARRIER_GAP = 1.0
+BARRIER_CLEAR = 0.6
 
 
-def barrier(half, tags, normals):
+def barrier(half, tags, normals, clear=0.0):
     """A barrier of touching posts (radius BARRIER_POST) across the arena between two tags, through the middle of the
     way between them and across it, with a gap of BARRIER_GAP (m) at its end farther from that middle: the posts'
-    centres."""
+    centres. clear: moved towards the first tag, if need be, to stand that far (m) from the start, which is then on the
+    second tag's side."""
     a, b = tags + 2 * RADIUS * normals
     middle, along = (a + b) / 2, (b - a) / np.linalg.norm(b - a)
+    middle = middle + min(0.0, -middle @ along - clear) * along
     across = np.array([-along[1], along[0]])
     s = np.arange(-4 * half, 4 * half, BARRIER_POST * 1.25)
     s = s[(np.abs(middle + s[:, None] * across) < half).all(axis=1)]
@@ -206,7 +209,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
     away for good at that time (s); block: (time, tags), a barrier (see barrier) goes up at that time between
-    those two tags.
+    those two tags (if at the start, clear of the robot: BARRIER_CLEAR).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
@@ -224,7 +227,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
         w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
     arena, tags, normals = world(seeds, foods)
     if block is not None:
-        posts = [barrier(h, t[list(block[1])], o[list(block[1])]) for h, t, o in zip(arena[0], tags, normals)]
+        clear = BARRIER_CLEAR if block[0] <= 0 else 0.0
+        posts = [barrier(h, t[list(block[1])], o[list(block[1])], clear) for h, t, o in zip(arena[0], tags, normals)]
         k = max(map(len, posts))
         extra = np.stack([np.pad(p, ((0, k - len(p)), (0, 0))) for p in posts])
         arena = (arena[0], np.concatenate([arena[1], extra], 1), np.concatenate([arena[2], np.zeros((s, k))], 1))

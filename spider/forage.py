@@ -39,7 +39,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     arena, tags, normals = forage2d.world([seed], foods)
     posts = []
     if block is not None:
-        posts = forage2d.barrier(arena[0][0], tags[0][list(block[1])], normals[0][list(block[1])])
+        posts = forage2d.barrier(arena[0][0], tags[0][list(block[1])], normals[0][list(block[1])],
+                                 forage2d.BARRIER_CLEAR if block[0] <= 0 else 0.0)
         arena = (arena[0], np.concatenate([arena[1], posts[None]], 1),
                  np.concatenate([arena[2], np.full((1, len(posts)), forage2d.BARRIER_POST)], 1))
     turn = -world2d.Discs([seed], 1).heading[0]
@@ -59,7 +60,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     tag_geoms = [m.geom(f"tag{i}").id for i in range(len(tags))]
     # The barrier's posts wait under the floor.
     post_geoms = [m.geom(f"arena_obstacle{world2d.OBSTACLES + i}").id for i in range(len(posts))]
-    m.geom_pos[post_geoms, 2] -= 2 * HEIGHT
+    if block is not None and block[0] > 0:
+        m.geom_pos[post_geoms, 2] -= 2 * HEIGHT
     sonar = m.site("sonar").id
     groups = np.array([0, 1, 0, 0, 0, 0], np.uint8)
     hit = np.zeros(1, np.int32)
@@ -71,6 +73,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
              "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1,
              "bumped": False, "overheated": False, "time": 0.0, "eaten": []}
+    if remove is not None and remove[0] <= 0:
+        state["gone"][list(remove[1])] = np.inf
     room = float(np.random.default_rng([seed, 37]).uniform(*forage2d.ROOM))
     state["temperature"] = room + float(np.random.default_rng([seed, 31]).uniform(0, 20))
 
