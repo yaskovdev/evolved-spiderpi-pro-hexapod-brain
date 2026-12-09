@@ -211,8 +211,11 @@ class Planner:
     its guess of how long eaten food takes to come back.
     """
 
-    def __init__(self, model, params, copies, life, device="cpu"):
+    def __init__(self, model, params, copies, life, device="cpu", horizon=HORIZON, forget=False):
         self.model, self.copies, self.life, self.device = model, copies, life, device
+        # For the ablations: how many decisions ahead it imagines, and whether it forgets the world (the map, the
+        # cells visited, the food) at every decision, keeping only what it senses now.
+        self.horizon, self.forget = horizon, forget
         n = len(params)
         t = torch.tensor(np.asarray(params), dtype=torch.float32, device=device)
         self.weights = t[:, :START.size].reshape(n, len(DRIVES), FEATURES)
@@ -222,7 +225,7 @@ class Planner:
         self.food = torch.zeros(n, TAG_LIMIT, 3, device=device)
         self.known = torch.zeros(n, TAG_LIMIT, dtype=torch.bool, device=device)
         self.until = torch.zeros(n, TAG_LIMIT, device=device)
-        self.plan = torch.zeros(n, HORIZON, 3, device=device)
+        self.plan = torch.zeros(n, horizon, 3, device=device)
         self.previous = torch.zeros(n, 3, device=device)
         self.battery = None
         self.gain_sums = torch.full((n, 2, 3), PRIOR, device=device)
@@ -337,12 +340,16 @@ class Planner:
         heading = torch.tensor(o["heading"], dtype=torch.float32, device=dev)
         temperature = torch.tensor(o["temperature"], dtype=torch.float32, device=dev)
         overheated = torch.tensor(o["overheated"], dtype=torch.float32, device=dev)
+        if self.forget:
+            for memory in (self.grid, self.visits, self.food, self.until):
+                memory.zero_()
+            self.known.zero_()
         self.remember(o, pos, heading)
         available = self.known & (self.until <= o["time"])
         w = self.drive_weights(self.battery, temperature, available.any(-1))
         # The candidates: the last plan shifted, it with noise, and standing still.
         start = torch.cat([self.plan[:, 1:], self.plan[:, -1:]], 1)
-        noise = torch.randn(n, SAMPLES, HORIZON, 3, device=dev, generator=self.generator) * NOISE
+        noise = torch.randn(n, SAMPLES, self.horizon, 3, device=dev, generator=self.generator) * NOISE
         plans = (start[:, None] + noise).clamp(-1, 1)
         plans[:, 0] = start
         plans[:, 1] = 0
@@ -358,7 +365,7 @@ class Planner:
                             dtype=torch.float32, device=dev)
         around = torch.cat([ring * (RADIUS + gap) for gap, _ in RINGS])
         counts = torch.tensor([weight for _, weight in RINGS], device=dev)
-        for t in range(HORIZON):
+        for t in range(self.horizon):
             command = plans[:, :, t] * (1 - stopped)[..., None]
             y = self.model(features(command, previous, temp, stopped))
             mean, spread = y.mean(0), y.std(0)
@@ -392,14 +399,15 @@ class Planner:
         return command.cpu().numpy()
 
 
-def make_planner(model, params, seeds, life, device="cpu"):
+def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forget=False):
     """A planner for every brain (rows of params) in every seed's episode, in run's order."""
     params = np.atleast_2d(params)
-    return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device)
+    return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device, horizon, forget)
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu"):
-    planner = make_planner(model, params, seeds, args.life, device)
+    planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
+                           getattr(args, "forget", False))
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner)
 
@@ -534,6 +542,8 @@ def main():
         s.add_argument("--margin", type=float)
         s.add_argument("--seconds", type=float)
         s.add_argument("--device", default=default_device())
+        s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
+        s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show}[args.command](args)
 
