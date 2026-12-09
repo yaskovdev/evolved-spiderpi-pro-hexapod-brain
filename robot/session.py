@@ -5,10 +5,11 @@ the robot up, waits for Enter, runs and saves its data into sessions/<date-time>
 sonar_probe.json, each walk in <step>.json, everything printed in session.log, notes in notes.txt). Before each step
 that moves the servos it reads the battery.
 
-    python3 session.py [--forage] [--from STEP] [--only STEP,STEP] [--list] [--sim]
+    python3 session.py [--forage | --heat] [--from STEP] [--only STEP,STEP] [--list] [--sim]
 
 With --forage the steps are the foraging session's instead (the camera and the forager, issue #8): two AprilTags
-(tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor.
+(tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor. With --heat,
+the servos' heating and cooling (heat_test.py), for the fatigue drive: about 16 minutes on its own.
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the
@@ -104,7 +105,13 @@ FORAGE_STEPS = [
       for i in (1, 2)],
     temps("temps-after-walks", LYING + "Right after the last walk: how much the walks heated the servos."),
 ]
-MINUTES = {"sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7, "tag_camera.py": 0.7,
+HEAT_STEPS = [
+    ("heat", "On a clear patch of floor, at least 0.5 m from anything; note the room's temperature (n). It walks 10 "
+             "minutes turning in place, left and right in turn, reading the servos' temperatures every minute, then "
+             "lies 5 minutes cooling.",
+     ["heat_test.py", OMNI, "walk=10", "rest=5"], True),
+]
+MINUTES = {"heat_test.py": 16, "sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7, "tag_camera.py": 0.7,
            "forage_robot.py": 2.5,
            "servo_temps.py": 0.2}
 
@@ -157,8 +164,9 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--sim", action="store_true")
     parser.add_argument("--forage", action="store_true")
+    parser.add_argument("--heat", action="store_true")
     args = parser.parse_args()
-    steps = FORAGE_STEPS if args.forage else STEPS
+    steps = FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else STEPS
     if args.start:
         steps = steps[[s[0] for s in steps].index(args.start):]
     if args.only:
