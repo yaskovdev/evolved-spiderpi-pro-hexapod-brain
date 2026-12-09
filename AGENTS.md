@@ -17,6 +17,12 @@ the skeleton in the model first and see how far the best brains can take the rob
 shows to be interesting, or what the model needs from it to go on, and closes the gap between the two step by step.
 Running dull behaviour on the robot is as dull as it sounds.
 
+The model's worlds need not be as plain as the room: several levels, ramps and stairs, varied obstacles, other actors
+(prey, rivals, a "person"), an environment that changes, and worlds that grow harder as the brains get better (open-
+ended, as in POET, arXiv:1901.01753, and OMNI-EPIC, arXiv:2405.15568). Building such a world for real is worth it only
+when the model cannot go on without what the real world would tell it, or when a result in the model is so good that we
+want to see it for real.
+
 ## Choosing methods
 
 Evolution is not a goal in itself, and no method is ruled out: use whatever works best, and compare where in doubt.
