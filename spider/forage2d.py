@@ -136,6 +136,26 @@ def barrier(half, tags, normals, clear=0.0):
     return middle + s[s < s.max() - BARRIER_GAP][:, None] * across
 
 
+def changes(seed, foods=FOODS):
+    """The changes to the seed's world for a changing world (see run's changing): (remove, block) as run's, or None.
+    A quarter of the episodes each: no change; two tags taken away midway; that and then a barrier between the two
+    left; the two tags and the barrier there from the start (half of these without the tag on the robot's side)."""
+    if foods < 3:
+        return None, None
+    rng = np.random.default_rng([seed, 41])
+    kind = rng.integers(4)
+    tags = rng.permutation(foods)
+    pair, others = [int(t) for t in tags[:2]], [int(t) for t in tags[2:]]
+    if kind == 0:
+        return None, None
+    if kind == 1:
+        return (float(rng.uniform(100, 500)), others), None
+    if kind == 2:
+        time = float(rng.uniform(100, 400))
+        return (time, others), (time + float(rng.uniform(30, 200)), pair)
+    return (0.0, others + pair[1:] * int(rng.random() < 0.5)), (0.0, pair)
+
+
 def camera(discs, tags, normals, gone, rng):
     """The nearest tag each disc's camera sees: whether, its bearing (radians) and distance (m), and which (-1 none)."""
     n = len(discs.pos)
@@ -202,14 +222,15 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
         foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
-        block=None):
+        block=None, changing=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
     away for good at that time (s); block: (time, tags), a barrier (see barrier) goes up at that time between
-    those two tags (if at the start, clear of the robot: BARRIER_CLEAR).
+    those two tags (if at the start, clear of the robot: BARRIER_CLEAR); remove and block may also be lists, one for
+    each seed (None: no change); changing: each seed's own changes (see changes) instead.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
@@ -226,13 +247,26 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     if agent is None:
         w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
     arena, tags, normals = world(seeds, foods)
-    if block is not None:
-        clear = BARRIER_CLEAR if block[0] <= 0 else 0.0
-        posts = [barrier(h, t[list(block[1])], o[list(block[1])], clear) for h, t, o in zip(arena[0], tags, normals)]
-        k = max(map(len, posts))
-        extra = np.stack([np.pad(p, ((0, k - len(p)), (0, 0))) for p in posts])
-        arena = (arena[0], np.concatenate([arena[1], extra], 1), np.concatenate([arena[2], np.zeros((s, k))], 1))
-        raised = np.tile(np.stack([np.arange(k) < len(p) for p in posts]) * BARRIER_POST, (b, 1))
+    if changing:
+        remove, block = (list(c) for c in zip(*[changes(seed, foods) for seed in seeds]))
+    remove = remove if isinstance(remove, list) else [remove] * s
+    block = block if isinstance(block, list) else [block] * s
+    # Each episode's changes, step by step: which tags go, and which barrier rises.
+    removals = {}
+    for i, r in enumerate(remove):
+        if r is not None:
+            removals.setdefault(round(r[0] / DT), []).append((i, list(r[1])))
+    raising = {}
+    if any(k is not None for k in block):
+        posts = [np.zeros((0, 2)) if k is None else
+                 barrier(h, t[list(k[1])], o[list(k[1])], BARRIER_CLEAR if k[0] <= 0 else 0.0)
+                 for k, h, t, o in zip(block, arena[0], tags, normals)]
+        width = max(map(len, posts))
+        extra = np.stack([np.pad(p, ((0, width - len(p)), (0, 0))) for p in posts])
+        arena = (arena[0], np.concatenate([arena[1], extra], 1), np.concatenate([arena[2], np.zeros((s, width))], 1))
+        for i, k in enumerate(block):
+            if k is not None:
+                raising.setdefault(round(k[0] / DT), []).append((i, np.arange(width) < len(posts[i])))
     discs = Discs(seeds, b, robust, arena, margin)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
@@ -258,10 +292,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
                                  "overheated")}
     every = round(DECIDE / DT)
     for step in range(round(seconds / DT)):
-        if remove is not None and step == round(remove[0] / DT):
-            gone[:, list(remove[1])] = np.inf
-        if block is not None and step == round(block[0] / DT):
-            discs.radii[:, -raised.shape[1]:] = raised
+        for i, which in removals.get(step, []):
+            gone[np.arange(i, n, s)[:, None], which] = np.inf
+        for i, up in raising.get(step, []):
+            discs.radii[i::s, -len(up):] = up * BARRIER_POST
         ate = np.zeros(n, bool)
         if step % every == 0:
             reading = discs.sense()

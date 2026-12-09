@@ -482,7 +482,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                                getattr(args, "forget", False))
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
-                        meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0))
+                        meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
+                        changing=getattr(args, "changing", False))
 
 
 def evolve(args):
@@ -497,7 +498,7 @@ def evolve(args):
         saved = json.loads((out / "args.json").read_text())
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
-        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0)):
+        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("changing", False)):
             setattr(args, key, saved.get(key, default))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
@@ -547,7 +548,7 @@ def settings(brain, args):
             if "world" in z:
                 saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
-                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS)):
+                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -601,6 +602,8 @@ def main():
                    help="reflex: the ablation with the planner's memory and no imagination")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal (as forage2d's)")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
+    e.add_argument("--changing", action="store_true",
+                   help="each episode's world changes (forage2d.changes): food taken away, a barrier put up")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)
@@ -627,6 +630,7 @@ def main():
         s.add_argument("--regrow", type=float)
         s.add_argument("--margin", type=float)
         s.add_argument("--seconds", type=float)
+        s.add_argument("--changing", action="store_true", default=None, help="score in the changing world")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
