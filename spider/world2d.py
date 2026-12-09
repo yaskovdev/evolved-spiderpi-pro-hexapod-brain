@@ -14,6 +14,7 @@ commands held for seconds, so the higher brain decides every DECIDE seconds.
 
     python -m spider.world2d evolve --run runs/world2d-wander1
     python -m spider.world2d show runs/world2d-wander1/champion.npz world.svg
+    python -m spider.world2d gif runs/world2d-wander1/champion.npz world.gif
 """
 import argparse
 import json
@@ -93,8 +94,8 @@ def sonar(pos, heading, half, centres, radii, rng):
 
 def run(params, hidden, seeds, record=False):
     """
-    Every brain (rows of params) in every seed's episode: their fitness, brains x seeds. With record, also the paths
-    and where they touched something, for each of the n = brains x seeds episodes.
+    Every brain (rows of params) in every seed's episode: their fitness, brains x seeds. With record, also each of the
+    n = brains x seeds episodes step by step: the position, heading, last sonar range and whether it touched something.
     """
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
@@ -113,11 +114,12 @@ def run(params, hidden, seeds, record=False):
     velocity = np.zeros((n, 3))
     visited = np.zeros((n, GRID * GRID), bool)
     contact = np.zeros(n)
-    paths, touches = [], []
+    track = {"pos": [], "heading": [], "range": [], "touched": []}
     every = round(DECIDE / DT)
     for step in range(round(SECONDS / DT)):
         if step % every == 0:
-            r = sonar(pos, heading, half, centres, radii, rng) / SONAR_MAX
+            reading = sonar(pos, heading, half, centres, radii, rng)
+            r = reading / SONAR_MAX
             x = np.concatenate([np.ones((n, 1)), r[:, None], h], axis=1)
             h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
             command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
@@ -146,10 +148,11 @@ def run(params, hidden, seeds, record=False):
         cell = np.clip(((pos + 2.0) / CELL).astype(int), 0, GRID - 1)
         visited[np.arange(n), cell[:, 0] * GRID + cell[:, 1]] = True
         if record:
-            paths.append(pos.copy()), touches.append(touched.copy())
+            for key, value in zip(track, (pos, heading, reading, touched)):
+                track[key].append(value.copy())
     fitness = (visited.sum(axis=1) * CELL ** 2 - COLLISION * contact).reshape(b, s)
     if record:
-        return fitness, np.stack(paths, 1), np.stack(touches, 1)
+        return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness
 
 
@@ -195,14 +198,20 @@ def evolve(args):
     print(f"Best test {best_test:.4f}, champion in {out}/champion.npz")
 
 
-def show(brain, svg, seeds):
-    """Draws the brain's episodes in the given seeds' arenas side by side: the path, red where it touched something."""
+def episodes(brain, seeds):
+    """The brain's fitness and track in the given seeds' episodes, the test ones as the test ran them (the sonar's noise
+    depends on the whole set of seeds)."""
     z = np.load(brain)
-    # The sonar's noise depends on the whole set of seeds, so draw the test episodes as the test ran them.
     every = TEST_SEEDS + [s for s in seeds if s not in TEST_SEEDS]
     index = [every.index(s) for s in seeds]
-    fitness, paths, touches = run(z["params"], int(z["hidden"]), every, record=True)
-    fitness, paths, touches = fitness[:, index], paths[index], touches[index]
+    fitness, track = run(z["params"], int(z["hidden"]), every, record=True)
+    return fitness[0, index], {key: value[index] for key, value in track.items()}
+
+
+def show(brain, svg, seeds):
+    """Draws the brain's episodes in the given seeds' arenas side by side: the path, red where it touched something."""
+    fitness, track = episodes(brain, seeds)
+    paths, touches = track["pos"], track["touched"]
     half, centres, radii = arenas(seeds)
     scale, size = 100, 420
     columns = 2
@@ -228,10 +237,56 @@ def show(brain, svg, seeds):
         parts.append(f'<circle cx="{ox:.1f}" cy="{oy:.1f}" r="{RADIUS * scale:.1f}" fill="none" stroke="#1565c0" '
                      'stroke-dasharray="4"/>')
         parts.append(f'<text x="{ox - h:.1f}" y="{oy + size / 2 + 20:.1f}" font-family="sans-serif" font-size="14">seed {seed}: '
-                     f'{fitness[0, i]:.2f}</text>')
+                     f'{fitness[i]:.2f}</text>')
     parts.append("</svg>")
     Path(svg).write_text("\n".join(parts))
-    print(f"fitness {fitness.mean():.3f}: {np.round(fitness[0], 2).tolist()}")
+    print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
+
+
+def gif(brain, out, seeds, speed=3, fps=10):
+    """Records the brain's episodes as a GIF, speed times as fast as real time: the disc facing its way, the sonar's
+    beam to what it reads, the path behind it, red while touching something."""
+    from PIL import Image, ImageDraw
+
+    from spider.show import save_gif
+
+    fitness, track = episodes(brain, seeds)
+    half, centres, radii = arenas(seeds)
+    scale, size, columns = 90, 380, 2
+    rows = -(-len(seeds) // columns)
+    every = max(1, round(speed / (fps * DT)))
+    frames = []
+    for step in range(0, track["pos"].shape[1], every):
+        image = Image.new("RGB", (size * columns, (size + 24) * rows), "white")
+        draw = ImageDraw.Draw(image)
+        for i, seed in enumerate(seeds):
+            ox, oy = size * (i % columns) + size / 2, (size + 24) * (i // columns) + size / 2
+
+            def xy(p):
+                return ox + p[0] * scale, oy - p[1] * scale
+
+            h = half[i] * scale
+            draw.rectangle([ox - h, oy - h, ox + h, oy + h], fill="#f8f8f8", outline="black", width=2)
+            for c, r in zip(centres[i], radii[i]):
+                if r > 0:
+                    x, y = xy(c)
+                    draw.ellipse([x - r * scale, y - r * scale, x + r * scale, y + r * scale], fill="#999999")
+            path = [xy(p) for p in track["pos"][i, :step + 1]]
+            if len(path) > 1:
+                draw.line(path, fill="#90b4e0", width=2)
+            p, a = track["pos"][i, step], track["heading"][i, step]
+            d = np.array([math.cos(a), math.sin(a)])
+            sensor = p + SONAR_X * d
+            draw.line([xy(sensor), xy(sensor + track["range"][i, step] * d)], fill="#2e7d32", width=1)
+            x, y = xy(p)
+            colour = "#d32f2f" if track["touched"][i, step] else "#1565c0"
+            draw.ellipse([x - RADIUS * scale, y - RADIUS * scale, x + RADIUS * scale, y + RADIUS * scale],
+                         outline=colour, width=3)
+            draw.line([xy(p), xy(p + RADIUS * d)], fill=colour, width=3)
+            draw.text((ox - h, oy + size / 2 + 6), f"seed {seed}: {fitness[i]:.2f}   {step * DT:4.1f} s", fill="black")
+        frames.append(image)
+    save_gif(frames, out, fps, colors=32)
+    print(f"{out}: {len(frames)} frames, {Path(out).stat().st_size // 1024} KB")
 
 
 def main():
@@ -249,11 +304,18 @@ def main():
     s.add_argument("brain")
     s.add_argument("svg")
     s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
+    g = sub.add_parser("gif")
+    g.add_argument("brain")
+    g.add_argument("gif")
+    g.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
+    g.add_argument("--speed", type=float, default=3)
     args = parser.parse_args()
     if args.command == "evolve":
         evolve(args)
-    else:
+    elif args.command == "show":
         show(args.brain, args.svg, args.seeds)
+    else:
+        gif(args.brain, args.gif, args.seeds, args.speed)
 
 
 if __name__ == "__main__":
