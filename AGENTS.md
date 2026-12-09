@@ -5,19 +5,24 @@
 The robot is to become a continuous evolutionary experiment: it lives on a bench power supply (no battery wear),
 watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
-model is not enough, on the robot itself. The wiki's Goals and plan say what it should learn to want.
+model is not enough, on the robot itself. The wiki's Goals and plan say what it should learn to want. The goal is a
+robot as close to a real pet as we can make it, with the best brains current research and the available computing
+power allow.
 
 ## Priorities
 
-Prefer a walking skeleton over polishing one layer: once the runs under way end, get every layer working together on the
-robot in its simplest form (the wiki's Goals and plan; issue #5), then improve the layer that limits it most.
+Prefer a walking skeleton over polishing one layer: get every layer working together in its simplest form (the wiki's
+Goals and plan; issue #5), then improve the layer that limits it most. The simulation leads and the robot follows: build
+the skeleton in the model first and see how far the best brains can take the robot there; the robot runs what the model
+shows to be interesting, or what the model needs from it to go on, and closes the gap between the two step by step.
+Running dull behaviour on the robot is as dull as it sounds.
 
 ## Choosing methods
 
-Evolution is not a goal in itself: use the method that suits the task best. Gradient descent suits what has a right
-answer to learn from (the servo model, a predictor of the future, distilling evolved brains into one), evolution suits
-behaviour judged only by its outcome over a walk, and reinforcement learning (e.g. PPO) is the fallback where evolution
-stalls.
+Evolution is not a goal in itself, and no method is ruled out: use whatever works best, and compare where in doubt.
+Gradient descent suits what has a right answer to learn from (the servo model, a predictor of the future, distilling
+brains into one); evolution suits behaviour judged only by its outcome over a walk; reinforcement learning (e.g. PPO in
+massively parallel simulation, the state of the art for legged walking) is a full peer of both, not only a fallback.
 
 ## Documentation and GitHub
 
