@@ -9,10 +9,11 @@ The senses: the sonar, as in spider/world2d.py, and the camera: the nearest tag 
 reach, not too slanted, not hidden behind an obstacle), as whether it sees one, its bearing and its distance. The robot
 moves as the disc of the flat world (world2d.Discs, omni3's speeds and errors), the brain decides every DECIDE seconds.
 
-With --heat, a second need: fatigue. The servos warm towards AMBIENT + STAND_RISE standing and up to WALK_RISE more
-walking flat out, with the time constant HEAT_TAU; at HOT their protection stops the robot until they cool to COOLED
-(the battery drains on). The brain sees the temperature as a seventh input. The numbers are guesses: one measurement,
-the servos cooling 1.1 °C in 3 minutes of rest, bounds HEAT_TAU to 400-1200 s; heating has not been measured yet.
+With --heat, a second need: fatigue. The servos warm towards the room's temperature (ROOM, a different one in every
+episode) + STAND_RISE standing and up to WALK_RISE more walking flat out, with the time constant HEAT_TAU; at HOT their
+protection stops the robot until they cool to COOLED (the battery drains on). The brain sees the temperature as a
+seventh input. HEAT_TAU is from one measurement, the servos cooling from 33.1 to 31.9 °C in 3 minutes of rest in a
+room of about 26.6 °C (robot session 0); the rest are guesses until heating is measured.
 
     python -m spider.forage2d evolve --run runs/forage2d-1
     python -m spider.forage2d score runs/forage2d-1/champion.npz
@@ -50,12 +51,13 @@ NEAR = 1.0
 INPUTS = 6
 TEST_SEEDS = world2d.TEST_SEEDS
 AMBIENT = 25.0
+ROOM = (20.0, 30.0)
 STAND_RISE = 5.0
 WALK_RISE = 60.0
-HEAT_TAU = 400.0
+HEAT_TAU = 950.0
 HOT = 60.0
 COOLED = 55.0
-HEAT_SECONDS = 600.0
+HEAT_SECONDS = 900.0
 
 
 def parameter_count(hidden, inputs=INPUTS):
@@ -176,7 +178,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
-    temperature = np.tile([np.random.default_rng([seed, 31]).uniform(AMBIENT, AMBIENT + 20) for seed in seeds], b)
+    room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
+    temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     overheated = np.zeros(n, bool)
     gone = np.zeros((n, foods))
     eating = np.zeros(n)
@@ -218,7 +221,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
         effort = np.abs(command).max(axis=1)
         battery -= alive * DT / LIFE * (1 + EFFORT * effort)
         if heat:
-            temperature += alive * DT / HEAT_TAU * (AMBIENT + STAND_RISE + WALK_RISE * effort - temperature)
+            temperature += alive * DT / HEAT_TAU * (room + STAND_RISE + WALK_RISE * effort - temperature)
             overheated = np.where(overheated, temperature > COOLED, temperature >= HOT)
             command[overheated] = 0.0
         lived += alive * DT
