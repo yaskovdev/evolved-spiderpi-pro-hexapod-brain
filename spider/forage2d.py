@@ -13,7 +13,12 @@ With --heat, a second need: fatigue. The servos warm towards the room's temperat
 episode) + STAND_RISE standing and up to WALK_RISE more walking flat out, with the time constant HEAT_TAU; at HOT their
 protection stops the robot until they cool to COOLED (the battery drains on). The brain sees the temperature as a
 seventh input. HEAT_TAU is from one measurement, the servos cooling from 33.1 to 31.9 °C in 3 minutes of rest in a
-room of about 26.6 °C (robot session 0); the rest are guesses until heating is measured.
+room of about 26.6 °C (robot session 0); the rest are guesses.
+
+With --heat measured, the heat as measured on the robot (heat session 2, robot/captures/heat-20261209), for its hottest
+servo: two parts, a fast one (FAST_TAU) and a slow one (SLOW_TAU), both warming towards ROOM + RISE while the robot
+stands or walks (standing heats it as much as walking), cooling towards ROOM while it lies with its servos released. It
+lies when the brain asks for less than REST of any move, and while overheated: from MEASURED_HOT until MEASURED_COOLED.
 
     python -m spider.forage2d evolve --run runs/forage2d-1
     python -m spider.forage2d score runs/forage2d-1/champion.npz
@@ -58,6 +63,15 @@ HEAT_TAU = 950.0
 HOT = 60.0
 COOLED = 55.0
 HEAT_SECONDS = 900.0
+# --heat measured: fitted to the hottest leg servo (rms 0.9 °C) over 10 minutes of walking, 5 of lying and 3 of standing.
+RISE = 79.0
+FAST_TAU = 39.0
+SLOW_TAU = 1120.0
+FAST_SHARE = 0.32
+# The servos' own limit (read from them); they ran at 82 °C without stopping. COOLED is a guess.
+MEASURED_HOT = 85.0
+MEASURED_COOLED = 70.0
+REST = 0.1
 
 
 def parameter_count(hidden, inputs=INPUTS):
@@ -74,9 +88,14 @@ def unpack(params, hidden, inputs=INPUTS):
     return params[:, :k].reshape(-1, hidden, inputs + hidden), params[:, k:].reshape(-1, 3, hidden + 1)
 
 
-def heat_level(temperature):
-    """The servos' temperature as the brain sees it: 0 at AMBIENT, 1 at HOT."""
-    return (temperature - AMBIENT) / (HOT - AMBIENT)
+def hot_and_cooled(heat):
+    """Where the servos stop and where they may start again: the guessed heat (True or "guess") or "measured"."""
+    return (MEASURED_HOT, MEASURED_COOLED) if heat == "measured" else (HOT, COOLED)
+
+
+def heat_level(temperature, heat=True):
+    """The servos' temperature as the brain sees it: 0 at AMBIENT, 1 where they stop."""
+    return (temperature - AMBIENT) / (hot_and_cooled(heat)[0] - AMBIENT)
 
 
 def world(seeds, foods=FOODS):
@@ -165,7 +184,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
-    (then the episodes last HEAT_SECONDS unless seconds says otherwise); life: how long the battery lasts standing (s).
+    (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
+    says otherwise); life: how long the battery lasts standing (s).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
@@ -188,6 +208,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
     room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
+    hot, cooled = hot_and_cooled(heat)
+    # The measured heat's two parts above the room: a robot that has rested has only the slow one left.
+    fast, slow = np.zeros(n), temperature - room
+    lying = np.zeros(n, bool)
     overheated = np.zeros(n, bool)
     gone = np.zeros((n, foods))
     eating = np.zeros(n)
@@ -221,7 +245,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
                 x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
                                     np.where(seen, bearing / FIELD, 0)[:, None],
                                     np.where(seen, distance / REACH, 0)[:, None]]
-                                   + ([heat_level(temperature)[:, None]] if heat else []) + [h], axis=1)
+                                   + ([heat_level(temperature, heat)[:, None]] if heat else []) + [h], axis=1)
                 h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
                 command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
             else:
@@ -239,9 +263,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
         battery -= alive * DT / life * (1 + EFFORT * effort)
-        if heat:
+        if heat == "measured":
+            lying = overheated | (effort < REST)
+            rise = np.where(lying, 0.0, RISE)
+            fast += alive * DT / FAST_TAU * (FAST_SHARE * rise - fast)
+            slow += alive * DT / SLOW_TAU * ((1 - FAST_SHARE) * rise - slow)
+            temperature = room + fast + slow
+        elif heat:
             temperature += alive * DT / HEAT_TAU * (room + STAND_RISE + WALK_RISE * effort - temperature)
-            overheated = np.where(overheated, temperature > COOLED, temperature >= HOT)
+        if heat:
+            overheated = np.where(overheated, temperature > cooled, temperature >= hot)
             command[overheated] = 0.0
         lived += alive * DT
         alive &= battery > 0
@@ -277,7 +308,7 @@ def evolve(args):
         out.mkdir(parents=True, exist_ok=True)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
-        inputs = INPUTS + args.heat
+        inputs = INPUTS + bool(args.heat)
         start = (from_wanderer(args.init, args.hidden, inputs) if args.init
                  else np.zeros(parameter_count(args.hidden, inputs)))
         es = cma.CMAEvolutionStrategy(start, args.sigma,
@@ -321,7 +352,7 @@ def score(brain, regrow=REGROW, foods=FOODS, heat=False, life=LIFE):
     hidden = int(z["hidden"])
     params = z["params"]
     if inputs_of(params, hidden) > INPUTS:
-        heat = True
+        heat = heat or True
     elif heat:
         params = from_wanderer(brain, hidden, INPUTS + 1)
     seconds = HEAT_SECONDS if heat else SECONDS
@@ -413,7 +444,8 @@ def main():
     e.add_argument("--margin", type=float, default=0.0, help="closer than that to anything (m) counts as touching")
     e.add_argument("--foods", type=int, default=FOODS, help="how many tags (at most 4)")
     e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
-    e.add_argument("--heat", action="store_true", help="the servos warm up and can overheat; the brain feels it")
+    e.add_argument("--heat", nargs="?", const="guess", default=False, choices=("guess", "measured"),
+                   help="the servos warm up and can overheat; the brain feels it (guessed or measured on the robot)")
     e.add_argument("--life", type=float, default=LIFE, help="how long the battery lasts standing (s)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
@@ -421,7 +453,8 @@ def main():
     c.add_argument("brain")
     c.add_argument("--regrow", type=float, default=REGROW)
     c.add_argument("--foods", type=int, default=FOODS)
-    c.add_argument("--heat", action="store_true", help="in the world with the servos' heat")
+    c.add_argument("--heat", nargs="?", const="guess", default=False, choices=("guess", "measured"),
+                   help="in the world with the servos' heat (guessed or measured on the robot)")
     c.add_argument("--life", type=float, default=LIFE)
     s = sub.add_parser("show")
     s.add_argument("brain")
