@@ -98,9 +98,9 @@ def omni_fitness(forward, sideways, turned, steps, seed):
 
 
 class Walker:
-    def __init__(self, rough=False):
+    def __init__(self, rough=False, world=""):
         self.rough = rough
-        self.model = mujoco.MjModel.from_xml_string(build_xml(rough))
+        self.model = mujoco.MjModel.from_xml_string(build_xml(rough, world=world))
         self.data = mujoco.MjData(self.model)
         self.stand = np.array(stand_pose()).ravel()
         lows = [math.radians(JOINT_RANGES[p][0]) for _ in range(6) for p in ("coxa", "femur", "tibia")]
@@ -204,7 +204,7 @@ class Walker:
                 0.01)
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
-                assist=0.0, terrain=0.0, task="walk", smooth=0.0):
+                assist=0.0, terrain=0.0, task="walk", smooth=0.0, steer=None):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -223,6 +223,9 @@ class Walker:
 
         smooth weighs a penalty for jerky commands: the squared second differences of the targets the brain sets, summed
         over the joints and the steps, per second. Real servos cannot follow what the model's can.
+
+        steer, if given, gives the commands instead of the task: steer(data, step) returns them (turn, forward,
+        sideways), as a higher brain would.
         """
         rng = np.random.default_rng(seed)
         speed, tau, delay, noise = self.randomise(rng if randomise else None)
@@ -263,7 +266,7 @@ class Walker:
             up = d.xmat[self.body].reshape(3, 3)
             before, facing = d.qpos[:2].copy(), heading(up)
             x = np.empty(INPUTS + COMMANDS)
-            x[COMMAND:] = asked[part[k]]
+            x[COMMAND:] = asked[part[k]] if steer is None else steer(d, k)
             x[0] = math.sin(2 * math.pi * CLOCK_HZ * t)
             x[1] = math.cos(2 * math.pi * CLOCK_HZ * t)
             read = d.qpos[7:] - self.stand + rng.normal(0, noise, 18) if noise else d.qpos[7:] - self.stand

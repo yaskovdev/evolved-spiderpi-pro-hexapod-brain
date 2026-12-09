@@ -84,10 +84,11 @@ TERRAIN_CELLS = (301, 151)
 TERRAIN_MAX = 0.06
 
 
-def build_xml(rough=False, tiles=(1, 1)):
+def build_xml(rough=False, tiles=(1, 1), world=""):
     """
     The MJCF of the robot on flat ground or, rough, on a height field. With tiles (columns, rows), the height field is
-    that many fields of TERRAIN_CELLS side by side, with the same spacing: the ground of many episodes at once.
+    that many fields of TERRAIN_CELLS side by side, with the same spacing: the ground of many episodes at once. world
+    is more MJCF for the world body, such as walls.
     """
     legs = []
     for name, hip, foot in LEGS:
@@ -149,7 +150,7 @@ def build_xml(rough=False, tiles=(1, 1)):
   </asset>
   <worldbody>
     <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" diffuse="0.6 0.6 0.6"/>
-    {floor}
+    {floor}{world}
     <body name="body" pos="0 0 0.2">
       <freejoint name="root"/>
       <site name="imu" pos="0 0 0"/>
