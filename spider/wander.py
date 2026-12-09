@@ -21,9 +21,10 @@ from spider.walker import CONTROL_HZ, Walker
 HEIGHT = 0.25
 
 
-def arena_xml(seed, turn):
-    """The flat world's arena of the seed as MJCF, turned by the angle about the start."""
-    half, centres, radii = (a[0] for a in world2d.arenas([seed]))
+def arena_xml(seed, turn, arena=None):
+    """The flat world's arena of the seed as MJCF, turned by the angle about the start (arena: half, centres and radii
+    as world2d.arenas gives them for this one seed, if not its own)."""
+    half, centres, radii = (a[0] for a in (arena or world2d.arenas([seed])))
     c, s = math.cos(turn), math.sin(turn)
     turned = centres @ np.array([[c, s], [-s, c]])
     style = 'contype="1" conaffinity="2" group="1" friction="0.5 0.02 0.001"'

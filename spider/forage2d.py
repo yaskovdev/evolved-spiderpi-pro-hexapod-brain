@@ -96,6 +96,20 @@ def camera(discs, tags, normals, gone, rng):
     return which >= 0, bearing[rows, nearest], distance[rows, nearest], which
 
 
+class ForagerBrain:
+    """One forager, step by step as on the robot: each decision, the senses in, the commands out."""
+
+    def __init__(self, params, hidden):
+        self.w_in, self.w_out = (w[0] for w in unpack(np.asarray(params, float)[None], hidden))
+        self.h = np.zeros(hidden)
+
+    def __call__(self, reading, battery, seen, bearing, distance):
+        x = np.concatenate([[1.0, reading / SONAR_MAX, battery, float(seen), bearing / FIELD if seen else 0.0,
+                             distance / REACH if seen else 0.0], self.h])
+        self.h = np.tanh(self.w_in @ x)
+        return np.tanh(self.w_out @ np.concatenate([[1.0], self.h]))
+
+
 def from_wanderer(brain, hidden):
     """A forager that starts as the flat world's wanderer (spider/world2d.py, the same hidden size): it walks and keeps
     off the walls; the battery and the camera do nothing yet."""

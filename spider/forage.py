@@ -1,0 +1,187 @@
+"""
+The forager (spider/forage2d.py) and omni3 together in MuJoCo: the same arena, tags, battery and eating as the flat
+world's seed, but the robot walks on six legs. The sonar is cast with mj_ray as in spider/wander.py; the camera sits at
+the sonar (both are on the head) and sees a tag by the flat world's rules (field of view, reach, slant, misses), hidden
+when a ray to it hits a wall or an obstacle first. Compares the episode with the disc's in the flat world:
+
+    python -m spider.forage gaits/forage1.npz gaits/omni3.npz 1000001 forage.gif
+"""
+import argparse
+import math
+
+import mujoco
+import numpy as np
+from PIL import Image
+
+from spider import forage2d, world2d
+from spider.show import save_gif
+from spider.walker import CONTROL_HZ, Walker
+from spider.wander import HEIGHT, arena_xml
+
+TAG = 0.08
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("forager")
+    parser.add_argument("walking")
+    parser.add_argument("seed", type=int)
+    parser.add_argument("gif", nargs="?")
+    parser.add_argument("--seconds", type=float, default=forage2d.SECONDS)
+    parser.add_argument("--regrow", type=float, default=forage2d.REGROW)
+    parser.add_argument("--speed", type=float, default=6)
+    parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--colors", type=int, default=256)
+    args = parser.parse_args()
+    seed = args.seed
+
+    forager = np.load(args.forager)
+    hidden = int(forager["hidden"])
+    disc_fitness, disc = forage2d.run(forager["params"], hidden, [seed], record=True, regrow=args.regrow)
+    arena, tags, normals = forage2d.world([seed])
+    turn = -world2d.Discs([seed], 1).heading[0]
+    c, s = math.cos(turn), math.sin(turn)
+    rotation = np.array([[c, -s], [s, c]])
+    tags, normals = tags[0] @ rotation.T, normals[0] @ rotation.T
+    marks = []
+    for i, (t, n) in enumerate(zip(tags, normals)):
+        # A green square on the wall, facing into the arena; seen by nothing but the GIF.
+        p = t + 0.025 * n
+        marks.append(f'<geom name="tag{i}" type="box" pos="{p[0]} {p[1]} {HEIGHT / 2}" size="0.005 {TAG} {TAG}" '
+                     f'euler="0 0 {math.degrees(math.atan2(n[1], n[0]))}" rgba="0.15 0.55 0.2 1" contype="0" '
+                     'conaffinity="0" group="2"/>')
+    walker = Walker(world=arena_xml(seed, turn, arena) + "\n    " + "\n    ".join(marks))
+    m = walker.model
+    walls = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
+    tag_geoms = [m.geom(f"tag{i}").id for i in range(len(tags))]
+    sonar = m.site("sonar").id
+    groups = np.array([0, 1, 0, 0, 0, 0], np.uint8)
+    hit = np.zeros(1, np.int32)
+    rng = np.random.default_rng([seed, 31])
+
+    brain = forage2d.ForagerBrain(forager["params"], hidden)
+    every = round(world2d.DECIDE * CONTROL_HZ)
+    charge = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
+    state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
+             "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1}
+
+    def head(d):
+        origin = d.site_xpos[sonar].copy()
+        forward = d.site_xmat[sonar].reshape(3, 3)[:, 2]
+        return origin, math.atan2(forward[1], forward[0])
+
+    def reading(d):
+        origin, a = head(d)
+        best = world2d.SONAR_MAX
+        for ray in world2d.SONAR_RAYS:
+            t = mujoco.mj_ray(m, d, origin, np.array([math.cos(a + ray), math.sin(a + ray), 0.0]), groups, 1, -1, hit)
+            if t >= 0:
+                best = min(best, t)
+        return best
+
+    def camera(d):
+        origin, a = head(d)
+        eye = origin[:2] + (forage2d.CAMERA_X - world2d.SONAR_X) * np.array([math.cos(a), math.sin(a)])
+        best = None
+        for i, (t, n) in enumerate(zip(tags, normals)):
+            v = t - eye
+            distance = float(np.linalg.norm(v))
+            bearing = (math.atan2(v[1], v[0]) - a + math.pi) % (2 * math.pi) - math.pi
+            if (state["gone"][i] > 0 or abs(bearing) >= forage2d.FIELD or distance >= forage2d.REACH
+                    or -(v @ n) / distance <= math.cos(forage2d.SLANT) or rng.random() < forage2d.MISS):
+                continue
+            # Stop the ray just short of the wall the tag is on.
+            to = np.array([*(v / distance), 0.0])
+            blocked = mujoco.mj_ray(m, d, np.array([*eye, origin[2]]), to, groups, 1, -1, hit)
+            if 0 <= blocked < distance - 0.05:
+                continue
+            if best is None or distance < best[2]:
+                best = (i, bearing, distance)
+        return best
+
+    def steer(d, k):
+        if not state["alive"]:
+            return np.zeros(3)
+        if k % every == 0:
+            state["range"] = reading(d)
+            seen = camera(d)
+            state["seen"] = -1 if seen is None else seen[0]
+            if seen is not None and seen[2] < forage2d.EAT_RANGE:
+                state["eating"] += world2d.DECIDE
+            else:
+                state["eating"] = 0.0
+            if state["eating"] >= forage2d.EAT:
+                state["battery"], state["eating"] = 1.0, 0.0
+                state["gone"][seen[0]] = args.regrow
+                state["meals"].append(d.qpos[:2].copy())
+            state["command"] = brain(state["range"], state["battery"], seen is not None,
+                                     *(seen[1:] if seen is not None else (0.0, 0.0)))
+        dt = 1 / CONTROL_HZ
+        state["gone"] = np.maximum(state["gone"] - dt, 0)
+        state["battery"] -= dt / forage2d.LIFE * (1 + forage2d.EFFORT * np.abs(state["command"]).max())
+        state["lived"] += dt
+        if state["battery"] <= 0:
+            state["alive"] = False
+        return state["command"]
+
+    renderer = mujoco.Renderer(m, args.size[1], args.size[0]) if args.gif else None
+    view = mujoco.MjvCamera()
+    view.distance, view.elevation, view.azimuth = 3.2, -60, 90 + math.degrees(turn)
+    options = mujoco.MjvOption()
+    options.geomgroup[2] = 1
+    options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
+    frames, path, touching = [], [], []
+    frame_every = max(1, round(args.speed * CONTROL_HZ / 10))
+
+    def dot(scene, p, size, rgba):
+        if scene.ngeom < scene.maxgeom:
+            mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE, np.array([size, 0, 0]),
+                                np.array([p[0], p[1], 0.005]), np.eye(3).ravel(), np.array(rgba, np.float32))
+            scene.ngeom += 1
+
+    def on_step(d):
+        k = len(path)
+        path.append((d.qpos[:2].copy(), state["battery"]))
+        touching.append(state["alive"] and any(d.contact[i].geom1 in walls or d.contact[i].geom2 in walls
+                                               for i in range(d.ncon)))
+        if renderer is not None and k % frame_every == 0:
+            view.lookat[:] = (0.0, 0.0, 0.0)
+            for i, g in enumerate(tag_geoms):
+                m.geom_rgba[g] = (0.15, 0.55, 0.2, 1) if state["gone"][i] <= 0 else (0.75, 0.75, 0.75, 1)
+            renderer.update_scene(d, view, options)
+            scene = renderer.scene
+            # The trail: blue with a full battery, red with an empty one; meals orange.
+            for q, b in path[::10]:
+                b = min(max(b, 0.0), 1.0)
+                dot(scene, q, 0.012, (0.9 * (1 - b) + 0.1 * b, 0.25, 0.9 * b + 0.1 * (1 - b), 0.8))
+            for q in state["meals"]:
+                dot(scene, q, 0.05, (1.0, 0.6, 0.0, 0.9))
+            if state["alive"] and state["seen"] >= 0 and scene.ngeom < scene.maxgeom:
+                origin, _ = head(d)
+                mujoco.mjv_connector(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_CAPSULE, 0.004, origin,
+                                     np.array([*tags[state["seen"]], HEIGHT / 2]))
+                scene.geoms[scene.ngeom].rgba[:] = (0.15, 0.7, 0.25, 0.8)
+                scene.ngeom += 1
+            image = renderer.render().copy()
+            # The battery as a bar along the bottom.
+            b = min(max(state["battery"], 0.0), 1.0)
+            image[-12:-4, 8:8 + int(b * (image.shape[1] - 16))] = (40, 170, 60) if b > 0.25 else (210, 50, 40)
+            frames.append(Image.fromarray(image))
+
+    walker.episode(np.load(args.walking)["params"], int(np.load(args.walking)["hidden"]), seed, args.seconds,
+                   randomise=False, on_step=on_step, kind=str(np.load(args.walking)["brain"]), task="omni", steer=steer)
+    if renderer is not None:
+        renderer.close()
+        save_gif(frames, args.gif, 10, args.colors)
+
+    contact = sum(touching) / CONTROL_HZ
+    fitness = state["lived"] / 60 - forage2d.COLLISION * contact
+    lived_disc = (disc["battery"][0] > 0).sum() * world2d.DT
+    print(f"MuJoCo: lived {state['lived']:.0f} s, {len(state['meals'])} meals, touched {contact:.1f} s, "
+          f"fitness {fitness:.2f}")
+    print(f"disc:   lived {lived_disc:.0f} s, {int(disc['ate'][0].sum())} meals, touched "
+          f"{disc['touched'][0].sum() * world2d.DT:.1f} s, fitness {disc_fitness[0, 0]:.2f}")
+
+
+if __name__ == "__main__":
+    main()
