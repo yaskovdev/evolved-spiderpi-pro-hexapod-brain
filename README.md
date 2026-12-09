@@ -39,7 +39,9 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   to find a tag with the camera, walk up to it and eat: in half of the test arenas it lives the whole four minutes.
   It also learnt to wait by a tag until the food grows back ([Foraging](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Foraging)).
 
-  ![The forager on four arenas: tags green, path blue, meals orange](docs/forage1.svg)
+  In 3D, driving the evolved gait, it eats on six arenas of eight:
+
+  ![The forager in MuJoCo: walks to a tag on the wall and eats; the bar is the battery](gaits/forage2.gif)
 
 ## The gaits to use
 
