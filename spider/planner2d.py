@@ -65,6 +65,9 @@ START[2, 2] = 2.0
 START[4, 3] = -1.0
 PARAMETERS = START.size + 1
 TAG_LIMIT = 4
+REFLEX_HIDDEN = 8
+REFLEX_INPUTS = 17
+REFLEX_PARAMETERS = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1)
 # Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
 # squared) of moves; moving less than BLOCKED of a move of at least NOTICE (m) the model predicts means something is in
 # the way.
@@ -399,17 +402,87 @@ class Planner:
         return command.cpu().numpy()
 
 
+class Reflex(Planner):
+    """
+    The ablation that keeps the memory but not the imagination: the planner's memory (the map with surprise, the food,
+    the body's gains), read by a small recurrent network (REFLEX_HIDDEN units, as the reflex forager) that gives the
+    commands at once. Its senses: the forager's (sonar, battery, heat, the tag seen), whether it is overheated, the
+    nearest remembered food that is not gone (whether any, how far, which way, how far off its heading the robot would
+    stand), and what the map knows a little beyond the body ahead, left, behind and right.
+    """
+
+    def __init__(self, model, params, copies, life, device="cpu"):
+        params = np.asarray(params)
+        super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
+        t = torch.tensor(params, dtype=torch.float32, device=device)
+        k = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN)
+        self.w_in = t[:, :k].reshape(-1, REFLEX_HIDDEN, REFLEX_INPUTS + REFLEX_HIDDEN)
+        self.w_out = t[:, k:].reshape(-1, 3, REFLEX_HIDDEN + 1)
+        self.h = torch.zeros(len(params), REFLEX_HIDDEN, device=device)
+
+    @torch.no_grad()
+    def __call__(self, o):
+        dev = self.device
+        n = len(o["pos"])
+        pos = torch.tensor(o["pos"], dtype=torch.float32, device=dev)
+        heading = torch.tensor(o["heading"], dtype=torch.float32, device=dev)
+        temperature = torch.tensor(o["temperature"], dtype=torch.float32, device=dev)
+        overheated = torch.tensor(o["overheated"], dtype=torch.float32, device=dev)
+        self.remember(o, pos, heading)
+        available = self.known & (self.until <= o["time"])
+        d, err = self.to_food(pos, heading)
+        d = torch.where(available, d, torch.full_like(d, 1e3))
+        k = d.argmin(-1)
+        rows = torch.arange(n, device=dev)
+        any_food = available.any(-1).float()
+        target = self.food[rows, k]
+        v = target[:, :2] - pos
+        towards = wrap(torch.atan2(v[:, 1], v[:, 0]) - heading)
+        face = wrap(target[:, 2] - heading)
+        angles = heading[:, None, None] + torch.tensor([0.0, -0.4, 0.4], device=dev)[None, :, None] + \
+            torch.tensor([0.0, 0.5, 1.0, 1.5], device=dev)[None, None, :] * math.pi
+        at = pos[:, None, None] + (RADIUS + 0.1) * torch.stack([torch.cos(angles), torch.sin(angles)], -1)
+        index, inside = self.cells(at)
+        occupied = self.grid.gather(1, index.reshape(n, -1)).reshape(index.shape).clamp(min=0) / LIMIT
+        danger = torch.where(inside, occupied, torch.ones_like(occupied)).amax(1)
+        seen = torch.tensor(o["seen"], dtype=torch.float32, device=dev)
+        bearing = torch.tensor(o["bearing"], dtype=torch.float32, device=dev)
+        distance = torch.tensor(o["distance"], dtype=torch.float32, device=dev)
+        reading = torch.tensor(o["reading"], dtype=torch.float32, device=dev)
+        x = torch.cat([torch.stack([torch.ones(n, device=dev), reading / SONAR_MAX, self.battery,
+                                    heat_level(temperature), overheated, seen, seen * bearing / forage2d.FIELD,
+                                    seen * distance / forage2d.REACH, any_food,
+                                    any_food * d.gather(1, k[:, None])[:, 0].clamp(max=4) / 4,
+                                    any_food * torch.sin(towards), any_food * torch.cos(towards),
+                                    any_food * face / math.pi], -1), danger, self.h], -1)
+        self.h = torch.tanh(torch.einsum("nij,nj->ni", self.w_in, x))
+        command = torch.tanh(torch.einsum("nij,nj->ni", self.w_out, torch.cat([torch.ones(n, 1, device=dev),
+                                                                               self.h], -1)))
+        command = command * (1 - overheated)[:, None]
+        move = self.model(features(command, self.previous, temperature, overheated)).mean(0)[:, :3] * self.gains()
+        self.expected = (pos, heading, move)
+        self.previous = command
+        return command.cpu().numpy()
+
+
 def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forget=False):
     """A planner for every brain (rows of params) in every seed's episode, in run's order."""
     params = np.atleast_2d(params)
     return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device, horizon, forget)
 
 
-def run(model, params, seeds, args, record=False, robust=False, device="cpu"):
-    planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
-                           getattr(args, "forget", False))
+def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False):
+    """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
+    with hints, evolution's hints (args.meal, args.near) count in the fitness."""
+    if getattr(args, "agent", "planner") == "reflex":
+        params = np.atleast_2d(params)
+        planner = Reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
+    else:
+        planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
+                               getattr(args, "forget", False))
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
-                        foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner)
+                        foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
+                        meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0))
 
 
 def evolve(args):
@@ -424,12 +497,15 @@ def evolve(args):
         saved = json.loads((out / "args.json").read_text())
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
+        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0)):
+            setattr(args, key, saved.get(key, default))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
-        start = np.load(args.init)["params"] if args.init else np.append(START.ravel(), 0.0)
+        start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
+                 else np.append(START.ravel(), 0.0))
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -439,7 +515,8 @@ def evolve(args):
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
-        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device).mean(axis=1)
+        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device,
+                      hints=True).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
@@ -464,8 +541,8 @@ def settings(brain, args):
     """The world a brain was evolved in (its run's args.json), unless given."""
     saved = Path(brain).parent / "args.json"
     saved = json.loads(saved.read_text()) if saved.exists() else {}
-    for key, default in (("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0), ("margin", 0.06),
-                         ("seconds", forage2d.HEAT_SECONDS)):
+    for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
+                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -515,6 +592,10 @@ def main():
     e.add_argument("--run", required=True)
     e.add_argument("--model", required=True)
     e.add_argument("--init", help="start from this brain's drive weights")
+    e.add_argument("--agent", choices=("planner", "reflex"), default="planner",
+                   help="reflex: the ablation with the planner's memory and no imagination")
+    e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal (as forage2d's)")
+    e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)
