@@ -161,19 +161,26 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
-        foods=FOODS, heat=False, seconds=None, life=LIFE):
+        foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
     (then the episodes last HEAT_SECONDS unless seconds says otherwise); life: how long the battery lasts standing (s).
     The hints for evolution: meal adds that much
-    for every meal, near that much for every minute seeing a tag within NEAR."""
-    params = np.atleast_2d(params)
-    b, s = len(params), len(seeds)
+    for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
+    brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
+    below) and returns the commands; its copies says how many times over the seeds are run."""
+    if agent is None:
+        params = np.atleast_2d(params)
+        b = len(params)
+    else:
+        b = agent.copies
+    s = len(seeds)
     n = b * s
     inputs = INPUTS + bool(heat)
     seconds = seconds or (HEAT_SECONDS if heat else SECONDS)
-    w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
+    if agent is None:
+        w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
     arena, tags, normals = world(seeds, foods)
     discs = Discs(seeds, b, robust, arena, margin)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
@@ -191,6 +198,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     close = np.zeros(n)
     h = np.zeros((n, hidden))
     command = np.zeros((n, 3))
+    bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
                                  "overheated")}
     every = round(DECIDE / DT)
@@ -209,14 +217,24 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
                 gone[rows, which[rows]] = regrow
                 eating[rows] = 0.0
                 meals += ate
-            x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
-                                np.where(seen, bearing / FIELD, 0)[:, None],
-                                np.where(seen, distance / REACH, 0)[:, None]]
-                               + ([heat_level(temperature)[:, None]] if heat else []) + [h], axis=1)
-            h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
-            command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
+            if agent is None:
+                x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
+                                    np.where(seen, bearing / FIELD, 0)[:, None],
+                                    np.where(seen, distance / REACH, 0)[:, None]]
+                                   + ([heat_level(temperature)[:, None]] if heat else []) + [h], axis=1)
+                h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
+                command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
+            else:
+                # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
+                command = np.asarray(agent(dict(
+                    time=step * DT, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
+                    distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
+                    temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
+                    alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy())), float)
+            bumped[:] = False
             command[~alive | overheated] = 0.0
         touched = discs.move(command) & alive
+        bumped |= touched
         contact += touched * DT
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
@@ -328,6 +346,12 @@ def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS, life=LIFE)
     heat = inputs_of(z["params"], int(z["hidden"])) > INPUTS
     fitness, track = run(z["params"], int(z["hidden"]), seeds, record=True, robust=robust, regrow=regrow,
                          foods=foods, heat=heat, life=life)
+    draw(track, seeds, foods, svg)
+    print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
+
+
+def draw(track, seeds, foods, svg):
+    """The episodes recorded (run's track) as an SVG, as show describes."""
     (half, centres, radii), tags, normals = world(seeds, foods)
     scale, size, columns = 100, 420, 2
     rows = -(-len(seeds) // columns)
@@ -370,7 +394,6 @@ def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS, life=LIFE)
                      f'seed {seed}: lived {lived:.0f} s, {track["ate"][i].sum()} meals</text>')
     parts.append("</svg>")
     Path(svg).write_text("\n".join(parts))
-    print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
 
 
 def main():

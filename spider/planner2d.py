@@ -1,0 +1,539 @@
+"""
+Step 2 of the walking skeleton (wiki, Goals and plan): a robot that imagines before it acts. Instead of a reflex network
+from the senses to the commands (spider/forage2d.py), the higher brain is
+
+- a world model of the robot's own body, learned from its logged experience: an ensemble of small networks that predict
+  what a command held for DECIDE seconds does: how far the robot moves and turns, how much battery it spends and how
+  much its servos warm. Where the networks disagree the robot does not know yet: curiosity;
+- a memory of the world: a map of where the sonar has found something (and where it found nothing), the cells already
+  visited, and the food (tags) seen and whether it was eaten;
+- a planner: every decision it samples many sequences of commands, imagines each with the model in the map, scores
+  each by the drives' costs and does the first command of the best (the rest is the next decision's starting plan);
+- drives: hunger (getting to remembered food), fatigue (heat), safety (bumping into what the map knows), novelty
+  (unvisited cells) and curiosity (the model's disagreement), weighted by their urgency: the weights are a small
+  function of the battery, the temperature and whether any food is known. Only these weights are evolved, and the
+  fitness is only how long the robot lives (minus COLLISION for every second touching something): no hints.
+
+The robot's pose is perfect odometry for now (the real robot will need the tags or the overhead camera for it).
+
+    python -m spider.planner2d collect --data runs/planner2d-data/data.npz
+    python -m spider.planner2d train --data runs/planner2d-data/data.npz --model runs/planner2d-model/model.npz
+    python -m spider.planner2d evolve --run runs/planner2d-1 --model runs/planner2d-model/model.npz
+    python -m spider.planner2d score runs/planner2d-1/champion.npz
+    python -m spider.planner2d show runs/planner2d-1/champion.npz planner.svg
+"""
+import argparse
+import json
+import math
+import pickle
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from spider import forage2d, provenance
+from spider.forage2d import DECIDE, HOT, RADIUS, heat_level
+from spider.world2d import SONAR_MAX, SONAR_X, TEST_SEEDS
+
+MEMBERS = 5
+MODEL_HIDDEN = 32
+# The model's inputs: the command, the previous one (the walk lags), the heat level and whether the servos are stopped;
+# its outputs: the move in the body's frame at the decision (forward, left, turn), the battery spent relative to
+# standing (1 standing, more walking) and the temperature's change, over DECIDE.
+MODEL_INPUTS = 8
+MODEL_OUTPUTS = 5
+CELL = 0.1
+EXTENT = 2.8
+GRID = round(2 * EXTENT / CELL)
+FREE, OCCUPIED, LIMIT = -0.4, 2.0, 4.0
+HORIZON = 8
+SAMPLES = 128
+NOISE = 0.6
+DISCOUNT = 0.9
+APPROACH = 0.42
+# Danger: what the map knows on rings this far beyond the body (m), the nearer ones counting more.
+RINGS = ((0.03, 1.0),)
+STARVE = 100.0
+DRIVES = ("safety", "hunger", "heat", "effort", "novelty", "curiosity")
+FEATURES = 4
+# A start for evolution: safety strong, hunger growing as the battery empties, heat and effort mild, some novelty.
+START = np.zeros((len(DRIVES), FEATURES))
+START[:, 0] = [2.0, -1.0, 0.0, -2.0, 0.0, -1.0]
+START[1, 1] = 4.0
+START[2, 2] = 2.0
+START[4, 3] = -1.0
+PARAMETERS = START.size + 1
+TAG_LIMIT = 4
+# Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
+# squared) of moves; moving less than BLOCKED of a move of at least NOTICE (m) the model predicts means something is in
+# the way.
+PRIOR = 0.5
+BLOCKED = 0.4
+NOTICE = 0.06
+
+
+def softplus(x):
+    return np.logaddexp(0, x)
+
+
+class Model:
+    """The ensemble, batched in torch: weights MEMBERS x ..., inputs and outputs normalised."""
+
+    def __init__(self, path, device="cpu"):
+        z = np.load(path)
+        t = {k: torch.tensor(z[k], dtype=torch.float32, device=device) for k in z.files}
+        self.w1, self.b1, self.w2, self.b2, self.w3, self.b3 = (t[k] for k in ("w1", "b1", "w2", "b2", "w3", "b3"))
+        self.x_mean, self.x_std, self.y_mean, self.y_std = t["x_mean"], t["x_std"], t["y_mean"], t["y_std"]
+
+    def __call__(self, x):
+        """x: ... x MODEL_INPUTS; returns the members' predictions, MEMBERS x ... x MODEL_OUTPUTS."""
+        shape = x.shape[:-1]
+        x = ((x - self.x_mean) / self.x_std).reshape(-1, MODEL_INPUTS)
+        h = torch.tanh(torch.einsum("mi,kih->kmh", x, self.w1) + self.b1[:, None])
+        h = torch.tanh(torch.einsum("kmi,kih->kmh", h, self.w2) + self.b2[:, None])
+        y = torch.einsum("kmi,kio->kmo", h, self.w3) + self.b3[:, None]
+        return (y * self.y_std + self.y_mean).reshape(MEMBERS, *shape, MODEL_OUTPUTS)
+
+
+def features(command, previous, temperature, overheated):
+    return torch.cat([command, previous, heat_level(temperature)[..., None], overheated[..., None]], -1)
+
+
+def wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+class Logger:
+    """A robot that wanders at random, logging what its commands do: the world model's training data."""
+
+    def __init__(self, copies, seed, life):
+        self.copies, self.rng, self.life = copies, np.random.default_rng(seed), life
+        self.last, self.rows = None, []
+
+    def __call__(self, o):
+        n = len(o["pos"])
+        if self.last is not None:
+            p, c = self.last
+            # Only steps alive, not eating, not bumping: the model is of the free walk.
+            keep = p["alive"] & o["alive"] & ~o["bumped"] & (o["battery"] <= p["battery"])
+            d = o["pos"] - p["pos"]
+            h = p["heading"]
+            forward = np.cos(h) * d[:, 0] + np.sin(h) * d[:, 1]
+            left = -np.sin(h) * d[:, 0] + np.cos(h) * d[:, 1]
+            spent = (p["battery"] - o["battery"]) * self.life / DECIDE
+            x = np.concatenate([c, p["previous"], heat_level(p["temperature"])[:, None],
+                                p["overheated"][:, None]], 1)
+            y = np.stack([forward, left, wrap(o["heading"] - h), spent, o["temperature"] - p["temperature"]], 1)
+            self.rows.append(np.concatenate([x, y], 1)[keep])
+        previous = self.last[1] if self.last is not None else np.zeros((n, 3))
+        change = self.rng.random(n) < 0.5
+        new = self.rng.uniform(-1, 1, (n, 3)) * (self.rng.random((n, 3)) < 0.7)
+        new[self.rng.random(n) < 0.1] = 0
+        command = np.where(change[:, None], new, previous)
+        self.last = (dict(o, previous=previous * ~o["overheated"][:, None]), command * ~o["overheated"][:, None])
+        return command
+
+
+def collect(args):
+    """Random walks in the forage world with heat; the battery lasts very long so the robots live the whole episode
+    (the battery spent is logged relative to the battery's life, so the model holds for any life)."""
+    out = Path(args.data)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    provenance.record(out.parent)
+    life = 1e5
+    logger = Logger(args.copies, args.seed, life)
+    seeds = list(np.random.default_rng(args.seed).integers(0, 2 ** 31, args.episodes))
+    forage2d.run(None, 0, seeds, robust=0.5, heat=True, life=life, foods=args.foods, agent=logger,
+                 seconds=args.seconds)
+    data = np.concatenate(logger.rows)
+    np.savez(out, data=data)
+    print(f"{len(data)} transitions in {out}")
+
+
+def train(args):
+    z = np.load(args.data)["data"].astype(np.float32)
+    x, y = torch.tensor(z[:, :MODEL_INPUTS]), torch.tensor(z[:, MODEL_INPUTS:])
+    torch.manual_seed(args.seed)
+    n = len(x)
+    order = torch.randperm(n)
+    held = order[:n // 10]
+    fit = order[n // 10:]
+    x_mean, x_std = x[fit].mean(0), x[fit].std(0) + 1e-6
+    y_mean, y_std = y[fit].mean(0), y[fit].std(0) + 1e-6
+    xn, yn = (x - x_mean) / x_std, (y - y_mean) / y_std
+    shapes = [(MODEL_INPUTS, MODEL_HIDDEN), (MODEL_HIDDEN, MODEL_HIDDEN), (MODEL_HIDDEN, MODEL_OUTPUTS)]
+    weights = []
+    for a, b in shapes:
+        weights += [torch.nn.Parameter(torch.randn(MEMBERS, a, b) / math.sqrt(a)),
+                    torch.nn.Parameter(torch.zeros(MEMBERS, b))]
+    optimiser = torch.optim.Adam(weights, lr=3e-3)
+    # Each member its own bootstrap sample of the data.
+    boot = torch.randint(0, len(fit), (MEMBERS, len(fit)))
+
+    def forward(xb):
+        w1, b1, w2, b2, w3, b3 = weights
+        h = torch.tanh(torch.einsum("kmi,kih->kmh", xb, w1) + b1[:, None])
+        h = torch.tanh(torch.einsum("kmi,kih->kmh", h, w2) + b2[:, None])
+        return torch.einsum("kmi,kio->kmo", h, w3) + b3[:, None]
+
+    for step in range(args.steps):
+        rows = fit[boot[:, torch.randint(0, len(fit), (args.batch,))]]
+        loss = ((forward(xn[rows]) - yn[rows]) ** 2).mean()
+        optimiser.zero_grad()
+        loss.backward()
+        optimiser.step()
+        if step == args.steps // 2:
+            for g in optimiser.param_groups:
+                g["lr"] = 1e-3
+        if step % 1000 == 0 or step == args.steps - 1:
+            with torch.no_grad():
+                p = forward(xn[held].expand(MEMBERS, -1, -1))
+                error = ((p.mean(0) - yn[held]) ** 2).mean(0).sqrt()
+            print(f"step {step}: loss {loss.item():.4f}, held-out error (in std) "
+                  + " ".join(f"{e:.3f}" for e in error.tolist()), flush=True)
+    out = Path(args.model)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    provenance.record(out.parent)
+    names = ("w1", "b1", "w2", "b2", "w3", "b3")
+    np.savez(out, **{k: w.detach().numpy() for k, w in zip(names, weights)},
+             x_mean=x_mean.numpy(), x_std=x_std.numpy(), y_mean=y_mean.numpy(), y_std=y_std.numpy())
+    with torch.no_grad():
+        p = forward(xn[held].expand(MEMBERS, -1, -1)) * y_std + y_mean
+        error = (p.mean(0) - y[held]).abs().mean(0)
+    print(f"held-out mean error: forward {error[0]:.4f} m, left {error[1]:.4f} m, turn {math.degrees(error[2]):.2f} "
+          f"degrees, battery {error[3]:.3f} (relative), temperature {error[4]:.4f} °C per decision")
+
+
+class Planner:
+    """
+    Every robot's memory and planner, batched in torch: params (n x PARAMETERS) are each robot's drive weights and
+    its guess of how long eaten food takes to come back.
+    """
+
+    def __init__(self, model, params, copies, life, device="cpu"):
+        self.model, self.copies, self.life, self.device = model, copies, life, device
+        n = len(params)
+        t = torch.tensor(np.asarray(params), dtype=torch.float32, device=device)
+        self.weights = t[:, :START.size].reshape(n, len(DRIVES), FEATURES)
+        self.regrow = 60 * torch.nn.functional.softplus(t[:, START.size])
+        self.grid = torch.zeros(n, GRID * GRID, device=device)
+        self.visits = torch.zeros(n, GRID * GRID, device=device)
+        self.food = torch.zeros(n, TAG_LIMIT, 3, device=device)
+        self.known = torch.zeros(n, TAG_LIMIT, dtype=torch.bool, device=device)
+        self.until = torch.zeros(n, TAG_LIMIT, device=device)
+        self.plan = torch.zeros(n, HORIZON, 3, device=device)
+        self.previous = torch.zeros(n, 3, device=device)
+        self.battery = None
+        self.gain_sums = torch.full((n, 2, 3), PRIOR, device=device)
+        self.expected = None
+        self.generator = torch.Generator(device=device).manual_seed(0)
+
+    def cells(self, xy):
+        """Flat indices of the cells at xy (... x 2), and whether xy is on the map."""
+        ij = torch.floor((xy + EXTENT) / CELL).long()
+        inside = ((ij >= 0) & (ij < GRID)).all(-1)
+        ij = ij.clamp(0, GRID - 1)
+        return ij[..., 0] * GRID + ij[..., 1], inside
+
+    def gains(self):
+        return self.gain_sums[:, 0] / self.gain_sums[:, 1]
+
+    def surprise(self, pos, heading):
+        """Compares the last move with the model's: the gains learn the body, and a move much shorter than expected
+        marks what was in the way."""
+        if self.expected is None:
+            return
+        last_pos, last_heading, expected = self.expected
+        d = pos - last_pos
+        c, s = torch.cos(last_heading), torch.sin(last_heading)
+        actual = torch.stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1], wrap(heading - last_heading)], -1)
+        length = torch.linalg.norm(expected[:, :2], dim=-1)
+        progress = (actual[:, :2] * expected[:, :2]).sum(-1) / length.clamp(min=1e-6) ** 2
+        blocked = (length > NOTICE) & (progress < BLOCKED)
+        free = ~blocked & self.alive
+        self.gain_sums[:, 0] += free[:, None] * actual * expected
+        self.gain_sums[:, 1] += free[:, None] * expected * expected
+        if blocked.any():
+            angle = last_heading + torch.atan2(expected[:, 1], expected[:, 0])
+            spread = torch.tensor([-0.4, 0.0, 0.4], device=self.device)
+            a = angle[:, None] + spread
+            at = pos[:, None] + (RADIUS + 0.05) * torch.stack([torch.cos(a), torch.sin(a)], -1)
+            index, inside = self.cells(at)
+            self.grid.scatter_add_(1, index, OCCUPIED * (blocked[:, None] & inside).float())
+
+    def remember(self, o, pos, heading):
+        n = len(pos)
+        rows = torch.arange(n, device=self.device)
+        self.alive = torch.tensor(o["alive"], device=self.device)
+        self.surprise(pos, heading)
+        # The sonar: free along the ray up to the echo, occupied at it. Without an echo nothing is marked: the echo may
+        # be lost (too close, too slanted) as well as far.
+        reading = torch.tensor(o["reading"], dtype=torch.float32, device=self.device)
+        direction = torch.stack([torch.cos(heading), torch.sin(heading)], -1)
+        origin = pos + SONAR_X * direction
+        steps = torch.arange(0.0, SONAR_MAX, CELL / 2, device=self.device)
+        points = origin[:, None] + steps[None, :, None] * direction[:, None]
+        index, inside = self.cells(points)
+        echo = reading < SONAR_MAX - 0.1
+        free = (steps[None] < reading[:, None] - CELL) & inside & echo[:, None]
+        self.grid.scatter_add_(1, index, FREE * free.float())
+        index, inside = self.cells(origin + reading[:, None] * direction)
+        self.grid[rows, index] += OCCUPIED * (echo & inside).float()
+        # Where it stands is free.
+        around = torch.tensor([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]], dtype=torch.float32,
+                              device=self.device) * (RADIUS - CELL)
+        index, inside = self.cells(pos[:, None] + around)
+        self.grid.scatter_add_(1, index, 2 * FREE * inside.float())
+        self.grid.clamp_(-LIMIT, LIMIT)
+        index, _ = self.cells(pos)
+        self.visits[rows, index] += 1
+        # The food: a tag seen is remembered with its pose; one eaten (the battery jumped) or missing where it should
+        # be is gone for the guessed regrowing time.
+        now = o["time"]
+        which = torch.tensor(o["which"], device=self.device)
+        seen = which >= 0
+        if seen.any():
+            bearing = torch.tensor(o["bearing"], dtype=torch.float32, device=self.device)
+            distance = torch.tensor(o["distance"], dtype=torch.float32, device=self.device)
+            normal = torch.tensor(o["normal"], dtype=torch.float32, device=self.device)
+            eye = pos + forage2d.CAMERA_X * direction
+            angle = heading + bearing
+            tag = eye + distance[:, None] * torch.stack([torch.cos(angle), torch.sin(angle)], -1)
+            approach = tag + APPROACH * normal
+            face = torch.atan2(-normal[:, 1], -normal[:, 0])
+            k = which.clamp(0, TAG_LIMIT - 1)
+            r = rows[seen]
+            self.food[r, k[seen]] = torch.cat([approach, face[:, None]], -1)[seen]
+            self.known[r, k[seen]] = True
+            self.until[r, k[seen]] = 0
+        battery = torch.tensor(o["battery"], dtype=torch.float32, device=self.device)
+        d, err = self.to_food(pos, heading)
+        d = torch.where(self.known, d, torch.full_like(d, 1e3))
+        nearest = d.argmin(-1)
+        ate = battery > self.battery + 0.01 if self.battery is not None else torch.zeros_like(seen)
+        there = (d.gather(1, nearest[:, None])[:, 0] < 0.25) & (err.gather(1, nearest[:, None])[:, 0] < 0.3) & ~seen
+        gone = ate | there
+        self.until[rows[gone], nearest[gone]] = now + self.regrow[gone]
+        self.battery = battery
+
+    def to_food(self, pos, heading):
+        """Distance (m) and heading error (radians) from pos (n x ... x 2) to every remembered food's approach."""
+        shape = pos.shape[1:-1]
+        food = self.food.reshape(len(pos), *([1] * len(shape)), TAG_LIMIT, 3)
+        d = torch.linalg.norm(pos[..., None, :] - food[..., :2], dim=-1)
+        err = wrap(heading[..., None] - food[..., 2]).abs()
+        return d, err
+
+    def drive_weights(self, battery, temperature, available):
+        f = torch.stack([torch.ones_like(battery), 1 - battery, heat_level(temperature), available.float()], -1)
+        return torch.nn.functional.softplus(torch.einsum("ndf,nf->nd", self.weights, f))
+
+    @torch.no_grad()
+    def __call__(self, o):
+        dev = self.device
+        n = len(o["pos"])
+        pos = torch.tensor(o["pos"], dtype=torch.float32, device=dev)
+        heading = torch.tensor(o["heading"], dtype=torch.float32, device=dev)
+        temperature = torch.tensor(o["temperature"], dtype=torch.float32, device=dev)
+        overheated = torch.tensor(o["overheated"], dtype=torch.float32, device=dev)
+        self.remember(o, pos, heading)
+        available = self.known & (self.until <= o["time"])
+        w = self.drive_weights(self.battery, temperature, available.any(-1))
+        # The candidates: the last plan shifted, it with noise, and standing still.
+        start = torch.cat([self.plan[:, 1:], self.plan[:, -1:]], 1)
+        noise = torch.randn(n, SAMPLES, HORIZON, 3, device=dev, generator=self.generator) * NOISE
+        plans = (start[:, None] + noise).clamp(-1, 1)
+        plans[:, 0] = start
+        plans[:, 1] = 0
+        p = pos[:, None].expand(n, SAMPLES, 2)
+        h = heading[:, None].expand(n, SAMPLES)
+        b = self.battery[:, None].expand(n, SAMPLES)
+        temp = temperature[:, None].expand(n, SAMPLES)
+        stopped = overheated[:, None].expand(n, SAMPLES)
+        previous = self.previous[:, None].expand(n, SAMPLES, 3)
+        cost = torch.zeros(n, SAMPLES, device=dev)
+        gains = self.gains()
+        ring = torch.tensor([[math.cos(a), math.sin(a)] for a in np.linspace(0, 2 * math.pi, 12, False)],
+                            dtype=torch.float32, device=dev)
+        around = torch.cat([ring * (RADIUS + gap) for gap, _ in RINGS])
+        counts = torch.tensor([weight for _, weight in RINGS], device=dev)
+        for t in range(HORIZON):
+            command = plans[:, :, t] * (1 - stopped)[..., None]
+            y = self.model(features(command, previous, temp, stopped))
+            mean, spread = y.mean(0), y.std(0)
+            mean = torch.cat([mean[..., :3] * gains[:, None], mean[..., 3:]], -1)
+            c, s = torch.cos(h), torch.sin(h)
+            p = p + torch.stack([c * mean[..., 0] - s * mean[..., 1], s * mean[..., 0] + c * mean[..., 1]], -1)
+            h = h + mean[..., 2]
+            b = b - mean[..., 3].clamp(min=0) * DECIDE / self.life
+            temp = temp + mean[..., 4]
+            stopped = torch.where(stopped > 0, (temp > forage2d.COOLED).float(), (temp >= HOT).float())
+            previous = command
+            index, inside = self.cells(p[:, :, None] + around)
+            occupied = (self.grid.gather(1, index.reshape(n, -1)).reshape(index.shape).clamp(min=0) / LIMIT)
+            danger = torch.where(inside, occupied, torch.ones_like(occupied)).reshape(n, SAMPLES, len(RINGS), -1)
+            danger = (danger.amax(-1) * counts).sum(-1)
+            d, err = self.to_food(p, h)
+            hunger = torch.where(available[:, None], d + 0.3 * err, torch.full_like(d, 1e3)).amin(-1)
+            hunger = torch.where(available.any(-1)[:, None], hunger, torch.zeros_like(hunger))
+            index, _ = self.cells(p)
+            novelty = 1 / (1 + self.visits.gather(1, index))
+            terms = torch.stack([danger, hunger, (temp - (HOT - 10)).clamp(min=0) / 10, command.abs().amax(-1),
+                                 -novelty, -spread[..., :3].sum(-1)], -1)
+            cost += DISCOUNT ** t * (torch.einsum("nsd,nd->ns", terms, w) + STARVE * (b <= 0).float())
+        best = cost.argmin(1)
+        rows = torch.arange(n, device=dev)
+        self.plan = plans[rows, best]
+        command = self.plan[:, 0] * (1 - overheated)[:, None]
+        move = self.model(features(command, self.previous, temperature, overheated)).mean(0)[:, :3] * gains
+        self.expected = (pos, heading, move)
+        self.previous = command
+        return command.cpu().numpy()
+
+
+def make_planner(model, params, seeds, life, device="cpu"):
+    """A planner for every brain (rows of params) in every seed's episode, in run's order."""
+    params = np.atleast_2d(params)
+    return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device)
+
+
+def run(model, params, seeds, args, record=False, robust=False, device="cpu"):
+    planner = make_planner(model, params, seeds, args.life, device)
+    return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
+                        foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner)
+
+
+def evolve(args):
+    import cma
+
+    out = Path(args.run)
+    state_file = out / "es.pkl"
+    provenance.record(out)
+    if state_file.exists():
+        with open(state_file, "rb") as f:
+            es, best_test = pickle.load(f)
+        saved = json.loads((out / "args.json").read_text())
+        for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
+            setattr(args, key, saved[key])
+        print(f"Resuming {out} at generation {es.countiter}")
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "args.json").write_text(json.dumps(vars(args), indent=2))
+        (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
+        start = np.load(args.init)["params"] if args.init else np.append(START.ravel(), 0.0)
+        es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
+                                                          "seed": args.seed, "verbose": -9})
+        best_test = -float("inf")
+    model = Model(args.model)
+    torch.set_num_threads(args.threads)
+    while es.countiter < args.generations:
+        generation, start = es.countiter, time.time()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
+        candidates = es.ask()
+        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust).mean(axis=1)
+        es.tell(candidates, (-fitness).tolist())
+        test = ""
+        if generation % 10 == 0 or es.countiter == args.generations:
+            value = float(run(model, np.asarray(es.mean), TEST_SEEDS, args, robust=args.robust).mean())
+            test = f"{value:.4f}"
+            if value > best_test:
+                best_test = value
+                np.savez(out / "champion.npz", params=np.asarray(es.mean), generation=generation, test=value)
+        seconds = time.time() - start
+        with open(out / "fitness.csv", "a") as f:
+            f.write(f"{generation},{fitness.max():.4f},{fitness.mean():.4f},{test},{es.sigma:.4f},{seconds:.2f}\n")
+        print(f"gen {generation}: best {fitness.max():.2f} mean {fitness.mean():.2f} {('test ' + test) if test else ''}"
+              f" ({seconds:.1f} s)", flush=True)
+        with open(state_file.with_suffix(".tmp"), "wb") as f:
+            pickle.dump((es, best_test), f)
+        state_file.with_suffix(".tmp").replace(state_file)
+    print(f"Best test {best_test:.4f}, champion in {out}/champion.npz")
+
+
+def settings(brain, args):
+    """The world a brain was evolved in (its run's args.json), unless given."""
+    saved = Path(brain).parent / "args.json"
+    saved = json.loads(saved.read_text()) if saved.exists() else {}
+    for key, default in (("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0), ("margin", 0.06),
+                         ("seconds", forage2d.HEAT_SECONDS)):
+        if getattr(args, key, None) is None:
+            setattr(args, key, saved.get(key, default))
+    return args
+
+
+def score(args):
+    args = settings(args.brain, args)
+    model = Model(args.model)
+    params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
+    for robust in (False, True):
+        fitness, track = run(model, params, TEST_SEEDS, args, record=True, robust=robust)
+        lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
+        touched = track["touched"].sum(axis=1) * forage2d.DT
+        hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
+        print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f}: lived {lived.mean():.0f} s of "
+              f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
+              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s, overheated {hot.mean():.0f}"
+              f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
+
+
+def show(args):
+    args = settings(args.brain, args)
+    model = Model(args.model)
+    params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
+    fitness, track = run(model, params, args.seeds, args, record=True, robust=args.robust)
+    forage2d.draw(track, args.seeds, args.foods, args.svg)
+    print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("collect")
+    c.add_argument("--data", required=True)
+    c.add_argument("--episodes", type=int, default=256)
+    c.add_argument("--copies", type=int, default=1)
+    c.add_argument("--seconds", type=float, default=900.0)
+    c.add_argument("--foods", type=int, default=4)
+    c.add_argument("--seed", type=int, default=1)
+    t = sub.add_parser("train")
+    t.add_argument("--data", required=True)
+    t.add_argument("--model", required=True)
+    t.add_argument("--steps", type=int, default=6000)
+    t.add_argument("--batch", type=int, default=1024)
+    t.add_argument("--seed", type=int, default=1)
+    e = sub.add_parser("evolve")
+    e.add_argument("--run", required=True)
+    e.add_argument("--model", required=True)
+    e.add_argument("--init", help="start from this brain's drive weights")
+    e.add_argument("--generations", type=int, default=300)
+    e.add_argument("--population", type=int, default=16)
+    e.add_argument("--episodes", type=int, default=8)
+    e.add_argument("--sigma", type=float, default=0.5)
+    e.add_argument("--seed", type=int, default=1)
+    e.add_argument("--life", type=float, default=300.0)
+    e.add_argument("--foods", type=int, default=4)
+    e.add_argument("--regrow", type=float, default=30.0)
+    e.add_argument("--margin", type=float, default=0.06)
+    e.add_argument("--robust", type=float, default=0.5)
+    e.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
+    e.add_argument("--threads", type=int, default=4)
+    for name in ("score", "show"):
+        s = sub.add_parser(name)
+        s.add_argument("brain", help="a champion.npz, or 'start' for the hand-set weights")
+        if name == "show":
+            s.add_argument("svg")
+            s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
+            s.add_argument("--robust", action="store_true")
+        s.add_argument("--model")
+        s.add_argument("--life", type=float)
+        s.add_argument("--foods", type=int)
+        s.add_argument("--regrow", type=float)
+        s.add_argument("--margin", type=float)
+        s.add_argument("--seconds", type=float)
+    args = parser.parse_args()
+    {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
