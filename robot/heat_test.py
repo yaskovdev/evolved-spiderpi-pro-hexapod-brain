@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Runs on the SpiderPi Pro: how fast walking heats the servos and rest cools them, for the fatigue drive
-(spider/forage2d.py --heat, whose heating is guessed so far). The robot walks with a brain (omni3) in one-minute parts,
+(spider/forage2d.py --heat, whose heating is guessed so far). The robot walks with a brain (omni5) in one-minute parts,
 turning in place, left and right in turn, so that it stays where it is; after each part it keeps standing and reads all
 18 servos' temperatures and the battery. Then it lies down with its servos released and reads them every minute while
 they cool. Stop the Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 heat_test.py gaits/omni3.npz [walk=10] [rest=5] [room=26.6]
+    python3 heat_test.py gaits/omni5.npz [walk=10] [rest=5] [room=26.6]
 
 walk and rest are minutes; room is the room's temperature (°C), written down with the readings. Each part's walk goes
 into heat-walk-<i>.json, the temperatures into servo_temps.json (labels start, walk-<minutes>, rest-<minutes>), the
@@ -39,7 +39,7 @@ def main(path, walk=10, rest=5, room=None, out="heat_test.json"):
     log = {"gait": path, "room": room, "battery": []}
 
     def note(label):
-        servo_temps.main(label)
+        servo_temps.main(label, board=board)
         log["battery"].append([label, time.time(), volts(board)])
         with open(out, "w") as f:
             json.dump(log, f)
@@ -47,7 +47,8 @@ def main(path, walk=10, rest=5, room=None, out="heat_test.json"):
     note("start")
     for i in range(walk):
         part = f"heat-walk-{i + 1}.json"
-        walk_brain.main(path, 60, hold=i < walk - 1, turns="1" if i % 2 == 0 else "-1", ahead="0", out=part)
+        walk_brain.main(path, 60, hold=i < walk - 1, turns="1" if i % 2 == 0 else "-1", ahead="0", out=part,
+                       board=board)
         # The walk takes a Ctrl-C as the end of the walk; then the whole test stops.
         stopped = len(json.load(open(part))["log"]) < 60 * walk_brain.CONTROL_HZ - 1
         if stopped and i < walk - 1:

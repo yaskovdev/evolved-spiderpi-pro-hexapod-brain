@@ -1,0 +1,152 @@
+== temps-start 1796844546.114211043
+servo temperatures: 23-51 °C, mean 41.9; hottest 5: 51, 14: 49, 8: 48, 17: 48
+== excite-seed3 1796844547.240755233
+3251 commands, 66448 reads, voltage [11.547, 11.549]
+== omni5-forward 1796844767.298137563
+walked 4.0 s, 100 periods
+== omni5-back 1796844793.218338755
+walked 4.0 s, 100 periods
+== omni5-left 1796844839.509545964
+walked 3.0 s, 75 periods
+== omni5-right 1796844854.959700827
+walked 3.0 s, 75 periods
+== omni5-turn-left 1796844870.494179437
+walked 4.0 s, 100 periods
+== omni5-turn-right 1796844886.905298535
+walked 4.0 s, 100 periods
+== arm-test 1796845149.770712881
+rest {21: 498, 22: 708, 23: 89, 24: 327, 25: 613} temps {21: 43, 22: 34, 23: 26, 24: 33, 25: 35}
+servo 22 708->480 move 0.3: ended at 472, 580 reads
+servo 22 480->340 move 0.3: ended at 355, 569 reads
+servo 22 340->290 move 0.3: ended at 351, 559 reads
+servo 22 290->510 move 0.3: ended at 497, 571 reads
+servo 22 708->480 move 0.0: ended at 469, 574 reads
+servo 22 480->340 move 0.0: ended at 354, 570 reads
+servo 22 340->290 move 0.0: ended at 347, 566 reads
+servo 22 290->510 move 0.0: ended at 496, 583 reads
+servo 21 500->350 move 0.3: ended at 354, 581 reads
+servo 21 350->200 move 0.3: ended at 203, 585 reads
+servo 21 200->500 move 0.3: ended at 498, 571 reads
+servo 21 500->350 move 0.0: ended at 348, 564 reads
+servo 21 350->200 move 0.0: ended at 200, 571 reads
+servo 21 200->500 move 0.0: ended at 499, 567 reads
+servo 23 88->130 move 0.3: ended at 118, 564 reads
+servo 23 130->170 move 0.3: ended at 158, 572 reads
+servo 23 170->100 move 0.3: ended at 103, 582 reads
+servo 23 88->130 move 0.0: ended at 117, 573 reads
+servo 23 130->170 move 0.0: ended at 158, 565 reads
+servo 23 170->100 move 0.0: ended at 102, 584 reads
+servo 24 327->280 move 0.3: ended at 281, 561 reads
+servo 24 280->327 move 0.3: ended at 323, 557 reads
+servo 24 327->280 move 0.0: ended at 279, 568 reads
+servo 24 280->327 move 0.0: ended at 324, 557 reads
+servo 25 613->500 move 0.3: ended at 519, 570 reads
+servo 25 500->300 move 0.3: ended at 322, 569 reads
+servo 25 300->70 move 0.3: ended at 88, 561 reads
+servo 25 70->500 move 0.3: ended at 476, 558 reads
+servo 25 613->500 move 0.0: ended at 524, 558 reads
+servo 25 500->300 move 0.0: ended at 320, 579 reads
+servo 25 300->70 move 0.0: ended at 94, 577 reads
+servo 25 70->500 move 0.0: ended at 477, 567 reads
+servo 22 510->708 move 0.3: ended at 710, 573 reads
+servo 22 510->708 move 0.0: ended at 711, 568 reads
+temps {21: 38, 22: 56, 23: 43, 24: 45, 25: 47}
+== heat 1796845281.443234197
+校验失败
+校验失败
+校验失败
+Exception in thread Thread-2 (recv_task):
+Traceback (most recent call last):
+  File "/usr/lib/python3.11/threading.py", line 1038, in _bootstrap_inner
+    self.run()
+  File "/usr/lib/python3.11/threading.py", line 975, in run
+    self._target(*self._args, **self._kwargs)
+  File "/usr/local/lib/python3.11/dist-packages/common-1.0-py3.11.egg/common/ros_robot_controller_sdk.py", line 505, in recv_task
+    recv_data = self.port.read()
+                ^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 595, in read
+    raise SerialException(
+serial.serialutil.SerialException: device reports readiness to read but returned no data (device disconnected or multiple access on port?)
+Traceback (most recent call last):
+  File "/home/pi/brain/heat_test.py", line 65, in <module>
+    main(sys.argv[1], int(given.get("walk", 10)), int(given.get("rest", 5)),
+  File "/home/pi/brain/heat_test.py", line 47, in main
+    note("start")
+  File "/home/pi/brain/heat_test.py", line 42, in note
+    servo_temps.main(label)
+  File "/home/pi/brain/servo_temps.py", line 36, in main
+    temps = {servo: read(board, servo) for servo in SERVOS}
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/pi/brain/servo_temps.py", line 36, in <dictcomp>
+    temps = {servo: read(board, servo) for servo in SERVOS}
+                    ^^^^^^^^^^^^^^^^^^
+  File "/home/pi/brain/servo_temps.py", line 25, in read
+    value = board.bus_servo_read_temp(servo)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.11/dist-packages/common-1.0-py3.11.egg/common/ros_robot_controller_sdk.py", line 485, in bus_servo_read_temp
+    return self.bus_servo_read_and_unpack(servo_id, 0x09, "<BBbB")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.11/dist-packages/common-1.0-py3.11.egg/common/ros_robot_controller_sdk.py", line 453, in bus_servo_read_and_unpack
+    data = self.bus_servo_queue.get(block=True, timeout=0.1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/queue.py", line 180, in get
+    self.not_empty.wait(remaining)
+  File "/usr/lib/python3.11/threading.py", line 324, in wait
+    gotit = waiter.acquire(True, timeout)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+== heat 1796845472.143266479
+servo temperatures: 28-35 °C, mean 30.3; hottest 5: 35, 14: 32, 22: 32, 6: 31
+walked 60.0 s, 1500 periods
+servo temperatures: 29-56 °C, mean 46.3; hottest 5: 56, 14: 53, 6: 52, 7: 51
+walked 60.0 s, 1500 periods
+servo temperatures: 28-61 °C, mean 50.1; hottest 5: 61, 3: 58, 14: 58, 8: 57
+walked 60.0 s, 1500 periods
+servo temperatures: 29-64 °C, mean 52.0; hottest 5: 64, 14: 61, 7: 60, 6: 60
+walked 60.0 s, 1500 periods
+servo temperatures: 28-67 °C, mean 53.7; hottest 5: 67, 14: 63, 7: 62, 8: 62
+walked 60.0 s, 1500 periods
+servo temperatures: 28-69 °C, mean 54.6; hottest 5: 69, 7: 64, 6: 64, 14: 64
+walked 60.0 s, 1500 periods
+servo temperatures: 28-70 °C, mean 55.7; hottest 5: 70, 7: 66, 14: 66, 8: 65
+walked 60.0 s, 1500 periods
+servo temperatures: 28-72 °C, mean 56.3; hottest 5: 72, 7: 67, 14: 67, 8: 66
+walked 60.0 s, 1500 periods
+servo temperatures: 28-73 °C, mean 57.1; hottest 5: 73, 7: 68, 14: 68, 8: 67
+walked 60.0 s, 1500 periods
+servo temperatures: 28-74 °C, mean 57.4; hottest 5: 74, 7: 69, 14: 69, 6: 68
+walked 60.0 s, 1500 periods
+servo temperatures: 28-74 °C, mean 58.0; hottest 5: 74, 7: 70, 14: 69, 16: 69
+servo temperatures: 28-56 °C, mean 44.2; hottest 5: 56, 7: 52, 16: 52, 14: 51
+servo temperatures: 28-51 °C, mean 40.8; hottest 5: 51, 7: 47, 16: 47, 6: 46
+servo temperatures: 28-48 °C, mean 39.0; hottest 5: 48, 7: 45, 16: 45, 6: 44
+servo temperatures: 28-46 °C, mean 37.8; hottest 5: 46, 7: 43, 6: 43, 16: 43
+servo temperatures: 28-44 °C, mean 36.8; hottest 5: 44, 6: 42, 7: 41, 16: 41
+== warmup 1796846431.944728486
+walked 120.0 s, 3000 periods
+== temps-warm 1796846556.254734653
+servo temperatures: 28-66 °C, mean 53.3; hottest 5: 66, 7: 63, 6: 63, 8: 62
+== excite-seed4-warm 1796846557.275227463
+3226 commands, 65790 reads, voltage [11.156, 11.186]
+== temps-after-excite 1796846764.075003254
+servo temperatures: 28-76 °C, mean 54.4; hottest 5: 76, 6: 68, 3: 66, 14: 65
+== showcase 1796846802.106419544
+walked 15.0 s, 375 periods
+== showcase2 1796846874.918405569
+walked 15.0 s, 375 periods
+== excite-seed5-low 1796846917.751700967
+3136 commands, 66376 reads, voltage [11.441, 11.44]
+== temps-end 1796847125.308791120
+servo temperatures: 28-78 °C, mean 54.6; hottest 5: 78, 14: 69, 3: 68, 6: 67
+== reposition 1796847136.943927083
+walked 4.0 s, 100 periods
+== showcase3 1796847165.730357704
+walked 15.0 s, 375 periods
+== stand-heat 1796847359.321164193
+servo temperatures: 27-52 °C, mean 37.3; hottest 5: 52, 6: 44, 14: 44, 3: 41
+servo temperatures: 27-67 °C, mean 46.0; hottest 5: 67, 14: 60, 8: 55, 2: 55
+servo temperatures: 27-73 °C, mean 48.7; hottest 5: 73, 14: 65, 8: 60, 2: 60
+servo temperatures: 27-76 °C, mean 50.0; hottest 5: 76, 14: 67, 8: 62, 2: 62
+servo temperatures: 27-78 °C, mean 50.8; hottest 5: 78, 14: 69, 2: 64, 3: 64
+servo temperatures: 27-80 °C, mean 51.1; hottest 5: 80, 14: 70, 8: 64, 2: 64
+servo temperatures: 27-82 °C, mean 51.5; hottest 5: 82, 14: 72, 2: 65, 3: 65

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Reads the temperature of all 18 bus servos (°C, by the servos' own sensors) and appends it, with the time and a label,
+Reads the temperature of all 23 bus servos (the legs' and the arm's) (°C, by the servos' own sensors) and appends it, with the time and a label,
 to servo_temps.json: before and after walks it shows how fast walking heats the servos and resting cools them, for
 the "fatigue" drive (wiki, Goals and plan). Prints the hottest servos.
 
@@ -16,7 +16,8 @@ from common.ros_robot_controller_sdk import Board  # noqa: E402
 
 from spider.stock import CALIBRATION  # noqa: E402
 
-SERVOS = [s for servos, _, _ in CALIBRATION for s in servos]
+# The legs' 18 and the arm's 5 (21-25: base, shoulder, elbow, wrist, claw).
+SERVOS = [s for servos, _, _ in CALIBRATION for s in servos] + [21, 22, 23, 24, 25]
 
 
 def read(board, servo, tries=5):
@@ -28,10 +29,11 @@ def read(board, servo, tries=5):
     return None
 
 
-def main(label, out="servo_temps.json"):
-    board = Board()
-    board.enable_reception()
-    time.sleep(0.5)
+def main(label, out="servo_temps.json", board=None):
+    if board is None:
+        board = Board()
+        board.enable_reception()
+        time.sleep(0.5)
     temps = {servo: read(board, servo) for servo in SERVOS}
     known = {s: t for s, t in temps.items() if t is not None}
     if known:

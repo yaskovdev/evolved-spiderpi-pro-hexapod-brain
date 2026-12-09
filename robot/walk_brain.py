@@ -53,6 +53,7 @@ SONAR_EVERY = 5
 LIE_HEIGHT = 0.03
 
 SERVOS = [s for servos, _, _ in CALIBRATION for s in servos]
+ARM = (21, 22, 23, 24, 25)
 K = np.array([k for _, ks, _ in CALIBRATION for k in ks])
 B = np.array([b for _, _, bs in CALIBRATION for b in bs])
 LOW = np.radians([JOINT_RANGES[p][0] for _ in range(6) for p in ("coxa", "femur", "tibia")])
@@ -111,8 +112,20 @@ def plan(values):
     return [{"L": 1.0, "R": -1.0}.get(c) or float(c) for c in values.split(",")]
 
 
+def hold_arm(board):
+    """Commands the arm's servos (21-25) to where they are. At boot the SDK sends the arm a rest pose it cannot reach;
+    three of its servos then stall against it and heat to 60-72 °C (robot session of 2026-12-09)."""
+    for s in ARM:
+        for _ in range(3):
+            value = board.bus_servo_read_position(s)
+            if value:
+                board.bus_servo_set_position(0.2, [[s, value[0]]])
+                break
+
+
 def stand_up(board):
     """Stands up from wherever the legs are; returns the gyro's bias, measured standing still."""
+    hold_arm(board)
     command(board, np.array(stand_pose()).ravel(), 1.0)
     time.sleep(1.5)
     return gyro_bias(board)
@@ -183,11 +196,14 @@ def load_brain(path):
     return BRAINS[kind](saved["params"], int(saved["hidden"]))
 
 
-def main(path, seconds, level=False, hold=False, turns="0", ahead="1", aside="0", sonar=False, out="walk_brain.json"):
+def main(path, seconds, level=False, hold=False, turns="0", ahead="1", aside="0", sonar=False, out="walk_brain.json",
+         board=None):
+    """board: the one already open, if any (a second Board on the same port garbles both)."""
     brain = load_brain(path)
-    board = Board()
-    board.enable_reception()
-    time.sleep(0.5)
+    if board is None:
+        board = Board()
+        board.enable_reception()
+        time.sleep(0.5)
     plans = [plan(turns), plan(ahead), plan(aside)]
     steps = int(seconds * CONTROL_HZ)
     bus = SMBus(1) if sonar else None

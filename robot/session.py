@@ -26,7 +26,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 # On the robot the gaits sit next to the scripts (deploy.sh); on the Mac, in the repository.
 GAITS = os.path.join(HERE, "gaits") if os.path.isdir(os.path.join(HERE, "gaits")) else os.path.join(HERE, "..", "gaits")
-OMNI, WANDER = os.path.join(GAITS, "omni3.npz"), os.path.join(GAITS, "wander1.npz")
+OMNI, WANDER = os.path.join(GAITS, "omni5.npz"), os.path.join(GAITS, "wander1.npz")
 # Evolved with a different sonar and speeds in every episode (world2d --robust): a check whether that helps on the robot.
 WANDER2 = os.path.join(GAITS, "wander2.npz")
 # The same, evolved again at omni3's speeds measured on the robot (robot session 0).
