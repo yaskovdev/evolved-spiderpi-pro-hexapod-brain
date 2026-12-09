@@ -68,6 +68,20 @@ TAG_LIMIT = 4
 REFLEX_HIDDEN = 8
 REFLEX_INPUTS = 17
 REFLEX_PARAMETERS = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1)
+# The frontier: blocks of the map BLOCK cells wide that the camera has looked at less than UNLOOKED of; the reflex can
+# also sense the nearest (whether any, how far, which way).
+BLOCK = 4
+UNLOOKED = 0.5
+FRONTIER_INPUTS = 4
+FRONTIER_PARAMETERS = REFLEX_HIDDEN * (REFLEX_INPUTS + FRONTIER_INPUTS + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1)
+
+
+def with_frontier(params):
+    """A reflex's params with zero weights from the frontier's inputs: it behaves as before until they evolve."""
+    k = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN)
+    w_in = params[:k].reshape(REFLEX_HIDDEN, REFLEX_INPUTS + REFLEX_HIDDEN)
+    w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
+    return np.concatenate([w_in.ravel(), params[k:]])
 # Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
 # squared) of moves; moving less than BLOCKED of a move of at least NOTICE (m) the model predicts means something is in
 # the way.
@@ -408,17 +422,42 @@ class Reflex(Planner):
     the body's gains), read by a small recurrent network (REFLEX_HIDDEN units, as the reflex forager) that gives the
     commands at once. Its senses: the forager's (sonar, battery, heat, the tag seen), whether it is overheated, the
     nearest remembered food that is not gone (whether any, how far, which way, how far off its heading the robot would
-    stand), and what the map knows a little beyond the body ahead, left, behind and right.
+    stand), and what the map knows a little beyond the body ahead, left, behind and right. With FRONTIER_PARAMETERS
+    params, also the nearest frontier: the nearest block of the map the camera has hardly looked at.
     """
 
     def __init__(self, model, params, copies, life, device="cpu"):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
+        self.frontier = params.shape[1] == FRONTIER_PARAMETERS
+        inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier
         t = torch.tensor(params, dtype=torch.float32, device=device)
-        k = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN)
-        self.w_in = t[:, :k].reshape(-1, REFLEX_HIDDEN, REFLEX_INPUTS + REFLEX_HIDDEN)
+        k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
+        self.w_in = t[:, :k].reshape(-1, REFLEX_HIDDEN, inputs + REFLEX_HIDDEN)
         self.w_out = t[:, k:].reshape(-1, 3, REFLEX_HIDDEN + 1)
         self.h = torch.zeros(len(params), REFLEX_HIDDEN, device=device)
+        self.looked = torch.zeros(len(params), GRID * GRID, device=device)
+        blocks = (torch.arange(GRID // BLOCK, device=device) + 0.5) * BLOCK * CELL - EXTENT
+        self.blocks = torch.stack(torch.meshgrid(blocks, blocks, indexing="ij"), -1).reshape(-1, 2)
+
+    def nearest_frontier(self, pos, heading):
+        """Marks what the camera looks at now (its field to its reach, through anything: looking at a wall checks it
+        for tags) and gives whether a frontier is left, the distance to the nearest and its bearing."""
+        n = len(pos)
+        angles = heading[:, None] + torch.linspace(-forage2d.FIELD, forage2d.FIELD, 7, device=self.device)
+        eye = pos + forage2d.CAMERA_X * torch.stack([torch.cos(heading), torch.sin(heading)], -1)
+        steps = torch.arange(0.0, forage2d.REACH, CELL / 2, device=self.device)
+        points = eye[:, None, None] + steps[None, None, :, None] * \
+            torch.stack([torch.cos(angles), torch.sin(angles)], -1)[:, :, None]
+        index, inside = self.cells(points.reshape(n, -1, 2))
+        self.looked.scatter_(1, index, torch.maximum(self.looked.gather(1, index), inside.float()))
+        b = GRID // BLOCK
+        share = self.looked.reshape(n, b, BLOCK, b, BLOCK).mean((2, 4)).reshape(n, -1)
+        d = torch.linalg.norm(self.blocks[None] - pos[:, None], dim=-1)
+        d = torch.where(share < UNLOOKED, d, torch.full_like(d, 1e3))
+        nearest, k = d.min(-1)
+        v = self.blocks[k] - pos
+        return (nearest < 1e3).float(), nearest.clamp(max=4), wrap(torch.atan2(v[:, 1], v[:, 0]) - heading)
 
     @torch.no_grad()
     def __call__(self, o):
@@ -454,7 +493,12 @@ class Reflex(Planner):
                                     seen * distance / forage2d.REACH, any_food,
                                     any_food * d.gather(1, k[:, None])[:, 0].clamp(max=4) / 4,
                                     any_food * torch.sin(towards), any_food * torch.cos(towards),
-                                    any_food * face / math.pi], -1), danger, self.h], -1)
+                                    any_food * face / math.pi], -1), danger], -1)
+        if self.frontier:
+            left, far, way = self.nearest_frontier(pos, heading)
+            x = torch.cat([x, torch.stack([left, left * far / 4, left * torch.sin(way),
+                                           left * torch.cos(way)], -1)], -1)
+        x = torch.cat([x, self.h], -1)
         self.h = torch.tanh(torch.einsum("nij,nj->ni", self.w_in, x))
         command = torch.tanh(torch.einsum("nij,nj->ni", self.w_out, torch.cat([torch.ones(n, 1, device=dev),
                                                                                self.h], -1)))
@@ -507,6 +551,8 @@ def evolve(args):
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
                  else np.append(START.ravel(), 0.0))
+        if args.frontier and len(start) == REFLEX_PARAMETERS:
+            start = with_frontier(start)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -604,6 +650,8 @@ def main():
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
     e.add_argument("--changing", action="store_true",
                    help="each episode's world changes (forage2d.changes): food taken away, a barrier put up")
+    e.add_argument("--frontier", action="store_true",
+                   help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)
