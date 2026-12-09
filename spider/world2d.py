@@ -10,8 +10,8 @@ circling in the open.
 
 The disc's speeds for commands of 1 are omni3's on the real robot (wiki, Robot sessions, session 0): against MuJoCo
 (0.195, 0.168, 0.088 m/s and 29 degrees a second) replaying the same walks, 22 % faster forward, 14 % back, 10 %
-turning and the same sideways (the overhead camera's distances divided by 1.08 for the body's height). Every episode scales them
-by its own errors and adds a drift, and the robot reaches a new command with a lag. The walking brain was evolved with
+turning and the same sideways (the overhead camera's distances divided by 1.08 for the body's height). Every episode
+scales them by its own errors and adds a drift, and the robot reaches a new command with a lag. The walking brain was evolved with
 commands held for seconds, so the higher brain decides every DECIDE seconds.
 
     python -m spider.world2d evolve --run runs/world2d-wander1
