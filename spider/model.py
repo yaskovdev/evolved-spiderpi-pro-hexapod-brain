@@ -9,7 +9,8 @@ and (0, +-91.5) for the middle ones (as in github.com/chenpeiting/spider), at th
 between the body plates), the coxa and the femur 44.5 and 75.2 mm long (44.6 and 75 in the inverse kinematics of
 github.com/IanSMoyes/SpiderPi), the tibia 137.7 mm from the knee axis to the tip of the foot (126.5 there), the body
 plates about 228 x 150 mm, 44 mm apart.
-Guessed: the masses of the parts. The servo stiffness and lag are fitted to the real robot (see SERVO_KP, SERVO_TAU).
+Guessed: the masses of the parts. The servos (stiffness, strength, speed, lag, dead time) are fitted to the real robot
+(see SERVO_KP to SERVO_DELAY).
 The 5-DOF arm is not modelled yet: its mass is part of the body.
 
 Frames: x forward, y left, z up. Joint angles are 0 with the leg stretched out horizontally, away from the body; the
@@ -38,14 +39,18 @@ COXA_MASS = 0.070
 FEMUR_MASS = 0.090
 TIBIA_MASS = 0.070
 
-SERVO_TORQUE = 1.96
+# The strength under load: the femurs of the real robot lift its body by 10 degrees as slowly as the model's do with
+# 0.8 N*m (63 % in about 0.29 s), not with the 1.96 of the data sheet (0.12 s); robot/captures/side-20261209.
+SERVO_TORQUE = 0.8
 # Stiffness (N*m/rad) fitted to the real robot: its femurs sag about twice as far in the stand as with 20, and with 10
 # the gait of the SDK walks 33 cm in 10 cycles in the model, 31.5 on the real robot (39 with 20).
 SERVO_KP = 10.0
-SERVO_SPEED = math.radians(60) / 0.18
-# The servos lag behind their commands like a first-order system with this time constant (s), measured on the real
-# robot walking the gait of the SDK (robot/captures/sdk_gait_capture.json).
-SERVO_TAU = 0.14
+# A step of the real servos (robot/servo_step.py, robot/captures/side-20261209): after a dead time they turn at about
+# 180 degrees a second, then settle with a first-order lag of this time constant (s). 20 degrees in the air: 90 % in
+# about 0.14 s. With these the model walks omni3 as far forward and turns it as fast as the real robot.
+SERVO_SPEED = math.radians(60) / 0.33
+SERVO_TAU = 0.03
+SERVO_DELAY = 0.035
 
 JOINT_RANGES = {
     "coxa": (-60, 60),

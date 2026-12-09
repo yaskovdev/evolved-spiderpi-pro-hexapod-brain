@@ -21,7 +21,7 @@ import mujoco
 import numpy as np
 
 from spider.brains import BRAINS, COMMAND, COMMANDS, INPUTS, smoothed_gravity
-from spider.model import (JOINT_RANGES, LEGS, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
+from spider.model import (JOINT_RANGES, LEGS, SERVO_DELAY, SERVO_SPEED, SERVO_TAU, TERRAIN_CELLS, TERRAIN_MAX, TERRAIN_SIZE, build_xml,
                           stand_pose)
 
 CONTROL_HZ = 25
@@ -190,7 +190,7 @@ class Walker:
         for name, value in self.nominal.items():
             getattr(m, name)[:] = value
         if rng is None:
-            return SERVO_SPEED, SERVO_TAU, self.substeps // 2, 0.0
+            return SERVO_SPEED, SERVO_TAU, self.delay(SERVO_DELAY), 0.0
         scale = rng.uniform(0.85, 1.15, m.nbody)
         m.body_mass[:] *= scale
         m.body_inertia[:] *= scale[:, None]
@@ -198,10 +198,14 @@ class Walker:
         kp = rng.uniform(0.7, 1.3) * self.nominal["actuator_gainprm"][:, 0]
         m.actuator_gainprm[:, 0] = kp
         m.actuator_biasprm[:, 1] = -kp
-        m.actuator_forcerange[:] *= rng.uniform(0.75, 1.1)
+        m.actuator_forcerange[:] *= rng.uniform(0.8, 1.25)
         m.dof_damping[6:] *= rng.uniform(0.5, 2.0)
-        return (SERVO_SPEED * rng.uniform(0.7, 1.2), SERVO_TAU * rng.uniform(0.7, 1.3), int(rng.integers(0, self.substeps)),
-                0.01)
+        return (SERVO_SPEED * rng.uniform(0.7, 1.2), SERVO_TAU * rng.uniform(0.7, 1.3),
+                self.delay(SERVO_DELAY * rng.uniform(0.7, 1.3)), 0.01)
+
+    def delay(self, seconds):
+        """The dead time in substeps of a control period: a command takes effect at that substep."""
+        return min(self.substeps - 1, round(seconds / self.model.opt.timestep))
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
                 assist=0.0, terrain=0.0, task="walk", smooth=0.0, steer=None):

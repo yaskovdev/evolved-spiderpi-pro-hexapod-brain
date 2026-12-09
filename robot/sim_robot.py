@@ -8,7 +8,7 @@ the real robot.
     python robot/sim_robot.py robot/walk_brain.py gaits/omni3.npz 8 sonar
     python robot/sim_robot.py --forage robot/forage_robot.py gaits/forage2.npz gaits/omni3.npz 60
 
-The servos follow their targets as in the simulation of evolution (nominal speed and lag); the IMU reads in the board's
+The servos follow their targets as in the simulation of evolution (nominal dead time, speed and lag); the IMU reads in the board's
 frame (x right, y forward, z up; g and degrees a second); the sonar casts the flat world's three rays. With --forage the
 arena is the foraging world's, with its two tags, and a fake robot/tag_camera.py sees them by the forager's rules in
 spider/forage.py (in view, not too slanted, not hidden, sometimes missed). Prints how the model walked at the end.
@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from spider import forage2d, world2d  # noqa: E402
-from spider.model import SERVO_SPEED, SERVO_TAU  # noqa: E402
+from spider.model import SERVO_DELAY, SERVO_SPEED, SERVO_TAU  # noqa: E402
 from spider.stock import CALIBRATION  # noqa: E402
 from spider.walker import CONTROL_HZ, Walker  # noqa: E402
 from spider.wander import arena_xml  # noqa: E402
@@ -58,6 +58,7 @@ class Sim:
             mujoco.mj_step(m, d)
         self.target = self.walker.stand.copy()
         self.command = self.walker.stand.copy()
+        self.pending = []
         self.arena = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
         self.sonar = m.site("sonar").id
         self.imu = m.site("imu").id
@@ -71,6 +72,9 @@ class Sim:
         max_move = SERVO_SPEED * m.opt.timestep
         lag = min(1.0, m.opt.timestep / SERVO_TAU)
         while d.time - self.t0 < time.time() - self.wall0:
+            while self.pending and self.pending[0][0] <= d.time:
+                _, i, angle = self.pending.pop(0)
+                self.command[i] = angle
             self.target += np.clip((self.command - self.target) * lag, -max_move, max_move)
             d.ctrl[:] = self.target
             mujoco.mj_step(m, d)
@@ -142,7 +146,7 @@ class FakeBoard:
         self.sim.sync()
         for servo, pulse in positions:
             i = SERVOS.index(servo)
-            self.sim.command[i] = (pulse - B[i]) / K[i]
+            self.sim.pending.append((self.sim.d.time + SERVO_DELAY, i, (pulse - B[i]) / K[i]))
 
     def bus_servo_read_position(self, servo):
         time.sleep(0.002)
