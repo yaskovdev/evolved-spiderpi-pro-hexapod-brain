@@ -5,12 +5,12 @@
 The robot is to become a continuous evolutionary experiment: it lives on a bench power supply (no battery wear),
 watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
-model is not enough, on the robot itself. The README's Goals say what it should learn to want.
+model is not enough, on the robot itself. The wiki's Goals and plan say what it should learn to want.
 
 ## Priorities
 
 Prefer a walking skeleton over polishing one layer: once the runs under way end, get every layer working together on the
-robot in its simplest form (the README's Goals > Plan), then improve the layer that limits it most.
+robot in its simplest form (the wiki's Goals and plan; issue #5), then improve the layer that limits it most.
 
 ## Choosing methods
 
@@ -18,6 +18,14 @@ Evolution is not a goal in itself: use the method that suits the task best. Grad
 answer to learn from (the servo model, a predictor of the future, distilling evolved brains into one), evolution suits
 behaviour judged only by its outcome over a walk, and reinforcement learning (e.g. PPO) is the fallback where evolution
 stalls.
+
+## Documentation and GitHub
+
+The README is the shop window: what the project is, the highlights with their pictures, the gaits to use and how to run
+it. Details and every experiment with its numbers go to the wiki (clone
+`https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain.wiki.git`, one Markdown file per page, `Home.md` lists
+them); a result worth showing also gets a line in the README's highlights. Anything worth coming back to becomes an
+issue (labels `experiment`, `hardware`, `walking-skeleton`).
 
 ## Looking after the robot
 
