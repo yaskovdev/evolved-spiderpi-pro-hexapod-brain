@@ -5,6 +5,12 @@ the sonar (both are on the head) and sees a tag by the flat world's rules (field
 when a ray to it hits a wall or an obstacle first. Compares the episode with the disc's in the flat world:
 
     python -m spider.forage gaits/forage1.npz gaits/omni3.npz 1000001 forage.gif
+
+A brain of spider/planner2d.py (the planner or the reflex with memory, its champion.npz) walks in its own world: the
+battery's life, the tags, their regrowth and the servos' heat of its run (args.json); it gets its pose as perfect
+odometry, as in the flat world:
+
+    python -m spider.forage runs/planner2d-ablation-reflex-with-memory/champion.npz gaits/omni5.npz 1000001 forage.gif
 """
 import argparse
 import math
@@ -22,10 +28,11 @@ TAG = 0.08
 
 
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
-            gif=None, speed=6, size=(600, 400), colors=256):
+            gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
-    With gif, also a GIF of it."""
+    With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
+    called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one)."""
     arena, tags, normals = forage2d.world([seed], foods)
     turn = -world2d.Discs([seed], 1).heading[0]
     c, s = math.cos(turn), math.sin(turn)
@@ -47,11 +54,14 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     hit = np.zeros(1, np.int32)
     rng = np.random.default_rng([seed, 31])
 
-    brain = forage2d.ForagerBrain(params, hidden)
+    brain = forage2d.ForagerBrain(params, hidden) if agent is None else None
     every = round(world2d.DECIDE * CONTROL_HZ)
     charge = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
     state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
-             "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1}
+             "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1,
+             "bumped": False, "overheated": False, "time": 0.0}
+    room = float(np.random.default_rng([seed, 37]).uniform(*forage2d.ROOM))
+    state["temperature"] = room + float(np.random.default_rng([seed, 31]).uniform(0, 20))
 
     def head(d):
         origin = d.site_xpos[sonar].copy()
@@ -102,12 +112,33 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
                 state["battery"], state["eating"] = 1.0, 0.0
                 state["gone"][seen[0]] = regrow
                 state["meals"].append(d.qpos[:2].copy())
-            state["command"] = brain(state["range"], state["battery"], seen is not None,
-                                     *(seen[1:] if seen is not None else (0.0, 0.0)))
+            if agent is None:
+                state["command"] = brain(state["range"], state["battery"], seen is not None,
+                                         *(seen[1:] if seen is not None else (0.0, 0.0)))
+            else:
+                _, a = head(d)
+                which = -1 if seen is None else seen[0]
+                state["command"] = np.asarray(agent(dict(
+                    time=state["time"], reading=np.array([state["range"]]), battery=np.array([state["battery"]]),
+                    seen=np.array([seen is not None]), bearing=np.array([0.0 if seen is None else seen[1]]),
+                    distance=np.array([0.0 if seen is None else seen[2]]), which=np.array([which]),
+                    normal=normals[[max(which, 0)]], temperature=np.array([state["temperature"]]),
+                    overheated=np.array([state["overheated"]]), bumped=np.array([state["bumped"]]),
+                    alive=np.array([True]), pos=d.qpos[None, :2].copy(), heading=np.array([a]))), float)[0]
+                state["bumped"] = False
+            if state["overheated"]:
+                state["command"] = np.zeros(3)
         dt = 1 / CONTROL_HZ
         state["gone"] = np.maximum(state["gone"] - dt, 0)
-        state["battery"] -= dt / forage2d.LIFE * (1 + forage2d.EFFORT * np.abs(state["command"]).max())
+        effort = np.abs(state["command"]).max()
+        state["battery"] -= dt / life * (1 + forage2d.EFFORT * effort)
+        if heat:
+            state["temperature"] += dt / forage2d.HEAT_TAU * (room + forage2d.STAND_RISE + forage2d.WALK_RISE * effort
+                                                              - state["temperature"])
+            state["overheated"] = (state["temperature"] > forage2d.COOLED if state["overheated"]
+                                   else state["temperature"] >= forage2d.HOT)
         state["lived"] += dt
+        state["time"] += dt
         if state["battery"] <= 0:
             state["alive"] = False
         return state["command"]
@@ -132,6 +163,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         path.append((d.qpos[:2].copy(), state["battery"]))
         touching.append(state["alive"] and any(d.contact[i].geom1 in walls or d.contact[i].geom2 in walls
                                                for i in range(d.ncon)))
+        state["bumped"] |= touching[-1]
         if renderer is not None and k % frame_every == 0:
             view.lookat[:] = (0.0, 0.0, 0.0)
             for i, g in enumerate(tag_geoms):
@@ -164,7 +196,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         save_gif(frames, gif, 10, colors)
     contact = sum(touching) / CONTROL_HZ
     return {"lived": state["lived"], "meals": len(state["meals"]), "contact": contact,
-            "fitness": state["lived"] / 60 - forage2d.COLLISION * contact}
+            "fitness": state["lived"] / 60 - forage2d.COLLISION * contact, "hottest": state["temperature"]}
 
 
 
@@ -182,17 +214,44 @@ def main():
     parser.add_argument("--colors", type=int, default=256)
     args = parser.parse_args()
     forager = np.load(args.forager)
+    if "hidden" not in forager:
+        planner_brain(args, forager["params"])
+        return
     hidden = int(forager["hidden"])
     disc_fitness, disc = forage2d.run(forager["params"], hidden, [args.seed], record=True, regrow=args.regrow,
                                       foods=args.foods)
     mj = episode(forager["params"], hidden, args.walking, args.seed, args.seconds, args.regrow, args.foods, args.gif,
                  args.speed, args.size, args.colors)
+    report(mj, disc_fitness, disc)
+
+
+def report(mj, disc_fitness, disc):
     lived_disc = (disc["battery"][0] > 0).sum() * world2d.DT
     print(f"MuJoCo: lived {mj['lived']:.0f} s, {mj['meals']} meals, touched {mj['contact']:.1f} s, "
           f"fitness {mj['fitness']:.2f}")
     print(f"disc:   lived {lived_disc:.0f} s, {int(disc['ate'][0].sum())} meals, touched "
           f"{disc['touched'][0].sum() * world2d.DT:.1f} s, fitness {disc_fitness[0, 0]:.2f}")
 
+
+def planner_brain(args, params):
+    """A brain of spider/planner2d.py in its own world (its run's args.json), in MuJoCo and on the disc."""
+    from spider import planner2d
+
+    world = planner2d.settings(args.forager, argparse.Namespace(device="cpu"))
+    world.seconds = args.seconds if args.seconds != forage2d.SECONDS else world.seconds
+    model = planner2d.Model(world.model, "cpu")
+
+    def make():
+        if world.agent == "reflex":
+            return planner2d.Reflex(model, np.atleast_2d(params), 1, world.life)
+        return planner2d.make_planner(model, params, [args.seed], world.life)
+
+    disc_fitness, disc = forage2d.run(None, 0, [args.seed], record=True, regrow=world.regrow, margin=world.margin,
+                                      foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
+                                      agent=make())
+    mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
+                 args.size, args.colors, agent=make(), life=world.life, heat=True)
+    report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
     main()

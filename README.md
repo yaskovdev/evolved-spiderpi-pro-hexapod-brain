@@ -29,7 +29,10 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   ![mod4 before the robot's senses, twitching, and mod5 after them, on the real robot](gaits/mod4-mod5-real.gif)
 
 - **Any way on command.** omni3 goes forward and back, sideways and turns as told (19.5, -16.8, ±8.8 cm/s, ±29 °/s
-  for 20, -20, ±10 cm/s, ±28.6 °/s asked).
+  for 20, -20, ±10 cm/s, ±28.6 °/s asked). omni5 on the real robot, told to turn, go forward, back and sideways (left:
+  the overhead camera, right: the robot's own camera on its claw):
+
+  ![omni5 on the real robot: turning, forward, back and sideways on command; right, what the claw's camera sees](gaits/omni5-real.gif)
 - **A higher brain in a flat world.** A 39-parameter network from the ultrasonic range to the commands, evolved in five
   minutes on a laptop with the robot as a disc, wanders through cluttered arenas without touching anything. Put in
   charge of omni3 in MuJoCo, it does the same on six legs: as far, as much of the floor, next to no touching.
@@ -38,10 +41,14 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
 - **Hunger.** With a virtual battery that drains even at rest and AprilTag "food" on the walls, a higher brain learnt
   to find a tag with the camera, walk up to it and eat: in half of the test arenas it lives the whole four minutes.
   It also learnt to wait by a tag until the food grows back ([Foraging](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Foraging)).
+- **Memory beats imagination.** A planner that imagines 128 futures with a learned model of its body lived longer than
+  any reflex, but the same small reflex network given the planner's memory (a map of what it bumped into or saw, where
+  the food was) beat it: it lives the whole 15 minutes in every test arena, eats twice as often and touches less
+  ([Planner](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Planner)). Driving omni5 in MuJoCo,
+  it learnt a round of the four tags and keeps it, 44 meals in 15 minutes without touching anything (15 times real time;
+  orange: meals, grey: a tag eaten that grows back):
 
-  In 3D, driving the evolved gait, it eats on six arenas of eight:
-
-  ![The forager in MuJoCo: walks to a tag on the wall and eats; the bar is the battery](gaits/forage2.gif)
+  ![The reflex with memory driving omni5 in MuJoCo: a round of the four tags, 15 minutes at 15 times real time](gaits/memory1.gif)
 
 ## The gaits to use
 
@@ -51,7 +58,7 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
 | `gaits/turn3.npz` | walks forward, turning left or right on command | `robot/walk_brain.py gaits/turn3.npz 4 turn=L` |
 | `gaits/omni3.npz` | any way on command: turn, forward and sideways from -1 to 1 | `robot/walk_brain.py gaits/omni3.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
 | `gaits/omni4.npz` | omni3 trained on: 5–18 % better in MuJoCo, not yet tried on the robot | `robot/walk_brain.py gaits/omni4.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
-| `gaits/omni5.npz` | omni4 retrained for the servos as measured, on 3 cm bumps: in that MuJoCo 0.78 against omni4's 0.13, feet slide half as much; not yet tried on the robot | `robot/walk_brain.py gaits/omni5.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
+| `gaits/omni5.npz` | omni4 retrained for the servos as measured, on 3 cm bumps: in that MuJoCo 0.78 against omni4's 0.13, feet slide half as much; on the robot 0.75 m in 4 s forward (MuJoCo 0.80) | `robot/walk_brain.py gaits/omni5.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
 
 ## Run
 

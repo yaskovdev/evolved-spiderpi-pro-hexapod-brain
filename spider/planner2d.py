@@ -541,6 +541,11 @@ def settings(brain, args):
     """The world a brain was evolved in (its run's args.json), unless given."""
     saved = Path(brain).parent / "args.json"
     saved = json.loads(saved.read_text()) if saved.exists() else {}
+    if brain.endswith(".npz"):
+        with np.load(brain) as z:
+            # A brain saved to gaits/ carries its world with it.
+            if "world" in z:
+                saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS)):
         if getattr(args, key, None) is None:
