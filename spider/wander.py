@@ -49,6 +49,8 @@ def main():
     parser.add_argument("gif", nargs="?")
     parser.add_argument("--seconds", type=float, default=world2d.SECONDS)
     parser.add_argument("--speed", type=float, default=3)
+    parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--colors", type=int, default=256)
     args = parser.parse_args()
 
     _, disc = world2d.episodes(args.higher, [args.seed])
@@ -86,7 +88,7 @@ def main():
             state["command"] = np.tanh(w_out @ np.concatenate([[1.0], state["h"]]))
         return state["command"]
 
-    renderer = mujoco.Renderer(m, 400, 600) if args.gif else None
+    renderer = mujoco.Renderer(m, args.size[1], args.size[0]) if args.gif else None
     camera = mujoco.MjvCamera()
     camera.distance, camera.elevation, camera.azimuth = 2.6, -55, 90 + math.degrees(turn)
     options = mujoco.MjvOption()
@@ -122,7 +124,7 @@ def main():
                    randomise=False, on_step=on_step, kind=str(np.load(args.walking)["brain"]), task="omni", steer=steer)
     if renderer is not None:
         renderer.close()
-        save_gif(frames, args.gif, 10)
+        save_gif(frames, args.gif, 10, args.colors)
 
     # Back into the arena's own frame, to compare with the disc.
     c, s = math.cos(-turn), math.sin(-turn)

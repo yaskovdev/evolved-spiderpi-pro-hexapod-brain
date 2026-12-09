@@ -31,9 +31,10 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
 - **Any way on command.** omni3 goes forward and back, sideways and turns as told (19.5, -16.8, ±8.8 cm/s, ±29 °/s
   for 20, -20, ±10 cm/s, ±28.6 °/s asked).
 - **A higher brain in a flat world.** A 39-parameter network from the ultrasonic range to the commands, evolved in five
-  minutes on a laptop with the robot as a disc, wanders through cluttered arenas without touching anything.
+  minutes on a laptop with the robot as a disc, wanders through cluttered arenas without touching anything. Put in
+  charge of omni3 in MuJoCo, it does the same on six legs: as far, as much of the floor, next to no touching.
 
-  ![The higher brain wandering through four test arenas](docs/world2d-wander1.svg)
+  ![The higher brain steering omni3 through an arena in MuJoCo, four times as fast as real time](gaits/wander1.gif)
 
 ## The gaits to use
 
