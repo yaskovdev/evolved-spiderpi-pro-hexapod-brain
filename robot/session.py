@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # On the robot the gaits sit next to the scripts (deploy.sh); on the Mac, in the repository.
 GAITS = os.path.join(HERE, "gaits") if os.path.isdir(os.path.join(HERE, "gaits")) else os.path.join(HERE, "..", "gaits")
 OMNI, WANDER = os.path.join(GAITS, "omni3.npz"), os.path.join(GAITS, "wander1.npz")
+# Evolved with a different sonar and speeds in every episode (world2d --robust): a check whether that helps on the robot.
+WANDER2 = os.path.join(GAITS, "wander2.npz")
 LOW = 11.3
 
 
@@ -65,8 +67,10 @@ STEPS = [
                              "70 cm. Afterwards measure how far it went (n: a note).", "ahead=0", "aside=1"),
     *[(f"wander-{i}", "In an arena: walls and boxes, or a corner of the room fenced with boxes, the robot at least "
                       "0.8 m from anything. It wanders for 60 s on its own; film it. Ctrl-C stops it if it gets "
-                      "stuck or climbs something.",
-       ["wander_robot.py", WANDER, OMNI, "60", f"out=wander-{i}.json"], True) for i in (1, 2, 3)],
+                      "stuck or climbs something." + (" This time the brain is wander2, evolved for a robot unlike the model." if
+                                                     brain == WANDER2 else ""),
+       ["wander_robot.py", brain, OMNI, "60", f"out=wander-{i}.json"], True)
+      for i, brain in ((1, WANDER), (2, WANDER), (3, WANDER2))],
 ]
 MINUTES = {"sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7}
 

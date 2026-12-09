@@ -38,6 +38,7 @@ REACH = 2.0
 SLANT = math.radians(60.0)
 MISS = 0.1
 COLLISION = 1.0
+NEAR = 1.0
 INPUTS = 6
 TEST_SEEDS = world2d.TEST_SEEDS
 
@@ -94,9 +95,10 @@ def camera(discs, tags, normals, gone, rng):
     return which >= 0, bearing[rows, nearest], distance[rows, nearest], which
 
 
-def run(params, hidden, seeds, record=False, robust=False):
+def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
-    episodes step by step."""
+    episodes step by step. The hints for evolution: meal adds that much for every meal, near that much for every minute
+    seeing a tag within NEAR."""
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
     n = b * s
@@ -112,6 +114,7 @@ def run(params, hidden, seeds, record=False, robust=False):
     lived = np.zeros(n)
     contact = np.zeros(n)
     meals = np.zeros(n)
+    close = np.zeros(n)
     h = np.zeros((n, hidden))
     command = np.zeros((n, 3))
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate")}
@@ -121,8 +124,9 @@ def run(params, hidden, seeds, record=False, robust=False):
         if step % every == 0:
             reading = discs.sense()
             seen, bearing, distance, which = camera(discs, tags, normals, gone > 0, rng)
-            near = seen & (distance < EAT_RANGE)
-            eating = np.where(near, eating + DECIDE, 0.0)
+            close += alive * seen * (distance < NEAR) * DECIDE
+            at = seen & (distance < EAT_RANGE)
+            eating = np.where(at, eating + DECIDE, 0.0)
             ate = alive & (eating >= EAT)
             if ate.any():
                 rows = np.nonzero(ate)[0]
@@ -145,7 +149,7 @@ def run(params, hidden, seeds, record=False, robust=False):
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate)):
                 track[key].append(np.array(value).copy())
-    fitness = (lived / 60 - COLLISION * contact).reshape(b, s)
+    fitness = (lived / 60 - COLLISION * contact + meal * meals + near * close / 60).reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness
@@ -161,6 +165,7 @@ def evolve(args):
             es, best_test = pickle.load(f)
         saved = json.loads((out / "args.json").read_text())
         args.hidden, args.robust = saved["hidden"], saved.get("robust", False)
+        args.meal, args.near = saved.get("meal", 0.0), saved.get("near", 0.0)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -174,7 +179,8 @@ def evolve(args):
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
-        fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust).mean(axis=1)
+        fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust, meal=args.meal,
+                      near=args.near).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
@@ -269,6 +275,8 @@ def main():
     e.add_argument("--sigma", type=float, default=0.5)
     e.add_argument("--seed", type=int, default=1)
     e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
+    e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
+    e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
     c = sub.add_parser("score")
     c.add_argument("brain")
     s = sub.add_parser("show")
