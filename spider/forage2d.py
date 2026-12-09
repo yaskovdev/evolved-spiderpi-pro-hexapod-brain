@@ -1,0 +1,289 @@
+"""
+Foraging in the flat world: the first drive beyond wandering, homeostasis (wiki, Goals and plan). The robot has a
+virtual battery that drains even at rest and faster when walking; it refills by "eating": standing close to one of the
+AprilTags ("food") on the walls, facing it, for EAT seconds. A tag just eaten is gone for REGROW seconds (on the robot,
+the tag detector ignores it as long), so the robot has to find the other one. The fitness is how long it lives, minus
+COLLISION for every second touching something; the brain sees the battery's charge, never the rule.
+
+The senses: the sonar, as in spider/world2d.py, and the camera: the nearest tag it sees (within its field of view and
+reach, not too slanted, not hidden behind an obstacle), as whether it sees one, its bearing and its distance. The robot
+moves as the disc of the flat world (world2d.Discs, omni3's speeds and errors), the brain decides every DECIDE seconds.
+
+    python -m spider.forage2d evolve --run runs/forage2d-1
+    python -m spider.forage2d score runs/forage2d-1/champion.npz
+    python -m spider.forage2d show runs/forage2d-1/champion.npz forage.svg
+"""
+import argparse
+import json
+import math
+import pickle
+import time
+from pathlib import Path
+
+import numpy as np
+
+from spider import world2d
+from spider.world2d import DECIDE, DT, RADIUS, SONAR_MAX, Discs, arenas
+
+SECONDS = 240.0
+FOODS = 2
+# The battery lasts LIFE seconds standing, half as long walking flat out.
+LIFE = 120.0
+EAT = 3.0
+EAT_RANGE = 0.5
+REGROW = 60.0
+CAMERA_X = 0.1
+FIELD = math.radians(30.0)
+REACH = 2.0
+SLANT = math.radians(60.0)
+MISS = 0.1
+COLLISION = 1.0
+INPUTS = 6
+TEST_SEEDS = world2d.TEST_SEEDS
+
+
+def parameter_count(hidden):
+    return hidden * (INPUTS + hidden) + 3 * (hidden + 1)
+
+
+def unpack(params, hidden):
+    k = hidden * (INPUTS + hidden)
+    return params[:, :k].reshape(-1, hidden, INPUTS + hidden), params[:, k:].reshape(-1, 3, hidden + 1)
+
+
+def world(seeds):
+    """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
+    positions and the normals of their walls."""
+    half, centres, radii = arenas(seeds)
+    tags, normals = np.zeros((len(seeds), FOODS, 2)), np.zeros((len(seeds), FOODS, 2))
+    for i, seed in enumerate(seeds):
+        rng = np.random.default_rng([seed, 17])
+        for j, wall in enumerate(rng.permutation(4)[:FOODS]):
+            along = rng.uniform(-half[i] + 0.3, half[i] - 0.3)
+            normal = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)][wall], float)
+            tags[i, j] = -normal * half[i] + (along * np.array([normal[1], normal[0]]))
+            normals[i, j] = normal
+        clear = np.linalg.norm(centres[i][:, None] - tags[i][None], axis=2).min(axis=1) > radii[i] + 2 * RADIUS + 0.3
+        radii[i] *= clear
+    return (half, centres, radii), tags, normals
+
+
+def camera(discs, tags, normals, gone, rng):
+    """The nearest tag each disc's camera sees: whether, its bearing (radians) and distance (m), and which (-1 none)."""
+    n = len(discs.pos)
+    forward = np.stack([np.cos(discs.heading), np.sin(discs.heading)], -1)
+    eye = discs.pos + CAMERA_X * forward
+    v = tags - eye[:, None]
+    distance = np.linalg.norm(v, axis=2)
+    bearing = (np.arctan2(v[..., 1], v[..., 0]) - discs.heading[:, None] + math.pi) % (2 * math.pi) - math.pi
+    facing = -np.einsum("nfk,nfk->nf", v, normals) / np.maximum(distance, 1e-9)
+    seen = (np.abs(bearing) < FIELD) & (distance < REACH) & (facing > math.cos(SLANT)) & ~gone
+    seen &= rng.random(seen.shape) > MISS
+    # Hidden behind an obstacle: the line of sight passes through its circle.
+    o = discs.centres[:, None, :, :] - eye[:, None, None, :]
+    t = np.clip(np.einsum("nok,nfk->nfo", discs.centres - eye[:, None], v) / np.maximum(distance ** 2, 1e-9)[..., None],
+                0, 1)
+    closest = eye[:, None, None, :] + t[..., None] * v[:, :, None, :]
+    blocked = ((np.linalg.norm(closest - discs.centres[:, None], axis=3) < discs.radii[:, None]) &
+               (discs.radii[:, None] > 0)).any(axis=2)
+    del o
+    seen &= ~blocked
+    nearest = np.where(seen, distance, np.inf).argmin(axis=1)
+    rows = np.arange(n)
+    which = np.where(seen[rows, nearest], nearest, -1)
+    return which >= 0, bearing[rows, nearest], distance[rows, nearest], which
+
+
+def run(params, hidden, seeds, record=False, robust=False):
+    """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
+    episodes step by step."""
+    params = np.atleast_2d(params)
+    b, s = len(params), len(seeds)
+    n = b * s
+    w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden)
+    arena, tags, normals = world(seeds)
+    discs = Discs(seeds, b, robust, arena)
+    tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
+    rng = np.random.default_rng([seeds[0], len(seeds), 19])
+    battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
+    gone = np.zeros((n, FOODS))
+    eating = np.zeros(n)
+    alive = np.ones(n, bool)
+    lived = np.zeros(n)
+    contact = np.zeros(n)
+    meals = np.zeros(n)
+    h = np.zeros((n, hidden))
+    command = np.zeros((n, 3))
+    track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate")}
+    every = round(DECIDE / DT)
+    for step in range(round(SECONDS / DT)):
+        ate = np.zeros(n, bool)
+        if step % every == 0:
+            reading = discs.sense()
+            seen, bearing, distance, which = camera(discs, tags, normals, gone > 0, rng)
+            near = seen & (distance < EAT_RANGE)
+            eating = np.where(near, eating + DECIDE, 0.0)
+            ate = alive & (eating >= EAT)
+            if ate.any():
+                rows = np.nonzero(ate)[0]
+                battery[rows] = 1.0
+                gone[rows, which[rows]] = REGROW
+                eating[rows] = 0.0
+                meals += ate
+            x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
+                                np.where(seen, bearing / FIELD, 0)[:, None],
+                                np.where(seen, distance / REACH, 0)[:, None], h], axis=1)
+            h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
+            command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
+            command[~alive] = 0.0
+        touched = discs.move(command) & alive
+        contact += touched * DT
+        gone = np.maximum(gone - DT, 0)
+        battery -= alive * DT / LIFE * (1 + np.abs(command).max(axis=1))
+        lived += alive * DT
+        alive &= battery > 0
+        if record:
+            for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate)):
+                track[key].append(np.array(value).copy())
+    fitness = (lived / 60 - COLLISION * contact).reshape(b, s)
+    if record:
+        return fitness, {key: np.stack(value, 1) for key, value in track.items()}
+    return fitness
+
+
+def evolve(args):
+    import cma
+
+    out = Path(args.run)
+    state_file = out / "es.pkl"
+    if state_file.exists():
+        with open(state_file, "rb") as f:
+            es, best_test = pickle.load(f)
+        saved = json.loads((out / "args.json").read_text())
+        args.hidden, args.robust = saved["hidden"], saved.get("robust", False)
+        print(f"Resuming {out} at generation {es.countiter}")
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "args.json").write_text(json.dumps(vars(args), indent=2))
+        (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
+        es = cma.CMAEvolutionStrategy(np.zeros(parameter_count(args.hidden)), args.sigma,
+                                      {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed,
+                                       "verbose": -9})
+        best_test = -float("inf")
+    while es.countiter < args.generations:
+        generation, start = es.countiter, time.time()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
+        candidates = es.ask()
+        fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust).mean(axis=1)
+        es.tell(candidates, (-fitness).tolist())
+        test = ""
+        if generation % 10 == 0 or es.countiter == args.generations:
+            value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS, robust=args.robust).mean())
+            test = f"{value:.4f}"
+            if value > best_test:
+                best_test = value
+                np.savez(out / "champion.npz", params=np.asarray(es.mean), hidden=args.hidden, generation=generation,
+                         test=value)
+        seconds = time.time() - start
+        with open(out / "fitness.csv", "a") as f:
+            f.write(f"{generation},{fitness.max():.4f},{fitness.mean():.4f},{test},{es.sigma:.4f},{seconds:.2f}\n")
+        if test:
+            print(f"gen {generation}: best {fitness.max():.2f} mean {fitness.mean():.2f} test {test} ({seconds:.2f} s)",
+                  flush=True)
+        with open(state_file.with_suffix(".tmp"), "wb") as f:
+            pickle.dump((es, best_test), f)
+        state_file.with_suffix(".tmp").replace(state_file)
+    print(f"Best test {best_test:.4f}, champion in {out}/champion.npz")
+
+
+def score(brain):
+    z = np.load(brain)
+    for robust in (False, True):
+        fitness, track = run(z["params"], int(z["hidden"]), TEST_SEEDS, record=True, robust=robust)
+        lived = (track["battery"] > 0).sum(axis=1) * DT
+        touched = track["touched"].sum(axis=1) * DT
+        print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f}: lived {lived.mean():.0f} s of "
+              f"{SECONDS:.0f} (the whole time in {np.mean(lived >= SECONDS - 1) * 100:.0f} % of episodes), "
+              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s")
+
+
+def show(brain, svg, seeds, robust=False):
+    """Draws the brain's episodes: the arena, the tags (green), the path (blue, red where it touched something, fading
+    as the battery runs down), where it ate (orange) and where it died (a black cross)."""
+    z = np.load(brain)
+    fitness, track = run(z["params"], int(z["hidden"]), seeds, record=True, robust=robust)
+    (half, centres, radii), tags, normals = world(seeds)
+    scale, size, columns = 100, 420, 2
+    rows = -(-len(seeds) // columns)
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * columns}" height="{(size + 30) * rows}">',
+             '<rect width="100%" height="100%" fill="white"/>']
+    for i, seed in enumerate(seeds):
+        ox, oy = size * (i % columns) + size / 2, (size + 30) * (i // columns) + size / 2
+
+        def xy(p):
+            return ox + p[0] * scale, oy - p[1] * scale
+
+        h = half[i] * scale
+        parts.append(f'<rect x="{ox - h:.1f}" y="{oy - h:.1f}" width="{2 * h:.1f}" height="{2 * h:.1f}" '
+                     'fill="#f8f8f8" stroke="black" stroke-width="2"/>')
+        for c, r in zip(centres[i], radii[i]):
+            if r > 0:
+                parts.append(f'<circle cx="{xy(c)[0]:.1f}" cy="{xy(c)[1]:.1f}" r="{r * scale:.1f}" fill="#999"/>')
+        for t, nrm in zip(tags[i], normals[i]):
+            a, b = t + 0.1 * np.array([nrm[1], nrm[0]]), t - 0.1 * np.array([nrm[1], nrm[0]])
+            parts.append(f'<line x1="{xy(a)[0]:.1f}" y1="{xy(a)[1]:.1f}" x2="{xy(b)[0]:.1f}" y2="{xy(b)[1]:.1f}" '
+                         'stroke="#2e7d32" stroke-width="8"/>')
+        path, battery = track["pos"][i], track["battery"][i]
+        live = battery > 0
+        for k in range(0, len(path) - 1, 2):
+            if not live[k]:
+                break
+            colour = "red" if track["touched"][i, k] else "#1565c0"
+            opacity = 0.25 + 0.75 * min(1.0, max(battery[k], 0))
+            (x1, y1), (x2, y2) = xy(path[k]), xy(path[min(k + 2, len(path) - 1)])
+            parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{colour}" '
+                         f'stroke-opacity="{opacity:.2f}" stroke-width="1.5"/>')
+        for p in path[track["ate"][i]]:
+            parts.append(f'<circle cx="{xy(p)[0]:.1f}" cy="{xy(p)[1]:.1f}" r="6" fill="orange"/>')
+        if not live[-1]:
+            x, y = xy(path[np.argmin(live)])
+            parts.append(f'<path d="M{x - 7:.1f},{y - 7:.1f}L{x + 7:.1f},{y + 7:.1f}M{x - 7:.1f},{y + 7:.1f}'
+                         f'L{x + 7:.1f},{y - 7:.1f}" stroke="black" stroke-width="3"/>')
+        lived = live.sum() * DT
+        parts.append(f'<text x="{ox - h:.1f}" y="{oy + size / 2 + 20:.1f}" font-family="sans-serif" font-size="14">'
+                     f'seed {seed}: lived {lived:.0f} s, {track["ate"][i].sum()} meals</text>')
+    parts.append("</svg>")
+    Path(svg).write_text("\n".join(parts))
+    print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    e = sub.add_parser("evolve")
+    e.add_argument("--run", required=True)
+    e.add_argument("--generations", type=int, default=1000)
+    e.add_argument("--population", type=int, default=64)
+    e.add_argument("--episodes", type=int, default=16)
+    e.add_argument("--hidden", type=int, default=8)
+    e.add_argument("--sigma", type=float, default=0.5)
+    e.add_argument("--seed", type=int, default=1)
+    e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
+    c = sub.add_parser("score")
+    c.add_argument("brain")
+    s = sub.add_parser("show")
+    s.add_argument("brain")
+    s.add_argument("svg")
+    s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
+    s.add_argument("--robust", action="store_true")
+    args = parser.parse_args()
+    if args.command == "evolve":
+        evolve(args)
+    elif args.command == "score":
+        score(args.brain)
+    else:
+        show(args.brain, args.svg, args.seeds, args.robust)
+
+
+if __name__ == "__main__":
+    main()

@@ -84,11 +84,18 @@ def arenas(seeds):
     return np.array(half), np.array(centres), np.array(radii)
 
 
-def sonar(pos, heading, half, centres, radii, rng):
-    """The range (m) the sonar reads: the nearest of its rays' hits on a wall or an obstacle, with noise."""
+def sonar(pos, heading, half, centres, radii, rng, sensor=None):
+    """
+    The range (m) the sonar reads: the nearest of its rays' hits on a wall or an obstacle, with noise. sensor, if given,
+    is each episode's own sonar (see robust_sensor) instead of the nominal one.
+    """
+    if sensor is None:
+        sensor = {"spread": np.full(len(pos), SONAR_RAYS[-1]), "noise": SONAR_NOISE, "dropout": SONAR_DROPOUT,
+                  "blind": 0.0, "reach": SONAR_MAX}
     origin = pos + SONAR_X * np.stack([np.cos(heading), np.sin(heading)], -1)
     best = np.full(len(pos), SONAR_MAX)
-    for ray in SONAR_RAYS:
+    for side in (-1, 0, 1):
+        ray = side * sensor["spread"]
         d = np.stack([np.cos(heading + ray), np.sin(heading + ray)], -1)
         for axis in (0, 1):
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -100,67 +107,108 @@ def sonar(pos, heading, half, centres, radii, rng):
         t = -b - np.sqrt(np.maximum(disc, 0))
         hit = (disc > 0) & (t > 0) & (radii > 0)
         best = np.minimum(best, np.where(hit, t, SONAR_MAX).min(axis=1))
-    reading = best + rng.normal(0, SONAR_NOISE, len(pos))
-    return np.clip(np.where(rng.random(len(pos)) < SONAR_DROPOUT, SONAR_MAX, reading), 0.02, SONAR_MAX)
+    reading = best + rng.normal(0, 1, len(pos)) * sensor["noise"]
+    lost = (rng.random(len(pos)) < sensor["dropout"]) | (best < sensor["blind"]) | (best > sensor["reach"])
+    return np.clip(np.where(lost, SONAR_MAX, reading), 0.02, SONAR_MAX)
 
 
-def run(params, hidden, seeds, record=False):
+def robust_sensor(seeds):
+    """
+    Each seed's own sonar and walk, for a brain robust to what the real robot may turn out to be: the beam's half-width,
+    the noise, the share of lost readings, the range below which the echo is lost (it then reads the maximum), the
+    reach, the speeds' error and the lag to a new command.
+    """
+    rows = []
+    for seed in seeds:
+        rng = np.random.default_rng([seed, 13])
+        rows.append([math.radians(rng.uniform(3, 20)), rng.uniform(0.005, 0.05), rng.uniform(0, 0.15),
+                     rng.uniform(0.02, 0.15), rng.uniform(2, SONAR_MAX), *np.clip(1 + 0.3 * rng.standard_normal(3),
+                                                                                    0.5, 1.5), rng.uniform(0.3, 1.0)])
+    return np.array(rows)
+
+
+class Discs:
+    """
+    The flat world's physics: the robot as a disc in each seed's arena, b times over (one per brain, the seeds' episodes
+    in a row for each), moving as omni3 does the commands and stopped by the walls and obstacles.
+    """
+
+    def __init__(self, seeds, b, robust=False, arena=None):
+        n = b * len(seeds)
+        arena = arenas(seeds) if arena is None else arena
+        self.half, self.centres, self.radii = (np.tile(a, (b,) + (1,) * (a.ndim - 1)) for a in arena)
+        episode = [np.random.default_rng([seed, 11]).standard_normal(7) for seed in seeds]
+        self.gains = np.tile([1 + SPEED_ERROR * e[:3] for e in episode], (b, 1))
+        self.drift = np.tile([e[3:6] for e in episode], (b, 1)) * np.array([TURN_DRIFT, DRIFT, DRIFT])
+        self.heading = np.tile([math.pi * math.tanh(e[6]) for e in episode], b)
+        self.rng = np.random.default_rng([seeds[0], len(seeds), 11])
+        self.sensor, self.lag = None, LAG
+        if robust:
+            own = np.tile(robust_sensor(seeds), (b, 1))
+            self.sensor = dict(zip(("spread", "noise", "dropout", "blind", "reach"), own[:, :5].T))
+            self.gains, self.lag = own[:, 5:8], own[:, 8:9]
+        self.pos = np.zeros((n, 2))
+        self.velocity = np.zeros((n, 3))
+
+    def sense(self):
+        return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor)
+
+    def move(self, command):
+        """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something."""
+        turn, forward, side = command.T
+        target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
+        self.velocity += (target * self.gains + self.drift - self.velocity) * (DT / self.lag)
+        self.heading = self.heading + self.velocity[:, 0] * DT
+        c, si = np.cos(self.heading), np.sin(self.heading)
+        v = self.velocity
+        pos = self.pos + DT * np.stack([c * v[:, 1] - si * v[:, 2], si * v[:, 1] + c * v[:, 2]], -1)
+        touched = np.zeros(len(pos), bool)
+        delta = pos[:, None, :] - self.centres
+        dist = np.linalg.norm(delta, axis=2)
+        inside = (dist < RADIUS + self.radii) & (self.radii > 0)
+        if inside.any():
+            k = inside.argmax(axis=1)
+            rows = np.nonzero(inside.any(axis=1))[0]
+            d = delta[rows, k[rows]] / np.maximum(dist[rows, k[rows]], 1e-9)[:, None]
+            pos[rows] = self.centres[rows, k[rows]] + d * (RADIUS + self.radii[rows, k[rows]])[:, None]
+            touched[rows] = True
+        limit = (self.half - RADIUS)[:, None]
+        clipped = np.clip(pos, -limit, limit)
+        touched |= (clipped != pos).any(axis=1)
+        self.pos = clipped
+        return touched
+
+
+def run(params, hidden, seeds, record=False, robust=False):
     """
     Every brain (rows of params) in every seed's episode: their fitness, brains x seeds. With record, also each of the
     n = brains x seeds episodes step by step: the position, heading, last sonar range and whether it touched something.
+    With robust, every episode has its own sonar, speeds and lag, spread wide (robust_sensor).
     """
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
     n = b * s
     w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden)
-    half, centres, radii = (np.tile(a, (b,) + (1,) * (a.ndim - 1)) for a in arenas(seeds))
-    episode = [np.random.default_rng([seed, 11]).standard_normal(7) for seed in seeds]
-    gains = np.tile([1 + SPEED_ERROR * e[:3] for e in episode], (b, 1))
-    drift = np.tile([e[3:6] for e in episode], (b, 1)) * np.array([TURN_DRIFT, DRIFT, DRIFT])
-    heading = np.tile([math.pi * math.tanh(e[6]) for e in episode], b)
-    rng = np.random.default_rng([seeds[0], len(seeds), 11])
-
-    pos = np.zeros((n, 2))
+    discs = Discs(seeds, b, robust)
     h = np.zeros((n, hidden))
     command = np.zeros((n, 3))
-    velocity = np.zeros((n, 3))
     visited = np.zeros((n, GRID * GRID), bool)
     contact = np.zeros(n)
     track = {"pos": [], "heading": [], "range": [], "touched": []}
     every = round(DECIDE / DT)
     for step in range(round(SECONDS / DT)):
         if step % every == 0:
-            reading = sonar(pos, heading, half, centres, radii, rng)
+            reading = discs.sense()
             r = reading / SONAR_MAX
             x = np.concatenate([np.ones((n, 1)), r[:, None], h], axis=1)
             h = np.tanh(np.einsum("nij,nj->ni", w_in, x))
             command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
-        turn, forward, side = command.T
-        target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
-        velocity += (target * gains + drift - velocity) * (DT / LAG)
-        heading = heading + velocity[:, 0] * DT
-        c, si = np.cos(heading), np.sin(heading)
-        pos = pos + DT * np.stack([c * velocity[:, 1] - si * velocity[:, 2], si * velocity[:, 1] + c * velocity[:, 2]], -1)
-
-        touched = np.zeros(n, bool)
-        delta = pos[:, None, :] - centres
-        dist = np.linalg.norm(delta, axis=2)
-        inside = (dist < RADIUS + radii) & (radii > 0)
-        if inside.any():
-            k = inside.argmax(axis=1)
-            rows = np.nonzero(inside.any(axis=1))[0]
-            d = delta[rows, k[rows]] / np.maximum(dist[rows, k[rows]], 1e-9)[:, None]
-            pos[rows] = centres[rows, k[rows]] + d * (RADIUS + radii[rows, k[rows]])[:, None]
-            touched[rows] = True
-        limit = (half - RADIUS)[:, None]
-        clipped = np.clip(pos, -limit, limit)
-        touched |= (clipped != pos).any(axis=1)
-        pos = clipped
+        touched = discs.move(command)
         contact += touched * DT
-        cell = np.clip(((pos + 2.0) / CELL).astype(int), 0, GRID - 1)
+        cell = np.clip(((discs.pos + 2.0) / CELL).astype(int), 0, GRID - 1)
         visited[np.arange(n), cell[:, 0] * GRID + cell[:, 1]] = True
         if record:
-            for key, value in zip(track, (pos, heading, reading, touched)):
+            for key, value in zip(track, (discs.pos, discs.heading, reading, touched)):
                 track[key].append(value.copy())
     fitness = (visited.sum(axis=1) * CELL ** 2 - COLLISION * contact).reshape(b, s)
     if record:
@@ -176,7 +224,8 @@ def evolve(args):
     if state_file.exists():
         with open(state_file, "rb") as f:
             es, best_test = pickle.load(f)
-        args.hidden = json.loads((out / "args.json").read_text())["hidden"]
+        saved = json.loads((out / "args.json").read_text())
+        args.hidden, args.robust = saved["hidden"], saved.get("robust", False)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -190,11 +239,11 @@ def evolve(args):
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
-        fitness = run(np.array(candidates), args.hidden, seeds).mean(axis=1)
+        fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
-            value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS).mean())
+            value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS, robust=args.robust).mean())
             test = f"{value:.4f}"
             if value > best_test:
                 best_test = value
@@ -220,6 +269,16 @@ def episodes(brain, seeds):
     index = [every.index(s) for s in seeds]
     fitness, track = run(z["params"], int(z["hidden"]), every, record=True)
     return fitness[0, index], {key: value[index] for key, value in track.items()}
+
+
+def score(brain):
+    z = np.load(brain)
+    for robust in (False, True):
+        fitness, track = run(z["params"], int(z["hidden"]), TEST_SEEDS, record=True, robust=robust)
+        walked = np.linalg.norm(np.diff(track["pos"], axis=1), axis=2).sum(axis=1)
+        touched = track["touched"].sum(axis=1) * DT
+        print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} (worst {fitness.min():.2f}), walked "
+              f"{walked.mean():.1f} m, touched {touched.mean():.2f} s, in {np.mean(touched > 0) * 100:.0f} % of episodes")
 
 
 def show(brain, svg, seeds):
@@ -314,6 +373,9 @@ def main():
     e.add_argument("--hidden", type=int, default=4)
     e.add_argument("--sigma", type=float, default=0.5)
     e.add_argument("--seed", type=int, default=1)
+    e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
+    c = sub.add_parser("score", help="a brain's test score, nominal and robust, and what it does on the test seeds")
+    c.add_argument("brain")
     s = sub.add_parser("show")
     s.add_argument("brain")
     s.add_argument("svg")
@@ -326,6 +388,8 @@ def main():
     args = parser.parse_args()
     if args.command == "evolve":
         evolve(args)
+    elif args.command == "score":
+        score(args.brain)
     elif args.command == "show":
         show(args.brain, args.svg, args.seeds)
     else:
