@@ -29,6 +29,7 @@ def main():
     parser.add_argument("gif", nargs="?")
     parser.add_argument("--seconds", type=float, default=forage2d.SECONDS)
     parser.add_argument("--regrow", type=float, default=forage2d.REGROW)
+    parser.add_argument("--foods", type=int, default=forage2d.FOODS)
     parser.add_argument("--speed", type=float, default=6)
     parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--colors", type=int, default=256)
@@ -37,8 +38,9 @@ def main():
 
     forager = np.load(args.forager)
     hidden = int(forager["hidden"])
-    disc_fitness, disc = forage2d.run(forager["params"], hidden, [seed], record=True, regrow=args.regrow)
-    arena, tags, normals = forage2d.world([seed])
+    disc_fitness, disc = forage2d.run(forager["params"], hidden, [seed], record=True, regrow=args.regrow,
+                                         foods=args.foods)
+    arena, tags, normals = forage2d.world([seed], args.foods)
     turn = -world2d.Discs([seed], 1).heading[0]
     c, s = math.cos(turn), math.sin(turn)
     rotation = np.array([[c, -s], [s, c]])

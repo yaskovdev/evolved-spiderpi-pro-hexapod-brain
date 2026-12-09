@@ -53,14 +53,14 @@ def unpack(params, hidden):
     return params[:, :k].reshape(-1, hidden, INPUTS + hidden), params[:, k:].reshape(-1, 3, hidden + 1)
 
 
-def world(seeds):
+def world(seeds, foods=FOODS):
     """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
     positions and the normals of their walls."""
     half, centres, radii = arenas(seeds)
-    tags, normals = np.zeros((len(seeds), FOODS, 2)), np.zeros((len(seeds), FOODS, 2))
+    tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
     for i, seed in enumerate(seeds):
         rng = np.random.default_rng([seed, 17])
-        for j, wall in enumerate(rng.permutation(4)[:FOODS]):
+        for j, wall in enumerate(rng.permutation(4)[:foods]):
             along = rng.uniform(-half[i] + 0.3, half[i] - 0.3)
             normal = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)][wall], float)
             tags[i, j] = -normal * half[i] + (along * np.array([normal[1], normal[0]]))
@@ -123,21 +123,22 @@ def from_wanderer(brain, hidden):
     return np.concatenate([ours.ravel(), w_out[0].ravel()])
 
 
-def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0):
+def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
+        foods=FOODS):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
-    as touching it. The hints for evolution: meal adds that much for every meal, near that much for every minute
+    as touching it; foods: how many tags (on different walls, at most 4). The hints for evolution: meal adds that much for every meal, near that much for every minute
     seeing a tag within NEAR."""
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
     n = b * s
     w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden)
-    arena, tags, normals = world(seeds)
+    arena, tags, normals = world(seeds, foods)
     discs = Discs(seeds, b, robust, arena, margin)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
-    gone = np.zeros((n, FOODS))
+    gone = np.zeros((n, foods))
     eating = np.zeros(n)
     alive = np.ones(n, bool)
     lived = np.zeros(n)
@@ -197,6 +198,7 @@ def evolve(args):
         args.meal, args.near = saved.get("meal", 0.0), saved.get("near", 0.0)
         args.regrow = saved.get("regrow", REGROW)
         args.margin = saved.get("margin", 0.0)
+        args.foods = saved.get("foods", FOODS)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -212,12 +214,12 @@ def evolve(args):
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
         fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust, meal=args.meal,
-                      near=args.near, regrow=args.regrow, margin=args.margin).mean(axis=1)
+                      near=args.near, regrow=args.regrow, margin=args.margin, foods=args.foods).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
             value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS, robust=args.robust,
-                              regrow=args.regrow, margin=args.margin).mean())
+                              regrow=args.regrow, margin=args.margin, foods=args.foods).mean())
             test = f"{value:.4f}"
             if value > best_test:
                 best_test = value
@@ -235,11 +237,11 @@ def evolve(args):
     print(f"Best test {best_test:.4f}, champion in {out}/champion.npz")
 
 
-def score(brain, regrow=REGROW):
+def score(brain, regrow=REGROW, foods=FOODS):
     z = np.load(brain)
     for robust in (False, True):
         fitness, track = run(z["params"], int(z["hidden"]), TEST_SEEDS, record=True, robust=robust,
-                             regrow=regrow)
+                             regrow=regrow, foods=foods)
         lived = (track["battery"] > 0).sum(axis=1) * DT
         touched = track["touched"].sum(axis=1) * DT
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f}: lived {lived.mean():.0f} s of "
@@ -247,12 +249,13 @@ def score(brain, regrow=REGROW):
               f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s")
 
 
-def show(brain, svg, seeds, robust=False, regrow=REGROW):
+def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS):
     """Draws the brain's episodes: the arena, the tags (green), the path (blue, red where it touched something, fading
     as the battery runs down), where it ate (orange) and where it died (a black cross)."""
     z = np.load(brain)
-    fitness, track = run(z["params"], int(z["hidden"]), seeds, record=True, robust=robust, regrow=regrow)
-    (half, centres, radii), tags, normals = world(seeds)
+    fitness, track = run(z["params"], int(z["hidden"]), seeds, record=True, robust=robust, regrow=regrow,
+                         foods=foods)
+    (half, centres, radii), tags, normals = world(seeds, foods)
     scale, size, columns = 100, 420, 2
     rows = -(-len(seeds) // columns)
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * columns}" height="{(size + 30) * rows}">',
@@ -312,25 +315,28 @@ def main():
                    help="every episode (or this share of them) with its own sonar, speeds and lag")
     e.add_argument("--regrow", type=float, default=REGROW, help="how long a tag eaten is gone (s)")
     e.add_argument("--margin", type=float, default=0.0, help="closer than that to anything (m) counts as touching")
+    e.add_argument("--foods", type=int, default=FOODS, help="how many tags (at most 4)")
     e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
     c = sub.add_parser("score")
     c.add_argument("brain")
     c.add_argument("--regrow", type=float, default=REGROW)
+    c.add_argument("--foods", type=int, default=FOODS)
     s = sub.add_parser("show")
     s.add_argument("brain")
     s.add_argument("svg")
     s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
     s.add_argument("--robust", action="store_true")
     s.add_argument("--regrow", type=float, default=REGROW)
+    s.add_argument("--foods", type=int, default=FOODS)
     args = parser.parse_args()
     if args.command == "evolve":
         evolve(args)
     elif args.command == "score":
-        score(args.brain, args.regrow)
+        score(args.brain, args.regrow, args.foods)
     else:
-        show(args.brain, args.svg, args.seeds, args.robust, args.regrow)
+        show(args.brain, args.svg, args.seeds, args.robust, args.regrow, args.foods)
 
 
 if __name__ == "__main__":
