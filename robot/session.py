@@ -5,7 +5,10 @@ the robot up, waits for Enter, runs and saves its data into sessions/<date-time>
 sonar_probe.json, each walk in <step>.json, everything printed in session.log, notes in notes.txt). Before each step
 that moves the servos it reads the battery.
 
-    python3 session.py [--from STEP] [--only STEP,STEP] [--list] [--sim]
+    python3 session.py [--forage] [--from STEP] [--only STEP,STEP] [--list] [--sim]
+
+With --forage the steps are the foraging session's instead (the camera and the forager, issue #8): two AprilTags
+(tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor.
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the
@@ -72,12 +75,33 @@ STEPS = [
        ["wander_robot.py", brain, OMNI, "60", f"out=wander-{i}.json"], True)
       for i, brain in ((1, WANDER), (2, WANDER), (3, WANDER2))],
 ]
-MINUTES = {"sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7}
+FORAGE = os.path.join(GAITS, "forage2.npz")
+FORAGE_STEPS = [
+    ("tag-camera", LYING + "For 30 s hold a tag facing the camera squarely at 0.5 m, 1 m and 2 m straight ahead, then "
+                   "1 m ahead and 0.4 m to the left (22°), each for a few seconds. Note what it printed against the "
+                   "truth (n): it calibrates fov= and size=.",
+     ["tag_camera.py", "30"], False),
+    ("forage-think", LYING + "Facing open space. For 30 s show it a tag: far, then within 0.5 m for over 3 s (it eats: "
+                     "the battery goes back to 1), then the same tag again (ignored: it has to regrow).",
+     ["forage_robot.py", FORAGE, OMNI, "30", "think"], False),
+    *[(f"forage-{i}", "In the arena with the two tags on its walls, the robot in the middle, facing away from both. "
+                      "It forages for 120 s on its own, starting with the battery at 0.8 (walking it would last about 65 s "
+                      "without eating); film it. Ctrl-C stops it if it gets stuck or climbs something.",
+       ["forage_robot.py", FORAGE, OMNI, "120", f"out=forage-{i}.json"], True)
+      for i in (1, 2)],
+]
+MINUTES = {"sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7, "tag_camera.py": 0.7,
+           "forage_robot.py": 2.5}
 
 
 def run(args, out, log, sim):
     script = os.path.join(HERE, args[0])
-    command = ([sys.executable, os.path.join(HERE, "sim_robot.py"), script] if sim else ["python3", script]) + args[1:]
+    if sim and args[0] == "tag_camera.py":
+        print("(no camera in the simulation)")
+        return 0
+    forage = ["--forage"] if args[0] == "forage_robot.py" else []
+    command = ([sys.executable, os.path.join(HERE, "sim_robot.py"), *forage, script] if sim else
+               ["python3", script]) + args[1:]
     process = subprocess.Popen(command, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                env={**os.environ, "PYTHONPATH": os.path.join(HERE, "..") if sim else HERE})
     try:
@@ -117,8 +141,9 @@ def main():
     parser.add_argument("--only")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--sim", action="store_true")
+    parser.add_argument("--forage", action="store_true")
     args = parser.parse_args()
-    steps = STEPS
+    steps = FORAGE_STEPS if args.forage else STEPS
     if args.start:
         steps = steps[[s[0] for s in steps].index(args.start):]
     if args.only:

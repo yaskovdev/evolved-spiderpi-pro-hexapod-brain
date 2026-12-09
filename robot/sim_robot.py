@@ -6,10 +6,12 @@ the real robot.
 
     python robot/sim_robot.py [--seed 1000001] robot/wander_robot.py gaits/wander1.npz gaits/omni3.npz 20
     python robot/sim_robot.py robot/walk_brain.py gaits/omni3.npz 8 sonar
+    python robot/sim_robot.py --forage robot/forage_robot.py gaits/forage2.npz gaits/omni3.npz 60
 
 The servos follow their targets as in the simulation of evolution (nominal speed and lag); the IMU reads in the board's
-frame (x right, y forward, z up; g and degrees a second); the sonar casts the flat world's three rays. Prints how the
-model walked at the end.
+frame (x right, y forward, z up; g and degrees a second); the sonar casts the flat world's three rays. With --forage the
+arena is the foraging world's, with its two tags, and a fake robot/tag_camera.py sees them by the forager's rules in
+spider/forage.py (in view, not too slanted, not hidden, sometimes missed). Prints how the model walked at the end.
 """
 import argparse
 import math
@@ -25,7 +27,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from spider import world2d  # noqa: E402
+from spider import forage2d, world2d  # noqa: E402
 from spider.model import SERVO_SPEED, SERVO_TAU  # noqa: E402
 from spider.stock import CALIBRATION  # noqa: E402
 from spider.walker import CONTROL_HZ, Walker  # noqa: E402
@@ -39,8 +41,13 @@ B = np.array([b for _, _, bs in CALIBRATION for b in bs])
 class Sim:
     """The model, stepped on to the wall clock whenever the robot is asked something."""
 
-    def __init__(self, seed):
-        self.walker = Walker(world=arena_xml(seed, 0.0))
+    def __init__(self, seed, forage=False):
+        arena = None
+        if forage:
+            arena, tags, normals = forage2d.world([seed])
+            self.tags, self.normals = tags[0], normals[0]
+            self.rng = np.random.default_rng([seed, 31])
+        self.walker = Walker(world=arena_xml(seed, 0.0, arena))
         m, d = self.walker.model, self.walker.data
         self.m, self.d = m, d
         mujoco.mj_resetData(m, d)
@@ -87,6 +94,30 @@ class Sim:
             if t >= 0:
                 best = min(best, t)
         return int(round(best * 1000))
+
+    def tags_seen(self, fov):
+        """The tags the camera at the head sees: [(id, bearing, distance)]."""
+        self.sync()
+        m, d = self.m, self.d
+        origin = d.site_xpos[self.sonar]
+        forward = d.site_xmat[self.sonar].reshape(3, 3)[:, 2]
+        a = math.atan2(forward[1], forward[0])
+        eye = origin[:2] + (forage2d.CAMERA_X - world2d.SONAR_X) * np.array([math.cos(a), math.sin(a)])
+        hit = np.zeros(1, np.int32)
+        seen = []
+        for i, (t, n) in enumerate(zip(self.tags, self.normals)):
+            v = t - eye
+            distance = float(np.linalg.norm(v))
+            bearing = (math.atan2(v[1], v[0]) - a + math.pi) % (2 * math.pi) - math.pi
+            if (abs(bearing) >= math.radians(fov) / 2 or distance >= 3.0
+                    or -(v @ n) / distance <= math.cos(forage2d.SLANT) or self.rng.random() < forage2d.MISS):
+                continue
+            blocked = mujoco.mj_ray(m, d, np.array([*eye, origin[2]]), np.array([*(v / distance), 0.0]),
+                                    np.array([0, 1, 0, 0, 0, 0], np.uint8), 1, -1, hit)
+            if 0 <= blocked < distance - 0.05:
+                continue
+            seen.append((i, bearing, distance))
+        return seen
 
     def summary(self):
         self.sync()
@@ -174,18 +205,41 @@ def fake_smbus():
     return module
 
 
+def fake_tag_camera():
+    module = types.ModuleType("tag_camera")
+    module.FOV, module.SIZE = 62.0, 0.16
+
+    class TagCamera:
+        name = "MuJoCo"
+
+        def __init__(self, device=0, fov=module.FOV, size=module.SIZE, **kwargs):
+            self.fov = fov
+
+        def tags(self):
+            return FakeBoard.sim.tags_seen(self.fov)
+
+        def close(self):
+            pass
+
+    module.TagCamera = TagCamera
+    return module
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=1_000_001)
+    parser.add_argument("--forage", action="store_true")
     parser.add_argument("script")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    FakeBoard.sim = Sim(args.seed)
+    FakeBoard.sim = Sim(args.seed, args.forage)
     sdk = types.ModuleType("common.ros_robot_controller_sdk")
     sdk.Board = FakeBoard
     sys.modules["common"] = types.ModuleType("common")
     sys.modules["common.ros_robot_controller_sdk"] = sdk
     sys.modules["smbus2"] = fake_smbus()
+    if args.forage:
+        sys.modules["tag_camera"] = fake_tag_camera()
     sys.path.insert(0, os.path.dirname(os.path.abspath(args.script)))
     sys.argv = [args.script] + args.args
     try:
