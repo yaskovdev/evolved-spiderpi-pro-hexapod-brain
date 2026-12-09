@@ -134,6 +134,7 @@ RMS of the second difference of the commands in servo pulses:
 | mod5 (`gaits/mod5.npz`) | mod4: 1.30, 2.27, 28 | 1.71 | 0.63 | 11 |
 | turn3 (`gaits/turn3.npz`) | turn2: 1.17, 1.92, 24 | 1.38 | 0.85 | 16 |
 | omni2 (`gaits/omni2.npz`) | omni1: 0.45, 1.05, 20 | 0.67 | 0.46 | 12 |
+| omni3 (`gaits/omni3.npz`), 1000 generations more | omni2: 0.67, 0.46, 12 | 0.72 | 0.47 | 12 |
 
 Their commands' jerk is now at or below what the real robot showed walking smoothly with `level` (15–19).
 
