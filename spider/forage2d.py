@@ -180,12 +180,13 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
-        foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None):
+        foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
-    says otherwise); life: how long the battery lasts standing (s).
+    says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
+    away for good at that time (s).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
@@ -227,6 +228,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
                                  "overheated")}
     every = round(DECIDE / DT)
     for step in range(round(seconds / DT)):
+        if remove is not None and step == round(remove[0] / DT):
+            gone[:, list(remove[1])] = np.inf
         ate = np.zeros(n, bool)
         if step % every == 0:
             reading = discs.sense()

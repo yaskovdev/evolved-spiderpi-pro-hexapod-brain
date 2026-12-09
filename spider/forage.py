@@ -28,11 +28,13 @@ TAG = 0.08
 
 
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
-            gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False):
+            gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False,
+            remove=None):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
     With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
-    called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one)."""
+    called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one);
+    remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF."""
     arena, tags, normals = forage2d.world([seed], foods)
     turn = -world2d.Discs([seed], 1).heading[0]
     c, s = math.cos(turn), math.sin(turn)
@@ -129,6 +131,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             if state["overheated"]:
                 state["command"] = np.zeros(3)
         dt = 1 / CONTROL_HZ
+        if remove is not None and state["time"] < remove[0] <= state["time"] + dt:
+            state["gone"][list(remove[1])] = np.inf
         state["gone"] = np.maximum(state["gone"] - dt, 0)
         effort = np.abs(state["command"]).max()
         state["battery"] -= dt / life * (1 + forage2d.EFFORT * effort)
@@ -167,7 +171,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         if renderer is not None and k % frame_every == 0:
             view.lookat[:] = (0.0, 0.0, 0.0)
             for i, g in enumerate(tag_geoms):
-                m.geom_rgba[g] = (0.15, 0.55, 0.2, 1) if state["gone"][i] <= 0 else (0.75, 0.75, 0.75, 1)
+                m.geom_rgba[g] = ((0.15, 0.55, 0.2, 1) if state["gone"][i] <= 0 else (0.75, 0.75, 0.75, 1)
+                                  if np.isfinite(state["gone"][i]) else (0.15, 0.15, 0.15, 1))
             renderer.update_scene(d, view, options)
             scene = renderer.scene
             # The trail: blue with a full battery, red with an empty one; meals orange.
@@ -212,7 +217,10 @@ def main():
     parser.add_argument("--speed", type=float, default=6)
     parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--colors", type=int, default=256)
+    parser.add_argument("--remove", type=float, nargs="+", metavar=("TIME", "TAG"),
+                        help="take these tags (indices) away for good at TIME (s)")
     args = parser.parse_args()
+    args.remove = (args.remove[0], [int(t) for t in args.remove[1:]]) if args.remove else None
     forager = np.load(args.forager)
     if "hidden" not in forager:
         planner_brain(args, forager["params"])
@@ -248,9 +256,9 @@ def planner_brain(args, params):
 
     disc_fitness, disc = forage2d.run(None, 0, [args.seed], record=True, regrow=world.regrow, margin=world.margin,
                                       foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
-                                      agent=make())
+                                      agent=make(), remove=args.remove)
     mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
-                 args.size, args.colors, agent=make(), life=world.life, heat=True)
+                 args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove)
     report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
