@@ -161,11 +161,12 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
-        foods=FOODS, heat=False, seconds=None):
+        foods=FOODS, heat=False, seconds=None, life=LIFE):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
-    (then the episodes last HEAT_SECONDS unless seconds says otherwise). The hints for evolution: meal adds that much
+    (then the episodes last HEAT_SECONDS unless seconds says otherwise); life: how long the battery lasts standing (s).
+    The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR."""
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
@@ -219,7 +220,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
         contact += touched * DT
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
-        battery -= alive * DT / LIFE * (1 + EFFORT * effort)
+        battery -= alive * DT / life * (1 + EFFORT * effort)
         if heat:
             temperature += alive * DT / HEAT_TAU * (room + STAND_RISE + WALK_RISE * effort - temperature)
             overheated = np.where(overheated, temperature > COOLED, temperature >= HOT)
@@ -252,6 +253,7 @@ def evolve(args):
         args.margin = saved.get("margin", 0.0)
         args.foods = saved.get("foods", FOODS)
         args.heat = saved.get("heat", False)
+        args.life = saved.get("life", LIFE)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -270,12 +272,13 @@ def evolve(args):
         candidates = es.ask()
         fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust, meal=args.meal,
                       near=args.near, regrow=args.regrow, margin=args.margin, foods=args.foods,
-                      heat=args.heat).mean(axis=1)
+                      heat=args.heat, life=args.life).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
             value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS, robust=args.robust,
-                              regrow=args.regrow, margin=args.margin, foods=args.foods, heat=args.heat).mean())
+                              regrow=args.regrow, margin=args.margin, foods=args.foods, heat=args.heat,
+                              life=args.life).mean())
             test = f"{value:.4f}"
             if value > best_test:
                 best_test = value
@@ -293,7 +296,7 @@ def evolve(args):
     print(f"Best test {best_test:.4f}, champion in {out}/champion.npz")
 
 
-def score(brain, regrow=REGROW, foods=FOODS, heat=False):
+def score(brain, regrow=REGROW, foods=FOODS, heat=False, life=LIFE):
     """A brain's test scores, nominal and robust; heat: in the world with the servos' heat (a forager with the heat
     input always is)."""
     z = np.load(brain)
@@ -306,7 +309,7 @@ def score(brain, regrow=REGROW, foods=FOODS, heat=False):
     seconds = HEAT_SECONDS if heat else SECONDS
     for robust in (False, True):
         fitness, track = run(params, hidden, TEST_SEEDS, record=True, robust=robust, regrow=regrow, foods=foods,
-                             heat=heat)
+                             heat=heat, life=life)
         lived = (track["battery"] > 0).sum(axis=1) * DT
         touched = track["touched"].sum(axis=1) * DT
         hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * DT
@@ -317,14 +320,14 @@ def score(brain, regrow=REGROW, foods=FOODS, heat=False):
                  if heat else ""))
 
 
-def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS):
+def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS, life=LIFE):
     """Draws the brain's episodes: the arena, the tags (green), the path (blue, red where it touched something, purple
     where it stood overheated, fading as the battery runs down), where it ate (orange) and where it died (a black
     cross)."""
     z = np.load(brain)
     heat = inputs_of(z["params"], int(z["hidden"])) > INPUTS
     fitness, track = run(z["params"], int(z["hidden"]), seeds, record=True, robust=robust, regrow=regrow,
-                         foods=foods, heat=heat)
+                         foods=foods, heat=heat, life=life)
     (half, centres, radii), tags, normals = world(seeds, foods)
     scale, size, columns = 100, 420, 2
     rows = -(-len(seeds) // columns)
@@ -388,6 +391,7 @@ def main():
     e.add_argument("--foods", type=int, default=FOODS, help="how many tags (at most 4)")
     e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
     e.add_argument("--heat", action="store_true", help="the servos warm up and can overheat; the brain feels it")
+    e.add_argument("--life", type=float, default=LIFE, help="how long the battery lasts standing (s)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
     c = sub.add_parser("score")
@@ -395,6 +399,7 @@ def main():
     c.add_argument("--regrow", type=float, default=REGROW)
     c.add_argument("--foods", type=int, default=FOODS)
     c.add_argument("--heat", action="store_true", help="in the world with the servos' heat")
+    c.add_argument("--life", type=float, default=LIFE)
     s = sub.add_parser("show")
     s.add_argument("brain")
     s.add_argument("svg")
@@ -402,13 +407,14 @@ def main():
     s.add_argument("--robust", action="store_true")
     s.add_argument("--regrow", type=float, default=REGROW)
     s.add_argument("--foods", type=int, default=FOODS)
+    s.add_argument("--life", type=float, default=LIFE)
     args = parser.parse_args()
     if args.command == "evolve":
         evolve(args)
     elif args.command == "score":
-        score(args.brain, args.regrow, args.foods, args.heat)
+        score(args.brain, args.regrow, args.foods, args.heat, args.life)
     else:
-        show(args.brain, args.svg, args.seeds, args.robust, args.regrow, args.foods)
+        show(args.brain, args.svg, args.seeds, args.robust, args.regrow, args.foods, args.life)
 
 
 if __name__ == "__main__":
