@@ -198,12 +198,16 @@ def evolve(args):
 def show(brain, svg, seeds):
     """Draws the brain's episodes in the given seeds' arenas side by side: the path, red where it touched something."""
     z = np.load(brain)
-    fitness, paths, touches = run(z["params"], int(z["hidden"]), seeds, record=True)
+    # The sonar's noise depends on the whole set of seeds, so draw the test episodes as the test ran them.
+    every = TEST_SEEDS + [s for s in seeds if s not in TEST_SEEDS]
+    index = [every.index(s) for s in seeds]
+    fitness, paths, touches = run(z["params"], int(z["hidden"]), every, record=True)
+    fitness, paths, touches = fitness[:, index], paths[index], touches[index]
     half, centres, radii = arenas(seeds)
     scale, size = 100, 420
     columns = 2
     rows = -(-len(seeds) // columns)
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * columns}" height="{(size + 30) * rows}">']
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * columns}" height="{(size + 30) * rows}">', '<rect width="100%" height="100%" fill="white"/>']
     for i, seed in enumerate(seeds):
         ox, oy = size * (i % columns) + size / 2, (size + 30) * (i // columns) + size / 2
 
