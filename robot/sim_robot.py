@@ -167,6 +167,9 @@ class FakeBoard:
     def get_battery(self):
         return 12000
 
+    def bus_servo_read_temp(self, servo):
+        return [30]
+
 
 class FakeMessage(list):
     pass

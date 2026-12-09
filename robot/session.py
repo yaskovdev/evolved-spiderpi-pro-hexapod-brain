@@ -40,7 +40,14 @@ def walk(name, seconds, setup, *options):
 
 
 LYING = "The robot lies with its servos released (as after any walk). "
+
+
+def temps(name, setup):
+    return name, setup, ["servo_temps.py", name], False
+
+
 STEPS = [
+    temps("temps-start", LYING + "Before anything: the servos' temperatures at rest."),
     ("sonar-rate", LYING + "Anywhere.", ["sonar_probe.py", "rate", "5"], False),
     ("think", LYING + "Facing open space. For 20 s move a hand or a box in front of the sensor: at 2 m, 1 m, 0.3 m, "
               "then away. Watch the commands change.",
@@ -74,9 +81,12 @@ STEPS = [
                                                      brain == WANDER2 else ""),
        ["wander_robot.py", brain, OMNI, "60", f"out=wander-{i}.json"], True)
       for i, brain in ((1, WANDER), (2, WANDER), (3, WANDER2))],
+    temps("temps-after-walks", LYING + "Right after the last walk: how much the walks heated the servos."),
+    temps("temps-rest", LYING + "After 3 minutes lying with the servos released: how fast they cool."),
 ]
 FORAGE = os.path.join(GAITS, "forage2.npz")
 FORAGE_STEPS = [
+    temps("temps-start", LYING + "Before anything: the servos' temperatures at rest."),
     ("tag-camera", LYING + "For 30 s hold a tag facing the camera squarely at 0.5 m, 1 m and 2 m straight ahead, then "
                    "1 m ahead and 0.4 m to the left (22°), each for a few seconds. Note what it printed against the "
                    "truth (n): it calibrates fov= and size=.",
@@ -89,9 +99,11 @@ FORAGE_STEPS = [
                       "without eating); film it. Ctrl-C stops it if it gets stuck or climbs something.",
        ["forage_robot.py", FORAGE, OMNI, "120", f"out=forage-{i}.json"], True)
       for i in (1, 2)],
+    temps("temps-after-walks", LYING + "Right after the last walk: how much the walks heated the servos."),
 ]
 MINUTES = {"sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7, "tag_camera.py": 0.7,
-           "forage_robot.py": 2.5}
+           "forage_robot.py": 2.5,
+           "servo_temps.py": 0.2}
 
 
 def run(args, out, log, sim):
