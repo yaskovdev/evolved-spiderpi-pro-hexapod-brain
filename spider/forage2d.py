@@ -27,8 +27,9 @@ from spider.world2d import DECIDE, DT, RADIUS, SONAR_MAX, Discs, arenas
 
 SECONDS = 240.0
 FOODS = 2
-# The battery lasts LIFE seconds standing, half as long walking flat out.
+# The battery lasts LIFE seconds standing, 1 / (1 + EFFORT) as long walking flat out.
 LIFE = 120.0
+EFFORT = 0.5
 EAT = 3.0
 EAT_RANGE = 0.5
 REGROW = 60.0
@@ -95,6 +96,17 @@ def camera(discs, tags, normals, gone, rng):
     return which >= 0, bearing[rows, nearest], distance[rows, nearest], which
 
 
+def from_wanderer(brain, hidden):
+    """A forager that starts as the flat world's wanderer (spider/world2d.py, the same hidden size): it walks and keeps
+    off the walls; the battery and the camera do nothing yet."""
+    z = np.load(brain)
+    assert int(z["hidden"]) == hidden, f"{brain} has {int(z['hidden'])} hidden units, not {hidden}"
+    w_in, w_out = world2d.unpack(z["params"][None], hidden)
+    ours = np.zeros((hidden, INPUTS + hidden))
+    ours[:, :2], ours[:, INPUTS:] = w_in[0, :, :2], w_in[0, :, 2:]
+    return np.concatenate([ours.ravel(), w_out[0].ravel()])
+
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. The hints for evolution: meal adds that much for every meal, near that much for every minute
@@ -143,7 +155,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0):
         touched = discs.move(command) & alive
         contact += touched * DT
         gone = np.maximum(gone - DT, 0)
-        battery -= alive * DT / LIFE * (1 + np.abs(command).max(axis=1))
+        battery -= alive * DT / LIFE * (1 + EFFORT * np.abs(command).max(axis=1))
         lived += alive * DT
         alive &= battery > 0
         if record:
@@ -171,7 +183,8 @@ def evolve(args):
         out.mkdir(parents=True, exist_ok=True)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
-        es = cma.CMAEvolutionStrategy(np.zeros(parameter_count(args.hidden)), args.sigma,
+        start = from_wanderer(args.init, args.hidden) if args.init else np.zeros(parameter_count(args.hidden))
+        es = cma.CMAEvolutionStrategy(start, args.sigma,
                                       {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed,
                                        "verbose": -9})
         best_test = -float("inf")
@@ -275,6 +288,7 @@ def main():
     e.add_argument("--sigma", type=float, default=0.5)
     e.add_argument("--seed", type=int, default=1)
     e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
+    e.add_argument("--init", help="start from this wanderer (spider/world2d.py)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
     c = sub.add_parser("score")
