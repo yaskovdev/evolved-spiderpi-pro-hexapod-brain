@@ -27,6 +27,11 @@ it. Details and every experiment with its numbers go to the wiki (clone
 them); a result worth showing also gets a line in the README's highlights. Anything worth coming back to becomes an
 issue (labels `experiment`, `hardware`, `walking-skeleton`).
 
+## Time on the robot
+
+Prepare it as a session: the steps in `robot/session.py`, checked first against the model with `robot/sim_robot.py`
+(`--sim`), copied with `robot/deploy.sh`, summed up with `robot/session_report.py` (wiki, Robot sessions).
+
 ## Looking after the robot
 
 The servos (Hiwonder LX-224HV, 11.1 V bus servos; replacements are sold singly, but only the HV model fits) wear out,

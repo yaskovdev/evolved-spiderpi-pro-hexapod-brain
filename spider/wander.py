@@ -64,8 +64,8 @@ def main():
 
     higher = np.load(args.higher)
     hidden = int(higher["hidden"])
-    w_in, w_out = (w[0] for w in world2d.unpack(np.asarray(higher["params"])[None], hidden))
-    state = {"h": np.zeros(hidden), "command": np.zeros(3), "range": world2d.SONAR_MAX}
+    brain = world2d.HigherBrain(higher["params"], hidden)
+    state = {"command": np.zeros(3), "range": world2d.SONAR_MAX}
     every = round(world2d.DECIDE * CONTROL_HZ)
 
     def reading(d):
@@ -83,9 +83,7 @@ def main():
     def steer(d, k):
         if k % every == 0:
             state["range"] = reading(d)
-            x = np.concatenate([[1.0, state["range"] / world2d.SONAR_MAX], state["h"]])
-            state["h"] = np.tanh(w_in @ x)
-            state["command"] = np.tanh(w_out @ np.concatenate([[1.0], state["h"]]))
+            state["command"] = brain(state["range"])
         return state["command"]
 
     renderer = mujoco.Renderer(m, args.size[1], args.size[0]) if args.gif else None

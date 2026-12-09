@@ -1,0 +1,10 @@
+#!/bin/sh
+# Copies what the robot runs into ~/brain on it: the scripts, the spider package's parts they need and the gaits.
+#     robot/deploy.sh pi@<robot's address>
+set -e
+cd "$(dirname "$0")/.."
+tar cf - --no-xattrs \
+    robot/walk_brain.py robot/wander_robot.py robot/sonar_probe.py robot/session.py robot/shutdown.py \
+    spider/__init__.py spider/brains.py spider/model.py spider/stock.py spider/world2d.py \
+    gaits/omni3.npz gaits/wander1.npz gaits/mod5.npz gaits/turn3.npz |
+    ssh "$1" 'mkdir -p brain && tar xf - -C brain && mv brain/robot/*.py brain/ && rmdir brain/robot && ls brain'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Runs on the SpiderPi Pro: measures the ultrasonic range finder, to fit the sonar of the flat world (spider/world2d.py) to
-it. The protocol is on the wiki page "Measuring the sonar".
+Runs on the SpiderPi Pro: measures the ultrasonic range finder, to fit the sonar of the flat world
+(spider/world2d.py) to it. The protocol is on the wiki page "Measuring the sonar".
 
     python3 sonar_probe.py rate [seconds]
     python3 sonar_probe.py still DISTANCE ANGLE TARGET [seconds]
@@ -35,6 +35,12 @@ def read(bus):
         return int.from_bytes(bytes(list(message)), "little")
     except OSError:
         return None
+
+
+def metres(bus):
+    """The range in metres, or None when the read failed."""
+    value = read(bus)
+    return None if value is None else value / 1000
 
 
 def record(bus, seconds, period):

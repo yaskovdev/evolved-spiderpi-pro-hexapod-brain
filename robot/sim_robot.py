@@ -1,0 +1,198 @@
+"""
+Runs a robot script (walk_brain.py, wander_robot.py, sonar_probe.py) unchanged on the Mac, against the MuJoCo model
+instead of the robot: a fake Hiwonder Board (servos, IMU, battery) and a fake I2C bus with the ultrasonic sensor, both
+backed by the model running in real time, in the flat world's arena of a seed. To check a script before a session on
+the real robot.
+
+    python robot/sim_robot.py [--seed 1000001] robot/wander_robot.py gaits/wander1.npz gaits/omni3.npz 20
+    python robot/sim_robot.py robot/walk_brain.py gaits/omni3.npz 8 sonar
+
+The servos follow their targets as in the simulation of evolution (nominal speed and lag); the IMU reads in the board's
+frame (x right, y forward, z up; g and degrees a second); the sonar casts the flat world's three rays. Prints how the
+model walked at the end.
+"""
+import argparse
+import math
+import os
+import runpy
+import sys
+import time
+import types
+
+import mujoco
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from spider import world2d  # noqa: E402
+from spider.model import SERVO_SPEED, SERVO_TAU  # noqa: E402
+from spider.stock import CALIBRATION  # noqa: E402
+from spider.walker import CONTROL_HZ, Walker  # noqa: E402
+from spider.wander import arena_xml  # noqa: E402
+
+SERVOS = [s for servos, _, _ in CALIBRATION for s in servos]
+K = np.array([k for _, ks, _ in CALIBRATION for k in ks])
+B = np.array([b for _, _, bs in CALIBRATION for b in bs])
+
+
+class Sim:
+    """The model, stepped on to the wall clock whenever the robot is asked something."""
+
+    def __init__(self, seed):
+        self.walker = Walker(world=arena_xml(seed, 0.0))
+        m, d = self.walker.model, self.walker.data
+        self.m, self.d = m, d
+        mujoco.mj_resetData(m, d)
+        d.qpos[2] = 0.15
+        d.qpos[7:] = self.walker.stand
+        d.ctrl[:] = self.walker.stand
+        while d.time < 0.5:
+            mujoco.mj_step(m, d)
+        self.target = self.walker.stand.copy()
+        self.command = self.walker.stand.copy()
+        self.arena = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
+        self.sonar = m.site("sonar").id
+        self.imu = m.site("imu").id
+        self.path, self.touched = [], 0.0
+        self.t0, self.wall0 = d.time, time.time()
+        self.every = round(1 / CONTROL_HZ / m.opt.timestep)
+        self.steps = 0
+
+    def sync(self):
+        m, d = self.m, self.d
+        max_move = SERVO_SPEED * m.opt.timestep
+        lag = min(1.0, m.opt.timestep / SERVO_TAU)
+        while d.time - self.t0 < time.time() - self.wall0:
+            self.target += np.clip((self.command - self.target) * lag, -max_move, max_move)
+            d.ctrl[:] = self.target
+            mujoco.mj_step(m, d)
+            self.steps += 1
+            if self.steps % self.every == 0:
+                self.path.append(d.qpos[:2].copy())
+                if any(d.contact[i].geom1 in self.arena or d.contact[i].geom2 in self.arena for i in range(d.ncon)):
+                    self.touched += 1 / CONTROL_HZ
+
+    def range_mm(self):
+        self.sync()
+        m, d = self.m, self.d
+        origin = d.site_xpos[self.sonar]
+        forward = d.site_xmat[self.sonar].reshape(3, 3)[:, 2]
+        a = math.atan2(forward[1], forward[0])
+        best = 5.0
+        hit = np.zeros(1, np.int32)
+        for ray in world2d.SONAR_RAYS:
+            t = mujoco.mj_ray(m, d, origin, np.array([math.cos(a + ray), math.sin(a + ray), 0.0]),
+                              np.array([0, 1, 0, 0, 0, 0], np.uint8), 1, -1, hit)
+            if t >= 0:
+                best = min(best, t)
+        return int(round(best * 1000))
+
+    def summary(self):
+        self.sync()
+        path = np.array(self.path)
+        if len(path) < 2:
+            return "the model did not move"
+        cells = {tuple(((q + 2.0) / world2d.CELL).astype(int)) for q in path}
+        late = (self.d.time - self.t0) - (time.time() - self.wall0)
+        return (f"model: walked {np.linalg.norm(np.diff(path, axis=0), axis=1).sum():.2f} m, visited "
+                f"{len(cells) * world2d.CELL ** 2:.2f} m², touched the arena {self.touched:.1f} s, ended at "
+                f"({path[-1][0]:.2f}, {path[-1][1]:.2f}) m, height {self.d.qpos[2]:.3f} m"
+                + (f"; the simulation lagged {-late:.2f} s behind the clock" if late < -0.05 else ""))
+
+
+class FakeBoard:
+    sim = None
+
+    def enable_reception(self):
+        pass
+
+    def bus_servo_set_position(self, seconds, positions):
+        self.sim.sync()
+        for servo, pulse in positions:
+            i = SERVOS.index(servo)
+            self.sim.command[i] = (pulse - B[i]) / K[i]
+
+    def bus_servo_read_position(self, servo):
+        time.sleep(0.002)
+        self.sim.sync()
+        i = SERVOS.index(servo)
+        return [int(round(K[i] * self.sim.d.qpos[7 + i] + B[i]))]
+
+    def bus_servo_enable_torque(self, servo, enable):
+        if enable:
+            i = SERVOS.index(servo)
+            self.sim.m.actuator_gainprm[i, 0] = 0
+            self.sim.m.actuator_biasprm[i, 1] = 0
+
+    def get_imu(self):
+        self.sim.sync()
+        m, d = self.sim.m, self.sim.d
+        a = d.sensordata[m.sensor("accelerometer").adr[0]:][:3] / 9.81
+        g = np.degrees(d.sensordata[m.sensor("gyro").adr[0]:][:3])
+        # The body's x forward, y left, z up; the board's x right, y forward, z up.
+        return (-a[1], a[0], a[2], -g[1], g[0], g[2])
+
+    def get_battery(self):
+        return 12000
+
+
+class FakeMessage(list):
+    pass
+
+
+def fake_smbus():
+    module = types.ModuleType("smbus2")
+
+    class i2c_msg:
+        @staticmethod
+        def write(address, data):
+            return None
+
+        @staticmethod
+        def read(address, n):
+            return FakeMessage([0] * n)
+
+    class SMBus:
+        def __init__(self, bus):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def i2c_rdwr(self, message):
+            if isinstance(message, FakeMessage):
+                message[:] = list(FakeBoard.sim.range_mm().to_bytes(2, "little"))
+
+        def close(self):
+            pass
+
+    module.SMBus, module.i2c_msg = SMBus, i2c_msg
+    return module
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=1_000_001)
+    parser.add_argument("script")
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    FakeBoard.sim = Sim(args.seed)
+    sdk = types.ModuleType("common.ros_robot_controller_sdk")
+    sdk.Board = FakeBoard
+    sys.modules["common"] = types.ModuleType("common")
+    sys.modules["common.ros_robot_controller_sdk"] = sdk
+    sys.modules["smbus2"] = fake_smbus()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(args.script)))
+    sys.argv = [args.script] + args.args
+    try:
+        runpy.run_path(args.script, run_name="__main__")
+    finally:
+        print(FakeBoard.sim.summary())
+
+
+if __name__ == "__main__":
+    main()

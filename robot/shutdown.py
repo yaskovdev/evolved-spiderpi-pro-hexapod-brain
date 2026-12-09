@@ -1,6 +1,7 @@
 """Prints the battery voltage and powers the Raspberry Pi off; then the robot can be switched off.
 
-Run on the robot: python3 shutdown.py (or from another computer: ssh pi@<robot> python3 brain/shutdown.py).
+Run on the robot: python3 shutdown.py (or from another computer: ssh pi@<robot> python3 brain/shutdown.py). With
+"battery" it only prints the voltage.
 """
 
 import subprocess
@@ -32,6 +33,8 @@ def main():
         print("battery: no reading")
     else:
         print(f"battery: {volts:.2f} V" + (" - low, charge it" if volts < LOW else ""))
+    if sys.argv[1:] == ["battery"]:
+        return
     print("powering off; switch the robot off in about 20 s")
     sys.stdout.flush()
     # The SDK's joystick service ignores the stop and holds the shutdown for 90 s.

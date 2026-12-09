@@ -23,7 +23,6 @@ import pickle
 import time
 from pathlib import Path
 
-import cma
 import numpy as np
 
 DT = 0.1
@@ -54,6 +53,19 @@ def unpack(params, hidden):
     """Weights of a batch of brains (n x parameter_count): into the hidden layer, and out of it."""
     k = hidden * (2 + hidden)
     return params[:, :k].reshape(-1, hidden, 2 + hidden), params[:, k:].reshape(-1, 3, hidden + 1)
+
+
+class HigherBrain:
+    """One higher brain, step by step as on the robot: each decision, the range (m) in, the commands out."""
+
+    def __init__(self, params, hidden):
+        self.w_in, self.w_out = (w[0] for w in unpack(np.asarray(params, float)[None], hidden))
+        self.h = np.zeros(hidden)
+
+    def __call__(self, reading):
+        x = np.concatenate([[1.0, reading / SONAR_MAX], self.h])
+        self.h = np.tanh(self.w_in @ x)
+        return np.tanh(self.w_out @ np.concatenate([[1.0], self.h]))
 
 
 def arenas(seeds):
@@ -157,6 +169,8 @@ def run(params, hidden, seeds, record=False):
 
 
 def evolve(args):
+    import cma
+
     out = Path(args.run)
     state_file = out / "es.pkl"
     if state_file.exists():
