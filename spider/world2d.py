@@ -144,7 +144,14 @@ class Discs:
         self.rng = np.random.default_rng([seeds[0], len(seeds), 11])
         self.sensor, self.lag = None, LAG
         if robust:
-            own = np.tile(robust_sensor(seeds), (b, 1))
+            # robust may be a share: then the other episodes keep the nominal sonar and walk.
+            own = robust_sensor(seeds)
+            if float(robust) < 1:
+                nominal = [[SONAR_RAYS[-1], SONAR_NOISE, SONAR_DROPOUT, 0.0, SONAR_MAX, *(1 + SPEED_ERROR * e[:3]), LAG]
+                           for e in episode]
+                chosen = np.array([np.random.default_rng([seed, 29]).random() < float(robust) for seed in seeds])
+                own = np.where(chosen[:, None], own, np.array(nominal))
+            own = np.tile(own, (b, 1))
             self.sensor = dict(zip(("spread", "noise", "dropout", "blind", "reach"), own[:, :5].T))
             self.gains, self.lag = own[:, 5:8], own[:, 8:9]
         self.pos = np.zeros((n, 2))
