@@ -46,3 +46,10 @@ Improve the stand when it becomes the bottleneck, not before. So far:
 - An iPhone as a Continuity Camera (1920 × 1440 at 60 fps through ffmpeg's avfoundation with
   `-use_wallclock_as_timestamps 1`); only its 1× lens is available on the Mac.
 - A bench power supply is to replace the battery for long experiments.
+
+## Filming walks
+
+Bring the robot back to the start yourself between filmed walks instead of asking the user: find where it is and which
+way it faces in a frame from the overhead camera, walk it back with a learned brain (more tests on the real robot do no
+harm: omni2 can go any way and turn), then fine-tune its place with the stock gait (`robot/walk_sdk.py`) or a few short
+commands. Ask the user only when it is stuck, has fallen or is out of the frame.
