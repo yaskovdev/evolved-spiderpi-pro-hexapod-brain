@@ -246,10 +246,14 @@ def evolve(args):
         args.hidden, args.robust = saved["hidden"], saved.get("robust", False)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
+        start = np.zeros(parameter_count(args.hidden))
+        if args.init:
+            z = np.load(args.init)
+            args.hidden, start = int(z["hidden"]), np.asarray(z["params"], float)
         out.mkdir(parents=True, exist_ok=True)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
-        es = cma.CMAEvolutionStrategy(np.zeros(parameter_count(args.hidden)), args.sigma,
+        es = cma.CMAEvolutionStrategy(start, args.sigma,
                                       {"popsize": args.population, "CMA_diagonal": True, "seed": args.seed,
                                        "verbose": -9})
         best_test = -float("inf")
@@ -392,6 +396,7 @@ def main():
     e.add_argument("--sigma", type=float, default=0.5)
     e.add_argument("--seed", type=int, default=1)
     e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
+    e.add_argument("--init", help="start from this wanderer (its hidden size wins)")
     c = sub.add_parser("score", help="a brain's test score, nominal and robust, and what it does on the test seeds")
     c.add_argument("brain")
     s = sub.add_parser("show")
