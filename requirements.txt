@@ -2,3 +2,4 @@ mujoco>=4.1
 numpy
 pillow
 cma
+torch
