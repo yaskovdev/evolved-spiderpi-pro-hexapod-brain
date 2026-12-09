@@ -431,6 +431,9 @@ With `--smooth 0.1` and sigma 0.1 it followed the commands a little more closely
 jerk (0.56). On the real robot omni1 twitched (see Matching the model to it). omni2 (`gaits/omni2.npz`) is omni1
 trained on with the robot's senses: it follows the commands as well or a little better (back -16.6, sideways 8.3, turns
 28.8 and -28.6, turning at most 0.4 °/s while asked to go straight) with half the jerk.
+Trained on for another 1000 generations (2500 in all), it became omni3 (`gaits/omni3.npz`): sideways 8.8, back -16.8,
+turns ±29.0; on the test seeds 0.72 on flat ground against omni2's 0.67, and 0.68, 0.59 and 0.23 against 0.62, 0.52 and
+0.11 on 2, 3 and 5 cm bumps it never met, with the same commands' jerk (12).
 
 Of the IMU, only the gyro's yaw rate matters, and only to the brains asked to turn: with it held at zero omni2 scores
 0.38 instead of 0.67 (0.30 instead of 0.52 on 3 cm bumps) and turn3 1.18 instead of 1.38, so they steer by how fast they
