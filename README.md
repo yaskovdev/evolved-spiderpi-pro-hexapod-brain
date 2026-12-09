@@ -51,6 +51,7 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
 | `gaits/turn3.npz` | walks forward, turning left or right on command | `robot/walk_brain.py gaits/turn3.npz 4 turn=L` |
 | `gaits/omni3.npz` | any way on command: turn, forward and sideways from -1 to 1 | `robot/walk_brain.py gaits/omni3.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
 | `gaits/omni4.npz` | omni3 trained on: 5–18 % better in MuJoCo, not yet tried on the robot | `robot/walk_brain.py gaits/omni4.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
+| `gaits/omni5.npz` | omni4 retrained for the servos as measured, on 3 cm bumps: in that MuJoCo 0.78 against omni4's 0.13, feet slide half as much; not yet tried on the robot | `robot/walk_brain.py gaits/omni5.npz 6 turn=0 ahead=1,-1,0 aside=0,0,1` |
 
 ## Run
 
