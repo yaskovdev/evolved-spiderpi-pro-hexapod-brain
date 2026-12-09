@@ -136,7 +136,7 @@ RMS of the second difference of the commands in servo pulses:
 | omni2 (`gaits/omni2.npz`) | omni1: 0.45, 1.05, 20 | 0.67 | 0.46 | 12 |
 | omni3 (`gaits/omni3.npz`), 1000 generations more | omni2: 0.67, 0.46, 12 | 0.72 | 0.47 | 12 |
 | training (`runs/sense-mod-zero`) | nothing: modular walk from zero, 3000 generations | | | |
-| training (`runs/rough-sense-omni1`) | omni3 on 3 cm bumps, 1500 generations | | | |
+| training (`runs/rough-sense-omni1`) | a champion between omni2 and omni3, on 3 cm bumps, 1500 generations | | | |
 
 Their commands' jerk is now at or below what the real robot showed walking smoothly with `level` (15–19).
 
