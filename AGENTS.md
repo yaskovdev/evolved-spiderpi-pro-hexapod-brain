@@ -53,6 +53,11 @@ Improve the stand when it becomes the bottleneck, not before. So far:
   `cv2.CAP_AVFOUNDATION`. With the dimmest floor lamp on it sees the robot well; in the dark it sees nothing, so night
   runs need a lamp. Still to do: mount it high, looking down (from 2.5 m it covers about 3.0 × 1.7 m), clear about
   1.5 × 1.5 m of floor of cables, and print ArUco markers for the robot's back and the corners of the floor.
+- The overhead camera (since 2026-12-09) is the Canyon CNS-CWC5, hung at its highest, looking down: about 1.04 mm per
+  pixel in the middle of the frame (measured on an A4 sheet), so 1920 × 1080 covers about 2.0 × 1.1 m of floor; the
+  robot, 0.47 m across, is about 450 px. Daylight from a window. Grab frames by the device's name
+  (`-f avfoundation -pixel_format nv12 -framerate 30 -video_size 1920x1080 -i "Canyon CNS-CWC5 Webcam:none"`): the
+  indices change, and index 1 once gave another camera. The first 2–3 s are dark while the exposure settles.
 - A Canyon CNS-CWC5 (1080p, a 1/4" tripod thread). Uncompressed it gives 1080p at only 5 fps over USB 2.0, and ffmpeg
   picks that format; AVFoundation's `420v` format (decoded on the Mac) gives 1080p at up to 30 fps (19 fps in dim
   light), recorded with an `AVCaptureMovieFileOutput`.
