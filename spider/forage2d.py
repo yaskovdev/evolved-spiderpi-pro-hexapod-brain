@@ -111,16 +111,23 @@ class ForagerBrain:
 
 
 def from_wanderer(brain, hidden):
-    """A forager that starts as the flat world's wanderer (spider/world2d.py, the same hidden size): it walks and keeps
-    off the walls; the battery and the camera do nothing yet."""
+    """A forager that starts as a saved brain: a forager, or the flat world's wanderer (spider/world2d.py), whose
+    battery and camera inputs start at zero, so it walks and keeps off the walls. With more hidden units than it has,
+    the new ones start with zero weights: the brain does exactly what it did."""
     z = np.load(brain)
-    assert int(z["hidden"]) == hidden, f"{brain} has {int(z['hidden'])} hidden units, not {hidden}"
-    if len(z["params"]) == parameter_count(hidden):
-        return z["params"]
-    w_in, w_out = world2d.unpack(z["params"][None], hidden)
-    ours = np.zeros((hidden, INPUTS + hidden))
-    ours[:, :2], ours[:, INPUTS:] = w_in[0, :, :2], w_in[0, :, 2:]
-    return np.concatenate([ours.ravel(), w_out[0].ravel()])
+    old = int(z["hidden"])
+    assert old <= hidden, f"{brain} has {old} hidden units, more than {hidden}"
+    if len(z["params"]) == parameter_count(old):
+        w_in, w_out = unpack(z["params"][None], old)
+        senses = INPUTS
+    else:
+        w_in, w_out = world2d.unpack(z["params"][None], old)
+        senses = 2
+    ours, out = np.zeros((hidden, INPUTS + hidden)), np.zeros((3, hidden + 1))
+    ours[:old, :senses] = w_in[0, :, :senses]
+    ours[:old, INPUTS:INPUTS + old] = w_in[0, :, senses:]
+    out[:, :old + 1] = w_out[0]
+    return np.concatenate([ours.ravel(), out.ravel()])
 
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
