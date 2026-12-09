@@ -29,13 +29,19 @@ TAG = 0.08
 
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
             gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False,
-            remove=None):
+            remove=None, block=None):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
     With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
     called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one);
-    remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF."""
+    remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF; block: (time, tags),
+    forage2d.barrier goes up at that time."""
     arena, tags, normals = forage2d.world([seed], foods)
+    posts = []
+    if block is not None:
+        posts = forage2d.barrier(arena[0][0], tags[0][list(block[1])], normals[0][list(block[1])])
+        arena = (arena[0], np.concatenate([arena[1], posts[None]], 1),
+                 np.concatenate([arena[2], np.full((1, len(posts)), forage2d.BARRIER_POST)], 1))
     turn = -world2d.Discs([seed], 1).heading[0]
     c, s = math.cos(turn), math.sin(turn)
     rotation = np.array([[c, -s], [s, c]])
@@ -51,6 +57,9 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     m = walker.model
     walls = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
     tag_geoms = [m.geom(f"tag{i}").id for i in range(len(tags))]
+    # The barrier's posts wait under the floor.
+    post_geoms = [m.geom(f"arena_obstacle{world2d.OBSTACLES + i}").id for i in range(len(posts))]
+    m.geom_pos[post_geoms, 2] -= 2 * HEIGHT
     sonar = m.site("sonar").id
     groups = np.array([0, 1, 0, 0, 0, 0], np.uint8)
     hit = np.zeros(1, np.int32)
@@ -61,7 +70,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     charge = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
     state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
              "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1,
-             "bumped": False, "overheated": False, "time": 0.0}
+             "bumped": False, "overheated": False, "time": 0.0, "eaten": []}
     room = float(np.random.default_rng([seed, 37]).uniform(*forage2d.ROOM))
     state["temperature"] = room + float(np.random.default_rng([seed, 31]).uniform(0, 20))
 
@@ -114,6 +123,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
                 state["battery"], state["eating"] = 1.0, 0.0
                 state["gone"][seen[0]] = regrow
                 state["meals"].append(d.qpos[:2].copy())
+                state["eaten"].append((state["time"], seen[0]))
             if agent is None:
                 state["command"] = brain(state["range"], state["battery"], seen is not None,
                                          *(seen[1:] if seen is not None else (0.0, 0.0)))
@@ -133,6 +143,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         dt = 1 / CONTROL_HZ
         if remove is not None and state["time"] < remove[0] <= state["time"] + dt:
             state["gone"][list(remove[1])] = np.inf
+        if block is not None and state["time"] < block[0] <= state["time"] + dt:
+            m.geom_pos[post_geoms, 2] += 2 * HEIGHT
         state["gone"] = np.maximum(state["gone"] - dt, 0)
         effort = np.abs(state["command"]).max()
         state["battery"] -= dt / life * (1 + forage2d.EFFORT * effort)
@@ -201,7 +213,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         save_gif(frames, gif, 10, colors)
     contact = sum(touching) / CONTROL_HZ
     return {"lived": state["lived"], "meals": len(state["meals"]), "contact": contact,
-            "fitness": state["lived"] / 60 - forage2d.COLLISION * contact, "hottest": state["temperature"]}
+            "fitness": state["lived"] / 60 - forage2d.COLLISION * contact, "hottest": state["temperature"],
+            "eaten": state["eaten"]}
 
 
 
@@ -219,8 +232,11 @@ def main():
     parser.add_argument("--colors", type=int, default=256)
     parser.add_argument("--remove", type=float, nargs="+", metavar=("TIME", "TAG"),
                         help="take these tags (indices) away for good at TIME (s)")
+    parser.add_argument("--block", type=float, nargs=3, metavar=("TIME", "TAG", "TAG"),
+                        help="raise a barrier (forage2d.barrier) between the two tags at TIME (s)")
     args = parser.parse_args()
     args.remove = (args.remove[0], [int(t) for t in args.remove[1:]]) if args.remove else None
+    args.block = (args.block[0], [int(args.block[1]), int(args.block[2])]) if args.block else None
     forager = np.load(args.forager)
     if "hidden" not in forager:
         planner_brain(args, forager["params"])
@@ -256,9 +272,10 @@ def planner_brain(args, params):
 
     disc_fitness, disc = forage2d.run(None, 0, [args.seed], record=True, regrow=world.regrow, margin=world.margin,
                                       foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
-                                      agent=make(), remove=args.remove)
+                                      agent=make(), remove=args.remove, block=args.block)
     mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
-                 args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove)
+                 args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove,
+                 block=args.block)
     report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
