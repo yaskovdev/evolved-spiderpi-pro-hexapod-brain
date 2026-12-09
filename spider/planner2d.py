@@ -73,8 +73,8 @@ BLOCKED = 0.4
 NOTICE = 0.06
 
 
-def softplus(x):
-    return np.logaddexp(0, x)
+def default_device():
+    return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 class Model:
@@ -425,17 +425,18 @@ def evolve(args):
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
-    model = Model(args.model)
+    model = Model(args.model, args.device)
     torch.set_num_threads(args.threads)
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
-        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust).mean(axis=1)
+        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
-            value = float(run(model, np.asarray(es.mean), TEST_SEEDS, args, robust=args.robust).mean())
+            value = float(run(model, np.asarray(es.mean), TEST_SEEDS, args, robust=args.robust,
+                              device=args.device).mean())
             test = f"{value:.4f}"
             if value > best_test:
                 best_test = value
@@ -464,10 +465,10 @@ def settings(brain, args):
 
 def score(args):
     args = settings(args.brain, args)
-    model = Model(args.model)
+    model = Model(args.model, args.device)
     params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
     for robust in (False, True):
-        fitness, track = run(model, params, TEST_SEEDS, args, record=True, robust=robust)
+        fitness, track = run(model, params, TEST_SEEDS, args, record=True, robust=robust, device=args.device)
         lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
         touched = track["touched"].sum(axis=1) * forage2d.DT
         hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
@@ -479,9 +480,9 @@ def score(args):
 
 def show(args):
     args = settings(args.brain, args)
-    model = Model(args.model)
+    model = Model(args.model, args.device)
     params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
-    fitness, track = run(model, params, args.seeds, args, record=True, robust=args.robust)
+    fitness, track = run(model, params, args.seeds, args, record=True, robust=args.robust, device=args.device)
     forage2d.draw(track, args.seeds, args.foods, args.svg)
     print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
 
@@ -518,6 +519,7 @@ def main():
     e.add_argument("--robust", type=float, default=0.5)
     e.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
     e.add_argument("--threads", type=int, default=4)
+    e.add_argument("--device", default=default_device(), help="torch's: cpu, mps (the Mac's GPU) or cuda")
     for name in ("score", "show"):
         s = sub.add_parser(name)
         s.add_argument("brain", help="a champion.npz, or 'start' for the hand-set weights")
@@ -531,6 +533,7 @@ def main():
         s.add_argument("--regrow", type=float)
         s.add_argument("--margin", type=float)
         s.add_argument("--seconds", type=float)
+        s.add_argument("--device", default=default_device())
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show}[args.command](args)
 
