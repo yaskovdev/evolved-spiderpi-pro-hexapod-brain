@@ -123,16 +123,17 @@ def from_wanderer(brain, hidden):
     return np.concatenate([ours.ravel(), w_out[0].ravel()])
 
 
-def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW):
+def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
-    episodes step by step. regrow: how long a tag eaten is gone (s). The hints for evolution: meal adds that much for every meal, near that much for every minute
+    episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
+    as touching it. The hints for evolution: meal adds that much for every meal, near that much for every minute
     seeing a tag within NEAR."""
     params = np.atleast_2d(params)
     b, s = len(params), len(seeds)
     n = b * s
     w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden)
     arena, tags, normals = world(seeds)
-    discs = Discs(seeds, b, robust, arena)
+    discs = Discs(seeds, b, robust, arena, margin)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
@@ -195,6 +196,7 @@ def evolve(args):
         args.hidden, args.robust = saved["hidden"], saved.get("robust", False)
         args.meal, args.near = saved.get("meal", 0.0), saved.get("near", 0.0)
         args.regrow = saved.get("regrow", REGROW)
+        args.margin = saved.get("margin", 0.0)
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -210,12 +212,12 @@ def evolve(args):
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
         fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust, meal=args.meal,
-                      near=args.near, regrow=args.regrow).mean(axis=1)
+                      near=args.near, regrow=args.regrow, margin=args.margin).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
             value = float(run(np.asarray(es.mean), args.hidden, TEST_SEEDS, robust=args.robust,
-                              regrow=args.regrow).mean())
+                              regrow=args.regrow, margin=args.margin).mean())
             test = f"{value:.4f}"
             if value > best_test:
                 best_test = value
@@ -309,6 +311,7 @@ def main():
     e.add_argument("--robust", type=float, nargs="?", const=1.0, default=0.0,
                    help="every episode (or this share of them) with its own sonar, speeds and lag")
     e.add_argument("--regrow", type=float, default=REGROW, help="how long a tag eaten is gone (s)")
+    e.add_argument("--margin", type=float, default=0.0, help="closer than that to anything (m) counts as touching")
     e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")

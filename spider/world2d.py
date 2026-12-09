@@ -133,7 +133,7 @@ class Discs:
     in a row for each), moving as omni3 does the commands and stopped by the walls and obstacles.
     """
 
-    def __init__(self, seeds, b, robust=False, arena=None):
+    def __init__(self, seeds, b, robust=False, arena=None, margin=0.0):
         n = b * len(seeds)
         arena = arenas(seeds) if arena is None else arena
         self.half, self.centres, self.radii = (np.tile(a, (b,) + (1,) * (a.ndim - 1)) for a in arena)
@@ -156,6 +156,7 @@ class Discs:
             self.gains, self.lag = own[:, 5:8], own[:, 8:9]
         self.pos = np.zeros((n, 2))
         self.velocity = np.zeros((n, 3))
+        self.margin = margin
 
     def sense(self):
         return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor)
@@ -183,6 +184,11 @@ class Discs:
         clipped = np.clip(pos, -limit, limit)
         touched |= (clipped != pos).any(axis=1)
         self.pos = clipped
+        if self.margin > 0:
+            # Too close counts as touching too: the legged robot reaches further than the disc.
+            gap = np.where(self.radii > 0, np.linalg.norm(self.pos[:, None, :] - self.centres, axis=2) - self.radii, np.inf)
+            touched |= (gap.min(axis=1) < RADIUS + self.margin) | (np.abs(self.pos).max(axis=1) >
+                                                                   self.half - RADIUS - self.margin)
         return touched
 
 
