@@ -5,9 +5,11 @@
 The robot is to become a continuous evolutionary experiment: it lives on a bench power supply (no battery wear),
 watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
-model is not enough, on the robot itself. The wiki's Goals and plan say what it should learn to want. The goal is a
-robot as close to a real pet as we can make it, with the best brains current research and the available computing
-power allow.
+model is not enough, on the robot itself. The goal (the wiki's Goals and plan) is an artificial animal that lives in a
+room on its own: it looks after itself (charge, heat), makes the room its territory (explores, remembers, forms
+habits), adapts when the room changes, and reacts to the living. It is measured by how many days it lives without
+help, by the tests of change (the wiki's Experiments) and by whether an observer reads it as an animal. We use the
+best brains that current research and the available computing power allow.
 
 ## Priorities
 
