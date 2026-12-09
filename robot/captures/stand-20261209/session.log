@@ -1,0 +1,49 @@
+== temps-start 1796814188.411618918
+servo temperatures: 27-39 °C, mean 35.8; hottest 5: 39, 2: 38, 3: 38, 14: 38
+== sonar-rate 1796814189.565525991
+9111 reads in 5.0 s, a read takes 0.54 ms (max 1.51), the value changes 0.0 times a second
+failed 0
+mm: median 65535, mean 65535.0, sd 0.0, min 65535, max 65535
+most common: 65535 (9111)
+== open 1796814195.002674117
+200 reads in 10.0 s, a read takes 0.57 ms (max 0.66), the value changes 0.0 times a second
+failed 0
+mm: median 65535.0, mean 65535.0, sd 0.0, min 65535, max 65535
+most common: 65535 (200)
+== tread 1796814227.322278127
+Traceback (most recent call last):
+  File "/home/pi/brain/walk_brain.py", line 208, in <module>
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 4.0, "level" in options, "hold" in options,
+  File "/home/pi/brain/walk_brain.py", line 187, in main
+    brain = load_brain(path)
+            ^^^^^^^^^^^^^^^^
+  File "/home/pi/brain/walk_brain.py", line 181, in load_brain
+    saved = np.load(path, allow_pickle=True)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/numpy/lib/npyio.py", line 405, in load
+    fid = stack.enter_context(open(os_fspath(file), "rb"))
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/yaskovdev/brain/gaits/omni3.npz'
+== tread 1796814239.707035090
+walked 10.0 s, 250 periods
+== hand-0.25 1796814307.513026283
+200 reads in 10.0 s, a read takes 0.59 ms (max 0.72), the value changes 13.5 times a second
+failed 0
+mm: median 265.0, mean 270.0, sd 24.0, min 255, max 499
+most common: 264 (25), 257 (17), 262 (15), 268 (12), 260 (11), 258 (10), 273 (9), 270 (7)
+== forward 1796814336.279240265
+walked 4.0 s, 100 periods
+== back 1796814352.660580457
+walked 4.0 s, 100 periods
+== turn-left 1796814368.938452189
+walked 8.0 s, 200 periods
+== turn-right 1796814389.326575796
+walked 8.0 s, 200 periods
+== side-right 1796814409.699492122
+walked 4.0 s, 100 periods
+== side-left 1796814426.089283279
+walked 4.0 s, 100 periods
+== temps-after-walks 1796814612.492915649
+servo temperatures: 32-37 °C, mean 33.1; hottest 5: 37, 14: 35, 3: 34, 17: 34
+== temps-rest 1796814793.590689658
+servo temperatures: 31-35 °C, mean 31.9; hottest 5: 35, 14: 34, 17: 33, 9: 32
