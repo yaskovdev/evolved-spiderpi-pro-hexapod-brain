@@ -21,26 +21,12 @@ from spider.wander import HEIGHT, arena_xml
 TAG = 0.08
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("forager")
-    parser.add_argument("walking")
-    parser.add_argument("seed", type=int)
-    parser.add_argument("gif", nargs="?")
-    parser.add_argument("--seconds", type=float, default=forage2d.SECONDS)
-    parser.add_argument("--regrow", type=float, default=forage2d.REGROW)
-    parser.add_argument("--foods", type=int, default=forage2d.FOODS)
-    parser.add_argument("--speed", type=float, default=6)
-    parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
-    parser.add_argument("--colors", type=int, default=256)
-    args = parser.parse_args()
-    seed = args.seed
-
-    forager = np.load(args.forager)
-    hidden = int(forager["hidden"])
-    disc_fitness, disc = forage2d.run(forager["params"], hidden, [seed], record=True, regrow=args.regrow,
-                                         foods=args.foods)
-    arena, tags, normals = forage2d.world([seed], args.foods)
+def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
+            gif=None, speed=6, size=(600, 400), colors=256):
+    """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
+    world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
+    With gif, also a GIF of it."""
+    arena, tags, normals = forage2d.world([seed], foods)
     turn = -world2d.Discs([seed], 1).heading[0]
     c, s = math.cos(turn), math.sin(turn)
     rotation = np.array([[c, -s], [s, c]])
@@ -61,7 +47,7 @@ def main():
     hit = np.zeros(1, np.int32)
     rng = np.random.default_rng([seed, 31])
 
-    brain = forage2d.ForagerBrain(forager["params"], hidden)
+    brain = forage2d.ForagerBrain(params, hidden)
     every = round(world2d.DECIDE * CONTROL_HZ)
     charge = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
     state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
@@ -114,7 +100,7 @@ def main():
                 state["eating"] = 0.0
             if state["eating"] >= forage2d.EAT:
                 state["battery"], state["eating"] = 1.0, 0.0
-                state["gone"][seen[0]] = args.regrow
+                state["gone"][seen[0]] = regrow
                 state["meals"].append(d.qpos[:2].copy())
             state["command"] = brain(state["range"], state["battery"], seen is not None,
                                      *(seen[1:] if seen is not None else (0.0, 0.0)))
@@ -126,14 +112,14 @@ def main():
             state["alive"] = False
         return state["command"]
 
-    renderer = mujoco.Renderer(m, args.size[1], args.size[0]) if args.gif else None
+    renderer = mujoco.Renderer(m, size[1], size[0]) if gif else None
     view = mujoco.MjvCamera()
     view.distance, view.elevation, view.azimuth = 3.2, -60, 90 + math.degrees(turn)
     options = mujoco.MjvOption()
     options.geomgroup[2] = 1
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     frames, path, touching = [], [], []
-    frame_every = max(1, round(args.speed * CONTROL_HZ / 10))
+    frame_every = max(1, round(speed * CONTROL_HZ / 10))
 
     def dot(scene, p, size, rgba):
         if scene.ngeom < scene.maxgeom:
@@ -170,17 +156,40 @@ def main():
             image[-12:-4, 8:8 + int(b * (image.shape[1] - 16))] = (40, 170, 60) if b > 0.25 else (210, 50, 40)
             frames.append(Image.fromarray(image))
 
-    walker.episode(np.load(args.walking)["params"], int(np.load(args.walking)["hidden"]), seed, args.seconds,
-                   randomise=False, on_step=on_step, kind=str(np.load(args.walking)["brain"]), task="omni", steer=steer)
+    gait = np.load(walking)
+    walker.episode(gait["params"], int(gait["hidden"]), seed, seconds, randomise=False, on_step=on_step,
+                   kind=str(gait["brain"]), task="omni", steer=steer)
     if renderer is not None:
         renderer.close()
-        save_gif(frames, args.gif, 10, args.colors)
-
+        save_gif(frames, gif, 10, colors)
     contact = sum(touching) / CONTROL_HZ
-    fitness = state["lived"] / 60 - forage2d.COLLISION * contact
+    return {"lived": state["lived"], "meals": len(state["meals"]), "contact": contact,
+            "fitness": state["lived"] / 60 - forage2d.COLLISION * contact}
+
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("forager")
+    parser.add_argument("walking")
+    parser.add_argument("seed", type=int)
+    parser.add_argument("gif", nargs="?")
+    parser.add_argument("--seconds", type=float, default=forage2d.SECONDS)
+    parser.add_argument("--regrow", type=float, default=forage2d.REGROW)
+    parser.add_argument("--foods", type=int, default=forage2d.FOODS)
+    parser.add_argument("--speed", type=float, default=6)
+    parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--colors", type=int, default=256)
+    args = parser.parse_args()
+    forager = np.load(args.forager)
+    hidden = int(forager["hidden"])
+    disc_fitness, disc = forage2d.run(forager["params"], hidden, [args.seed], record=True, regrow=args.regrow,
+                                      foods=args.foods)
+    mj = episode(forager["params"], hidden, args.walking, args.seed, args.seconds, args.regrow, args.foods, args.gif,
+                 args.speed, args.size, args.colors)
     lived_disc = (disc["battery"][0] > 0).sum() * world2d.DT
-    print(f"MuJoCo: lived {state['lived']:.0f} s, {len(state['meals'])} meals, touched {contact:.1f} s, "
-          f"fitness {fitness:.2f}")
+    print(f"MuJoCo: lived {mj['lived']:.0f} s, {mj['meals']} meals, touched {mj['contact']:.1f} s, "
+          f"fitness {mj['fitness']:.2f}")
     print(f"disc:   lived {lived_disc:.0f} s, {int(disc['ate'][0].sum())} meals, touched "
           f"{disc['touched'][0].sum() * world2d.DT:.1f} s, fitness {disc_fitness[0, 0]:.2f}")
 
