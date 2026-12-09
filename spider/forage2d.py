@@ -101,6 +101,8 @@ def from_wanderer(brain, hidden):
     off the walls; the battery and the camera do nothing yet."""
     z = np.load(brain)
     assert int(z["hidden"]) == hidden, f"{brain} has {int(z['hidden'])} hidden units, not {hidden}"
+    if len(z["params"]) == parameter_count(hidden):
+        return z["params"]
     w_in, w_out = world2d.unpack(z["params"][None], hidden)
     ours = np.zeros((hidden, INPUTS + hidden))
     ours[:, :2], ours[:, INPUTS:] = w_in[0, :, :2], w_in[0, :, 2:]
@@ -288,7 +290,7 @@ def main():
     e.add_argument("--sigma", type=float, default=0.5)
     e.add_argument("--seed", type=int, default=1)
     e.add_argument("--robust", action="store_true", help="every episode with its own sonar, speeds and lag")
-    e.add_argument("--init", help="start from this wanderer (spider/world2d.py)")
+    e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag within NEAR")
     c = sub.add_parser("score")

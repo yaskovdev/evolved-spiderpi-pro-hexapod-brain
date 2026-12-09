@@ -35,6 +35,11 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   charge of omni3 in MuJoCo, it does the same on six legs: as far, as much of the floor, next to no touching.
 
   ![The higher brain steering omni3 through an arena in MuJoCo, four times as fast as real time](gaits/wander1.gif)
+- **Hunger.** With a virtual battery that drains even at rest and AprilTag "food" on the walls, a higher brain learnt
+  to find a tag with the camera, walk up to it and eat: in half of the test arenas it lives the whole four minutes.
+  It also learnt to wait by a tag until the food grows back ([Foraging](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Foraging)).
+
+  ![The forager on four arenas: tags green, path blue, meals orange](docs/forage1.svg)
 
 ## The gaits to use
 
