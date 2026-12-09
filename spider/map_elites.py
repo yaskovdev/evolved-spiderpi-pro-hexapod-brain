@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from spider import provenance
+
 from spider.brains import BRAINS
 from spider.evolve import TEST_SEEDS
 from spider.walker import CONTROL_HZ, Walker, evaluate
@@ -75,6 +77,7 @@ def main():
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
     archive_file = run / "archive.npz"
     archive = {}
+    provenance.record(run)
     if archive_file.exists():
         settings = json.loads((run / "args.json").read_text())
         for key in ("brain", "hidden", "iso", "line", "episodes", "seconds", "batch"):

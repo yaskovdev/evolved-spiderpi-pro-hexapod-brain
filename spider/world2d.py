@@ -25,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+from spider import provenance
+
 DT = 0.1
 SECONDS = 60.0
 DECIDE = 1.0
@@ -234,6 +236,7 @@ def evolve(args):
 
     out = Path(args.run)
     state_file = out / "es.pkl"
+    provenance.record(out)
     if state_file.exists():
         with open(state_file, "rb") as f:
             es, best_test = pickle.load(f)

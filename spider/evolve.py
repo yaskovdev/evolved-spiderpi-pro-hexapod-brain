@@ -29,6 +29,8 @@ warnings.filterwarnings("ignore", message="Could not import matplotlib")
 import cma  # noqa: E402
 import numpy as np
 
+from spider import provenance
+
 from spider.tripod import imitate
 from spider.brains import BRAINS, WIDER
 from spider.walker import evaluate
@@ -65,6 +67,7 @@ def main():
 
     run = Path(args.run or time.strftime("runs/%Y%m%d-%H%M%S"))
     state_file = run / "es.pkl"
+    provenance.record(run)
     if state_file.exists():
         with open(state_file, "rb") as f:
             es, best_test = pickle.load(f)

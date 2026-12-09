@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from spider import provenance
+
 from spider import forage2d
 from spider.forage import episode
 
@@ -53,6 +55,7 @@ def main():
     args = parser.parse_args()
     out = Path(args.run)
     state_file = out / "es.pkl"
+    provenance.record(out)
     if state_file.exists():
         with open(state_file, "rb") as f:
             es, best_test = pickle.load(f)
