@@ -720,6 +720,10 @@ def score(args):
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
               f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s, overheated {hot.mean():.0f}"
               f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
+    # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
+    # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
+    still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
+    print(f"{'still':8} test {np.mean(still / 60):.3f}: lived {still.mean():.0f} s standing, 0 meals", flush=True)
 
 
 def show(args):

@@ -30,6 +30,10 @@ possible, and every run should answer a question that decides the next step (no 
 symptom: either we know what to do and forgot to share the work out between the machines, or we don't know what to do
 next. Then compare the aim with where we are: have we reached it, and if not, what next.
 
+Every experiment compares against doing nothing: a robot that stands still (`planner2d score` prints it as `still`).
+A behaviour that does not beat standing does not pay, and evolution will find standing instead (experiments 12–13
+lost runs to this: a store as long as the episode made waiting the optimum).
+
 ## Choosing methods
 
 Evolution is not a goal in itself, and no method is ruled out: use whatever works best, and compare where in doubt.
