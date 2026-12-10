@@ -389,7 +389,14 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy())), float)
             bumped[:] = False
             command[~alive | overheated] = 0.0
+        dead = ~alive
+        if dead.any():
+            pos, heading = discs.pos.copy(), np.array(discs.heading, float).copy()
         touched = discs.move(command) & alive
+        if dead.any():
+            # A robot whose battery is flat lies still: without this the drift would carry it on.
+            discs.pos[dead], discs.velocity[dead] = pos[dead], 0.0
+            discs.heading = np.where(dead, heading, discs.heading)
         bumped |= touched
         contact += touched * DT
         gone = np.maximum(gone - DT, 0)
