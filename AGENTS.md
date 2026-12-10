@@ -6,7 +6,7 @@ The robot is to become a continuous evolutionary experiment: it lives on a bench
 watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
 model is not enough, on the robot itself. The goal (the wiki's Goals and plan) is an artificial animal that lives in a
-room on its own: it looks after itself (charge, heat), makes the room its territory (explores, remembers, forms
+room on its own (the target is a rat, an insect the step on the way): it looks after itself (charge, heat), makes the room its territory (explores, remembers, forms
 habits), adapts when the room changes, and reacts to the living. It is measured by how many days it lives without
 help, by the tests of change (the wiki's Experiments) and by whether an observer reads it as an animal. We use the
 best brains that current research and the available computing power allow.
