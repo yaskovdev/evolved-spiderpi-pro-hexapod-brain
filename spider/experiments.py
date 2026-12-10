@@ -30,6 +30,12 @@ def lived(track):
     return (track["battery"] > 0).sum() * forage2d.DT
 
 
+def crossings(sides, track, when=True):
+    """How often the robot went from one side of the barrier to the other while alive (a flat robot still drifts)."""
+    s = sides[when & (track["battery"] > 0)]
+    return int((s[1:] != s[:-1]).sum())
+
+
 def side(track, half, tags, normals, pair, clear):
     """Which side of the barrier's line between the pair each step is (+: the second tag's), and whether the line
     really parts the tags (the first tag's approach well behind it)."""
@@ -61,7 +67,7 @@ def barrier_later():
             late = t["time"] >= 450
             s, _ = side(t, half, tags, normals, [0, 3], 0.0)
             print(" ", seed, *[int((t["ate"] & late & (t["tag"] == k)).sum()) for k in (0, 3)], round(lived(t)),
-                  round(t["touched"][late].sum() * forage2d.DT, 1), int((s[late][1:] != s[late][:-1]).sum()))
+                  round(t["touched"][late].sum() * forage2d.DT, 1), crossings(s, t, late))
 
 
 def born_behind():
@@ -72,7 +78,7 @@ def born_behind():
             t, half, tags, normals = episode(seed, remove=(0, [1, 2]), block=(0, pair))
             s, valid = side(t, half, tags, normals, pair, forage2d.BARRIER_CLEAR)
             print(" ", seed, pair, *[int((t["ate"] & (t["tag"] == k)).sum()) for k in pair[::-1]], round(lived(t)),
-                  round(t["touched"].sum() * forage2d.DT, 1), int((s[1:] != s[:-1]).sum()), valid)
+                  round(t["touched"].sum() * forage2d.DT, 1), crossings(s, t), valid)
 
 
 def alone():
