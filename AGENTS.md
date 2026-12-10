@@ -34,6 +34,13 @@ Every experiment compares against doing nothing: a robot that stands still (`pla
 A behaviour that does not beat standing does not pay, and evolution will find standing instead (experiments 12–13
 lost runs to this: a store as long as the episode made waiting the optimum).
 
+An experiment is written into the wiki's Experiments (Question and Prediction, marked planned) as soon as it is
+thought of, and completed when it has run, so that no idea is lost; one less important, or too big to start soon,
+becomes an issue (label `experiment`) instead.
+
+Every experiment's result gets a film (`spider.film2d`, a GIF in `films/` shown in the wiki with a caption), failures
+included: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
+
 ## Choosing methods
 
 Evolution is not a goal in itself, and no method is ruled out: use whatever works best, and compare where in doubt.

@@ -17,7 +17,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from spider import forage2d, heldout
+from spider import experiments, forage2d, heldout
 from spider.show import save_gif
 from spider.world2d import DT, RADIUS
 
@@ -107,12 +107,18 @@ def main():
     parser.add_argument("--every", type=float, default=3.0, help="simulated seconds per frame")
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--title", help="the caption (default: the brain and the change)")
+    parser.add_argument("--wander", help="a flat world's wanderer deciding instead, in the brain's world "
+                                         "(experiments.Wanderer; needs --world)")
     args = parser.parse_args()
     change = args.change
     if args.world:
         heldout.CHANGES["custom"] = {k: tuple(v) if isinstance(v, list) else v for k, v in json.loads(args.world).items()}
         change = "custom"
-    track = {k: v[0] for k, v in heldout.record(args.brain, change, args.seed, args.seconds).items()}
+    if args.wander:
+        experiments.BRAIN, experiments.WANDER, experiments.SECONDS = args.brain, args.wander, args.seconds
+        track = experiments.episode(args.seed, **heldout.CHANGES[change])[0]
+    else:
+        track = {k: v[0] for k, v in heldout.record(args.brain, change, args.seed, args.seconds).items()}
     _, w = heldout.brain(args.brain)
     half = forage2d.world([args.seed], w.foods)[0][0][0] * heldout.CHANGES[change].get("grow", 1.0)
     title = args.title or f"{args.brain}, seed {args.seed}, {change if not args.world else args.world}"

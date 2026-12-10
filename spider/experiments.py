@@ -6,9 +6,10 @@ import argparse
 
 import numpy as np
 
-from spider import forage2d, planner2d
+from spider import forage2d, planner2d, world2d
 
 BRAIN = "gaits/memory1.npz"
+WANDER = None
 SEEDS = range(1000001, 1000011)
 SECONDS = 900
 
@@ -16,7 +17,8 @@ SECONDS = 900
 def episode(seed, **world):
     z = np.load(BRAIN)
     w = planner2d.settings(BRAIN, argparse.Namespace(device="cpu"))
-    agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(z["params"]), 1, w.life)
+    agent = (Wanderer(WANDER) if WANDER else
+             planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(z["params"]), 1, w.life))
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=w.regrow, margin=w.margin, foods=w.foods, heat=True,
                             life=w.life, seconds=SECONDS, agent=agent, **world)
     (half, _, _), tags, normals = forage2d.world([seed], w.foods)
@@ -24,6 +26,23 @@ def episode(seed, **world):
     track["time"] = np.arange(len(track["pos"])) * forage2d.DT
     track["tag"] = np.linalg.norm(track["pos"][:, None] - tags[0][None], axis=2).argmin(1)
     return track, half[0], tags[0], normals[0]
+
+
+class Wanderer:
+    """A flat world's wanderer (world2d, sonar only) that, once it sees a tag, turns to it and walks up to it to eat:
+    a search with no map and no plan."""
+    copies = 1
+
+    def __init__(self, brain):
+        z = np.load(brain)
+        self.brain = world2d.HigherBrain(z["params"], int(z["hidden"]))
+
+    def __call__(self, s):
+        command = self.brain(float(s["reading"][0]))
+        if s["seen"][0]:
+            bearing, distance = float(s["bearing"][0]), float(s["distance"][0])
+            command = np.array([np.clip(2 * bearing, -1, 1), float(distance > 0.35 and abs(bearing) < 0.4), 0.0])
+        return command[None]
 
 
 def lived(track):
@@ -103,12 +122,14 @@ def alone():
 
 
 def main():
-    global BRAIN
+    global BRAIN, WANDER
     parser = argparse.ArgumentParser()
     parser.add_argument("experiment", type=int, choices=(1, 2, 3, 4))
     parser.add_argument("--brain", default=BRAIN, help="a reflex with memory (its run's or saved world is used)")
+    parser.add_argument("--wander", help="instead, a flat world's wanderer (world2d) that eats what it sees, in "
+                                         "--brain's world")
     args = parser.parse_args()
-    BRAIN = args.brain
+    BRAIN, WANDER = args.brain, args.wander
     [removed, barrier_later, born_behind, alone][args.experiment - 1]()
 
 
