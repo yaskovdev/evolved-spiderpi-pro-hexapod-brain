@@ -1,6 +1,6 @@
 """
-The experiments of the wiki's Experiments page on the disc: memory1 (gaits/memory1.npz) in changed worlds, over ten
-arenas, step by step. `python -m spider.experiments N` prints experiment N's table.
+The experiments of the wiki's Experiments page on the disc: a brain (memory1, gaits/memory1.npz, unless --brain) in
+changed worlds, over ten arenas, step by step. `python -m spider.experiments N` prints experiment N's table.
 """
 import argparse
 
@@ -99,7 +99,11 @@ def alone():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("experiment", type=int, choices=(1, 2, 3, 4))
-    [removed, barrier_later, born_behind, alone][parser.parse_args().experiment - 1]()
+    parser.add_argument("--brain", default=BRAIN, help="a reflex with memory (its run's or saved world is used)")
+    args = parser.parse_args()
+    global BRAIN
+    BRAIN = args.brain
+    [removed, barrier_later, born_behind, alone][args.experiment - 1]()
 
 
 if __name__ == "__main__":

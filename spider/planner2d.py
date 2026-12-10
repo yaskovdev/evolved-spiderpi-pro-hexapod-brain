@@ -82,6 +82,18 @@ def with_frontier(params):
     w_in = params[:k].reshape(REFLEX_HIDDEN, REFLEX_INPUTS + REFLEX_HIDDEN)
     w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
     return np.concatenate([w_in.ravel(), params[k:]])
+
+
+# Forgetting: a reflex's last FORGET_PARAMETERS params are its guess of how long eaten food takes to come back (60 *
+# softplus, as the planner's) and how much longer a tag found empty is given up on each time in a row: gone for regrow *
+# exp(growth * misses). Zeros are memory1's fixed 42 s, whatever the misses.
+FORGET_PARAMETERS = 2
+GROWTH_LIMIT = 20.0
+
+
+def with_forgetting(params):
+    """A reflex's params with zero forgetting params: it behaves as before until they evolve."""
+    return np.concatenate([params, np.zeros(FORGET_PARAMETERS)])
 # Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
 # squared) of moves; moving less than BLOCKED of a move of at least NOTICE (m) the model predicts means something is in
 # the way.
@@ -242,6 +254,8 @@ class Planner:
         self.food = torch.zeros(n, TAG_LIMIT, 3, device=device)
         self.known = torch.zeros(n, TAG_LIMIT, dtype=torch.bool, device=device)
         self.until = torch.zeros(n, TAG_LIMIT, device=device)
+        self.misses = torch.zeros(n, TAG_LIMIT, device=device)
+        self.growth = torch.zeros(n, device=device)
         self.plan = torch.zeros(n, horizon, 3, device=device)
         self.previous = torch.zeros(n, 3, device=device)
         self.battery = None
@@ -327,6 +341,7 @@ class Planner:
             self.food[r, k[seen]] = torch.cat([approach, face[:, None]], -1)[seen]
             self.known[r, k[seen]] = True
             self.until[r, k[seen]] = 0
+            self.misses[r, k[seen]] = 0
         battery = torch.tensor(o["battery"], dtype=torch.float32, device=self.device)
         d, err = self.to_food(pos, heading)
         d = torch.where(self.known, d, torch.full_like(d, 1e3))
@@ -334,7 +349,13 @@ class Planner:
         ate = battery > self.battery + 0.01 if self.battery is not None else torch.zeros_like(seen)
         there = (d.gather(1, nearest[:, None])[:, 0] < 0.25) & (err.gather(1, nearest[:, None])[:, 0] < 0.3) & ~seen
         gone = ate | there
-        self.until[rows[gone], nearest[gone]] = now + self.regrow[gone]
+        # Found empty where it should be (counted once a visit: while it is not yet given up on): one more miss in a
+        # row; eaten: none.
+        missed = there & (self.until[rows, nearest] <= now)
+        self.misses[rows[missed], nearest[missed]] += 1
+        self.misses[rows[ate], nearest[ate]] = 0
+        factor = torch.exp((self.growth * self.misses[rows, nearest]).clamp(max=GROWTH_LIMIT))
+        self.until[rows[gone], nearest[gone]] = now + (self.regrow * factor)[gone]
         self.battery = battery
 
     def to_food(self, pos, heading):
@@ -358,7 +379,7 @@ class Planner:
         temperature = torch.tensor(o["temperature"], dtype=torch.float32, device=dev)
         overheated = torch.tensor(o["overheated"], dtype=torch.float32, device=dev)
         if self.forget:
-            for memory in (self.grid, self.visits, self.food, self.until):
+            for memory in (self.grid, self.visits, self.food, self.until, self.misses):
                 memory.zero_()
             self.known.zero_()
         self.remember(o, pos, heading)
@@ -423,15 +444,22 @@ class Reflex(Planner):
     commands at once. Its senses: the forager's (sonar, battery, heat, the tag seen), whether it is overheated, the
     nearest remembered food that is not gone (whether any, how far, which way, how far off its heading the robot would
     stand), and what the map knows a little beyond the body ahead, left, behind and right. With FRONTIER_PARAMETERS
-    params, also the nearest frontier: the nearest block of the map the camera has hardly looked at.
+    params, also the nearest frontier: the nearest block of the map the camera has hardly looked at. With
+    FORGET_PARAMETERS more, it evolves its forgetting too.
     """
 
     def __init__(self, model, params, copies, life, device="cpu"):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.frontier = params.shape[1] == FRONTIER_PARAMETERS
+        self.forgetting = params.shape[1] in (REFLEX_PARAMETERS + FORGET_PARAMETERS,
+                                              FRONTIER_PARAMETERS + FORGET_PARAMETERS)
+        self.frontier = params.shape[1] - FORGET_PARAMETERS * self.forgetting == FRONTIER_PARAMETERS
         inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier
         t = torch.tensor(params, dtype=torch.float32, device=device)
+        if self.forgetting:
+            self.regrow = 60 * torch.nn.functional.softplus(t[:, -2])
+            self.growth = t[:, -1].clone()
+            t = t[:, :-FORGET_PARAMETERS]
         k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
         self.w_in = t[:, :k].reshape(-1, REFLEX_HIDDEN, inputs + REFLEX_HIDDEN)
         self.w_out = t[:, k:].reshape(-1, 3, REFLEX_HIDDEN + 1)
@@ -551,8 +579,10 @@ def evolve(args):
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
                  else np.append(START.ravel(), 0.0))
-        if args.frontier and len(start) == REFLEX_PARAMETERS:
-            start = with_frontier(start)
+        if args.frontier and len(start) in (REFLEX_PARAMETERS, REFLEX_PARAMETERS + FORGET_PARAMETERS):
+            start = np.concatenate([with_frontier(start[:REFLEX_PARAMETERS]), start[REFLEX_PARAMETERS:]])
+        if args.forgetting and len(start) in (REFLEX_PARAMETERS, FRONTIER_PARAMETERS):
+            start = with_forgetting(start)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -652,6 +682,8 @@ def main():
                    help="each episode's world changes (forage2d.changes): food taken away, a barrier put up")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
+    e.add_argument("--forgetting", action="store_true",
+                   help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)
@@ -679,6 +711,7 @@ def main():
         s.add_argument("--margin", type=float)
         s.add_argument("--seconds", type=float)
         s.add_argument("--changing", action="store_true", default=None, help="score in the changing world")
+        s.add_argument("--still", dest="changing", action="store_false", help="score in the still world")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
