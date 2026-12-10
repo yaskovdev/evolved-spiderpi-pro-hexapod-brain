@@ -98,6 +98,8 @@ def with_forgetting(params):
 # its map to its target (the nearest food not gone, else the nearest frontier): which way its first steps go and how
 # long it is. See spider/fast_reflex.py's path.
 PATH_INPUTS = 3
+# The hand-written baseline's settings (spider/fast_reflex.py rules).
+RULES = 12
 
 
 def reflex_size(frontier=False, path=False, forgetting=False):
@@ -587,7 +589,11 @@ class Reflex(Planner):
 
 
 def make_reflex(model, params, copies, life, device="cpu"):
-    """A Reflex; on the CPU the compiled one (spider/fast_reflex.py) when numba is installed."""
+    """A Reflex; on the CPU the compiled one (spider/fast_reflex.py) when numba is installed. RULES params are the
+    hand-written baseline's (experiment 8), which only the compiled one has."""
+    if np.shape(params)[1] == RULES:
+        from spider.fast_reflex import FastReflex
+        return FastReflex(model, params, copies, life, hand=True)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -606,7 +612,7 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
     with hints, evolution's hints (args.meal, args.near) count in the fitness."""
-    if getattr(args, "agent", "planner") == "reflex":
+    if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
     else:
@@ -638,7 +644,7 @@ def evolve(args):
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
-                 else np.append(START.ravel(), 0.0))
+                 else np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
         if args.agent == "reflex":
             start = grow(start, args.frontier, args.path, args.forgetting)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
@@ -693,10 +699,18 @@ def settings(brain, args):
     return args
 
 
+def brain_params(args):
+    """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules."""
+    if args.brain == "hand":
+        args.agent = "hand"
+        return np.zeros(RULES)
+    return np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
+
+
 def score(args):
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
-    params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
+    params = brain_params(args)
     for robust in (False, True):
         fitness, track = run(model, params, TEST_SEEDS, args, record=True, robust=robust, device=args.device)
         lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
@@ -711,7 +725,7 @@ def score(args):
 def show(args):
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
-    params = np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
+    params = brain_params(args)
     fitness, track = run(model, params, args.seeds, args, record=True, robust=args.robust, device=args.device)
     forage2d.draw(track, args.seeds, args.foods, args.svg)
     print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
@@ -737,8 +751,9 @@ def main():
     e.add_argument("--run", required=True)
     e.add_argument("--model", required=True)
     e.add_argument("--init", help="start from this brain's drive weights")
-    e.add_argument("--agent", choices=("planner", "reflex"), default="planner",
-                   help="reflex: the ablation with the planner's memory and no imagination")
+    e.add_argument("--agent", choices=("planner", "reflex", "hand"), default="planner",
+                   help="reflex: the ablation with the planner's memory and no imagination; hand: the hand-written "
+                        "baseline on the same memory, frontier and way (its RULES settings tuned)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal (as forage2d's)")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
     e.add_argument("--changing", action="store_true",
@@ -764,7 +779,8 @@ def main():
     e.add_argument("--device", default=default_device(), help="torch's: cpu, mps (the Mac's GPU) or cuda")
     for name in ("score", "show"):
         s = sub.add_parser(name)
-        s.add_argument("brain", help="a champion.npz, or 'start' for the hand-set weights")
+        s.add_argument("brain", help="a champion.npz, 'start' for the planner's hand-set weights or 'hand' for the "
+                                      "baseline's untuned rules")
         if name == "show":
             s.add_argument("svg")
             s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])

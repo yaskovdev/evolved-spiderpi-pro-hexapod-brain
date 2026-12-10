@@ -270,7 +270,7 @@ def planner_brain(args, params):
     model = planner2d.Model(world.model, "cpu")
 
     def make():
-        if world.agent == "reflex":
+        if world.agent in ("reflex", "hand"):
             return planner2d.make_reflex(model, np.atleast_2d(params), 1, world.life)
         return planner2d.make_planner(model, params, [args.seed], world.life)
 

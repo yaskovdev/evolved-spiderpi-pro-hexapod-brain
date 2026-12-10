@@ -72,10 +72,11 @@ def clear(g, x0, y0, x1, y1):
 
 @njit(cache=True)
 def path(g, px, py, tx, ty):
-    """A shortest way over the map g (one robot's grid) from (px, py) to (tx, ty) by A*: its length (m) and the
-    direction (world radians) of its first steps."""
+    """A shortest way over the map g (one robot's grid) from (px, py) to (tx, ty) by A*: its length (m), the
+    direction (world radians) of its first steps and how many of its cells are obstacles themselves, not only near
+    one (more than zero: the map holds the target as cut off)."""
     if clear(g, px, py, tx, ty):
-        return math.sqrt((tx - px) ** 2 + (ty - py) ** 2), math.atan2(ty - py, tx - px)
+        return math.sqrt((tx - px) ** 2 + (ty - py) ** 2), math.atan2(ty - py, tx - px), 0
     start, _ = cell(px, py)
     goal, _ = cell(tx, ty)
     gi, gj = goal // GRID, goal % GRID
@@ -117,11 +118,14 @@ def path(g, px, py, tx, ty):
         m += 1
         v = parent[v]
     length = 0.0
+    crossed = 0
     previous = start
     for q in range(m - 1, -1, -1):
         a, b = way[q], previous
         length += CELL * math.sqrt((a // GRID - b // GRID) ** 2 + (a % GRID - b % GRID) ** 2)
         previous = a
+        if g[a] > OBSTACLE:
+            crossed += 1
     at = way[m - 1] if m > 0 else goal
     for q in range(max(m - AHEAD, 0), m):
         v = way[q]
@@ -130,14 +134,14 @@ def path(g, px, py, tx, ty):
             at = v
             break
     x, y = (at // GRID + 0.5) * CELL - EXTENT, (at % GRID + 0.5) * CELL - EXTENT
-    return length, math.atan2(y - py, x - px)
+    return length, math.atan2(y - py, x - px), crossed
 
 
 @njit(cache=True, inline="always")
 def path_inputs(g, px, py, heading, tx, ty, has, x, at):
     """The reflex's PATH_INPUTS into x from at: which way its way's first steps go (sin, cos) and how long it is."""
     if has:
-        length, direction = path(g, px, py, tx, ty)
+        length, direction, _ = path(g, px, py, tx, ty)
         x[at], x[at + 1] = math.sin(direction - heading), math.cos(direction - heading)
         x[at + 2] = min(length, 4.0) / 4
     else:
@@ -151,6 +155,79 @@ def paths(grid, pos, heading, goal, has):
     for r in prange(len(pos)):
         path_inputs(grid[r], pos[r, 0], pos[r, 1], heading[r], goal[r, 0], goal[r, 1], has[r], out[r], 0)
     return out
+
+
+# The hand-written baseline (experiment 8): the same memory, frontier and way read by rules instead of a network. Its
+# planner2d.RULES numbers, tuned by the same search as the network's weights, are raw: rules() maps zeros to sensible
+# values.
+
+
+HOME = 0.15
+
+
+@njit(cache=True, inline="always")
+def sigmoid(v):
+    return 1 / (1 + math.exp(-v))
+
+
+@njit(cache=True)
+def rules(rule):
+    """The rules' settings from the raw numbers: below what battery it is hungry, the turn's gain, the walking speed,
+    how far off the way it still walks, how near the approach counts as there, how near the tag it stands to eat, how
+    near an echo makes it back off, the sideways push from the map's danger, above what heat it rests, the turn while it scans,
+    whether it explores when not hungry, and below what battery it ignores the heat."""
+    return (sigmoid(rule[0] + 0.4), 2 * math.exp(rule[1]), sigmoid(rule[2] + 1), 0.8 * math.exp(rule[3]),
+            0.25 * math.exp(rule[4]), 0.5 * sigmoid(rule[5] + 2), 0.35 * math.exp(rule[6]), 0.5 * math.exp(rule[7]),
+            sigmoid(rule[8] + 1.5), math.tanh(rule[9] + 0.5), rule[10] + 0.5 > 0, sigmoid(rule[11] - 1.5))
+
+
+@njit(cache=True)
+def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x, frontier_y, has_frontier, rule, out):
+    """The baseline's command (turn, forward, sideways) into out: eat what is in reach; rest when hot; when hungry go
+    the way to the nearest food not gone; otherwise (or knowing of none) go the way to the nearest frontier; when hungry
+    with nowhere to go, turn and look at home (where it started: free, and away from the walls); otherwise rest there
+    (going back when the gait's drift has taken it off). Returns whether it gives up on the frontier it went for: the
+    map holds it as cut off (as the blocks behind the arena's walls, which the camera never looks at), it is there,
+    or an echo is too near (a block in a corner)."""
+    hungry, gain, speed, align, arrive, stop, near, push, hot, scan, explore, critical = rules(rule)
+    out[0], out[1], out[2] = 0.0, 0.0, 0.0
+    battery, heat, seen = x[2], x[3], x[5]
+    if seen > 0 and x[7] * REACH < stop and best < arrive + CELL:
+        return False
+    if heat >= hot and battery > critical:
+        return False
+    starving = battery < hungry
+    exploring = False
+    home = math.sqrt(px * px + py * py) < HOME
+    if starving and any_food > 0:
+        if best < arrive:
+            out[0] = max(-1.0, min(1.0, gain * wrap(food_face - hd)))
+            return False
+        tx, ty = food_x, food_y
+    elif has_frontier and (starving or explore):
+        tx, ty = frontier_x, frontier_y
+        exploring = True
+    elif home:
+        if starving:
+            out[0] = scan
+        return False
+    else:
+        tx, ty = 0.0, 0.0
+    length, direction, crossed = path(g, px, py, tx, ty)
+    if exploring and (crossed > 0 or length < 2 * RADIUS or x[1] * SONAR_MAX < near):
+        if x[1] * SONAR_MAX < near:
+            out[1] = -0.5 * speed
+        else:
+            out[0] = scan
+        return True
+    off = wrap(direction - hd)
+    out[0] = max(-1.0, min(1.0, gain * off))
+    if abs(off) < align:
+        out[1] = speed * math.cos(off)
+    if x[1] * SONAR_MAX < near:
+        out[1] = -0.5 * speed
+    out[2] = max(-1.0, min(1.0, push * (x[16] - x[14])))
+    return False
 
 
 @njit(cache=True, inline="always")
@@ -191,7 +268,7 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 @njit(cache=True, parallel=True)
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
-         last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
+         last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
          y_std, command):
     """One decision of every robot: remembers what it senses, then gives its command (into command)."""
     n = len(pos)
@@ -319,24 +396,34 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if far < np.inf:
                 way = wrap(math.atan2(blocks[near % BLOCKS] - py, blocks[near // BLOCKS] - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
-        if with_path:
+        stopped = 1.0 - overheated[r]
+        if rule_set.shape[1] > 0:
+            out = np.zeros(3)
+            fx = blocks[near // BLOCKS] if far < np.inf else 0.0
+            fy = blocks[near % BLOCKS] if far < np.inf else 0.0
+            if hand(grid[r], px, py, hd, x, food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2], best,
+                    any_food, fx, fy, far < np.inf, rule_set[r], out):
+                counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
+            for a in range(3):
+                command[r, a] = out[a] * stopped
+        elif with_path:
             tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
             if not has and frontier and far < np.inf:
                 tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
             path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier)
-        for q in range(REFLEX_HIDDEN):
-            x[inputs + q] = h[r, q]
-        for q in range(REFLEX_HIDDEN):
-            s = 0.0
-            for i in range(len(x)):
-                s += w_in[r, q, i] * x[i]
-            h[r, q] = math.tanh(s)
-        stopped = 1.0 - overheated[r]
-        for a in range(3):
-            s = w_out[r, a, 0]
+        if rule_set.shape[1] == 0:
             for q in range(REFLEX_HIDDEN):
-                s += w_out[r, a, q + 1] * h[r, q]
-            command[r, a] = math.tanh(s) * stopped
+                x[inputs + q] = h[r, q]
+            for q in range(REFLEX_HIDDEN):
+                s = 0.0
+                for i in range(len(x)):
+                    s += w_in[r, q, i] * x[i]
+                h[r, q] = math.tanh(s)
+            for a in range(3):
+                s = w_out[r, a, 0]
+                for q in range(REFLEX_HIDDEN):
+                    s += w_out[r, a, q + 1] * h[r, q]
+                command[r, a] = math.tanh(s) * stopped
         # What it expects the command to do, for the next surprise.
         features = np.empty(8)
         for a in range(3):
@@ -352,10 +439,14 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life):
+    def __init__(self, model, params, copies, life, hand=False):
+        """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
+        self.rules = np.ascontiguousarray(params) if hand else np.zeros((n, 0))
+        if hand:
+            params = np.zeros((n, planner2d.reflex_size(frontier=True)))
         self.frontier, self.path, self.forgetting = planner2d.layout(params.shape[1])
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
@@ -386,6 +477,7 @@ class FastReflex:
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
-             self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, *self.model, self.command)
+             self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
+             self.command)
         self.flags[:] = 1
         return self.command.copy()
