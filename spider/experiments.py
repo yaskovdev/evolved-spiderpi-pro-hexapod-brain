@@ -97,11 +97,11 @@ def alone():
 
 
 def main():
+    global BRAIN
     parser = argparse.ArgumentParser()
     parser.add_argument("experiment", type=int, choices=(1, 2, 3, 4))
     parser.add_argument("--brain", default=BRAIN, help="a reflex with memory (its run's or saved world is used)")
     args = parser.parse_args()
-    global BRAIN
     BRAIN = args.brain
     [removed, barrier_later, born_behind, alone][args.experiment - 1]()
 
