@@ -122,9 +122,9 @@ BARRIER_GAP = 1.0
 BARRIER_CLEAR = 0.6
 
 
-def barrier(half, tags, normals, clear=0.0, flip=False):
+def barrier(half, tags, normals, clear=0.0, flip=False, gap=BARRIER_GAP):
     """A barrier of touching posts (radius BARRIER_POST) across the arena between two tags, through the middle of the
-    way between them and across it, with a gap of BARRIER_GAP (m) at its end farther from that middle (with flip, at
+    way between them and across it, with a gap of gap (m) at its end farther from that middle (with flip, at
     the nearer end: a change evolution never saw): the posts' centres. clear: moved towards the first tag, if need be,
     to stand that far (m) from the start, which is then on the second tag's side."""
     a, b = tags + 2 * RADIUS * normals
@@ -135,7 +135,7 @@ def barrier(half, tags, normals, clear=0.0, flip=False):
     s = s[(np.abs(middle + s[:, None] * across) < half).all(axis=1)]
     if (s.max() < -s.min()) != flip:
         s, across = -s[::-1], -across
-    return middle + s[s < s.max() - BARRIER_GAP][:, None] * across
+    return middle + s[s < s.max() - gap][:, None] * across
 
 
 def reachable(half, centres, radii, normal):
@@ -254,7 +254,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
-        block=None, changing=False, restore=None, move=None, grow=1.0):
+        block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -267,7 +267,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
-    larger.
+    larger; gap: the barriers' gap (m, see barrier).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -312,7 +312,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     raising = {}
     if any(k is not None for k in block):
         posts = [np.zeros((0, 2)) if k is None else
-                 barrier(h, t[list(k[1])], o[list(k[1])], BARRIER_CLEAR if k[0] <= 0 else 0.0, len(k) > 2 and k[2])
+                 barrier(h, t[list(k[1])], o[list(k[1])], BARRIER_CLEAR if k[0] <= 0 else 0.0, len(k) > 2 and k[2], gap)
                  for k, h, t, o in zip(block, arena[0], tags, normals)]
         width = max(map(len, posts))
         extra = np.stack([np.pad(p, ((0, width - len(p)), (0, 0))) for p in posts])

@@ -621,7 +621,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
-                        explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False))
+                        explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
+                        gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP)
 
 
 def evolve(args):
@@ -636,7 +637,8 @@ def evolve(args):
         saved = json.loads((out / "args.json").read_text())
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
-        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False)):
+        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
+                             ("gap", None)):
             setattr(args, key, saved.get(key, default))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
@@ -693,7 +695,7 @@ def settings(brain, args):
             if "world" in z:
                 saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
-                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False)):
+                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -768,6 +770,7 @@ def main():
                    help="the changing world's harder version: the barrier's gap on either side, and food that moves")
     e.add_argument("--alone", dest="changing", action="store_const", const="alone",
                    help="every episode one tag by a barrier (experiment 4's world): can the brain learn to search?")
+    e.add_argument("--gap", type=float, help="the barriers' gap (m; default forage2d.BARRIER_GAP): a wider one is easier")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--forgetting", action="store_true",
@@ -807,6 +810,7 @@ def main():
                        help="score in the harder changing world")
         s.add_argument("--alone", dest="changing", action="store_const", const="alone",
                        help="score with one tag by a barrier every episode")
+        s.add_argument("--gap", type=float, help="the barriers' gap (m)")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
