@@ -611,7 +611,7 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
-    with hints, evolution's hints (args.meal, args.near) count in the fitness."""
+    with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness."""
     if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
@@ -621,7 +621,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
-                        changing=getattr(args, "changing", False))
+                        explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False))
 
 
 def evolve(args):
@@ -636,7 +636,7 @@ def evolve(args):
         saved = json.loads((out / "args.json").read_text())
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
-        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("changing", False)):
+        for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False)):
             setattr(args, key, saved.get(key, default))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
@@ -756,6 +756,8 @@ def main():
                         "baseline on the same memory, frontier and way (its RULES settings tuned)")
     e.add_argument("--meal", type=float, default=0.0, help="hint: fitness for every meal (as forage2d's)")
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
+    e.add_argument("--explore", type=float, default=0.0,
+                   help="hint: fitness for every square of the arena (forage2d.CELL wide) walked into: curiosity")
     e.add_argument("--changing", action="store_true",
                    help="each episode's world changes (forage2d.changes): food taken away, a barrier put up")
     e.add_argument("--harder", dest="changing", action="store_const", const="harder",

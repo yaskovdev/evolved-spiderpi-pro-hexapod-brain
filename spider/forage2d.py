@@ -53,6 +53,8 @@ SLANT = math.radians(60.0)
 MISS = 0.1
 COLLISION = 1.0
 NEAR = 1.0
+# The squares (m) of the arena counted by the curiosity hint (run's explore).
+CELL = 0.5
 INPUTS = 6
 TEST_SEEDS = world2d.TEST_SEEDS
 AMBIENT = 25.0
@@ -248,8 +250,8 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
     return np.concatenate([ours.ravel(), out.ravel()])
 
 
-def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, regrow=REGROW, margin=0.0,
-        foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
+def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
+        margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -265,7 +267,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
     larger.
     The hints for evolution: meal adds that much
-    for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
+    for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
+    the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
     below) and returns the commands; its copies says how many times over the seeds are run."""
     if agent is None:
@@ -333,6 +336,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     contact = np.zeros(n)
     meals = np.zeros(n)
     close = np.zeros(n)
+    edge = float(np.max(arena[0]))
+    cells = int(np.ceil(2 * edge / CELL)) + 1
+    visited = np.zeros((n, cells * cells), bool)
     h = np.zeros((n, hidden))
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
@@ -353,6 +359,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
             reading = discs.sense()
             seen, bearing, distance, which = camera(discs, tags, normals, gone > 0, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
+            if explore:
+                ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
+                visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
             at = seen & (distance < EAT_RANGE)
             eating = np.where(at, eating + DECIDE, 0.0)
             ate = alive & (eating >= EAT)
@@ -401,7 +410,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, gone, tags, discs.centres, discs.radii)):
                 track[key].append(np.array(value).copy())
-    fitness = (lived / 60 - COLLISION * contact + meal * meals + near * close / 60).reshape(b, s)
+    fitness = (lived / 60 - COLLISION * contact + meal * meals + near * close / 60
+               + explore * visited.sum(axis=1)).reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness
