@@ -6,6 +6,7 @@ rounding difference first tips a decision: on 256 seeds of the changing world 88
 frontier brain's) score exactly the same, and the mean fitness differs by 0.5 ± 0.7 (1.1 ± 0.9), within the noise.
 planner2d.make_reflex picks it on the CPU when numba is installed.
 """
+import heapq
 import math
 
 import numpy as np
@@ -13,7 +14,8 @@ from numba import njit, prange
 
 from spider import forage2d, planner2d
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
-                              NOTICE, OCCUPIED, PRIOR, RADIUS, REFLEX_HIDDEN, SONAR_MAX, SONAR_X, TAG_LIMIT, UNLOOKED)
+                              NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, REFLEX_HIDDEN, SONAR_MAX, SONAR_X,
+                              TAG_LIMIT, UNLOOKED)
 
 CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
@@ -34,6 +36,121 @@ def cell(x, y):
     j = math.floor((y + EXTENT) / CELL)
     inside = 0 <= i < GRID and 0 <= j < GRID
     return min(max(i, 0), GRID - 1) * GRID + min(max(j, 0), GRID - 1), inside
+
+
+# The way: cells the map holds as OCCUPIED as one echo, grown by INFLATE cells (the body), cost PENALTY times as much to
+# cross (not forbidden: the map is often wrong, and a robot inside one must still get out). The way's first steps: the
+# farthest of its first AHEAD cells in a straight clear line.
+OBSTACLE = 1.0
+INFLATE = 2
+PENALTY = 20.0
+AHEAD = 15
+
+
+@njit(cache=True)
+def blocked(g, i, j):
+    for di in range(-INFLATE, INFLATE + 1):
+        for dj in range(-INFLATE, INFLATE + 1):
+            if di * di + dj * dj <= INFLATE * INFLATE:
+                a, b = i + di, j + dj
+                if 0 <= a < GRID and 0 <= b < GRID and g[a * GRID + b] > OBSTACLE:
+                    return True
+    return False
+
+
+@njit(cache=True)
+def clear(g, x0, y0, x1, y1):
+    """Whether the straight line between two points crosses no grown obstacle."""
+    steps = int(math.ceil(math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / (CELL / 2))) + 1
+    for q in range(steps + 1):
+        t = q / steps
+        k, inside = cell(x0 + t * (x1 - x0), y0 + t * (y1 - y0))
+        if inside and blocked(g, k // GRID, k % GRID):
+            return False
+    return True
+
+
+@njit(cache=True)
+def path(g, px, py, tx, ty):
+    """A shortest way over the map g (one robot's grid) from (px, py) to (tx, ty) by A*: its length (m) and the
+    direction (world radians) of its first steps."""
+    if clear(g, px, py, tx, ty):
+        return math.sqrt((tx - px) ** 2 + (ty - py) ** 2), math.atan2(ty - py, tx - px)
+    start, _ = cell(px, py)
+    goal, _ = cell(tx, ty)
+    gi, gj = goal // GRID, goal % GRID
+    cost = np.full(GRID * GRID, np.inf)
+    parent = np.full(GRID * GRID, -1, np.int64)
+    known = np.full(GRID * GRID, -1, np.int8)
+    done = np.zeros(GRID * GRID, np.bool_)
+    cost[start] = 0.0
+    heap = [(0.0, start)]
+    while len(heap) > 0:
+        _, u = heapq.heappop(heap)
+        if done[u]:
+            continue
+        done[u] = True
+        if u == goal:
+            break
+        ui, uj = u // GRID, u % GRID
+        for di in range(-1, 2):
+            for dj in range(-1, 2):
+                vi, vj = ui + di, uj + dj
+                if (di == 0 and dj == 0) or not (0 <= vi < GRID and 0 <= vj < GRID):
+                    continue
+                v = vi * GRID + vj
+                if done[v]:
+                    continue
+                if known[v] < 0:
+                    known[v] = 1 if blocked(g, vi, vj) else 0
+                c = cost[u] + (1.4142135623730951 if di != 0 and dj != 0 else 1.0) * (1 + PENALTY * known[v])
+                if c < cost[v]:
+                    cost[v] = c
+                    parent[v] = u
+                    hi, hj = abs(vi - gi), abs(vj - gj)
+                    heapq.heappush(heap, (c + max(hi, hj) + 0.41421356 * min(hi, hj), v))
+    way = np.empty(GRID * GRID, np.int64)
+    m = 0
+    v = goal
+    while v != start and v >= 0:
+        way[m] = v
+        m += 1
+        v = parent[v]
+    length = 0.0
+    previous = start
+    for q in range(m - 1, -1, -1):
+        a, b = way[q], previous
+        length += CELL * math.sqrt((a // GRID - b // GRID) ** 2 + (a % GRID - b % GRID) ** 2)
+        previous = a
+    at = way[m - 1] if m > 0 else goal
+    for q in range(max(m - AHEAD, 0), m):
+        v = way[q]
+        x, y = (v // GRID + 0.5) * CELL - EXTENT, (v % GRID + 0.5) * CELL - EXTENT
+        if clear(g, px, py, x, y):
+            at = v
+            break
+    x, y = (at // GRID + 0.5) * CELL - EXTENT, (at % GRID + 0.5) * CELL - EXTENT
+    return length, math.atan2(y - py, x - px)
+
+
+@njit(cache=True, inline="always")
+def path_inputs(g, px, py, heading, tx, ty, has, x, at):
+    """The reflex's PATH_INPUTS into x from at: which way its way's first steps go (sin, cos) and how long it is."""
+    if has:
+        length, direction = path(g, px, py, tx, ty)
+        x[at], x[at + 1] = math.sin(direction - heading), math.cos(direction - heading)
+        x[at + 2] = min(length, 4.0) / 4
+    else:
+        x[at], x[at + 1], x[at + 2] = 0.0, 0.0, 0.0
+
+
+@njit(cache=True, parallel=True)
+def paths(grid, pos, heading, goal, has):
+    """path_inputs for every robot (for planner2d.Reflex)."""
+    out = np.zeros((len(pos), PATH_INPUTS))
+    for r in prange(len(pos)):
+        path_inputs(grid[r], pos[r, 0], pos[r, 1], heading[r], goal[r, 0], goal[r, 1], has[r], out[r], 0)
+    return out
 
 
 @njit(cache=True, inline="always")
@@ -74,7 +191,7 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 @njit(cache=True, parallel=True)
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
-         last_heading, expected, battery, flags, w_in, w_out, frontier, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
+         last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
          y_std, command):
     """One decision of every robot: remembers what it senses, then gives its command (into command)."""
     n = len(pos)
@@ -183,6 +300,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 k, inside = cell(px + (RADIUS + 0.1) * math.cos(a), py + (RADIUS + 0.1) * math.sin(a))
                 danger = max(danger, max(grid[r, k], 0.0) / LIMIT if inside else 1.0)
             x[13 + q] = danger
+        near, far = 0, np.inf
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             for ray in range(7):
@@ -193,7 +311,6 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     if inside and looked[r, k] == 0:
                         looked[r, k] = 1.0
                         counts[r, (k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
-            near, far = 0, np.inf
             for b in range(BLOCKS * BLOCKS):
                 if counts[r, b] < UNLOOKED * BLOCK * BLOCK:
                     d = math.sqrt((blocks[b // BLOCKS] - px) ** 2 + (blocks[b % BLOCKS] - py) ** 2)
@@ -202,6 +319,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if far < np.inf:
                 way = wrap(math.atan2(blocks[near % BLOCKS] - py, blocks[near // BLOCKS] - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
+        if with_path:
+            tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
+            if not has and frontier and far < np.inf:
+                tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
+            path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier)
         for q in range(REFLEX_HIDDEN):
             x[inputs + q] = h[r, q]
         for q in range(REFLEX_HIDDEN):
@@ -234,16 +356,15 @@ class FastReflex:
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
-        self.forgetting = params.shape[1] in (planner2d.REFLEX_PARAMETERS + planner2d.FORGET_PARAMETERS,
-                                              planner2d.FRONTIER_PARAMETERS + planner2d.FORGET_PARAMETERS)
+        self.frontier, self.path, self.forgetting = planner2d.layout(params.shape[1])
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
             self.regrow = 60 * np.logaddexp(0.0, params[:, -2])
             self.growth = params[:, -1].copy()
             params = params[:, :-planner2d.FORGET_PARAMETERS]
-        self.frontier = params.shape[1] == planner2d.FRONTIER_PARAMETERS
-        inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier
+        inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
+                  planner2d.PATH_INPUTS * self.path)
         k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
         self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, REFLEX_HIDDEN, inputs + REFLEX_HIDDEN))
         self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3, REFLEX_HIDDEN + 1))
@@ -265,6 +386,6 @@ class FastReflex:
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
-             self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, *self.model, self.command)
+             self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, *self.model, self.command)
         self.flags[:] = 1
         return self.command.copy()

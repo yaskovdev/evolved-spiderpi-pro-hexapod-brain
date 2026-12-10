@@ -94,6 +94,44 @@ GROWTH_LIMIT = 20.0
 def with_forgetting(params):
     """A reflex's params with zero forgetting params: it behaves as before until they evolve."""
     return np.concatenate([params, np.zeros(FORGET_PARAMETERS)])
+# A way, not a bearing: with PATH_INPUTS more inputs (after the frontier's) the reflex also senses a shortest way over
+# its map to its target (the nearest food not gone, else the nearest frontier): which way its first steps go and how
+# long it is. See spider/fast_reflex.py's path.
+PATH_INPUTS = 3
+
+
+def reflex_size(frontier=False, path=False, forgetting=False):
+    """How many params a reflex with these senses has."""
+    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path
+    return REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1) + FORGET_PARAMETERS * forgetting
+
+
+def layout(size):
+    """(frontier, path, forgetting) of a reflex with size params."""
+    for kind in np.ndindex(2, 2, 2):
+        if reflex_size(*map(bool, kind)) == size:
+            return tuple(map(bool, kind))
+    raise ValueError(f"no reflex has {size} params")
+
+
+def grow(params, frontier=False, path=False, forgetting=False):
+    """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params): it behaves
+    as before until they evolve."""
+    has = layout(len(params))
+    want = [a or b for a, b in zip(has, (frontier, path, forgetting))]
+    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1]
+    k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
+    w_in = params[:k].reshape(REFLEX_HIDDEN, inputs + REFLEX_HIDDEN)
+    rest = params[k:len(params) - FORGET_PARAMETERS * has[2]]
+    if want[0] and not has[0]:
+        w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
+    if want[1] and not has[1]:
+        at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0]
+        w_in = np.insert(w_in, [at] * PATH_INPUTS, 0.0, axis=1)
+    forget = params[len(params) - FORGET_PARAMETERS:] if has[2] else np.zeros(FORGET_PARAMETERS * want[2])
+    return np.concatenate([w_in.ravel(), rest, forget])
+
+
 # Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
 # squared) of moves; moving less than BLOCKED of a move of at least NOTICE (m) the model predicts means something is in
 # the way.
@@ -451,10 +489,8 @@ class Reflex(Planner):
     def __init__(self, model, params, copies, life, device="cpu"):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.forgetting = params.shape[1] in (REFLEX_PARAMETERS + FORGET_PARAMETERS,
-                                              FRONTIER_PARAMETERS + FORGET_PARAMETERS)
-        self.frontier = params.shape[1] - FORGET_PARAMETERS * self.forgetting == FRONTIER_PARAMETERS
-        inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier
+        self.frontier, self.path, self.forgetting = layout(params.shape[1])
+        inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier + PATH_INPUTS * self.path
         t = torch.tensor(params, dtype=torch.float32, device=device)
         if self.forgetting:
             self.regrow = 60 * torch.nn.functional.softplus(t[:, -2])
@@ -488,6 +524,7 @@ class Reflex(Planner):
         d = torch.where(share < UNLOOKED, d, torch.full_like(d, 1e3))
         nearest, k = d.min(-1)
         v = self.blocks[k] - pos
+        self.frontier_at = self.blocks[k]
         return (nearest < 1e3).float(), nearest.clamp(max=4), wrap(torch.atan2(v[:, 1], v[:, 0]) - heading)
 
     @torch.no_grad()
@@ -529,6 +566,15 @@ class Reflex(Planner):
             left, far, way = self.nearest_frontier(pos, heading)
             x = torch.cat([x, torch.stack([left, left * far / 4, left * torch.sin(way),
                                            left * torch.cos(way)], -1)], -1)
+        if self.path:
+            from spider import fast_reflex
+            goal = torch.where(any_food[:, None] > 0, target[:, :2],
+                               self.frontier_at if self.frontier else target[:, :2])
+            has = (any_food > 0) | (left > 0) if self.frontier else any_food > 0
+            way = fast_reflex.paths(self.grid.cpu().numpy().astype(float), pos.cpu().numpy().astype(float),
+                                    heading.cpu().numpy().astype(float), goal.cpu().numpy().astype(float),
+                                    has.cpu().numpy())
+            x = torch.cat([x, torch.tensor(way, dtype=torch.float32, device=dev)], -1)
         x = torch.cat([x, self.h], -1)
         self.h = torch.tanh(torch.einsum("nij,nj->ni", self.w_in, x))
         command = torch.tanh(torch.einsum("nij,nj->ni", self.w_out, torch.cat([torch.ones(n, 1, device=dev),
@@ -593,10 +639,8 @@ def evolve(args):
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
                  else np.append(START.ravel(), 0.0))
-        if args.frontier and len(start) in (REFLEX_PARAMETERS, REFLEX_PARAMETERS + FORGET_PARAMETERS):
-            start = np.concatenate([with_frontier(start[:REFLEX_PARAMETERS]), start[REFLEX_PARAMETERS:]])
-        if args.forgetting and len(start) in (REFLEX_PARAMETERS, FRONTIER_PARAMETERS):
-            start = with_forgetting(start)
+        if args.agent == "reflex":
+            start = grow(start, args.frontier, args.path, args.forgetting)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -703,6 +747,8 @@ def main():
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
+    e.add_argument("--path", action="store_true",
+                   help="reflex: also senses a shortest way over its map to its target (needs numba)")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)
