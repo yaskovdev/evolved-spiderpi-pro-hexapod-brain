@@ -467,6 +467,9 @@ class Reflex(Planner):
         self.looked = torch.zeros(len(params), GRID * GRID, device=device)
         blocks = (torch.arange(GRID // BLOCK, device=device) + 0.5) * BLOCK * CELL - EXTENT
         self.blocks = torch.stack(torch.meshgrid(blocks, blocks, indexing="ij"), -1).reshape(-1, 2)
+        # Sums a row or column of cells into its blocks: the map's share looked at, block by block, is two products.
+        self.summing = (torch.arange(GRID, device=device)[None] // BLOCK ==
+                        torch.arange(GRID // BLOCK, device=device)[:, None]).float()
 
     def nearest_frontier(self, pos, heading):
         """Marks what the camera looks at now (its field to its reach, through anything: looking at a wall checks it
@@ -480,7 +483,7 @@ class Reflex(Planner):
         index, inside = self.cells(points.reshape(n, -1, 2))
         self.looked.scatter_(1, index, torch.maximum(self.looked.gather(1, index), inside.float()))
         b = GRID // BLOCK
-        share = self.looked.reshape(n, b, BLOCK, b, BLOCK).mean((2, 4)).reshape(n, -1)
+        share = (self.summing @ self.looked.reshape(n, GRID, GRID) @ self.summing.T).reshape(n, -1) / BLOCK ** 2
         d = torch.linalg.norm(self.blocks[None] - pos[:, None], dim=-1)
         d = torch.where(share < UNLOOKED, d, torch.full_like(d, 1e3))
         nearest, k = d.min(-1)
@@ -537,6 +540,17 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
+def make_reflex(model, params, copies, life, device="cpu"):
+    """A Reflex; on the CPU the compiled one (spider/fast_reflex.py) when numba is installed."""
+    if device == "cpu":
+        try:
+            from spider.fast_reflex import FastReflex
+            return FastReflex(model, params, copies, life)
+        except ImportError:
+            pass
+    return Reflex(model, params, copies, life, device)
+
+
 def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forget=False):
     """A planner for every brain (rows of params) in every seed's episode, in run's order."""
     params = np.atleast_2d(params)
@@ -548,7 +562,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     with hints, evolution's hints (args.meal, args.near) count in the fitness."""
     if getattr(args, "agent", "planner") == "reflex":
         params = np.atleast_2d(params)
-        planner = Reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
+        planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -588,6 +602,11 @@ def evolve(args):
         best_test = -float("inf")
     model = Model(args.model, args.device)
     torch.set_num_threads(args.threads)
+    try:
+        import numba
+        numba.set_num_threads(min(args.threads, numba.config.NUMBA_NUM_THREADS))
+    except ImportError:
+        pass
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()

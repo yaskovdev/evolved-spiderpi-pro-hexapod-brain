@@ -16,7 +16,7 @@ SECONDS = 900
 def episode(seed, **world):
     z = np.load(BRAIN)
     w = planner2d.settings(BRAIN, argparse.Namespace(device="cpu"))
-    agent = planner2d.Reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(z["params"]), 1, w.life)
+    agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(z["params"]), 1, w.life)
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=w.regrow, margin=w.margin, foods=w.foods, heat=True,
                             life=w.life, seconds=SECONDS, agent=agent, **world)
     (half, _, _), tags, normals = forage2d.world([seed], w.foods)
