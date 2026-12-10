@@ -32,18 +32,32 @@ def brain(path):
     return np.load(path)["params"], planner2d.settings(path, argparse.Namespace(device="cpu"))
 
 
-def episode(path, change, seed):
+def record(path, change, seed, seconds=SECONDS):
+    """The brain's episode in the seed's arena with the change: run's track, for the one episode."""
     params, w = brain(path)
     world = dict(CHANGES[change])
     regrow = world.pop("regrow", w.regrow)
     if "move" in world:
-        # To the other end of the tag's wall from where it was.
-        (half, _, _), tags, normals = forage2d.world([seed], w.foods)
-        along = tags[0, 0] @ np.array([normals[0, 0, 1], normals[0, 0, 0]])
-        world["move"] = (world["move"][0], 0, -np.sign(along) * (half[0] - 0.3))
+        # Along its wall, as far from where it was as it can be with the way to it clear (as forage2d.world's).
+        (half, centres, radii), tags, normals = forage2d.world([seed], w.foods)
+        h, k = half[0] * world.get("grow", 1.0), world["move"][1]
+        side = np.array([normals[0, k, 1], normals[0, k, 0]])
+        was = tags[0, k] @ side / world.get("grow", 1.0)
+        best = None
+        for along in np.linspace(-h + 0.3, h - 0.3, 41):
+            at = -normals[0, k] * h + along * side
+            clear = np.linalg.norm(centres[0] * world.get("grow", 1.0) - at, axis=1) > radii[0] + 2 * forage2d.RADIUS + 0.3
+            if (clear | (radii[0] == 0)).all() and (best is None or abs(along - was) > abs(best - was)):
+                best = along
+        world["move"] = (world["move"][0], k, best)
     agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(params), 1, w.life)
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=regrow, margin=w.margin, foods=w.foods, heat=True,
-                            life=w.life, seconds=SECONDS, agent=agent, **world)
+                            life=w.life, seconds=seconds, agent=agent, **world)
+    return track
+
+
+def episode(path, change, seed):
+    track = record(path, change, seed)
     lived = float((track["battery"][0] > 0).sum() * forage2d.DT)
     touching = float(track["touched"][0].sum() * forage2d.DT)
     return lived / 60 - touching, int(track["ate"][0].sum()), lived, touching

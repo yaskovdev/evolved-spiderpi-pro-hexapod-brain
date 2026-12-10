@@ -312,7 +312,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated")}
+                                 "overheated", "gone", "tags", "centres", "radii")}
     every = round(DECIDE / DT)
     for step in range(round(seconds / DT)):
         for i, which in removals.get(step, []):
@@ -374,7 +374,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
         alive &= battery > 0
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
-                                          overheated)):
+                                          overheated, gone, tags, discs.centres, discs.radii)):
                 track[key].append(np.array(value).copy())
     fitness = (lived / 60 - COLLISION * contact + meal * meals + near * close / 60).reshape(b, s)
     if record:
