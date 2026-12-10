@@ -25,6 +25,11 @@ ended, as in POET, arXiv:1901.01753, and OMNI-EPIC, arXiv:2405.15568). Building 
 when the model cannot go on without what the real world would tell it, or when a result in the model is so good that we
 want to see it for real.
 
+Keeping the hardware (the Mac, the PC) busy is not a goal in itself: the goal is to move toward the aim as fast as
+possible, and every run should answer a question that decides the next step (no filler runs). Idle hardware is a
+symptom: either we know what to do and forgot to share the work out between the machines, or we don't know what to do
+next. Then compare the aim with where we are: have we reached it, and if not, what next.
+
 ## Choosing methods
 
 Evolution is not a goal in itself, and no method is ruled out: use whatever works best, and compare where in doubt.
