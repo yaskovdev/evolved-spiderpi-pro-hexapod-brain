@@ -158,6 +158,10 @@ def changes(seed, foods=FOODS):
 
 def camera(discs, tags, normals, gone, rng):
     """The nearest tag each disc's camera sees: whether, its bearing (radians) and distance (m), and which (-1 none)."""
+    if world2d.fast2d is not None:
+        chance = rng.random(gone.shape)
+        return world2d.fast2d.camera(discs.pos, np.asarray(discs.heading, float), discs.centres, discs.radii, tags,
+                                     normals, gone, chance, CAMERA_X, FIELD, REACH, SLANT, MISS)
     n = len(discs.pos)
     forward = np.stack([np.cos(discs.heading), np.sin(discs.heading)], -1)
     eye = discs.pos + CAMERA_X * forward

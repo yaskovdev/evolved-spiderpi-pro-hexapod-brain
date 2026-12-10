@@ -1,5 +1,6 @@
 mujoco>=4.1
 numpy
+numba
 pillow
 cma
 torch

@@ -1,0 +1,118 @@
+"""
+The flat world's hot loops (world2d's physics and sonar, forage2d's camera) compiled with numba. They do exactly what
+the numpy code does, step for step (the random numbers stay in numpy), but a step of a few hundred discs is a few tight
+loops instead of dozens of small numpy calls, whose overhead was most of an episode's time. world2d and forage2d use
+them when numba is installed (not on the robot) and fall back to numpy otherwise.
+"""
+import math
+
+import numpy as np
+from numba import njit
+
+from spider.world2d import BACK, DT, FORWARD, RADIUS, SIDE, SONAR_MAX, SONAR_X, TURN
+
+JIT = dict(cache=True, error_model="numpy", fastmath=False)
+
+
+@njit(**JIT)
+def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radii, margin):
+    """world2d.Discs.move in place on velocity, heading and pos (lag: n); returns which discs touched something."""
+    n, m = len(pos), centres.shape[1]
+    touched = np.zeros(n, np.bool_)
+    for i in range(n):
+        turn, forward, side = command[i, 0], command[i, 1], command[i, 2]
+        target = (turn * TURN, (FORWARD if forward > 0 else BACK) * forward, side * SIDE)
+        for a in range(3):
+            velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] - velocity[i, a]) * (DT / lag[i])
+        heading[i] = heading[i] + velocity[i, 0] * DT
+        c, s = math.cos(heading[i]), math.sin(heading[i])
+        v1, v2 = velocity[i, 1], velocity[i, 2]
+        x = pos[i, 0] + DT * (c * v1 - s * v2)
+        y = pos[i, 1] + DT * (s * v1 + c * v2)
+        for k in range(m):
+            r = radii[i, k]
+            dx, dy = x - centres[i, k, 0], y - centres[i, k, 1]
+            dist = math.sqrt(dx * dx + dy * dy)
+            if dist < RADIUS + r and r > 0:
+                d = max(dist, 1e-9)
+                x = centres[i, k, 0] + dx / d * (RADIUS + r)
+                y = centres[i, k, 1] + dy / d * (RADIUS + r)
+                touched[i] = True
+                break
+        limit = half[i] - RADIUS
+        cx, cy = min(max(x, -limit), limit), min(max(y, -limit), limit)
+        if cx != x or cy != y:
+            touched[i] = True
+        pos[i, 0], pos[i, 1] = cx, cy
+        if margin > 0:
+            gap = np.inf
+            for k in range(m):
+                if radii[i, k] > 0:
+                    dx, dy = cx - centres[i, k, 0], cy - centres[i, k, 1]
+                    gap = min(gap, math.sqrt(dx * dx + dy * dy) - radii[i, k])
+            if gap < RADIUS + margin or max(abs(cx), abs(cy)) > half[i] - RADIUS - margin:
+                touched[i] = True
+    return touched
+
+
+@njit(**JIT)
+def sonar(pos, heading, half, centres, radii, spread):
+    """world2d.sonar's nearest hit of the rays (before noise and lost echoes)."""
+    n, m = len(pos), centres.shape[1]
+    best = np.full(n, SONAR_MAX)
+    for i in range(n):
+        ox = pos[i, 0] + SONAR_X * math.cos(heading[i])
+        oy = pos[i, 1] + SONAR_X * math.sin(heading[i])
+        origin = (ox, oy)
+        for side in (-1.0, 0.0, 1.0):
+            ray = side * spread[i]
+            d = (math.cos(heading[i] + ray), math.sin(heading[i] + ray))
+            for axis in range(2):
+                t = (np.sign(d[axis]) * half[i] - origin[axis]) / d[axis]
+                best[i] = min(best[i], t if t > 0 else SONAR_MAX)
+            for k in range(m):
+                px, py = ox - centres[i, k, 0], oy - centres[i, k, 1]
+                b = d[0] * px + d[1] * py
+                r = radii[i, k]
+                disc = b * b - ((px * px + py * py) - r * r)
+                t = -b - math.sqrt(max(disc, 0.0))
+                if disc > 0 and t > 0 and r > 0:
+                    best[i] = min(best[i], t)
+    return best
+
+
+@njit(**JIT)
+def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, field, reach, slant, miss):
+    """forage2d.camera with chance (n x tags) the uniform numbers it draws for missed sightings."""
+    n, f, m = len(pos), tags.shape[1], centres.shape[1]
+    seen = np.zeros(n, np.bool_)
+    bearing_out, distance_out, which = np.zeros(n), np.zeros(n), np.full(n, -1)
+    for i in range(n):
+        ex = pos[i, 0] + camera_x * math.cos(heading[i])
+        ey = pos[i, 1] + camera_x * math.sin(heading[i])
+        nearest, best = 0, np.inf
+        for j in range(f):
+            vx, vy = tags[i, j, 0] - ex, tags[i, j, 1] - ey
+            distance = math.sqrt(vx * vx + vy * vy)
+            bearing = (math.atan2(vy, vx) - heading[i] + math.pi) % (2 * math.pi) - math.pi
+            if j == 0:
+                bearing_out[i], distance_out[i] = bearing, distance
+            facing = -(vx * normals[i, j, 0] + vy * normals[i, j, 1]) / max(distance, 1e-9)
+            ok = abs(bearing) < field and distance < reach and facing > math.cos(slant) and not gone[i, j]
+            ok = ok and chance[i, j] > miss
+            if ok:
+                for k in range(m):
+                    if radii[i, k] > 0:
+                        t = ((centres[i, k, 0] - ex) * vx + (centres[i, k, 1] - ey) * vy) / max(distance ** 2, 1e-9)
+                        t = min(max(t, 0.0), 1.0)
+                        dx = ex + t * vx - centres[i, k, 0]
+                        dy = ey + t * vy - centres[i, k, 1]
+                        if math.sqrt(dx * dx + dy * dy) < radii[i, k]:
+                            ok = False
+                            break
+            if ok and distance < best:
+                nearest, best = j, distance
+                bearing_out[i], distance_out[i] = bearing, distance
+        if best < np.inf:
+            seen[i], which[i] = True, nearest
+    return seen, bearing_out, distance_out, which

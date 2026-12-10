@@ -96,10 +96,21 @@ def sonar(pos, heading, half, centres, radii, rng, sensor=None):
     if sensor is None:
         sensor = {"spread": np.full(len(pos), SONAR_RAYS[-1]), "noise": SONAR_NOISE, "dropout": SONAR_DROPOUT,
                   "blind": 0.0, "reach": SONAR_MAX}
+    if fast2d is not None:
+        best = fast2d.sonar(pos, heading, half, centres, radii, np.broadcast_to(sensor["spread"], len(pos)).astype(float))
+    else:
+        best = nearest_hit(pos, heading, half, centres, radii, sensor["spread"])
+    reading = best + rng.normal(0, 1, len(pos)) * sensor["noise"]
+    lost = (rng.random(len(pos)) < sensor["dropout"]) | (best < sensor["blind"]) | (best > sensor["reach"])
+    return np.clip(np.where(lost, SONAR_MAX, reading), 0.02, SONAR_MAX)
+
+
+def nearest_hit(pos, heading, half, centres, radii, spread):
+    """The nearest of the sonar's rays' hits on a wall or an obstacle (m), without noise."""
     origin = pos + SONAR_X * np.stack([np.cos(heading), np.sin(heading)], -1)
     best = np.full(len(pos), SONAR_MAX)
     for side in (-1, 0, 1):
-        ray = side * sensor["spread"]
+        ray = side * spread
         d = np.stack([np.cos(heading + ray), np.sin(heading + ray)], -1)
         for axis in (0, 1):
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -111,9 +122,7 @@ def sonar(pos, heading, half, centres, radii, rng, sensor=None):
         t = -b - np.sqrt(np.maximum(disc, 0))
         hit = (disc > 0) & (t > 0) & (radii > 0)
         best = np.minimum(best, np.where(hit, t, SONAR_MAX).min(axis=1))
-    reading = best + rng.normal(0, 1, len(pos)) * sensor["noise"]
-    lost = (rng.random(len(pos)) < sensor["dropout"]) | (best < sensor["blind"]) | (best > sensor["reach"])
-    return np.clip(np.where(lost, SONAR_MAX, reading), 0.02, SONAR_MAX)
+    return best
 
 
 def robust_sensor(seeds):
@@ -167,6 +176,12 @@ class Discs:
 
     def move(self, command):
         """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something."""
+        if fast2d is not None:
+            lag = np.broadcast_to(self.lag, (len(self.pos), 1)).astype(float).ravel()
+            self.heading = np.array(self.heading, float)
+            return fast2d.move(np.ascontiguousarray(command, float), self.velocity, self.heading, self.pos,
+                               np.ascontiguousarray(self.gains, float), np.ascontiguousarray(self.drift, float), lag,
+                               self.half, self.centres, self.radii, float(self.margin))
         turn, forward, side = command.T
         target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
         self.velocity += (target * self.gains + self.drift - self.velocity) * (DT / self.lag)
@@ -421,3 +436,10 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+try:
+    from spider import fast2d
+except ImportError:
+    # Without numba (on the robot): the numpy code.
+    fast2d = None
