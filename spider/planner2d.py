@@ -622,7 +622,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
-                        gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP)
+                        gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
+                        collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision)
 
 
 def evolve(args):
@@ -638,7 +639,7 @@ def evolve(args):
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
-                             ("gap", None)):
+                             ("gap", None), ("collision", None)):
             setattr(args, key, saved.get(key, default))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
@@ -771,6 +772,8 @@ def main():
     e.add_argument("--alone", dest="changing", action="store_const", const="alone",
                    help="every episode one tag by a barrier (experiment 4's world): can the brain learn to search?")
     e.add_argument("--gap", type=float, help="the barriers' gap (m; default forage2d.BARRIER_GAP): a wider one is easier")
+    e.add_argument("--collision", type=float,
+                   help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--forgetting", action="store_true",
@@ -811,6 +814,7 @@ def main():
         s.add_argument("--alone", dest="changing", action="store_const", const="alone",
                        help="score with one tag by a barrier every episode")
         s.add_argument("--gap", type=float, help="the barriers' gap (m)")
+        s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
