@@ -43,7 +43,7 @@ def record(path, change, seed, seconds=SECONDS):
         g, k = world.get("grow", 1.0), world["move"][1]
         options = forage2d.reachable(half[0] * g, centres[0] * g, radii[0], normals[0, k])
         was = tags[0, k] @ np.array([normals[0, k, 1], normals[0, k, 0]])
-        best = options[np.abs(options - was).argmax()]
+        best = options[np.abs(options - was).argmax()] if len(options) else was
         world["move"] = (world["move"][0], k, best)
     agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(params), 1, w.life)
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=regrow, margin=w.margin, foods=w.foods, heat=True,

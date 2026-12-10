@@ -151,7 +151,8 @@ def changes(seed, foods=FOODS, harder=False):
     None. A quarter of the episodes each: no change; two tags taken away midway; that and then a barrier between the
     two left; the two tags and the barrier there from the start (half of these without the tag on the robot's side).
     harder: a fifth each, the barrier's gap on either side at random (see barrier's flip), and the fifth kind: midway
-    every tag moves along its wall, at least a metre where it can, to where the way to it is clear."""
+    every tag moves along its wall, at least a metre where it can, to where the way to it is clear (if
+    there is no such place, it stays)."""
     if foods < 3:
         return None, None, None
     rng = np.random.default_rng([seed, 41])
@@ -174,7 +175,8 @@ def changes(seed, foods=FOODS, harder=False):
         options = reachable(half[0], centres[0], radii[0], normals[0, k])
         was = where[0, k] @ np.array([normals[0, k, 1], normals[0, k, 0]])
         far = options[np.abs(options - was) >= 1.0]
-        alongs.append(float(rng.choice(far if len(far) else options)))
+        # Where no place on its wall is clear, it stays.
+        alongs.append(float(rng.choice(far if len(far) else options)) if len(options) else float(was))
     return None, None, (float(rng.uniform(100, 500)), list(range(foods)), alongs)
 
 
