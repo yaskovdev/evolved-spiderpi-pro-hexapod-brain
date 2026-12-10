@@ -154,11 +154,12 @@ def changes(seed, foods=FOODS, harder=False):
     two left; the two tags and the barrier there from the start (half of these without the tag on the robot's side).
     harder: a fifth each, the barrier's gap on either side at random (see barrier's flip), and the fifth kind: midway
     every tag moves along its wall, at least a metre where it can, to where the way to it is clear (if
-    there is no such place, it stays)."""
+    there is no such place, it stays). harder "alone": every episode the third kind with one tag left, by the barrier
+    (experiment 4's world in training: a search or nothing)."""
     if foods < 3:
         return None, None, None
     rng = np.random.default_rng([seed, 41])
-    kind = rng.integers(5 if harder else 4)
+    kind = 3 if harder == "alone" else rng.integers(5 if harder else 4)
     tags = rng.permutation(foods)
     pair, others = [int(t) for t in tags[:2]], [int(t) for t in tags[2:]]
     flip = (bool(rng.random() < 0.5),) if harder else ()
@@ -170,7 +171,8 @@ def changes(seed, foods=FOODS, harder=False):
         time = float(rng.uniform(100, 400))
         return (time, others), (time + float(rng.uniform(30, 200)), pair) + flip, None
     if kind == 3:
-        return (0.0, others + pair[1:] * int(rng.random() < 0.5)), (0.0, pair) + flip, None
+        alone = harder == "alone" or rng.random() < 0.5
+        return (0.0, others + pair[1:] * int(alone)), (0.0, pair) + flip, None
     (half, centres, radii), where, normals = world([seed], foods)
     alongs = []
     for k in range(foods):
@@ -286,7 +288,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
     if changing:
-        remove, block, move = (list(c) for c in zip(*[changes(seed, foods, changing == "harder") for seed in seeds]))
+        remove, block, move = (list(c) for c in zip(*[changes(seed, foods, changing if changing == "alone" else changing == "harder") for seed in seeds]))
     remove = remove if isinstance(remove, list) else [remove] * s
     block = block if isinstance(block, list) else [block] * s
     # Each episode's changes, step by step: which tags go, and which barrier rises.
