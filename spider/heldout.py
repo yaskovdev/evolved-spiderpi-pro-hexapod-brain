@@ -38,17 +38,12 @@ def record(path, change, seed, seconds=SECONDS):
     world = dict(CHANGES[change])
     regrow = world.pop("regrow", w.regrow)
     if "move" in world:
-        # Along its wall, as far from where it was as it can be with the way to it clear (as forage2d.world's).
+        # Along its wall, as far from where it was as it can be with the way to it clear.
         (half, centres, radii), tags, normals = forage2d.world([seed], w.foods)
-        h, k = half[0] * world.get("grow", 1.0), world["move"][1]
-        side = np.array([normals[0, k, 1], normals[0, k, 0]])
-        was = tags[0, k] @ side / world.get("grow", 1.0)
-        best = None
-        for along in np.linspace(-h + 0.3, h - 0.3, 41):
-            at = -normals[0, k] * h + along * side
-            clear = np.linalg.norm(centres[0] * world.get("grow", 1.0) - at, axis=1) > radii[0] + 2 * forage2d.RADIUS + 0.3
-            if (clear | (radii[0] == 0)).all() and (best is None or abs(along - was) > abs(best - was)):
-                best = along
+        g, k = world.get("grow", 1.0), world["move"][1]
+        options = forage2d.reachable(half[0] * g, centres[0] * g, radii[0], normals[0, k])
+        was = tags[0, k] @ np.array([normals[0, k, 1], normals[0, k, 0]])
+        best = options[np.abs(options - was).argmax()]
         world["move"] = (world["move"][0], k, best)
     agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(params), 1, w.life)
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=regrow, margin=w.margin, foods=w.foods, heat=True,

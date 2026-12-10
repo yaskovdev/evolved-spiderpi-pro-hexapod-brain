@@ -136,24 +136,46 @@ def barrier(half, tags, normals, clear=0.0, flip=False):
     return middle + s[s < s.max() - BARRIER_GAP][:, None] * across
 
 
-def changes(seed, foods=FOODS):
-    """The changes to the seed's world for a changing world (see run's changing): (remove, block) as run's, or None.
-    A quarter of the episodes each: no change; two tags taken away midway; that and then a barrier between the two
-    left; the two tags and the barrier there from the start (half of these without the tag on the robot's side)."""
+def reachable(half, centres, radii, normal):
+    """Where along a wall (m from its middle; the wall's normal) a tag can stand with the way to it clear, as world
+    keeps it for every tag."""
+    side = np.array([normal[1], normal[0]])
+    alongs = np.linspace(-half + 0.3, half - 0.3, 41)
+    at = -normal * half + alongs[:, None] * side
+    clear = np.linalg.norm(centres[None] - at[:, None], axis=2) > radii + 2 * RADIUS + 0.3
+    return alongs[(clear | (radii == 0)).all(axis=1)]
+
+
+def changes(seed, foods=FOODS, harder=False):
+    """The changes to the seed's world for a changing world (see run's changing): (remove, block, move) as run's, or
+    None. A quarter of the episodes each: no change; two tags taken away midway; that and then a barrier between the
+    two left; the two tags and the barrier there from the start (half of these without the tag on the robot's side).
+    harder: a fifth each, the barrier's gap on either side at random (see barrier's flip), and the fifth kind: midway
+    every tag moves along its wall, at least a metre where it can, to where the way to it is clear."""
     if foods < 3:
-        return None, None
+        return None, None, None
     rng = np.random.default_rng([seed, 41])
-    kind = rng.integers(4)
+    kind = rng.integers(5 if harder else 4)
     tags = rng.permutation(foods)
     pair, others = [int(t) for t in tags[:2]], [int(t) for t in tags[2:]]
+    flip = (bool(rng.random() < 0.5),) if harder else ()
     if kind == 0:
-        return None, None
+        return None, None, None
     if kind == 1:
-        return (float(rng.uniform(100, 500)), others), None
+        return (float(rng.uniform(100, 500)), others), None, None
     if kind == 2:
         time = float(rng.uniform(100, 400))
-        return (time, others), (time + float(rng.uniform(30, 200)), pair)
-    return (0.0, others + pair[1:] * int(rng.random() < 0.5)), (0.0, pair)
+        return (time, others), (time + float(rng.uniform(30, 200)), pair) + flip, None
+    if kind == 3:
+        return (0.0, others + pair[1:] * int(rng.random() < 0.5)), (0.0, pair) + flip, None
+    (half, centres, radii), where, normals = world([seed], foods)
+    alongs = []
+    for k in range(foods):
+        options = reachable(half[0], centres[0], radii[0], normals[0, k])
+        was = where[0, k] @ np.array([normals[0, k, 1], normals[0, k, 0]])
+        far = options[np.abs(options - was) >= 1.0]
+        alongs.append(float(rng.choice(far if len(far) else options)))
+    return None, None, (float(rng.uniform(100, 500)), list(range(foods)), alongs)
 
 
 def camera(discs, tags, normals, gone, rng):
@@ -234,10 +256,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
     away for good at that time (s); block: (time, tags), a barrier (see barrier) goes up at that time between
     those two tags (if at the start, clear of the robot: BARRIER_CLEAR); remove and block may also be lists, one for
-    each seed (None: no change); changing: each seed's own changes (see changes) instead. For the held-out test
+    each seed (None: no change); changing: each seed's own changes (see changes) instead ("harder": changes'
+    harder ones). For the held-out test
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
-    wall's middle) then; restore and move may also be lists, one for each seed; grow: every arena that many times
+    wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
     larger.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR. agent, if given, decides instead of the
@@ -258,7 +281,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
     if changing:
-        remove, block = (list(c) for c in zip(*[changes(seed, foods) for seed in seeds]))
+        remove, block, move = (list(c) for c in zip(*[changes(seed, foods, changing == "harder") for seed in seeds]))
     remove = remove if isinstance(remove, list) else [remove] * s
     block = block if isinstance(block, list) else [block] * s
     # Each episode's changes, step by step: which tags go, and which barrier rises.
@@ -275,10 +298,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, r
     moves = {}
     for i, m in enumerate(move):
         if m is not None:
-            k = m[1]
-            wall = -normals[i, k] * arena[0][i]
-            moves.setdefault(round(m[0] / DT), []).append((i, k, wall + m[2] * np.array([normals[i, k, 1],
-                                                                                          normals[i, k, 0]])))
+            for k, along in zip(np.atleast_1d(m[1]), np.atleast_1d(m[2])):
+                wall = -normals[i, k] * arena[0][i]
+                moves.setdefault(round(m[0] / DT), []).append((i, k, wall + along * np.array([normals[i, k, 1],
+                                                                                              normals[i, k, 0]])))
     raising = {}
     if any(k is not None for k in block):
         posts = [np.zeros((0, 2)) if k is None else

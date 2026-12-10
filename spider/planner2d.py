@@ -758,6 +758,8 @@ def main():
     e.add_argument("--near", type=float, default=0.0, help="hint: fitness for every minute seeing a tag near")
     e.add_argument("--changing", action="store_true",
                    help="each episode's world changes (forage2d.changes): food taken away, a barrier put up")
+    e.add_argument("--harder", dest="changing", action="store_const", const="harder",
+                   help="the changing world's harder version: the barrier's gap on either side, and food that moves")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--forgetting", action="store_true",
@@ -793,6 +795,8 @@ def main():
         s.add_argument("--seconds", type=float)
         s.add_argument("--changing", action="store_true", default=None, help="score in the changing world")
         s.add_argument("--still", dest="changing", action="store_false", help="score in the still world")
+        s.add_argument("--harder", dest="changing", action="store_const", const="harder",
+                       help="score in the harder changing world")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
