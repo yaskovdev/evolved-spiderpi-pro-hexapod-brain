@@ -204,10 +204,11 @@ def roams(seed, foods=FOODS):
         k = order.index(other)
 
 
-def roaming(seed):
-    """In the "mixed" world (see run's changing), whether this seed's episode has the roaming food (half of them) or
-    the one tag by a barrier (changes' "alone")."""
-    return bool(np.random.default_rng([seed, 47]).random() < 0.5)
+def roaming(seed, share=0.5):
+    """In the "mixed" world (see run's changing), whether this seed's episode has the roaming food (share of them: half
+    unless evolution ramps it up) or the one tag by a barrier (changes' "alone"). A seed that roams at one share roams
+    at every larger one."""
+    return bool(np.random.default_rng([seed, 47]).random() < share)
 
 
 def camera(discs, tags, normals, gone, rng):
@@ -281,7 +282,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None):
+        collision=COLLISION, stats=None, share=0.5):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -291,7 +292,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     those two tags (if at the start, clear of the robot: BARRIER_CLEAR); remove and block may also be lists, one for
     each seed (None: no change); changing: each seed's own changes (see changes) instead ("harder": changes'
     harder ones; "roam": one tag at a time, moving every few minutes to another wall, see roams, with remove and restore
-    then lists of (time, tags) for each seed; "mixed": half the episodes "roam", half "alone", see roaming). For the held-out test
+    then lists of (time, tags) for each seed; "mixed": half the episodes "roam", half "alone", see roaming; share: the part that roams, if not half). For the held-out test
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
@@ -319,7 +320,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     if changing in ("roam", "mixed"):
         remove, block, restore, move = [], [], [], None
         for seed in seeds:
-            if changing == "roam" or roaming(seed):
+            if changing == "roam" or roaming(seed, share):
                 gone, back = roams(seed, foods)
                 remove.append(gone), block.append(None), restore.append(back)
             else:
