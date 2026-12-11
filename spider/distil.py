@@ -94,6 +94,22 @@ def train(params, data, inputs, args):
     return np.concatenate([w_in.detach().numpy().ravel(), w_out.detach().numpy().ravel()])
 
 
+def fit(params, data, inputs, args):
+    """How well the network copies the rules on these episodes, run from the start with its own hidden state: the mean
+    squared error per decision and the share of decisions with every command within 0.1 of the rules'."""
+    w_in, w_out = (torch.tensor(w, dtype=torch.float32) for w in unpack(params, inputs, args.hidden))
+    x, _, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
+    state, error, close = torch.zeros(len(x), args.hidden), 0.0, 0.0
+    with torch.no_grad():
+        for s in range(x.shape[1]):
+            state = torch.tanh(torch.cat([x[:, s], state], -1) @ w_in.T)
+            out = torch.tanh(torch.cat([torch.ones(len(x), 1), state], -1) @ w_out.T)
+            error += (((out - y[:, s]) ** 2).sum(-1) * m[:, s]).sum().item()
+            close += (((out - y[:, s]).abs().max(-1).values < 0.1) & m[:, s]).sum().item()
+    n = max(m.sum().item(), 1)
+    return error / n, close / n
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned) or a hand agent's champion.npz")
@@ -121,6 +137,8 @@ def main():
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--holdout", type=int, default=0,
+                   help="also this many other episodes, the rules driving, to measure the fit on (not trained on)")
     p.add_argument("--run", required=True)
     args = p.parse_args()
     out = Path(args.run)
@@ -155,6 +173,12 @@ def main():
         with open(out / "rounds.csv", "a") as f:
             f.write(f"{k},{share:.4f},{args.epochs},{test:.4f},{time.time() - start:.1f}\n")
         print(f"round {k}: rules' share {share:.3f}, test {test:.3f} ({time.time() - start:.0f} s)", flush=True)
+        if args.holdout:
+            other = [episodes(model, params, rules, rng.integers(0, 2 ** 31, args.holdout).tolist(), 1.0, args, rng)]
+            fits = {"trained": fit(params, data, inputs, args), "held_out": fit(params, other, inputs, args)}
+            (out / f"fit{k}.json").write_text(json.dumps(fits, indent=2))
+            print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items()),
+                  flush=True)
     print(f"Best test {best:.4f}, champion in {out}/champion.npz")
 
 
