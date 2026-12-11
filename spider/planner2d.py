@@ -789,6 +789,8 @@ def main():
                    help="the changing world's harder version: the barrier's gap on either side, and food that moves")
     e.add_argument("--alone", dest="changing", action="store_const", const="alone",
                    help="every episode one tag by a barrier (experiment 4's world): can the brain learn to search?")
+    e.add_argument("--roam", dest="changing", action="store_const", const="roam",
+                   help="one tag at a time, moving to another wall every few minutes: does curiosity pay?")
     e.add_argument("--gap", type=float, help="the barriers' gap (m; default forage2d.BARRIER_GAP): a wider one is easier")
     e.add_argument("--budget", type=float,
                    help="seconds touching allowed per episode: the price of touching (starting at --collision, or 0) "
@@ -836,6 +838,8 @@ def main():
                        help="score in the harder changing world")
         s.add_argument("--alone", dest="changing", action="store_const", const="alone",
                        help="score with one tag by a barrier every episode")
+        s.add_argument("--roam", dest="changing", action="store_const", const="roam",
+                       help="score with one tag at a time, moving to another wall every few minutes")
         s.add_argument("--gap", type=float, help="the barriers' gap (m)")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default=default_device())

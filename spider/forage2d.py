@@ -148,6 +148,10 @@ def reachable(half, centres, radii, normal):
     return alongs[(clear | (radii == 0)).all(axis=1)]
 
 
+# How long the roaming food stays in one place (s, from and to).
+ROAM = (120.0, 240.0)
+
+
 def changes(seed, foods=FOODS, harder=False):
     """The changes to the seed's world for a changing world (see run's changing): (remove, block, move) as run's, or
     None. A quarter of the episodes each: no change; two tags taken away midway; that and then a barrier between the
@@ -182,6 +186,22 @@ def changes(seed, foods=FOODS, harder=False):
         # Where no place on its wall is clear, it stays.
         alongs.append(float(rng.choice(far if len(far) else options)) if len(options) else float(was))
     return None, None, (float(rng.uniform(100, 500)), list(range(foods)), alongs)
+
+
+def roams(seed, foods=FOODS):
+    """A world where the food roams (see run's changing "roam"): one tag at a time, which every ROAM seconds or so goes
+    and another, on another wall, appears: (remove, restore), each a list of (time, tags) as run's."""
+    rng = np.random.default_rng([seed, 43])
+    order = [int(t) for t in rng.permutation(foods)]
+    remove, restore, time, k = [(0.0, order[1:])], [], 0.0, 0
+    while True:
+        time += float(rng.uniform(*ROAM))
+        if time >= HEAT_SECONDS:
+            return remove, restore
+        other = order[(k + 1 + int(rng.integers(foods - 1))) % foods]
+        remove.append((time, [order[k % foods]]))
+        restore.append((time, [other]))
+        k = order.index(other)
 
 
 def camera(discs, tags, normals, gone, rng):
@@ -264,7 +284,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     away for good at that time (s); block: (time, tags), a barrier (see barrier) goes up at that time between
     those two tags (if at the start, clear of the robot: BARRIER_CLEAR); remove and block may also be lists, one for
     each seed (None: no change); changing: each seed's own changes (see changes) instead ("harder": changes'
-    harder ones). For the held-out test
+    harder ones; "roam": one tag at a time, moving every few minutes to another wall, see roams, with remove and restore
+    then lists of (time, tags) for each seed). For the held-out test
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
@@ -289,20 +310,22 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     arena, tags, normals = world(seeds, foods)
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
-    if changing:
+    if changing == "roam":
+        remove, restore = (list(c) for c in zip(*[roams(seed, foods) for seed in seeds]))
+    elif changing:
         remove, block, move = (list(c) for c in zip(*[changes(seed, foods, changing if changing == "alone" else changing == "harder") for seed in seeds]))
     remove = remove if isinstance(remove, list) else [remove] * s
     block = block if isinstance(block, list) else [block] * s
     # Each episode's changes, step by step: which tags go, and which barrier rises.
     removals = {}
     for i, r in enumerate(remove):
-        if r is not None:
-            removals.setdefault(round(r[0] / DT), []).append((i, list(r[1])))
+        for e in [] if r is None else r if isinstance(r, list) else [r]:
+            removals.setdefault(round(e[0] / DT), []).append((i, list(e[1])))
     restore = restore if isinstance(restore, list) else [restore] * s
     returns = {}
     for i, r in enumerate(restore):
-        if r is not None:
-            returns.setdefault(round(r[0] / DT), []).append((i, list(r[1])))
+        for e in [] if r is None else r if isinstance(r, list) else [r]:
+            returns.setdefault(round(e[0] / DT), []).append((i, list(e[1])))
     move = move if isinstance(move, list) else [move] * s
     moves = {}
     for i, m in enumerate(move):

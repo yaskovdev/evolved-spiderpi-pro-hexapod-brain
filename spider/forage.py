@@ -302,6 +302,8 @@ def planner_brain(args, params):
         return planner2d.make_planner(model, params, [args.seed], world.life)
 
     gap = getattr(world, "gap", None) or forage2d.BARRIER_GAP
+    if world.changing == "roam":
+        raise NotImplementedError("the roaming food is only in the flat world")
     if world.changing and args.remove is None and args.block is None:
         # The changing world it evolved in: this seed's changes, as forage2d.run makes them.
         args.remove, args.block, _ = forage2d.changes(args.seed, world.foods, world.changing if world.changing == "alone"
