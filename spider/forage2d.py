@@ -204,6 +204,12 @@ def roams(seed, foods=FOODS):
         k = order.index(other)
 
 
+def roaming(seed):
+    """In the "mixed" world (see run's changing), whether this seed's episode has the roaming food (half of them) or
+    the one tag by a barrier (changes' "alone")."""
+    return bool(np.random.default_rng([seed, 47]).random() < 0.5)
+
+
 def camera(discs, tags, normals, gone, rng):
     """The nearest tag each disc's camera sees: whether, its bearing (radians) and distance (m), and which (-1 none)."""
     if world2d.fast2d is not None:
@@ -285,7 +291,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     those two tags (if at the start, clear of the robot: BARRIER_CLEAR); remove and block may also be lists, one for
     each seed (None: no change); changing: each seed's own changes (see changes) instead ("harder": changes'
     harder ones; "roam": one tag at a time, moving every few minutes to another wall, see roams, with remove and restore
-    then lists of (time, tags) for each seed). For the held-out test
+    then lists of (time, tags) for each seed; "mixed": half the episodes "roam", half "alone", see roaming). For the held-out test
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
@@ -310,8 +316,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     arena, tags, normals = world(seeds, foods)
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
-    if changing == "roam":
-        remove, restore = (list(c) for c in zip(*[roams(seed, foods) for seed in seeds]))
+    if changing in ("roam", "mixed"):
+        remove, block, restore, move = [], [], [], None
+        for seed in seeds:
+            if changing == "roam" or roaming(seed):
+                gone, back = roams(seed, foods)
+                remove.append(gone), block.append(None), restore.append(back)
+            else:
+                gone, wall, _ = changes(seed, foods, "alone")
+                remove.append(gone), block.append(wall), restore.append(None)
     elif changing:
         remove, block, move = (list(c) for c in zip(*[changes(seed, foods, changing if changing == "alone" else changing == "harder") for seed in seeds]))
     remove = remove if isinstance(remove, list) else [remove] * s
