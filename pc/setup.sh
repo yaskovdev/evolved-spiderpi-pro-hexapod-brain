@@ -2,7 +2,7 @@
 # Sets up the repo in WSL (Ubuntu): run once as the WSL user, from Windows: wsl -d Ubuntu-22.04 -- bash /mnt/c/Users/<you>/spider/setup.sh
 # (git needs root first: wsl -d Ubuntu-22.04 -u root -- apt-get install -y git curl). Python 3.12 comes from uv. Runs again safely.
 set -e
-# status.sh as ~/spider-status, so ssh <pc> 'wsl -d Ubuntu-22.04 -- bash spider-status' shows the runs.
+# status.sh as ~/spider-status, so ssh <pc> 'wsl -d Ubuntu-22.04 -- bash ~/spider-status' shows the runs.
 ln -sf "$(dirname "$(readlink -f "$0")")/status.sh" ~/spider-status
 [ -x ~/.local/bin/uv ] || curl -LsSf https://astral.sh/uv/install.sh | sh
 cd ~
