@@ -38,6 +38,11 @@ An experiment is written into the wiki's Experiments (Question and Prediction, m
 thought of, and completed when it has run, so that no idea is lost; one less important, or too big to start soon,
 becomes an issue (label `experiment`) instead.
 
+Before planning the next experiments, look through the open issues (`gh issue list`): ideas parked there are easily
+forgotten, and one may now be the best next step. Look also at recent research on the question (arXiv, e.g. open-ended
+learning, curricula, intrinsic motivation, recurrent memory), and note what it suggests in the wiki's Experiments
+("What the literature says") or in the experiment's Why: a method someone has shown to work beats one we invent.
+
 Every experiment's result gets a film (`spider.film2d`, a GIF in `films/` shown in the wiki with a caption), failures
 included: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
 
