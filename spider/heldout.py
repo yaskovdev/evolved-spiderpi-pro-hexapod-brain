@@ -47,7 +47,7 @@ def record(path, change, seed, seconds=SECONDS):
         world["move"] = (world["move"][0], k, best)
     agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(params), 1, w.life, hidden=w.hidden)
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=regrow, margin=w.margin, foods=w.foods, heat=True,
-                            life=w.life, seconds=seconds, agent=agent, **world)
+                            life=w.life, seconds=seconds, agent=agent, **{"standoff": w.standoff, **world})
     return track
 
 

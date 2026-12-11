@@ -282,7 +282,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None, share=0.5):
+        collision=COLLISION, stats=None, share=0.5, standoff=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -297,7 +297,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
     larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching; stats, a
-    dict if given, gets each episode's seconds touching ("contact", brains x seeds).
+    dict if given, gets each episode's seconds touching ("contact", brains x seeds); standoff: the food out in the
+    room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
+    can eat without coming near the wall.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -317,6 +319,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     arena, tags, normals = world(seeds, foods)
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
+    if standoff:
+        tags = tags + standoff * normals
+        # Obstacles that would stand in the way of a tag go, as world keeps the way to it clear on its wall.
+        clear = np.linalg.norm(arena[1][:, :, None] - tags[:, None], axis=3).min(axis=2) > arena[2] + 2 * RADIUS + 0.3
+        arena = (arena[0], arena[1], arena[2] * clear)
     if changing in ("roam", "mixed"):
         remove, block, restore, move = [], [], [], None
         for seed in seeds:
@@ -345,7 +352,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     for i, m in enumerate(move):
         if m is not None:
             for k, along in zip(np.atleast_1d(m[1]), np.atleast_1d(m[2])):
-                wall = -normals[i, k] * arena[0][i]
+                wall = (standoff - arena[0][i]) * normals[i, k]
                 moves.setdefault(round(m[0] / DT), []).append((i, k, wall + along * np.array([normals[i, k, 1],
                                                                                               normals[i, k, 0]])))
     raising = {}

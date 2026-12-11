@@ -622,10 +622,11 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
     return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device, horizon, forget)
 
 
-def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5):
+def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
+        standoff=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats and share: see
-    forage2d.run."""
+    forage2d.run; standoff: forage2d.run's, if not args.standoff."""
     if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -639,7 +640,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
                         gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
                         collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision,
-                        stats=stats, share=share)
+                        stats=stats, share=share,
+                        standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff)
 
 
 def evolve(args):
@@ -656,7 +658,7 @@ def evolve(args):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
                              ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
-                             ("hidden", None), ("ramp", None)):
+                             ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -692,8 +694,10 @@ def evolve(args):
         stats = {}
         # With a ramp, the mixed world's roaming episodes come in gradually: none at first, half from args.ramp on.
         share = 0.5 * min(1.0, generation / args.ramp) if args.ramp else 0.5
+        # The food moves out from the walls gradually too, if asked: from the wall to args.standoff (m).
+        standoff = (args.standoff or 0.0) * (min(1.0, generation / args.standoff_ramp) if args.standoff_ramp else 1.0)
         fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device,
-                      hints=True, stats=stats, share=share).mean(axis=1)
+                      hints=True, stats=stats, share=share, standoff=standoff).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         if args.budget is not None:
             # A budget, not a fixed price: the price of touching rises while the population touches more than the
@@ -736,7 +740,7 @@ def settings(brain, args):
                 saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
-                         ("hidden", None), ("ramp", None)):
+                         ("hidden", None), ("ramp", None), ("standoff", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -819,6 +823,10 @@ def main():
                    help="with --mixed, the share of --roam episodes grows from none to half over this many generations "
                         "(the test is always half): the world changes gradually")
     e.add_argument("--gap", type=float, help="the barriers' gap (m; default forage2d.BARRIER_GAP): a wider one is easier")
+    e.add_argument("--standoff", type=float,
+                   help="the food out in the room: every tag on a post this far (m) from its wall (the test's too)")
+    e.add_argument("--standoff-ramp", type=int,
+                   help="with --standoff, the tags move out from the walls gradually, over this many generations")
     e.add_argument("--budget", type=float,
                    help="seconds touching allowed per episode: the price of touching (starting at --collision, or 0) "
                         "then moves every generation to keep the population's mean touching near it")
@@ -872,6 +880,7 @@ def main():
         s.add_argument("--mixed", dest="changing", action="store_const", const="mixed",
                        help="score with half the episodes --roam, half --alone")
         s.add_argument("--gap", type=float, help="the barriers' gap (m)")
+        s.add_argument("--standoff", type=float, help="every tag this far (m) from its wall")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
