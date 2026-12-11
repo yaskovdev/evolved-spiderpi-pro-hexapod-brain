@@ -43,8 +43,9 @@ Before planning the next experiments, look through the open issues (`gh issue li
 forgotten, and one may now be the best next step. Read the Lessons of the recent experiments in the wiki's Experiments
 and the prioritised list in Goals-and-plan ("Methods to try"); update that list when an experiment settles one of its
 items. Look also at recent research on the question (arXiv, e.g. open-ended learning, curricula, intrinsic motivation,
-recurrent memory), and note what it suggests in the wiki's Experiments ("What the literature says") or in the
-experiment's Why: a method someone has shown to work beats one we invent.
+recurrent memory), and note what it suggests in Goals-and-plan ("Methods to try", the one place for the literature, each
+method with its links and what we found when we tried it) and in the experiment's Why: a method someone has shown to
+work beats one we invent.
 
 Every experiment's result gets a film (`spider.film2d`, a GIF in `films/` shown in the wiki with a caption), failures
 included: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
