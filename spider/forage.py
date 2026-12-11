@@ -29,13 +29,16 @@ TAG = 0.08
 
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
             gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False,
-            remove=None, block=None, gap=forage2d.BARRIER_GAP, view_distance=3.2, elevation=-60.0, fps=10, azimuth=0.0):
+            remove=None, block=None, gap=forage2d.BARRIER_GAP, view_distance=3.2, elevation=-60.0, fps=10, azimuth=0.0,
+            restore=None):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
     With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
     called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one);
     remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF; block: (time, tags),
-    forage2d.barrier goes up at that time (a third item: the gap at the nearer end), its gap gap (m). The camera looks
+    forage2d.barrier goes up at that time (a third item: the gap at the nearer end), its gap gap (m); restore: (time,
+    tags), tags taken away come back then (remove and restore may also be lists of these, as forage2d.run's for the
+    roaming food). The camera looks
     at the arena's middle from view_distance (m), elevation (degrees) above, turned by azimuth (degrees: 180 looks
     from the other side); the film (a GIF, or an MP4 if gif ends
     with .mp4) has fps frames a second, speed times real time."""
@@ -76,8 +79,14 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
              "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1,
              "bumped": False, "overheated": False, "time": 0.0, "eaten": []}
-    if remove is not None and remove[0] <= 0:
-        state["gone"][list(remove[1])] = np.inf
+    # The food's changes in time order: (time, tags, gone from then: inf taken away, 0 back).
+    events = sorted([(t, list(k), np.inf) for t, k in ([] if remove is None else remove if isinstance(remove, list)
+                                                          else [remove])] +
+                    [(t, list(k), 0.0) for t, k in ([] if restore is None else restore if isinstance(restore, list)
+                                                     else [restore])], key=lambda e: e[0])
+    while events and events[0][0] <= 0:
+        _, k, g = events.pop(0)
+        state["gone"][k] = g
     room = float(np.random.default_rng([seed, 37]).uniform(*forage2d.ROOM))
     state["temperature"] = room + float(np.random.default_rng([seed, 31]).uniform(0, 20))
 
@@ -148,8 +157,9 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             if state["overheated"]:
                 state["command"] = np.zeros(3)
         dt = 1 / CONTROL_HZ
-        if remove is not None and state["time"] < remove[0] <= state["time"] + dt:
-            state["gone"][list(remove[1])] = np.inf
+        while events and events[0][0] <= state["time"] + dt:
+            _, k, g = events.pop(0)
+            state["gone"][k] = g
         if block is not None and state["time"] < block[0] <= state["time"] + dt:
             m.geom_pos[post_geoms, 2] += 2 * HEIGHT
         state["gone"] = np.maximum(state["gone"] - dt, 0)
@@ -302,19 +312,25 @@ def planner_brain(args, params):
         return planner2d.make_planner(model, params, [args.seed], world.life)
 
     gap = getattr(world, "gap", None) or forage2d.BARRIER_GAP
-    if world.changing in ("roam", "mixed"):
-        raise NotImplementedError("the roaming food is only in the flat world")
-    if world.changing and args.remove is None and args.block is None:
+    restore = None
+    if world.changing == "roam" or world.changing == "mixed" and forage2d.roaming(args.seed):
+        # This seed's roaming food, as forage2d.run makes it.
+        args.remove, restore = forage2d.roams(args.seed, world.foods)
+    elif world.changing in ("roam", "mixed"):
+        args.remove, args.block, _ = forage2d.changes(args.seed, world.foods, "alone")
+    elif world.changing and args.remove is None and args.block is None:
         # The changing world it evolved in: this seed's changes, as forage2d.run makes them.
         args.remove, args.block, _ = forage2d.changes(args.seed, world.foods, world.changing if world.changing == "alone"
                                                       else world.changing == "harder")
     disc_fitness, disc = forage2d.run(None, 0, [args.seed], record=True, regrow=world.regrow, margin=world.margin,
                                       foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
-                                      agent=make(), remove=args.remove, block=args.block, gap=gap)
+                                      agent=make(), gap=gap, block=args.block,
+                                      # One seed's lists of changes are wrapped: run takes a list as one per seed.
+                                      remove=[args.remove] if restore else args.remove, restore=[restore] if restore else None)
     mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
                  args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove,
                  block=args.block, gap=gap, view_distance=args.distance, elevation=args.elevation, fps=args.fps,
-                 azimuth=args.azimuth)
+                 azimuth=args.azimuth, restore=restore)
     report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
