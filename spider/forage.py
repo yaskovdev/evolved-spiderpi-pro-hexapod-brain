@@ -29,18 +29,21 @@ TAG = 0.08
 
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
             gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False,
-            remove=None, block=None):
+            remove=None, block=None, gap=forage2d.BARRIER_GAP, view_distance=3.2, elevation=-60.0, fps=10, azimuth=0.0):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
     With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
     called with what the robot senses as forage2d.run's agents are; heat: the servos' heat (forage2d's guessed one);
     remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF; block: (time, tags),
-    forage2d.barrier goes up at that time."""
+    forage2d.barrier goes up at that time (a third item: the gap at the nearer end), its gap gap (m). The camera looks
+    at the arena's middle from view_distance (m), elevation (degrees) above, turned by azimuth (degrees: 180 looks
+    from the other side); the film (a GIF, or an MP4 if gif ends
+    with .mp4) has fps frames a second, speed times real time."""
     arena, tags, normals = forage2d.world([seed], foods)
     posts = []
     if block is not None:
         posts = forage2d.barrier(arena[0][0], tags[0][list(block[1])], normals[0][list(block[1])],
-                                 forage2d.BARRIER_CLEAR if block[0] <= 0 else 0.0)
+                                 forage2d.BARRIER_CLEAR if block[0] <= 0 else 0.0, len(block) > 2 and block[2], gap)
         arena = (arena[0], np.concatenate([arena[1], posts[None]], 1),
                  np.concatenate([arena[2], np.full((1, len(posts)), forage2d.BARRIER_POST)], 1))
     turn = -world2d.Discs([seed], 1).heading[0]
@@ -165,12 +168,16 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
 
     renderer = mujoco.Renderer(m, size[1], size[0]) if gif else None
     view = mujoco.MjvCamera()
-    view.distance, view.elevation, view.azimuth = 3.2, -60, 90 + math.degrees(turn)
+    view.distance, view.elevation, view.azimuth = view_distance, elevation, 90 + math.degrees(turn) + azimuth
     options = mujoco.MjvOption()
     options.geomgroup[2] = 1
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     frames, path, touching = [], [], []
-    frame_every = max(1, round(speed * CONTROL_HZ / 10))
+    frame_every = max(1, round(speed * CONTROL_HZ / fps))
+    # The frame rate that makes the film exactly speed times real time.
+    fps = speed * CONTROL_HZ / frame_every
+    # An MP4 is written as it goes: a long film's frames would not fit in memory.
+    mp4 = mp4_writer(gif, size, fps) if gif and str(gif).endswith(".mp4") else None
 
     def dot(scene, p, size, rgba):
         if scene.ngeom < scene.maxgeom:
@@ -207,19 +214,34 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             # The battery as a bar along the bottom.
             b = min(max(state["battery"], 0.0), 1.0)
             image[-12:-4, 8:8 + int(b * (image.shape[1] - 16))] = (40, 170, 60) if b > 0.25 else (210, 50, 40)
-            frames.append(Image.fromarray(image))
+            if mp4 is not None:
+                mp4.stdin.write(image.tobytes())
+            else:
+                frames.append(Image.fromarray(image))
 
     gait = np.load(walking)
     walker.episode(gait["params"], int(gait["hidden"]), seed, seconds, randomise=False, on_step=on_step,
                    kind=str(gait["brain"]), task="omni", steer=steer)
     if renderer is not None:
         renderer.close()
-        save_gif(frames, gif, 10, colors)
+        if mp4 is not None:
+            mp4.stdin.close()
+            mp4.wait()
+        else:
+            save_gif(frames, gif, fps, colors)
     contact = sum(touching) / CONTROL_HZ
     return {"lived": state["lived"], "meals": len(state["meals"]), "contact": contact,
             "fitness": state["lived"] / 60 - forage2d.COLLISION * contact, "hottest": state["temperature"],
             "eaten": state["eaten"]}
 
+
+
+def mp4_writer(path, size, fps):
+    """ffmpeg taking RGB frames of size (width, height) on its stdin into an MP4."""
+    import subprocess
+    return subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+                             f"{size[0]}x{size[1]}", "-r", f"{fps:g}", "-i", "-", "-c:v", "libx264", "-pix_fmt",
+                             "yuv420p", "-crf", "18", str(path)], stdin=subprocess.PIPE)
 
 
 def main():
@@ -234,6 +256,10 @@ def main():
     parser.add_argument("--speed", type=float, default=6)
     parser.add_argument("--size", type=int, nargs=2, default=(600, 400), metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--colors", type=int, default=256)
+    parser.add_argument("--fps", type=int, default=10, help="the film's frames a second")
+    parser.add_argument("--distance", type=float, default=3.2, help="the camera's distance from the arena's middle (m)")
+    parser.add_argument("--elevation", type=float, default=-60.0, help="the camera's elevation (degrees)")
+    parser.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the arena (degrees)")
     parser.add_argument("--remove", type=float, nargs="+", metavar=("TIME", "TAG"),
                         help="take these tags (indices) away for good at TIME (s)")
     parser.add_argument("--block", type=float, nargs=3, metavar=("TIME", "TAG", "TAG"),
@@ -249,7 +275,8 @@ def main():
     disc_fitness, disc = forage2d.run(forager["params"], hidden, [args.seed], record=True, regrow=args.regrow,
                                       foods=args.foods)
     mj = episode(forager["params"], hidden, args.walking, args.seed, args.seconds, args.regrow, args.foods, args.gif,
-                 args.speed, args.size, args.colors)
+                 args.speed, args.size, args.colors, view_distance=args.distance, elevation=args.elevation,
+                 fps=args.fps, azimuth=args.azimuth)
     report(mj, disc_fitness, disc)
 
 
@@ -274,12 +301,18 @@ def planner_brain(args, params):
             return planner2d.make_reflex(model, np.atleast_2d(params), 1, world.life)
         return planner2d.make_planner(model, params, [args.seed], world.life)
 
+    gap = getattr(world, "gap", None) or forage2d.BARRIER_GAP
+    if world.changing and args.remove is None and args.block is None:
+        # The changing world it evolved in: this seed's changes, as forage2d.run makes them.
+        args.remove, args.block, _ = forage2d.changes(args.seed, world.foods, world.changing if world.changing == "alone"
+                                                      else world.changing == "harder")
     disc_fitness, disc = forage2d.run(None, 0, [args.seed], record=True, regrow=world.regrow, margin=world.margin,
                                       foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
-                                      agent=make(), remove=args.remove, block=args.block)
+                                      agent=make(), remove=args.remove, block=args.block, gap=gap)
     mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
                  args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove,
-                 block=args.block)
+                 block=args.block, gap=gap, view_distance=args.distance, elevation=args.elevation, fps=args.fps,
+                 azimuth=args.azimuth)
     report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
