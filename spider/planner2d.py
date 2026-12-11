@@ -55,6 +55,7 @@ APPROACH = 0.42
 # Danger: what the map knows on rings this far beyond the body (m), the nearer ones counting more.
 RINGS = ((0.03, 1.0),)
 STARVE = 100.0
+PRICE_STEP = 1e-6  # with a budget: 590 s over it raises the price of touching by about 0.0006 a generation
 DRIVES = ("safety", "hunger", "heat", "effort", "novelty", "curiosity")
 FEATURES = 4
 # A start for evolution: safety strong, hunger growing as the battery empties, heat and effort mild, some novelty.
@@ -609,9 +610,9 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
     return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device, horizon, forget)
 
 
-def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False):
+def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
-    with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness."""
+    with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats: see forage2d.run."""
     if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
@@ -623,7 +624,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
                         gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
-                        collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision)
+                        collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision,
+                        stats=stats)
 
 
 def evolve(args):
@@ -639,13 +641,19 @@ def evolve(args):
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
-                             ("gap", None), ("collision", None)):
+                             ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP)):
             setattr(args, key, saved.get(key, default))
+        if args.budget is not None:
+            rows = (out / "price.csv").read_text().split()[1:]
+            args.collision = float(rows[-1].split(",")[1]) if rows else args.collision or 0.0
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
+        if args.budget is not None:
+            args.collision = args.collision or 0.0
+            (out / "price.csv").write_text("generation,collision,touching\n")
         start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
                  else np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
         if args.agent == "reflex":
@@ -664,12 +672,22 @@ def evolve(args):
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
         candidates = es.ask()
+        stats = {}
         fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device,
-                      hints=True).mean(axis=1)
+                      hints=True, stats=stats).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
+        if args.budget is not None:
+            # A budget, not a fixed price: the price of touching rises while the population touches more than the
+            # budget (s per episode) and falls while it touches less (a Lagrange multiplier, updated every generation).
+            touching = float(stats["contact"].mean())
+            args.collision = max(0.0, args.collision + args.price_step * (touching - args.budget))
+            with open(out / "price.csv", "a") as f:
+                f.write(f"{generation},{args.collision:.6f},{touching:.2f}\n")
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
-            value = float(run(model, np.asarray(es.mean), TEST_SEEDS, args, robust=args.robust,
+            # With a budget the price moves, so the champion is chosen at the usual price.
+            judged = argparse.Namespace(**{**vars(args), "collision": None}) if args.budget is not None else args
+            value = float(run(model, np.asarray(es.mean), TEST_SEEDS, judged, robust=args.robust,
                               device=args.device).mean())
             test = f"{value:.4f}"
             if value > best_test:
@@ -772,6 +790,11 @@ def main():
     e.add_argument("--alone", dest="changing", action="store_const", const="alone",
                    help="every episode one tag by a barrier (experiment 4's world): can the brain learn to search?")
     e.add_argument("--gap", type=float, help="the barriers' gap (m; default forage2d.BARRIER_GAP): a wider one is easier")
+    e.add_argument("--budget", type=float,
+                   help="seconds touching allowed per episode: the price of touching (starting at --collision, or 0) "
+                        "then moves every generation to keep the population's mean touching near it")
+    e.add_argument("--price-step", type=float, default=PRICE_STEP,
+                   help="with --budget, how fast the price moves (per generation, per second over the budget)")
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
     e.add_argument("--frontier", action="store_true",

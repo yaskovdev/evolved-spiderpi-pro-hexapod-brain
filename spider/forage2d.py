@@ -255,7 +255,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION):
+        collision=COLLISION, stats=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -268,7 +268,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
-    larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching.
+    larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching; stats, a
+    dict if given, gets each episode's seconds touching ("contact", brains x seeds).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -422,6 +423,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 track[key].append(np.array(value).copy())
     fitness = (lived / 60 - collision * contact + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
+    if stats is not None:
+        stats["contact"] = contact.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness
