@@ -284,7 +284,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT,
+        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -303,7 +303,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     dict if given, gets each episode's seconds touching ("contact", brains x seeds); standoff: the food out in the
     room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
     can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
-    tag, its centre DOCK m out, pad m in radius, which never runs out): the robot charges while its centre is on the
+    tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
@@ -423,7 +423,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
             if pad is not None:
-                dock = tags + DOCK * normals
+                dock = tags + dock_out * normals
                 d = np.where(gone > 0, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
                 on = alive & (d.min(axis=1) < pad) & (np.abs(command).max(axis=1) < still)
                 # A meal is a docking; the battery fills while it stays.
