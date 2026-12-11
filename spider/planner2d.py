@@ -397,7 +397,9 @@ class Planner:
         d, err = self.to_food(pos, heading)
         d = torch.where(self.known, d, torch.full_like(d, 1e3))
         nearest = d.argmin(-1)
-        ate = battery > self.battery + 0.01 if self.battery is not None else torch.zeros_like(seen)
+        # Food eaten is gone for a while, unless the world's food never runs out (a dock).
+        ate = (battery > self.battery + 0.01 if self.battery is not None and o.get("vanishes", True) else
+               torch.zeros_like(seen))
         there = (d.gather(1, nearest[:, None])[:, 0] < 0.25) & (err.gather(1, nearest[:, None])[:, 0] < 0.3) & ~seen
         gone = ate | there
         # Found empty where it should be (counted once a visit: while it is not yet given up on): one more miss in a
@@ -623,10 +625,11 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None):
+        standoff=None, dock=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats and share: see
-    forage2d.run; standoff: forage2d.run's, if not args.standoff."""
+    forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
+    args' (--pad, --rest, --charge)."""
     if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -641,7 +644,21 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
                         collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision,
                         stats=stats, share=share,
-                        standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff)
+                        standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff,
+                        **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
+
+
+# The dock's settings that start from the old food (a generous plate, any move, filling at once) when ramped.
+DOCK_START = (0.5, 1.0, forage2d.EAT)
+
+
+def docking(args, progress):
+    """The dock (forage2d.run's pad, still, charge) progress (0 to 1) of the way from DOCK_START to args'; no
+    --pad: the old food."""
+    if getattr(args, "pad", None) is None:
+        return None, 1.0, forage2d.EAT
+    target = (args.pad, args.rest, args.charge)
+    return tuple(a + progress * (b - a) for a, b in zip(DOCK_START, target))
 
 
 def evolve(args):
@@ -658,7 +675,8 @@ def evolve(args):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
                              ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
-                             ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None)):
+                             ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
+                             ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -696,8 +714,9 @@ def evolve(args):
         share = 0.5 * min(1.0, generation / args.ramp) if args.ramp else 0.5
         # The food moves out from the walls gradually too, if asked: from the wall to args.standoff (m).
         standoff = (args.standoff or 0.0) * (min(1.0, generation / args.standoff_ramp) if args.standoff_ramp else 1.0)
+        dock = docking(args, min(1.0, generation / args.dock_ramp) if args.dock_ramp else 1.0)
         fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device,
-                      hints=True, stats=stats, share=share, standoff=standoff).mean(axis=1)
+                      hints=True, stats=stats, share=share, standoff=standoff, dock=dock).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         if args.budget is not None:
             # A budget, not a fixed price: the price of touching rises while the population touches more than the
@@ -740,7 +759,8 @@ def settings(brain, args):
                 saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
-                         ("hidden", None), ("ramp", None), ("standoff", 0.0)):
+                         ("hidden", None), ("ramp", None), ("standoff", 0.0),
+                         ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -827,6 +847,14 @@ def main():
                    help="the food out in the room: every tag on a post this far (m) from its wall (the test's too)")
     e.add_argument("--standoff-ramp", type=int,
                    help="with --standoff, the tags move out from the walls gradually, over this many generations")
+    e.add_argument("--pad", type=float,
+                   help="the food a charging dock: a plate this wide (radius, m) in front of each tag, never running out")
+    e.add_argument("--rest", type=float, default=1.0,
+                   help="with --pad, it charges only moving less than this (of any command, 0 to 1): lying down")
+    e.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
+    e.add_argument("--dock-ramp", type=int,
+                   help="with --pad, the dock goes gradually from the old food (plate 0.5 m, any move, filling at "
+                        "once) to --pad, --rest and --charge, over this many generations")
     e.add_argument("--budget", type=float,
                    help="seconds touching allowed per episode: the price of touching (starting at --collision, or 0) "
                         "then moves every generation to keep the population's mean touching near it")
@@ -881,6 +909,9 @@ def main():
                        help="score with half the episodes --roam, half --alone")
         s.add_argument("--gap", type=float, help="the barriers' gap (m)")
         s.add_argument("--standoff", type=float, help="every tag this far (m) from its wall")
+        s.add_argument("--pad", type=float, help="the food a dock: its plate's radius (m)")
+        s.add_argument("--rest", type=float, help="with --pad: charging only moving less than this")
+        s.add_argument("--charge", type=float, help="with --pad: seconds to fill from empty")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")

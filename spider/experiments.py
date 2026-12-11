@@ -21,7 +21,7 @@ def episode(seed, **world):
              planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(z["params"]), 1, w.life,
                                    hidden=w.hidden))
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=w.regrow, margin=w.margin, foods=w.foods, heat=True,
-                            life=w.life, seconds=SECONDS, agent=agent, **{"standoff": w.standoff, **world})
+                            life=w.life, seconds=SECONDS, agent=agent, **{"standoff": w.standoff, "pad": w.pad, "still": w.rest, "charge": w.charge, **world})
     (half, _, _), tags, normals = forage2d.world([seed], w.foods)
     tags = tags + world.get("standoff", w.standoff) * normals
     track = {k: v[0] for k, v in track.items()}

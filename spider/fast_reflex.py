@@ -345,7 +345,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2) if known[r, k] else 1e3
             if d < best:
                 nearest, best = k, d
-        ate = has_battery and battery_now[r] > battery[r] + 0.01
+        # Food eaten is gone for a while, unless the world's food never runs out (a dock: flags[2] 0).
+        ate = has_battery and flags[2] == 1 and battery_now[r] > battery[r] + 0.01
         there = best < 0.25 and abs(wrap(hd - food[r, nearest, 2])) < 0.3 and which[r] < 0
         if there and until[r, nearest] <= now:
             misses[r, nearest] += 1
@@ -482,17 +483,18 @@ class FastReflex:
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
-        self.battery, self.flags = np.zeros(n), np.zeros(2, np.int64)
+        self.battery, self.flags = np.zeros(n), np.zeros(3, np.int64)
         self.command = np.zeros((n, 3))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3)), np.zeros((n, inputs))
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
+        self.flags[2] = o.get("vanishes", True)
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
              self.command, self.pupil, self.lead, self.taught, self.sensed)
-        self.flags[:] = 1
+        self.flags[:2] = 1
         return self.command.copy()

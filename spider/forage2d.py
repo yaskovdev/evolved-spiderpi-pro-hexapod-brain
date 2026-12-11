@@ -46,6 +46,8 @@ EFFORT = 0.5
 EAT = 3.0
 EAT_RANGE = 0.5
 REGROW = 60.0
+# A dock's plate: its centre this far (m) out from its tag, where the robot stands clear of the wall.
+DOCK = 0.42
 CAMERA_X = 0.1
 FIELD = math.radians(30.0)
 REACH = 2.0
@@ -282,7 +284,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None, share=0.5, standoff=0.0):
+        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -299,7 +301,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching; stats, a
     dict if given, gets each episode's seconds touching ("contact", brains x seeds); standoff: the food out in the
     room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
-    can eat without coming near the wall.
+    can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
+    tag, its centre DOCK m out, pad m in radius, which never runs out): the robot charges while its centre is on the
+    plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -379,6 +383,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     overheated = np.zeros(n, bool)
     gone = np.zeros((n, foods))
     eating = np.zeros(n)
+    docked = np.zeros(n, bool)
     alive = np.ones(n, bool)
     lived = np.zeros(n)
     contact = np.zeros(n)
@@ -410,10 +415,20 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
-            at = seen & (distance < EAT_RANGE)
-            eating = np.where(at, eating + DECIDE, 0.0)
-            ate = alive & (eating >= EAT)
-            if ate.any():
+            if pad is not None:
+                dock = tags + DOCK * normals
+                d = np.where(gone > 0, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
+                on = alive & (d.min(axis=1) < pad) & (np.abs(command).max(axis=1) < still)
+                # A meal is a docking; the battery fills while it stays.
+                ate = on & ~docked
+                docked = on
+                battery[on] = np.minimum(1.0, battery[on] + DECIDE / charge)
+                meals += ate
+            else:
+                at = seen & (distance < EAT_RANGE)
+                eating = np.where(at, eating + DECIDE, 0.0)
+                ate = alive & (eating >= EAT)
+            if pad is None and ate.any():
                 rows = np.nonzero(ate)[0]
                 battery[rows] = 1.0
                 gone[rows, which[rows]] = regrow
@@ -429,7 +444,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             else:
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
                 command = np.asarray(agent(dict(
-                    time=step * DT, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
+                    time=step * DT, vanishes=pad is None, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
                     distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
                     temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy())), float)
