@@ -645,6 +645,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision,
                         stats=stats, share=share,
                         standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff,
+                        camera_lag=getattr(args, "camera_lag", None) or 0.0,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -676,7 +677,8 @@ def evolve(args):
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
                              ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
-                             ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None)):
+                             ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
+                             ("camera_lag", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -852,6 +854,7 @@ def main():
     e.add_argument("--rest", type=float, default=1.0,
                    help="with --pad, it charges only moving less than this (of any command, 0 to 1): lying down")
     e.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
+    e.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
     e.add_argument("--dock-ramp", type=int,
                    help="with --pad, the dock goes gradually from the old food (plate 0.5 m, any move, filling at "
                         "once) to --pad, --rest and --charge, over this many generations")
@@ -912,6 +915,7 @@ def main():
         s.add_argument("--pad", type=float, help="the food a dock: its plate's radius (m)")
         s.add_argument("--rest", type=float, help="with --pad: charging only moving less than this")
         s.add_argument("--charge", type=float, help="with --pad: seconds to fill from empty")
+        s.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default=default_device())
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")

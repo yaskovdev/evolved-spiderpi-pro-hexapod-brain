@@ -284,7 +284,8 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT):
+        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT,
+        camera_lag=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -304,6 +305,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
     tag, its centre DOCK m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
+    camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
+    the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -398,6 +401,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
                                  "overheated", "gone", "tags", "centres", "radii")}
     every = round(DECIDE / DT)
+    lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
+    views = []
     for step in range(round(seconds / DT)):
         for i, which in removals.get(step, []):
             gone[np.arange(i, n, s)[:, None], which] = np.inf
@@ -408,9 +413,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         for i, up in raising.get(step, []):
             discs.radii[i::s, -len(up):] = up * BARRIER_POST
         ate = np.zeros(n, bool)
+        if camera_lag:
+            views = (views + [camera(discs, tags, normals, gone > 0, rng)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
-            seen, bearing, distance, which = camera(discs, tags, normals, gone > 0, rng)
+            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, gone > 0, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
@@ -434,6 +441,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 gone[rows, which[rows]] = regrow
                 eating[rows] = 0.0
                 meals += ate
+            if camera_lag:
+                back = np.minimum(lag_steps + (rng.random(n) < lag_part), len(views) - 1)
+                seen, bearing, distance, which = (np.stack(v)[-1 - back, np.arange(n)] for v in zip(*views))
             if agent is None:
                 x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
                                     np.where(seen, bearing / FIELD, 0)[:, None],
@@ -450,6 +460,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy())), float)
             bumped[:] = False
             command[~alive | overheated] = 0.0
+            if camera_lag:
+                seen, bearing, distance, which = views[-1]
         dead = ~alive
         if dead.any():
             pos, heading = discs.pos.copy(), np.array(discs.heading, float).copy()
