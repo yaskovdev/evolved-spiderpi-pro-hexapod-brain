@@ -1,7 +1,7 @@
 #!/bin/bash
-# Run on the Mac: exits as soon as any machine runs fewer evolutions than when it started (a run finished or died), so
-# whoever waits on it (an agent's background command) learns at once that a machine needs new work. Polls every 2
-# minutes. Hosts are ssh names of the PCs (default pc1 pc2); the Mac's own runs are counted too.
+# Run on the Mac: exits as soon as any machine runs fewer evolutions than when it started (a run finished or died), or a
+# PC has not answered three polls in a row, so whoever waits on it (an agent's background command) learns at once that
+# a machine needs attention. Polls every 2 minutes. Hosts are ssh names of the PCs (default pc1 pc2); the Mac's own runs are counted too.
 hosts=${@:-pc1 pc2}
 count() {
   echo -n "$(pgrep -f "^[^ ]*python[^ ]* (-u )?-m spider\.(planner2d evolve|evolve)" | wc -l | tr -d ' ')"
@@ -12,10 +12,16 @@ count() {
   done
 }
 start=($(count)); echo "start: mac $hosts = ${start[*]}"
+silent=()
 while sleep 120; do
   now=($(count))
   for i in "${!start[@]}"; do
-    [[ ${now[$i]} == - ]] && continue
+    if [[ ${now[$i]} == - ]]; then
+      silent[$i]=$(( ${silent[$i]:-0} + 1 ))
+      if (( silent[i] >= 3 )); then echo "$(date +%H:%M) no answer: ${start[*]} -> ${now[*]}"; exit 0; fi
+      continue
+    fi
+    silent[$i]=0
     if (( now[i] < start[i] || now[i] == 0 )); then echo "$(date +%H:%M) changed: ${start[*]} -> ${now[*]}"; exit 0; fi
   done
 done
