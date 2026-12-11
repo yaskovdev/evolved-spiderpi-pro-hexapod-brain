@@ -777,23 +777,30 @@ def brain_params(args):
     return np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
 
 
+# score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
+EPISODE_BASE = 2_000_000
+
+
 def score(args):
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
     params = brain_params(args)
+    # Evolution's 16 test seeds give a standard error of about 20 (experiment 44): by default many more arenas.
+    seeds = list(range(EPISODE_BASE, EPISODE_BASE + args.episodes)) if args.episodes else TEST_SEEDS
     for robust in (False, True):
-        fitness, track = run(model, params, TEST_SEEDS, args, record=True, robust=robust, device=args.device)
+        fitness, track = run(model, params, seeds, args, record=True, robust=robust, device=args.device)
+        error = fitness.std() / np.sqrt(fitness.size)
         lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
         touched = track["touched"].sum(axis=1) * forage2d.DT
         hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
-        print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f}: lived {lived.mean():.0f} s of "
+        print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
               f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s, overheated {hot.mean():.0f}"
               f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
     # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
     # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
-    print(f"{'still':8} test {np.mean(still / 60):.3f}: lived {still.mean():.0f} s standing, 0 meals", flush=True)
+    print(f"{'still':8} test {np.mean(still / 60):.3f} ± {np.std(still / 60) / np.sqrt(still.size):.3f}: lived {still.mean():.0f} s standing, 0 meals", flush=True)
 
 
 def show(args):
@@ -893,6 +900,9 @@ def main():
         s = sub.add_parser(name)
         s.add_argument("brain", help="a champion.npz, 'start' for the planner's hand-set weights or 'hand' for the "
                                       "baseline's untuned rules")
+        if name == "score":
+            s.add_argument("--episodes", type=int, default=1024,
+                           help=f"arenas from {EPISODE_BASE}; 0: evolution's {len(TEST_SEEDS)} test seeds")
         if name == "show":
             s.add_argument("svg")
             s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
@@ -921,7 +931,9 @@ def main():
         s.add_argument("--dock-out", type=float, help="with --pad: the plate's centre this far (m) from its tag")
         s.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
-        s.add_argument("--device", default=default_device())
+        s.add_argument("--device", default="cpu",
+                       help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
+                            "rounding sends them apart (experiment 44)")
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
     args = parser.parse_args()
