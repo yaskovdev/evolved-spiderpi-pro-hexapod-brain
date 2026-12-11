@@ -56,6 +56,22 @@ APPROACH = 0.42
 RINGS = ((0.03, 1.0),)
 STARVE = 100.0
 PRICE_STEP = 1e-6  # with a budget: 590 s over it raises the price of touching by about 0.0006 a generation
+# --price-control: the touching smoothed over about this many generations; the price's logarithm moves by PRICE_I a
+# generation times the relative error (clipped to ±1), plus PRICE_P times it at once; never below PRICE_FLOOR.
+PRICE_SMOOTH, PRICE_P, PRICE_I, PRICE_FLOOR = 20, 0.5, 0.02, 1e-3
+
+
+def control_price(state, touching, budget):
+    """--price-control's step: state (smoothed touching, the integral of the log price, or None at first) and the
+    population's touching this generation to the new state and price. A PI controller on the log of the price, so it
+    moves by percents (fast from a small price, never to below 0) on a smoothed touching, so the noise of one
+    generation does not drive it; the proportional part pulls it back as soon as the touching falls, before the
+    integral has wound up (40's overshoot)."""
+    smoothed, integral = state
+    smoothed = touching if smoothed is None else smoothed + (touching - smoothed) / PRICE_SMOOTH
+    error = float(np.clip((smoothed - budget) / budget, -1.0, 1.0))
+    integral += PRICE_I * error
+    return (smoothed, integral), max(PRICE_FLOOR, float(np.exp(integral + PRICE_P * error)))
 DRIVES = ("safety", "hunger", "heat", "effort", "novelty", "curiosity")
 FEATURES = 4
 # A start for evolution: safety strong, hunger growing as the battery empties, heat and effort mild, some novelty.
@@ -677,6 +693,7 @@ def evolve(args):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
                              ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
+                             ("price_control", False),
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
                              ("camera_lag", None), ("dock_out", None)):
@@ -684,6 +701,10 @@ def evolve(args):
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
             args.collision = float(rows[-1].split(",")[1]) if rows else args.collision or 0.0
+            if args.price_control:
+                last = rows[-1].split(",") if rows else None
+                control = ((float(last[3]), float(last[4])) if last else
+                           (None, float(np.log(max(args.collision, PRICE_FLOOR)))))
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
@@ -691,7 +712,9 @@ def evolve(args):
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         if args.budget is not None:
             args.collision = args.collision or 0.0
-            (out / "price.csv").write_text("generation,collision,touching\n")
+            (out / "price.csv").write_text("generation,collision,touching" +
+                                           (",smoothed,integral" if args.price_control else "") + "\n")
+            control = (None, float(np.log(max(args.collision, PRICE_FLOOR))))
         start = (np.load(args.init)["params"] if args.init else
                  np.zeros(reflex_size(hidden=args.hidden)) if args.agent == "reflex" else
                  np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
@@ -725,9 +748,14 @@ def evolve(args):
             # A budget, not a fixed price: the price of touching rises while the population touches more than the
             # budget (s per episode) and falls while it touches less (a Lagrange multiplier, updated every generation).
             touching = float(stats["contact"].mean())
-            args.collision = max(0.0, args.collision + args.price_step * (touching - args.budget))
+            if args.price_control:
+                control, args.collision = control_price(control, touching, args.budget)
+                extra = f",{control[0]:.2f},{control[1]:.6f}"
+            else:
+                args.collision = max(0.0, args.collision + args.price_step * (touching - args.budget))
+                extra = ""
             with open(out / "price.csv", "a") as f:
-                f.write(f"{generation},{args.collision:.6f},{touching:.2f}\n")
+                f.write(f"{generation},{args.collision:.6f},{touching:.2f}{extra}\n")
         test = ""
         if generation % 10 == 0 or es.countiter == args.generations:
             # With a budget the price moves, so the champion is chosen at the usual price.
@@ -873,6 +901,9 @@ def main():
                         "then moves every generation to keep the population's mean touching near it")
     e.add_argument("--price-step", type=float, default=PRICE_STEP,
                    help="with --budget, how fast the price moves (per generation, per second over the budget)")
+    e.add_argument("--price-control", action="store_true",
+                   help="with --budget, the price set by a controller on the smoothed touching (control_price) "
+                        "instead of --price-step: meta-experiment 47")
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
     e.add_argument("--frontier", action="store_true",
