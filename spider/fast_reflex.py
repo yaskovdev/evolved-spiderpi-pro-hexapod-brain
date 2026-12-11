@@ -269,8 +269,10 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command):
-    """One decision of every robot: remembers what it senses, then gives its command (into command)."""
+         y_std, command, pupil, lead, taught, sensed):
+    """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
+    the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
+    sensed, and a robot obeys the rules where lead, else the network."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -397,7 +399,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 way = wrap(math.atan2(blocks[near % BLOCKS] - py, blocks[near // BLOCKS] - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
         stopped = 1.0 - overheated[r]
-        if rule_set.shape[1] > 0:
+        teacher = rule_set.shape[1] > 0
+        if teacher:
             out = np.zeros(3)
             fx = blocks[near // BLOCKS] if far < np.inf else 0.0
             fy = blocks[near % BLOCKS] if far < np.inf else 0.0
@@ -406,12 +409,15 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
             for a in range(3):
                 command[r, a] = out[a] * stopped
-        elif with_path:
+                taught[r, a] = command[r, a]
+        if with_path and (pupil or not teacher):
             tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
             if not has and frontier and far < np.inf:
                 tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
             path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier)
-        if rule_set.shape[1] == 0:
+        if pupil or not teacher:
+            for i in range(inputs):
+                sensed[r, i] = x[i]
             for q in range(REFLEX_HIDDEN):
                 x[inputs + q] = h[r, q]
             for q in range(REFLEX_HIDDEN):
@@ -419,11 +425,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 for i in range(len(x)):
                     s += w_in[r, q, i] * x[i]
                 h[r, q] = math.tanh(s)
-            for a in range(3):
-                s = w_out[r, a, 0]
-                for q in range(REFLEX_HIDDEN):
-                    s += w_out[r, a, q + 1] * h[r, q]
-                command[r, a] = math.tanh(s) * stopped
+            if not (teacher and lead[r]):
+                for a in range(3):
+                    s = w_out[r, a, 0]
+                    for q in range(REFLEX_HIDDEN):
+                        s += w_out[r, a, q + 1] * h[r, q]
+                    command[r, a] = math.tanh(s) * stopped
         # What it expects the command to do, for the next surprise.
         features = np.empty(8)
         for a in range(3):
@@ -439,12 +446,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life, hand=False):
-        """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights."""
+    def __init__(self, model, params, copies, life, hand=False, rules=None):
+        """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
+        (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
+        call leaves the rules' commands in taught and the network's inputs in sensed."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
         self.rules = np.ascontiguousarray(params) if hand else np.zeros((n, 0))
+        self.pupil = rules is not None
+        if self.pupil:
+            self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
         self.frontier, self.path, self.forgetting = planner2d.layout(params.shape[1])
@@ -470,6 +482,7 @@ class FastReflex:
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery, self.flags = np.zeros(n), np.zeros(2, np.int64)
         self.command = np.zeros((n, 3))
+        self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3)), np.zeros((n, inputs))
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
@@ -478,6 +491,6 @@ class FastReflex:
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
-             self.command)
+             self.command, self.pupil, self.lead, self.taught, self.sensed)
         self.flags[:] = 1
         return self.command.copy()

@@ -1,0 +1,158 @@
+"""
+Teaches the reflex (planner2d's reflex with memory, frontier and way) the hand-written rules' behaviour by gradient
+descent, so that evolution can start from a careful brain instead of from scratch (experiment 25).
+
+DAgger (Ross et al. 2011): every round, robots run whole episodes; in each a coin with the rules' share decides whether
+the rules or the pupil (the network) drives the robot, but the rules always say what they would do. The network's
+inputs and the rules' commands are kept from every round, and the network is trained on all of them: so it also learns
+what to do where its own mistakes take it, which copying the rules' episodes alone (behavioural cloning, the first
+round) would never show it. The rules' share halves every round.
+
+  python -m spider.distil --teacher hand --alone --gap 1 --life 600 --run runs/NAME
+"""
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from spider import forage2d, planner2d, provenance
+from spider.fast_reflex import FastReflex
+from spider.world2d import TEST_SEEDS
+
+REFLEX_HIDDEN = planner2d.REFLEX_HIDDEN
+
+
+class Recorder:
+    """A pupil (FastReflex with the rules) that keeps, every decision, the network's inputs and hidden state before it,
+    the rules' command, and whether the command counts (alive and not overheated: then any command is zero)."""
+
+    def __init__(self, pupil):
+        self.pupil, self.copies, self.life = pupil, pupil.copies, pupil.life
+        self.x, self.h, self.y, self.m = [], [], [], []
+
+    def __call__(self, o):
+        h = self.pupil.h.copy()
+        command = self.pupil(o)
+        self.x.append(self.pupil.sensed.astype(np.float32))
+        self.h.append(h.astype(np.float32))
+        self.y.append(self.pupil.taught.astype(np.float32))
+        self.m.append(np.asarray(o["alive"]) & ~np.asarray(o["overheated"]))
+        return command
+
+    def data(self):
+        """Robots x decisions x ... arrays."""
+        return tuple(np.stack(v, 1) for v in (self.x, self.h, self.y, self.m))
+
+
+def episodes(model, params, rules, seeds, share, args, rng):
+    pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
+                       rules=np.repeat(rules[None], len(seeds), 0))
+    pupil.lead[:] = rng.random(len(seeds)) < share
+    recorder = Recorder(pupil)
+    forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
+                 heat=True, life=args.life, seconds=args.seconds, agent=recorder, changing=args.changing,
+                 gap=args.gap or forage2d.BARRIER_GAP)
+    return recorder.data()
+
+
+def unpack(params, inputs):
+    k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
+    return (params[:k].reshape(REFLEX_HIDDEN, inputs + REFLEX_HIDDEN),
+            params[k:k + 3 * (REFLEX_HIDDEN + 1)].reshape(3, REFLEX_HIDDEN + 1))
+
+
+def train(params, data, inputs, args):
+    """Fits the network to the rules' commands: truncated back-propagation through time over windows of args.window
+    decisions, each starting from the hidden state the network had there."""
+    w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True) for w in unpack(params, inputs))
+    x, h, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
+    t = x.shape[1] // args.window * args.window
+    windows = lambda a: a[:, :t].reshape(a.shape[0] * (t // args.window), args.window, *a.shape[2:])
+    x, y, m = windows(x), windows(y), windows(m).float()
+    h = h[:, :t:args.window].reshape(-1, REFLEX_HIDDEN)
+    keep = m.sum(1) > 0
+    x, y, m, h = x[keep], y[keep], m[keep], h[keep]
+    optimiser = torch.optim.Adam([w_in, w_out], lr=args.lr)
+    for epoch in range(args.epochs):
+        order = torch.randperm(len(x))
+        total = 0.0
+        for b in range(0, len(x), args.batch):
+            i = order[b:b + args.batch]
+            state, loss = h[i], 0.0
+            for s in range(args.window):
+                state = torch.tanh(torch.cat([x[i, s], state], -1) @ w_in.T)
+                out = torch.tanh(torch.cat([torch.ones(len(i), 1), state], -1) @ w_out.T)
+                loss = loss + (((out - y[i, s]) ** 2).sum(-1) * m[i, s]).sum()
+            loss = loss / m[i].sum().clamp(min=1)
+            optimiser.zero_grad()
+            loss.backward()
+            optimiser.step()
+            total += loss.item() * len(i)
+        if epoch % 10 == 0 or epoch == args.epochs - 1:
+            print(f"  epoch {epoch}: loss {total / len(x):.4f}", flush=True)
+    return np.concatenate([w_in.detach().numpy().ravel(), w_out.detach().numpy().ravel()])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned) or a hand agent's champion.npz")
+    p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way); "
+                                  "default small random weights")
+    p.add_argument("--model", default="gaits/self-model1.npz")
+    p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
+    p.add_argument("--gap", type=float)
+    p.add_argument("--life", type=float, default=600.0)
+    p.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
+    p.add_argument("--foods", type=int, default=4)
+    p.add_argument("--regrow", type=float, default=30.0)
+    p.add_argument("--margin", type=float, default=0.06)
+    p.add_argument("--robust", type=float, default=0.5)
+    p.add_argument("--rounds", type=int, default=8)
+    p.add_argument("--episodes", type=int, default=64, help="episodes every round")
+    p.add_argument("--epochs", type=int, default=40)
+    p.add_argument("--window", type=int, default=50)
+    p.add_argument("--batch", type=int, default=256)
+    p.add_argument("--lr", type=float, default=3e-3)
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--run", required=True)
+    args = p.parse_args()
+    out = Path(args.run)
+    provenance.record(out)
+    args.agent, args.frontier, args.path, args.forgetting = "reflex", True, True, False
+    (out / "args.json").write_text(json.dumps(vars(args), indent=2))
+    torch.set_num_threads(args.threads)
+    import numba
+    numba.set_num_threads(min(args.threads, numba.config.NUMBA_NUM_THREADS))
+    rng = np.random.default_rng(args.seed)
+    torch.manual_seed(args.seed)
+    model = planner2d.Model(args.model)
+    rules = np.zeros(planner2d.RULES) if args.teacher == "hand" else np.load(args.teacher)["params"]
+    size = planner2d.reflex_size(frontier=True, path=True)
+    inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    params = (planner2d.grow(np.load(args.init)["params"], True, True) if args.init
+              else rng.normal(0, 0.1, size))
+    data, best = [], -float("inf")
+    (out / "rounds.csv").write_text("round,share,loss_epochs,test,seconds\n")
+    for k in range(args.rounds):
+        start = time.time()
+        share = 0.5 ** k
+        seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
+        data.append(episodes(model, params, rules, seeds, share, args, rng))
+        params = train(params, data, inputs, args)
+        test = float(planner2d.run(model, params, TEST_SEEDS, args, robust=args.robust).mean())
+        if test > best:
+            best = test
+            np.savez(out / "champion.npz", params=params, generation=k, test=test)
+        np.savez(out / f"round{k}.npz", params=params, generation=k, test=test)
+        with open(out / "rounds.csv", "a") as f:
+            f.write(f"{k},{share:.4f},{args.epochs},{test:.4f},{time.time() - start:.1f}\n")
+        print(f"round {k}: rules' share {share:.3f}, test {test:.3f} ({time.time() - start:.0f} s)", flush=True)
+    print(f"Best test {best:.4f}, champion in {out}/champion.npz")
+
+
+if __name__ == "__main__":
+    main()
