@@ -145,12 +145,17 @@ class FakeBoard:
     def bus_servo_set_position(self, seconds, positions):
         self.sim.sync()
         for servo, pulse in positions:
+            # The arm (servos 21-25) is not in the model.
+            if servo not in SERVOS:
+                continue
             i = SERVOS.index(servo)
             self.sim.pending.append((self.sim.d.time + SERVO_DELAY, i, (pulse - B[i]) / K[i]))
 
     def bus_servo_read_position(self, servo):
         time.sleep(0.002)
         self.sim.sync()
+        if servo not in SERVOS:
+            return [500]
         i = SERVOS.index(servo)
         return [int(round(K[i] * self.sim.d.qpos[7 + i] + B[i]))]
 
