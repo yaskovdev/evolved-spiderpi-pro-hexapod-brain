@@ -4,7 +4,7 @@
 # minutes. Hosts are ssh names of the PCs (default pc1 pc2); the Mac's own runs are counted too.
 hosts=${@:-pc1 pc2}
 count() {
-  echo -n "$(pgrep -f "planner2d evolve|spider.evolve" | wc -l | tr -d ' ')"
+  echo -n "$(pgrep -f "^[^ ]*python[^ ]* (-u )?-m spider\.(planner2d evolve|evolve)" | wc -l | tr -d ' ')"
   for h in $hosts; do
     n=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" 'wsl -d Ubuntu-22.04 -- bash ~/spider-status' 2>/dev/null \
       | sed -n 's/^running: //p')
