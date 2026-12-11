@@ -308,7 +308,7 @@ def planner_brain(args, params):
 
     def make():
         if world.agent in ("reflex", "hand"):
-            return planner2d.make_reflex(model, np.atleast_2d(params), 1, world.life)
+            return planner2d.make_reflex(model, np.atleast_2d(params), 1, world.life, hidden=world.hidden)
         return planner2d.make_planner(model, params, [args.seed], world.life)
 
     gap = getattr(world, "gap", None) or forage2d.BARRIER_GAP

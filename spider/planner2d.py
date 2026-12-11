@@ -66,23 +66,20 @@ START[2, 2] = 2.0
 START[4, 3] = -1.0
 PARAMETERS = START.size + 1
 TAG_LIMIT = 4
+# The reflex's network: REFLEX_HIDDEN recurrent units unless its run says otherwise (evolve's --hidden, saved in the
+# run's args.json); a brain from before that has its number read from how many params it has (see layout).
 REFLEX_HIDDEN = 8
 REFLEX_INPUTS = 17
-REFLEX_PARAMETERS = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1)
 # The frontier: blocks of the map BLOCK cells wide that the camera has looked at less than UNLOOKED of; the reflex can
 # also sense the nearest (whether any, how far, which way).
 BLOCK = 4
 UNLOOKED = 0.5
 FRONTIER_INPUTS = 4
-FRONTIER_PARAMETERS = REFLEX_HIDDEN * (REFLEX_INPUTS + FRONTIER_INPUTS + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1)
 
 
-def with_frontier(params):
+def with_frontier(params, hidden=None):
     """A reflex's params with zero weights from the frontier's inputs: it behaves as before until they evolve."""
-    k = REFLEX_HIDDEN * (REFLEX_INPUTS + REFLEX_HIDDEN)
-    w_in = params[:k].reshape(REFLEX_HIDDEN, REFLEX_INPUTS + REFLEX_HIDDEN)
-    w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
-    return np.concatenate([w_in.ravel(), params[k:]])
+    return grow(params, frontier=True, hidden=hidden)
 
 
 # Forgetting: a reflex's last FORGET_PARAMETERS params are its guess of how long eaten food takes to come back (60 *
@@ -103,36 +100,49 @@ PATH_INPUTS = 3
 RULES = 12
 
 
-def reflex_size(frontier=False, path=False, forgetting=False):
-    """How many params a reflex with these senses has."""
+def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN):
+    """How many params a reflex with these senses and hidden units has."""
     inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path
-    return REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN) + 3 * (REFLEX_HIDDEN + 1) + FORGET_PARAMETERS * forgetting
+    return hidden * (inputs + hidden) + 3 * (hidden + 1) + FORGET_PARAMETERS * forgetting
 
 
-def layout(size):
-    """(frontier, path, forgetting) of a reflex with size params."""
-    for kind in np.ndindex(2, 2, 2):
-        if reflex_size(*map(bool, kind)) == size:
-            return tuple(map(bool, kind))
-    raise ValueError(f"no reflex has {size} params")
+def layout(size, hidden=None):
+    """(frontier, path, forgetting, hidden) of a reflex with size params (and hidden units, if known). A few sizes fit
+    two networks (16 units and no senses beyond the forager's have as many params as 14 with them all): unless hidden
+    says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
+    fits = [(*map(bool, kind), h) for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
+            for kind in np.ndindex(2, 2, 2) if reflex_size(*map(bool, kind), hidden=h) == size]
+    if len(fits) > 1:
+        fits = ([f for f in fits if f[3] == REFLEX_HIDDEN] or [f for f in fits if f[3] & (f[3] - 1) == 0] or fits)
+    if len(fits) != 1:
+        raise ValueError(f"no reflex has {size} params" + (f" and {hidden} hidden units" if hidden else "") if not fits
+                         else f"{size} params fit reflexes of {[f[3] for f in fits]} hidden units: say which")
+    return fits[0]
 
 
-def grow(params, frontier=False, path=False, forgetting=False):
-    """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params): it behaves
-    as before until they evolve."""
-    has = layout(len(params))
+def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None):
+    """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params) and, if hidden
+    is more units than it has (has_hidden, else read from its size), the new units with zero weights in and out: it
+    behaves exactly as before until they evolve."""
+    *has, units = layout(len(params), has_hidden)
+    hidden = hidden or units
+    if hidden < units:
+        raise ValueError(f"a reflex of {units} hidden units cannot shrink to {hidden}")
     want = [a or b for a, b in zip(has, (frontier, path, forgetting))]
     inputs = REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1]
-    k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
-    w_in = params[:k].reshape(REFLEX_HIDDEN, inputs + REFLEX_HIDDEN)
-    rest = params[k:len(params) - FORGET_PARAMETERS * has[2]]
+    k = units * (inputs + units)
+    w_in = params[:k].reshape(units, inputs + units)
+    w_out = params[k:k + 3 * (units + 1)].reshape(3, units + 1)
     if want[0] and not has[0]:
         w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
     if want[1] and not has[1]:
         at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0]
         w_in = np.insert(w_in, [at] * PATH_INPUTS, 0.0, axis=1)
+    # New units: no weights in (so they stay at tanh(0) = 0), none from them to the others or to the commands.
+    w_in = np.pad(w_in, ((0, hidden - units), (0, hidden - units)))
+    w_out = np.pad(w_out, ((0, 0), (0, hidden - units)))
     forget = params[len(params) - FORGET_PARAMETERS:] if has[2] else np.zeros(FORGET_PARAMETERS * want[2])
-    return np.concatenate([w_in.ravel(), rest, forget])
+    return np.concatenate([w_in.ravel(), w_out.ravel(), forget])
 
 
 # Adapting to its body: the gains on the model's move (forward, left, turn) start at 1 as if after PRIOR (m or radians,
@@ -481,28 +491,29 @@ class Planner:
 class Reflex(Planner):
     """
     The ablation that keeps the memory but not the imagination: the planner's memory (the map with surprise, the food,
-    the body's gains), read by a small recurrent network (REFLEX_HIDDEN units, as the reflex forager) that gives the
-    commands at once. Its senses: the forager's (sonar, battery, heat, the tag seen), whether it is overheated, the
-    nearest remembered food that is not gone (whether any, how far, which way, how far off its heading the robot would
-    stand), and what the map knows a little beyond the body ahead, left, behind and right. With FRONTIER_PARAMETERS
-    params, also the nearest frontier: the nearest block of the map the camera has hardly looked at. With
-    FORGET_PARAMETERS more, it evolves its forgetting too.
+    the body's gains), read by a small recurrent network (of hidden units if given, else as many as its params' number
+    says: REFLEX_HIDDEN as the reflex forager's unless evolved with more) that gives the commands at once. Its senses:
+    the forager's (sonar, battery, heat, the tag seen), whether it is overheated, the nearest remembered food that is
+    not gone (whether any, how far, which way, how far off its heading the robot would stand), and what the map knows a
+    little beyond the body ahead, left, behind and right. With reflex_size(frontier=True) params, also the nearest
+    frontier: the nearest block of the map the camera has hardly looked at. With FORGET_PARAMETERS more, it evolves its
+    forgetting too.
     """
 
-    def __init__(self, model, params, copies, life, device="cpu"):
+    def __init__(self, model, params, copies, life, device="cpu", hidden=None):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.frontier, self.path, self.forgetting = layout(params.shape[1])
+        self.frontier, self.path, self.forgetting, hidden = layout(params.shape[1], hidden)
         inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier + PATH_INPUTS * self.path
         t = torch.tensor(params, dtype=torch.float32, device=device)
         if self.forgetting:
             self.regrow = 60 * torch.nn.functional.softplus(t[:, -2])
             self.growth = t[:, -1].clone()
             t = t[:, :-FORGET_PARAMETERS]
-        k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
-        self.w_in = t[:, :k].reshape(-1, REFLEX_HIDDEN, inputs + REFLEX_HIDDEN)
-        self.w_out = t[:, k:].reshape(-1, 3, REFLEX_HIDDEN + 1)
-        self.h = torch.zeros(len(params), REFLEX_HIDDEN, device=device)
+        k = hidden * (inputs + hidden)
+        self.w_in = t[:, :k].reshape(-1, hidden, inputs + hidden)
+        self.w_out = t[:, k:].reshape(-1, 3, hidden + 1)
+        self.h = torch.zeros(len(params), hidden, device=device)
         self.looked = torch.zeros(len(params), GRID * GRID, device=device)
         blocks = (torch.arange(GRID // BLOCK, device=device) + 0.5) * BLOCK * CELL - EXTENT
         self.blocks = torch.stack(torch.meshgrid(blocks, blocks, indexing="ij"), -1).reshape(-1, 2)
@@ -589,19 +600,20 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
-def make_reflex(model, params, copies, life, device="cpu"):
-    """A Reflex; on the CPU the compiled one (spider/fast_reflex.py) when numba is installed. RULES params are the
-    hand-written baseline's (experiment 8), which only the compiled one has."""
+def make_reflex(model, params, copies, life, device="cpu", hidden=None):
+    """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
+    (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
+    only the compiled one has."""
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
-            return FastReflex(model, params, copies, life)
+            return FastReflex(model, params, copies, life, hidden=hidden)
         except ImportError:
             pass
-    return Reflex(model, params, copies, life, device)
+    return Reflex(model, params, copies, life, device, hidden)
 
 
 def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forget=False):
@@ -615,7 +627,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats: see forage2d.run."""
     if getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
-        planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device)
+        planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
+                              getattr(args, "hidden", None))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -641,7 +654,8 @@ def evolve(args):
         for key in ("model", "life", "foods", "regrow", "margin", "robust", "seconds", "episodes", "population"):
             setattr(args, key, saved[key])
         for key, default in (("agent", "planner"), ("meal", 0.0), ("near", 0.0), ("explore", 0.0), ("changing", False),
-                             ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP)):
+                             ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
+                             ("hidden", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -654,10 +668,12 @@ def evolve(args):
         if args.budget is not None:
             args.collision = args.collision or 0.0
             (out / "price.csv").write_text("generation,collision,touching\n")
-        start = (np.load(args.init)["params"] if args.init else np.zeros(REFLEX_PARAMETERS) if args.agent == "reflex"
-                 else np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
+        start = (np.load(args.init)["params"] if args.init else
+                 np.zeros(reflex_size(hidden=args.hidden)) if args.agent == "reflex" else
+                 np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
         if args.agent == "reflex":
-            start = grow(start, args.frontier, args.path, args.forgetting)
+            start = grow(start, args.frontier, args.path, args.forgetting, args.hidden,
+                         settings(args.init, argparse.Namespace()).hidden if args.init else None)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -705,7 +721,9 @@ def evolve(args):
 
 
 def settings(brain, args):
-    """The world a brain was evolved in (its run's args.json), unless given."""
+    """The world a brain was evolved in (its run's args.json), unless given, and a reflex's hidden units (None if its
+    run predates --hidden: layout reads them from the params' number). A brain's npz carries no "hidden": that marks
+    forage2d's brains (see spider/forage.py)."""
     saved = Path(brain).parent / "args.json"
     saved = json.loads(saved.read_text()) if saved.exists() else {}
     if brain.endswith(".npz"):
@@ -714,7 +732,8 @@ def settings(brain, args):
             if "world" in z:
                 saved = json.loads(str(z["world"]))
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
-                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None)):
+                         ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
+                         ("hidden", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
@@ -807,6 +826,8 @@ def main():
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
                    help="reflex: also senses a shortest way over its map to its target (needs numba)")
+    e.add_argument("--hidden", type=int, default=REFLEX_HIDDEN,
+                   help="the reflex's hidden units; more than --init's brain has start with zero weights")
     e.add_argument("--generations", type=int, default=300)
     e.add_argument("--population", type=int, default=16)
     e.add_argument("--episodes", type=int, default=8)

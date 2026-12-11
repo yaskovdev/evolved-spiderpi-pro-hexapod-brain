@@ -14,7 +14,7 @@ from numba import njit, prange
 
 from spider import forage2d, planner2d
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
-                              NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, REFLEX_HIDDEN, SONAR_MAX, SONAR_X,
+                              NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
                               TAG_LIMIT, UNLOOKED)
 
 CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
@@ -364,8 +364,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         any_food = 1.0 if best < np.inf else 0.0
         towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
         face = wrap(food[r, nearest, 2] - hd)
-        inputs = w_in.shape[2] - REFLEX_HIDDEN
-        x = np.zeros(inputs + REFLEX_HIDDEN)
+        hidden = w_out.shape[2] - 1
+        inputs = w_in.shape[2] - hidden
+        x = np.zeros(inputs + hidden)
         x[0], x[1], x[2] = 1.0, reading[r] / SONAR_MAX, battery[r]
         x[3], x[4], x[5] = heat_level(temperature[r]), overheated[r], seen[r]
         x[6], x[7] = seen[r] * bearing[r] / FIELD, seen[r] * distance[r] / REACH
@@ -418,9 +419,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
-            for q in range(REFLEX_HIDDEN):
+            for q in range(hidden):
                 x[inputs + q] = h[r, q]
-            for q in range(REFLEX_HIDDEN):
+            for q in range(hidden):
                 s = 0.0
                 for i in range(len(x)):
                     s += w_in[r, q, i] * x[i]
@@ -428,7 +429,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if not (teacher and lead[r]):
                 for a in range(3):
                     s = w_out[r, a, 0]
-                    for q in range(REFLEX_HIDDEN):
+                    for q in range(hidden):
                         s += w_out[r, a, q + 1] * h[r, q]
                     command[r, a] = math.tanh(s) * stopped
         # What it expects the command to do, for the next surprise.
@@ -446,10 +447,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life, hand=False, rules=None):
+    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
-        call leaves the rules' commands in taught and the network's inputs in sensed."""
+        call leaves the rules' commands in taught and the network's inputs in sensed. hidden: the network's units, if
+        known (else read from the params' number, see planner2d.layout)."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
@@ -459,7 +461,7 @@ class FastReflex:
             self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
-        self.frontier, self.path, self.forgetting = planner2d.layout(params.shape[1])
+        self.frontier, self.path, self.forgetting, hidden = planner2d.layout(params.shape[1], hidden)
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -468,9 +470,9 @@ class FastReflex:
             params = params[:, :-planner2d.FORGET_PARAMETERS]
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
                   planner2d.PATH_INPUTS * self.path)
-        k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
-        self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, REFLEX_HIDDEN, inputs + REFLEX_HIDDEN))
-        self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3, REFLEX_HIDDEN + 1))
+        k = hidden * (inputs + hidden)
+        self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, hidden, inputs + hidden))
+        self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3, hidden + 1))
         self.model = tuple(np.ascontiguousarray(getattr(model, key).cpu().numpy(), float) for key in
                            ("w1", "b1", "w2", "b2", "w3", "b3", "x_mean", "x_std", "y_mean", "y_std"))
         self.grid, self.looked = np.zeros((n, GRID * GRID)), np.zeros((n, GRID * GRID))
@@ -478,7 +480,7 @@ class FastReflex:
         self.food, self.known = np.zeros((n, TAG_LIMIT, 3)), np.zeros((n, TAG_LIMIT), bool)
         self.until, self.misses = np.zeros((n, TAG_LIMIT)), np.zeros((n, TAG_LIMIT))
         self.gain_sums = np.full((n, 2, 3), PRIOR)
-        self.previous, self.h = np.zeros((n, 3)), np.zeros((n, REFLEX_HIDDEN))
+        self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery, self.flags = np.zeros(n), np.zeros(2, np.int64)
         self.command = np.zeros((n, 3))

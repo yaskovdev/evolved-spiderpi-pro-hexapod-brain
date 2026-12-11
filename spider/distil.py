@@ -22,8 +22,6 @@ from spider import forage2d, planner2d, provenance
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
 
-REFLEX_HIDDEN = planner2d.REFLEX_HIDDEN
-
 
 class Recorder:
     """A pupil (FastReflex with the rules) that keeps, every decision, the network's inputs and hidden state before it,
@@ -49,7 +47,7 @@ class Recorder:
 
 def episodes(model, params, rules, seeds, share, args, rng):
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
-                       rules=np.repeat(rules[None], len(seeds), 0))
+                       rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden)
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil)
     forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
@@ -58,21 +56,21 @@ def episodes(model, params, rules, seeds, share, args, rng):
     return recorder.data()
 
 
-def unpack(params, inputs):
-    k = REFLEX_HIDDEN * (inputs + REFLEX_HIDDEN)
-    return (params[:k].reshape(REFLEX_HIDDEN, inputs + REFLEX_HIDDEN),
-            params[k:k + 3 * (REFLEX_HIDDEN + 1)].reshape(3, REFLEX_HIDDEN + 1))
+def unpack(params, inputs, hidden):
+    k = hidden * (inputs + hidden)
+    return (params[:k].reshape(hidden, inputs + hidden),
+            params[k:k + 3 * (hidden + 1)].reshape(3, hidden + 1))
 
 
 def train(params, data, inputs, args):
     """Fits the network to the rules' commands: truncated back-propagation through time over windows of args.window
     decisions, each starting from the hidden state the network had there."""
-    w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True) for w in unpack(params, inputs))
+    w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True) for w in unpack(params, inputs, args.hidden))
     x, h, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
     t = x.shape[1] // args.window * args.window
     windows = lambda a: a[:, :t].reshape(a.shape[0] * (t // args.window), args.window, *a.shape[2:])
     x, y, m = windows(x), windows(y), windows(m).float()
-    h = h[:, :t:args.window].reshape(-1, REFLEX_HIDDEN)
+    h = h[:, :t:args.window].reshape(-1, args.hidden)
     keep = m.sum(1) > 0
     x, y, m, h = x[keep], y[keep], m[keep], h[keep]
     optimiser = torch.optim.Adam([w_in, w_out], lr=args.lr)
@@ -99,10 +97,15 @@ def train(params, data, inputs, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned) or a hand agent's champion.npz")
-    p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way); "
-                                  "default small random weights")
+    p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way; more "
+                                  "--hidden units than it has start with zero weights); default small random weights")
+    p.add_argument("--hidden", type=int, default=planner2d.REFLEX_HIDDEN, help="the pupil's hidden units")
     p.add_argument("--model", default="gaits/self-model1.npz")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
+    p.add_argument("--roam", dest="changing", action="store_const", const="roam",
+                   help="one tag at a time, moving to another wall every few minutes")
+    p.add_argument("--mixed", dest="changing", action="store_const", const="mixed",
+                   help="half the episodes --roam, half --alone")
     p.add_argument("--gap", type=float)
     p.add_argument("--life", type=float, default=600.0)
     p.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
@@ -131,9 +134,10 @@ def main():
     torch.manual_seed(args.seed)
     model = planner2d.Model(args.model)
     rules = np.zeros(planner2d.RULES) if args.teacher == "hand" else np.load(args.teacher)["params"]
-    size = planner2d.reflex_size(frontier=True, path=True)
+    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden)
     inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
-    params = (planner2d.grow(np.load(args.init)["params"], True, True) if args.init
+    params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
+                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden) if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")
     (out / "rounds.csv").write_text("round,share,loss_epochs,test,seconds\n")
