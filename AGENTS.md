@@ -34,9 +34,10 @@ Every experiment compares against doing nothing: a robot that stands still (`pla
 A behaviour that does not beat standing does not pay, and evolution will find standing instead (experiments 12–13
 lost runs to this: a store as long as the episode made waiting the optimum).
 
-An experiment is written into the wiki's Experiments (Question and Prediction, marked planned) as soon as it is
+An experiment is written into the wiki's Experiments (Question, Why, Setup and Expected with checkable numbers, marked planned) as soon as it is
 thought of, and completed when it has run, so that no idea is lost; one less important, or too big to start soon,
-becomes an issue (label `experiment`) instead.
+becomes an issue (label `experiment`) instead. When it is done it gets Actual, opening with a verdict against Expected (met, partly or not, and where it
+differs), and Lessons.
 
 Before planning the next experiments, look through the open issues (`gh issue list`): ideas parked there are easily
 forgotten, and one may now be the best next step. Look also at recent research on the question (arXiv, e.g. open-ended
