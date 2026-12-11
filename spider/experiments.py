@@ -23,7 +23,7 @@ def episode(seed, **world):
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=w.regrow, margin=w.margin, foods=w.foods, heat=True,
                             life=w.life, seconds=SECONDS, agent=agent, **{"standoff": w.standoff, "pad": w.pad, "still": w.rest, "charge": w.charge, **world})
     (half, _, _), tags, normals = forage2d.world([seed], w.foods)
-    tags = tags + world.get("standoff", w.standoff) * normals
+    tags = tags + (world.get("standoff", w.standoff) or 0.0) * normals
     track = {k: v[0] for k, v in track.items()}
     track["time"] = np.arange(len(track["pos"])) * forage2d.DT
     track["tag"] = np.linalg.norm(track["pos"][:, None] - tags[0][None], axis=2).argmin(1)
