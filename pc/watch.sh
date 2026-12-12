@@ -1,29 +1,33 @@
 #!/bin/bash
-# Run on the Mac: exits as soon as any machine runs fewer evolutions than the most it ran while watched (a run finished or died), or a
-# PC has not answered three polls in a row, so whoever waits on it (an agent's background command) learns at once that
-# a machine needs attention. Polls every 2 minutes. Hosts are ssh names of the PCs (default pc1 pc2); the Mac's own runs are counted too.
-hosts=${@:-pc1 pc2}
-count() {
-  echo -n "$(pgrep -f "^[^ ]*python[^ ]* (-u )?-m spider\.(planner2d evolve|evolve)" | wc -l | tr -d ' ')"
-  for h in $hosts; do
-    n=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" 'wsl -d Ubuntu-22.04 -- bash ~/spider-status' 2>/dev/null \
-      | sed -n 's/^running: //p')
-    echo -n " ${n:--}"
-  done
+# Run on the Mac: exits as soon as a queued run (pueue task) ends on any machine, done or failed, or a PC has not
+# answered three polls in a row, so whoever waits on it (an agent's background command) learns at once that a machine
+# needs attention: a run to fetch and score, a free slot to fill. Polls every 2 minutes. Hosts are mac and ssh names of
+# the PCs (default mac pc1 pc2).
+hosts=${@:-mac pc1 pc2}
+ended() {
+  if [[ $1 == mac ]]; then pueue status --json 2>/dev/null
+  else ssh -o BatchMode=yes -o ConnectTimeout=8 "$1" 'wsl -d Ubuntu-22.04 --cd ~ -- .local/bin/pueue status --json' 2>/dev/null
+  fi | python3 -c '
+import json, sys
+tasks = json.load(sys.stdin)["tasks"]
+print(" ".join(k + ":" + (t.get("label") or k) for k, t in tasks.items() if "Done" in t["status"]))' 2>/dev/null || echo "-"
 }
-start=($(count)); echo "start: mac $hosts = ${start[*]}"
-silent=()
+hosts=($hosts)
+start=(); silent=()
+for i in "${!hosts[@]}"; do start[$i]=$(ended ${hosts[$i]}); done
+echo "watching ${hosts[*]}"
 while sleep 120; do
-  now=($(count))
-  for i in "${!start[@]}"; do
-    if [[ ${now[$i]} == - ]]; then
+  for i in "${!hosts[@]}"; do
+    h=${hosts[$i]}
+    now=$(ended $h)
+    if [[ $now == - ]]; then
       silent[$i]=$(( ${silent[$i]:-0} + 1 ))
-      if (( silent[i] >= 3 )); then echo "$(date +%H:%M) no answer: ${start[*]} -> ${now[*]}"; exit 0; fi
+      (( silent[i] >= 3 )) && { echo "$(date +%H:%M) $h: no answer"; exit 0; }
       continue
     fi
     silent[$i]=0
-    if (( now[i] < start[i] )); then echo "$(date +%H:%M) changed: ${start[*]} -> ${now[*]}"; exit 0; fi
-    # Runs launched after the watch began count too: compare with the most seen, not with the count at the start.
-    if (( now[i] > start[i] )); then echo "$(date +%H:%M) more: ${start[*]} -> ${now[*]}"; start[$i]=${now[$i]}; fi
+    [[ ${start[$i]} == - ]] && start[$i]=$now
+    new=$(comm -13 <(tr ' ' '\n' <<< "${start[$i]}" | sort) <(tr ' ' '\n' <<< "$now" | sort) | tr '\n' ' ')
+    [[ -n ${new// /} ]] && { echo "$(date +%H:%M) $h ended: $new"; exit 0; }
   done
 done
