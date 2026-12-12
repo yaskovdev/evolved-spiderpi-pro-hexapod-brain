@@ -207,7 +207,7 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
          azimuth=0.0):
     """The episode in 3D, the robot as it walked (body's poses) and the world as the track has it, into out (MP4):
     yellow plates are chargers, grey ones empty (dark) chargers; the trail blue with a full battery, red with an empty
-    one; dockings orange."""
+    one; dockings orange. It ends 10 s after the battery runs out."""
     m, d = body.walker.model, body.walker.data
     pad, dock_out = args.pad, args.dock_out or forage2d.DOCK
     renderer = mujoco.Renderer(m, size[1], size[0])
@@ -229,7 +229,10 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
                                 np.asarray(rotation, float).ravel(), np.array(rgba, np.float32))
             scene.ngeom += 1
 
-    for k in range(0, len(body.poses), frame_every):
+    # It ends 10 s after the battery runs out: the robot lies there from then on.
+    flat = np.flatnonzero(track["battery"] <= 0)
+    end = len(body.poses) if len(flat) == 0 else min(len(body.poses), round((flat[0] + 100) * per_step))
+    for k in range(0, end, frame_every):
         i = min(int(k / per_step), len(path) - 1)
         d.qpos[:] = body.poses[k]
         for g, r in zip(body.obstacles, track["radii"][i]):
