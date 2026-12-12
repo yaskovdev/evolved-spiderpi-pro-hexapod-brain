@@ -55,7 +55,8 @@ REGROW = 60.0
 # A dock's plate: its centre this far (m) out from its tag, where the robot stands clear of the wall.
 DOCK = 0.42
 CAMERA_X = 0.1
-FIELD = math.radians(30.0)
+# Half the camera's horizontal field of view (robot/tag_camera.py FOV, measured on the robot 2026-12-12).
+FIELD = math.radians(73.0 / 2)
 REACH = 2.0
 SLANT = math.radians(60.0)
 MISS = 0.1

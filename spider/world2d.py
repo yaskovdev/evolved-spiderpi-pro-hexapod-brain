@@ -11,7 +11,7 @@ circling in the open.
 The disc's speeds for commands of 1 are omni3's on the real robot (wiki, Robot sessions, session 0): against MuJoCo
 (0.195, 0.168, 0.088 m/s and 29 degrees a second) replaying the same walks, 22 % faster forward, 14 % back, 10 %
 turning and the same sideways (the overhead camera's distances divided by 1.08 for the body's height). Every episode
-scales them by its own errors and adds a drift (DRIFT_SCALE times MuJoCo's, always: the gait never stops), and the robot reaches a new command with a lag. The walking brain was evolved with
+scales them by its own errors and adds a drift (the robot's, measured treading in place, always: the gait never stops), and the robot reaches a new command with a lag. The walking brain was evolved with
 commands held for seconds, so the higher brain decides every DECIDE seconds.
 
     python -m spider.world2d evolve --run runs/world2d-wander1
@@ -36,12 +36,13 @@ RADIUS = 0.28
 FORWARD, BACK, SIDE, TURN = 0.235, 0.19, 0.088, math.radians(31.5)
 LAG = 0.5
 SPEED_ERROR = 0.1
-# The gait's drift, DRIFT_SCALE times omni5's in MuJoCo (spider/drift_check.py, wiki experiment 64): it treads even at
-# no command and creeps about the same at any command (forward 3.8 mm/s, sideways 0.3 mm/s, turning 0.08 deg/s, mean
-# sizes), growing only off the other axes: the turn while going sideways (to 0.44 deg/s at full), sideways while
-# turning (to 2.4 mm/s). Each arena draws its own direction and size (normal, scaled so the mean size is these).
-DRIFT_SCALE = 3.0
-TURN_DRIFT, FORWARD_DRIFT, SIDE_DRIFT = math.radians(0.08), 0.0038, 0.0003
+# The gait's drift: it treads even at no command. The robot treading omni5 in place by a tag (robot/drift_test.py, wiki
+# Robot sessions, 2026-12-12) crept 2.2 mm/s back and 1.2 mm/s sideways and turned 0.17 deg/s, mean sizes over five
+# minutes. In MuJoCo (spider/drift_check.py, wiki experiment 64) the creep is about the same at any command and grows
+# only off the other axes: the turn while going sideways (0.08 to 0.44 deg/s at full), sideways while turning (0.3 to
+# 2.4 mm/s); the robot's drift grows alike. Each arena draws its own direction and size (normal, scaled so the mean
+# size is these).
+TURN_DRIFT, FORWARD_DRIFT, SIDE_DRIFT = math.radians(0.17), 0.0022, 0.0012
 TURN_DRIFT_SIDE, SIDE_DRIFT_TURN = 0.44 / 0.08 - 1, 2.4 / 0.3 - 1
 SONAR_X = 0.115
 SONAR_MAX = 4.0
@@ -159,7 +160,7 @@ class Discs:
         episode = [np.random.default_rng([seed, 11]).standard_normal(7) for seed in seeds]
         self.gains = np.tile([1 + SPEED_ERROR * e[:3] for e in episode], (b, 1))
         self.drift = np.tile([e[3:6] for e in episode], (b, 1)) * (
-            DRIFT_SCALE * math.sqrt(math.pi / 2) * np.array([TURN_DRIFT, FORWARD_DRIFT, SIDE_DRIFT]))
+            math.sqrt(math.pi / 2) * np.array([TURN_DRIFT, FORWARD_DRIFT, SIDE_DRIFT]))
         self.heading = np.tile([math.pi * math.tanh(e[6]) for e in episode], b)
         self.rng = np.random.default_rng([seeds[0], len(seeds), 11])
         self.sensor, self.lag = None, LAG

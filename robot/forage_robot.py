@@ -7,7 +7,7 @@ follow the flat world's rules: it drains, faster when walking; standing within E
 seconds refills it, and that tag is ignored for the regrow seconds. When the battery runs out the robot stands still.
 Stop the Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 forage_robot.py gaits/forage2.npz gaits/omni3.npz 120 [think] [fov=62] [size=0.16] [regrow=60]
+    python3 forage_robot.py gaits/forage2.npz gaits/omni3.npz 120 [think] [fov=73] [size=0.16] [regrow=60]
         [battery=0.8] [out=forage_robot.json]
 
 With "think" the robot does not move: every second it prints what it senses and what the forager would command (hold a

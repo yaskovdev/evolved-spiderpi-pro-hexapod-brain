@@ -230,7 +230,7 @@ def fake_smbus():
 
 def fake_tag_camera():
     module = types.ModuleType("tag_camera")
-    module.FOV, module.SIZE = 62.0, 0.16
+    module.FOV, module.SIZE = 73.0, 0.16
 
     class TagCamera:
         name = "MuJoCo"

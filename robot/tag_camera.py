@@ -4,7 +4,7 @@ The robot's camera as the forager sees it (spider/forage2d.py): the AprilTags (f
 bearing (radians, left positive) and distance (m), from the tag's size in the image. A background thread keeps reading
 frames, so the walking loop never waits for the camera.
 
-    python3 tag_camera.py [10] [fov=62] [size=0.16]
+    python3 tag_camera.py [10] [fov=73] [size=0.16]
 
 prints what the camera sees every half second for the seconds: hold a tag in front of it at known distances and angles
 to check fov (the horizontal field of view, degrees) and size (the tag's black square, m).
@@ -19,7 +19,8 @@ import time
 import cv2
 import numpy as np
 
-FOV = 62.0
+# The camera's horizontal field of view: a 3.5 cm tag measured 37.5 cm away read 0.46 m with 62 (2026-12-12).
+FOV = 73.0
 SIZE = 0.16
 
 
@@ -72,8 +73,9 @@ def located(corners, width, fov=FOV, size=SIZE):
 class TagCamera:
     """The latest frame's tags, [(id, bearing, distance)], and when that frame was taken."""
 
-    def __init__(self, device=0, fov=FOV, size=SIZE, width=640, height=480):
-        self.fov, self.size = fov, size
+    def __init__(self, device=0, fov=FOV, size=SIZE, width=640, height=480, scale=1):
+        """scale: enlarges the frame before detecting, for small or far tags (2: a 3.5 cm tag to about 1.2 m, not 0.8)."""
+        self.fov, self.size, self.scale = fov, size, scale
         self.capture = cv2.VideoCapture(device)
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
@@ -91,6 +93,8 @@ class TagCamera:
                 continue
             taken = time.time()
             grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if self.scale != 1:
+                grey = cv2.resize(grey, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_CUBIC)
             width = grey.shape[1]
             self.latest = [(i, *located(c, width, self.fov, self.size)) for i, c in self.detect(grey)]
             self.taken = taken
