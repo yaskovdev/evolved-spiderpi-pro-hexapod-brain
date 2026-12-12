@@ -18,6 +18,7 @@ import math
 import os
 import runpy
 import sys
+import threading
 import time
 import types
 
@@ -66,8 +67,14 @@ class Sim:
         self.t0, self.wall0 = d.time, time.time()
         self.every = round(1 / CONTROL_HZ / m.opt.timestep)
         self.steps = 0
+        # A script may read the camera from a thread of its own (drift_test.py): MuJoCo steps one at a time.
+        self.lock = threading.RLock()
 
     def sync(self):
+        with self.lock:
+            self._sync()
+
+    def _sync(self):
         m, d = self.m, self.d
         max_move = SERVO_SPEED * m.opt.timestep
         lag = min(1.0, m.opt.timestep / SERVO_TAU)
@@ -101,6 +108,10 @@ class Sim:
 
     def tags_seen(self, fov):
         """The tags the camera at the head sees: [(id, bearing, distance)]."""
+        with self.lock:
+            return self._tags_seen(fov)
+
+    def _tags_seen(self, fov):
         self.sync()
         m, d = self.m, self.d
         origin = d.site_xpos[self.sonar]
