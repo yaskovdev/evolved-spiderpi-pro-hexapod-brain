@@ -11,11 +11,18 @@ Or how well the brain carries over to six legs, on many arenas at once (from the
 
     python -m spider.body3d runs/exp68-reserve-0.5-seed1/champion.npz gaits/omni5.npz 2000000 --arenas 64 --workers 32
 
-While asleep the gait treads in place (the real robot lies down): the robot does not move, and the film says so.
+The robot walks at the flat world's speeds (with --real, the real robot's): Body turns the command into the speed the
+disc would aim for (world2d.Discs: the gains, the robust spread and the real robot's lean) and asks the gait in MuJoCo
+for it (its speeds measured by speeds; omni5 goes a third faster than the real robot), its own creep (forward)
+replaced by the flat world's drift (the real robot's, back). Asleep, getting up or flat
+(run's still) it stays put, as the real robot lying down does, instead of the gait treading in place.
+
+    python -m spider.body3d --speeds gaits/omni5.npz
 """
 import argparse
 import math
 import queue
+import sys
 import threading
 
 import mujoco
@@ -26,6 +33,36 @@ from spider import forage2d, planner2d, world2d
 from spider.forage import TAG, mp4_writer
 from spider.walker import CONTROL_HZ, Walker, heading
 from spider.wander import HEIGHT, arena_xml
+
+
+# omni5 in MuJoCo (speeds): its speeds at full commands, turn (rad/s), forward, back and sideways (m/s), growing in step
+# with the command; and its creep at no command (turn, forward, sideways), steady over seeds: forward, where the real
+# robot's creeps back (world2d's drift).
+GAIT_SPEEDS = (math.radians(29.2), 0.198, 0.202, 0.096)
+GAIT_CREEP = (math.radians(0.07), 0.0039, 0.0004)
+
+
+def speeds(walking, seconds=12.0):
+    """The gait's speeds in MuJoCo at full commands and its creep at none, as GAIT_SPEEDS and GAIT_CREEP have them,
+    measured after the first 2 s."""
+    g = np.load(walking)
+
+    def walk(command, seconds):
+        w = Walker()
+        poses = []
+        w.episode(g["params"], int(g["hidden"]), 1, seconds, randomise=False, kind=str(g["brain"]), task="omni",
+                  steer=lambda d, k: np.array(command, float),
+                  on_step=lambda d: poses.append((d.qpos[:2].copy(), heading(d.xmat[w.body].reshape(3, 3)))))
+        poses = poses[2 * CONTROL_HZ:]
+        t = (len(poses) - 1) / CONTROL_HZ
+        h = np.unwrap([p[1] for p in poses])
+        c, s = math.cos(h[0]), math.sin(h[0])
+        step = poses[-1][0] - poses[0][0]
+        return np.array([h[-1] - h[0], c * step[0] + s * step[1], -s * step[0] + c * step[1]]) / t
+
+    full = tuple(abs(walk(command, seconds)[axis]) for command, axis in
+                 (((1, 0, 0), 0), ((0, 1, 0), 1), ((0, -1, 0), 1), ((0, 0, 1), 2)))
+    return full, tuple(walk((0, 0, 0), 3 * seconds))
 
 
 class Body(world2d.Discs):
@@ -54,7 +91,8 @@ class Body(world2d.Discs):
         self.poses = []
         self.fell = False
         self.contact, self.speed = False, 0.0
-        self.time, self.until = 0.0, 0.0
+        self.time, self.until, self.clock = 0.0, 0.0, 0.0
+        self.still = np.zeros(1, bool)
         self.go, self.done = queue.Queue(), queue.Queue()
         self.velocity = np.zeros((1, 3))
 
@@ -106,10 +144,14 @@ class Body(world2d.Discs):
             for g, r in zip(self.obstacles, up):
                 m.geom_pos[g, 2] = HEIGHT / 2 if r else -2 * HEIGHT
             self.raised = up
-        self.command = np.asarray(command, float)[0, :3].copy()
         self.contact, self.speed = False, 0.0
-        self.until += forage2d.DT
-        if not self.fell:
+        steps = round((self.clock + forage2d.DT) * CONTROL_HZ) - round(self.clock * CONTROL_HZ)
+        self.clock += forage2d.DT
+        if self.still[0] and self.thread is not None:
+            self.poses += [self.poses[-1]] * steps
+        elif not self.fell:
+            self.command = self.gait_command(np.asarray(command, float)[0, :3])
+            self.until += forage2d.DT
             if self.thread is None:
                 self.thread = threading.Thread(target=self._walk, daemon=True)
                 self.thread.start()
@@ -117,6 +159,7 @@ class Body(world2d.Discs):
                 self.go.put(None)
             self.done.get()
         self.impact = np.array([self.speed if self.contact else -1.0])
+        self.still = np.zeros(1, bool)
         touched = np.array([self.contact])
         if self.margin > 0:
             gap = np.where(self.radii > 0, np.linalg.norm(self.pos[:, None, :] - self.centres, axis=2) - self.radii,
@@ -124,6 +167,21 @@ class Body(world2d.Discs):
             touched |= (gap.min(axis=1) < world2d.RADIUS + self.margin) | (np.abs(self.pos).max(axis=1) >
                                                                            self.half - world2d.RADIUS - self.margin)
         return touched
+
+    def gait_command(self, command):
+        """The gait's command for the speed the flat world's disc would aim for at this command, drift included."""
+        turn, forward, side = command
+        gains = self.gains[0]
+        target = np.array([turn * world2d.TURN * gains[0] + self.skew[0, 0] * abs(turn) + self.skew[0, 1] * max(
+            forward, 0.0), forward * (world2d.FORWARD if forward > 0 else world2d.BACK) * gains[1],
+                           side * world2d.SIDE * gains[2]])
+        # The flat world's drift (the real robot's creep) instead of the gait's own.
+        cross = np.array([1 + world2d.TURN_DRIFT_SIDE * abs(side), 1.0, 1 + world2d.SIDE_DRIFT_TURN * abs(turn)])
+        want = target + self.drift[0] * cross - GAIT_CREEP
+        turn_speed, forward_speed, back_speed, side_speed = GAIT_SPEEDS
+        gain = (turn_speed - GAIT_CREEP[0], forward_speed - GAIT_CREEP[1] if want[1] > 0 else back_speed + GAIT_CREEP[1],
+                side_speed - GAIT_CREEP[2])
+        return np.clip(want / gain, -1.0, 1.0)
 
 
 def episode(brain, walking, seed, nominal=False, seconds=None):
@@ -255,6 +313,12 @@ def carry_over(args):
 
 
 def main():
+    if sys.argv[1:2] == ["--speeds"]:
+        (turn, forward, back, side), creep = speeds(sys.argv[2])
+        print(f"turn {math.degrees(turn):.1f} deg/s, forward {forward:.3f}, back {back:.3f}, sideways {side:.3f} m/s; "
+              f"creep: turn {math.degrees(creep[0]):.2f} deg/s, forward {creep[1] * 1000:.1f}, "
+              f"sideways {creep[2] * 1000:.1f} mm/s")
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("brain")
     parser.add_argument("walking", help="the gait (gaits/omni5.npz)")
