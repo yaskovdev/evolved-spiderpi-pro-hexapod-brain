@@ -22,6 +22,6 @@ while sleep 120; do
       continue
     fi
     silent[$i]=0
-    if (( now[i] < start[i] || now[i] == 0 )); then echo "$(date +%H:%M) changed: ${start[*]} -> ${now[*]}"; exit 0; fi
+    if (( now[i] < start[i] )); then echo "$(date +%H:%M) changed: ${start[*]} -> ${now[*]}"; exit 0; fi
   done
 done
