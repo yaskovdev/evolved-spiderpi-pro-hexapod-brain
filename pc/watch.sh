@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on the Mac: exits as soon as any machine runs fewer evolutions than when it started (a run finished or died), or a
+# Run on the Mac: exits as soon as any machine runs fewer evolutions than the most it ran while watched (a run finished or died), or a
 # PC has not answered three polls in a row, so whoever waits on it (an agent's background command) learns at once that
 # a machine needs attention. Polls every 2 minutes. Hosts are ssh names of the PCs (default pc1 pc2); the Mac's own runs are counted too.
 hosts=${@:-pc1 pc2}
@@ -23,5 +23,7 @@ while sleep 120; do
     fi
     silent[$i]=0
     if (( now[i] < start[i] )); then echo "$(date +%H:%M) changed: ${start[*]} -> ${now[*]}"; exit 0; fi
+    # Runs launched after the watch began count too: compare with the most seen, not with the count at the start.
+    if (( now[i] > start[i] )); then echo "$(date +%H:%M) more: ${start[*]} -> ${now[*]}"; start[$i]=${now[$i]}; fi
   done
 done
