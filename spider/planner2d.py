@@ -878,6 +878,8 @@ def brain_params(args):
 
 # score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
 EPISODE_BASE = 2_000_000
+# Arenas run (and recorded) at once by score.
+SCORE_BATCH = 128
 
 
 def score(args):
@@ -889,22 +891,34 @@ def score(args):
     collision = forage2d.COLLISION if args.collision is None else args.collision
     print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
     for robust in (False, True):
-        stats = {}
-        fitness, track = run(model, params, seeds, args, record=True, robust=robust, device=args.device, stats=stats)
+        # In batches of arenas: a whole recorded track of 1024 arenas took 12 GB (900 s) to 27 GB (1800 s), and
+        # several scores at once ran the Mac out of memory (a watchdog panic, 2026-12-12). The episodes' noise comes from
+        # one generator per batch (forage2d.run), so scores since then differ from earlier ones within their error.
+        parts = []
+        for start in range(0, len(seeds), SCORE_BATCH):
+            stats = {}
+            fitness, track = run(model, params, seeds[start:start + SCORE_BATCH], args, record=True, robust=robust,
+                                 device=args.device, stats=stats)
+            alive = track["battery"] > 0
+            parts.append({"fitness": fitness, "lived": alive.sum(axis=1) * forage2d.DT,
+                          "touched": track["touched"].sum(axis=1) * forage2d.DT,
+                          "hot": (track["overheated"] & alive).sum(axis=1) * forage2d.DT,
+                          "meals": track["ate"].sum(axis=1), "hottest": track["temperature"].max(axis=1),
+                          "battery": track["battery"][:, 0], **stats})
+            del track
+        got = {key: np.concatenate([np.ravel(part[key]) for part in parts]) for key in parts[0]}
+        fitness, lived = got["fitness"], got["lived"]
         error = fitness.std() / np.sqrt(fitness.size)
-        lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
-        touched = track["touched"].sum(axis=1) * forage2d.DT
-        hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
-              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['blows'].mean():.1f} blows, weighing {stats['hits'].mean():.2f}), overheated {hot.mean():.0f}"
-              f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C" +
-              (f"; awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
-               f"{stats['sleeps'].mean():.1f} sleeps" if "awake" in stats else "") +
-              (f"; chargers went dark {stats['darks'].mean():.1f} times" if "darks" in stats else ""), flush=True)
+              f"{got['meals'].mean():.1f} meals, touched {got['touched'].mean():.2f} s ({got['blows'].mean():.1f} blows, weighing {got['hits'].mean():.2f}), overheated {got['hot'].mean():.0f}"
+              f" s, hottest {got['hottest'].mean():.0f} °C" +
+              (f"; awake {got['awake'].mean():.0f} s, asleep {got['asleep'].mean():.0f} s in "
+               f"{got['sleeps'].mean():.1f} sleeps" if "awake" in got else "") +
+              (f"; chargers went dark {got['darks'].mean():.1f} times" if "darks" in got else ""), flush=True)
     # The do-nothing baseline: a robot that treads in place drains its starting battery at that rate and eats nothing
     # (its gait's drift, which would carry it into a wall, ignored), so any behaviour has to beat this to pay at all.
-    still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
+    still = np.minimum(got["battery"] * args.life, args.seconds)
     print(f"{'still':8} test {np.mean(still / 60):.3f} ± {np.std(still / 60) / np.sqrt(still.size):.3f}: lived {still.mean():.0f} s standing, 0 meals", flush=True)
 
 
