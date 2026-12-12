@@ -136,21 +136,50 @@ def heat_level(temperature, heat=True):
     return (temperature - AMBIENT) / (hot_and_cooled(heat)[0] - AMBIENT)
 
 
-def world(seeds, foods=FOODS):
+def world(seeds, foods=FOODS, apart=False):
     """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
-    positions and the normals of their walls."""
+    positions and the normals of their walls. With apart, no tag is in the camera's sight (REACH, SLANT) from another's
+    plate (DOCK out), so that turning round at a dark charger finds no other (issue 35): the tags are drawn again until
+    so, on different walls if that comes within APART_TRIES draws (not in about a tenth of the arenas, the smallest),
+    else on any walls (two or more on one, far enough apart along it)."""
     half, centres, radii = arenas(seeds)
     tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
+    walls = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)], float)
     for i, seed in enumerate(seeds):
         rng = np.random.default_rng([seed, 17])
-        for j, wall in enumerate(rng.permutation(4)[:foods]):
-            along = rng.uniform(-half[i] + 0.3, half[i] - 0.3)
-            normal = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)][wall], float)
-            tags[i, j] = -normal * half[i] + (along * np.array([normal[1], normal[0]]))
-            normals[i, j] = normal
+
+        def draw(sides):
+            normal = walls[sides]
+            along = rng.uniform(-half[i] + 0.3, half[i] - 0.3, len(sides))
+            return -normal * half[i] + along[:, None] * normal[:, ::-1], normal
+
+        tags[i], normals[i] = draw(rng.permutation(4)[:foods])
+        if apart:
+            rng = np.random.default_rng([seed, 17, 1])
+            for k in range(20 * APART_TRIES):
+                if not in_sight(tags[i], normals[i]):
+                    break
+                tags[i], normals[i] = draw(rng.permutation(4)[:foods] if k < APART_TRIES else rng.integers(4, size=foods))
+            else:
+                raise ValueError(f"no tags out of each other's sight in arena {seed}")
         clear = np.linalg.norm(centres[i][:, None] - tags[i][None], axis=2).min(axis=1) > radii[i] + 2 * RADIUS + 0.3
         radii[i] *= clear
     return (half, centres, radii), tags, normals
+
+
+APART_TRIES = 500
+
+
+def in_sight(tags, normals, dock_out=DOCK):
+    """Whether any tag is in the camera's sight (within REACH, at most SLANT off its face; the obstacles not counted)
+    from another tag's plate, turning round there."""
+    eyes = tags + dock_out * normals
+    v = tags[None] - eyes[:, None]
+    distance = np.linalg.norm(v, axis=2)
+    facing = -np.einsum("jkd,kd->jk", v, normals) / np.maximum(distance, 1e-9)
+    seen = (distance < REACH) & (facing > math.cos(SLANT))
+    np.fill_diagonal(seen, False)
+    return bool(seen.any())
 
 
 BARRIER_POST = 0.12
@@ -320,7 +349,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
-        reserve=None, refill=(600.0, 1200.0), body=None):
+        reserve=None, refill=(600.0, 1200.0), body=None, apart=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -360,6 +389,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     many times one went dark): one charger alone cannot keep a robot awake for long, several can.
     body: makes the robot's body instead of world2d.Discs, called as Discs is (spider/body3d.py: the six-legged
     robot in MuJoCo); the world around it stays this one.
+    apart: no tag in sight from another's plate (see world).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -376,7 +406,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     seconds = seconds or (HEAT_SECONDS if heat else SECONDS)
     if agent is None:
         w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
-    arena, tags, normals = world(seeds, foods)
+    arena, tags, normals = world(seeds, foods, apart)
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
     if standoff:

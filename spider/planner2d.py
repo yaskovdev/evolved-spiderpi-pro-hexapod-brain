@@ -701,6 +701,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         reliability=1.0 if getattr(args, "reliability", None) is None else args.reliability,
                         real=bool(getattr(args, "real", False)), reserve=getattr(args, "reserve", None),
                         refill=tuple(getattr(args, "refill", None) or REFILL), body=body,
+                        apart=bool(getattr(args, "apart", False)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -742,7 +743,7 @@ def evolve(args):
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
-                             ("refill", None)):
+                             ("refill", None), ("apart", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -855,7 +856,7 @@ def settings(brain, args):
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
-                         ("refill", None)):
+                         ("refill", None), ("apart", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
@@ -1054,6 +1055,8 @@ def main():
     e.add_argument("--refill", type=float, nargs=2,
                    help=f"with --reserve: a charger refills from empty in a time drawn from these (s; default "
                         f"{REFILL[0]:g} {REFILL[1]:g})")
+    e.add_argument("--apart", action="store_true",
+                   help="no tag in the camera's sight from another's plate (forage2d.world's apart, issue 35)")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
@@ -1125,6 +1128,8 @@ def main():
         s.add_argument("--refill", type=float, nargs=2, help="with --reserve: refilling times (s; default: the run's)")
         s.add_argument("--real", action="store_true", default=None,
                        help="the real robot's measured walk, sonar and camera (default: the run's)")
+        s.add_argument("--apart", action="store_true", default=None,
+                       help="no tag in sight from another's plate (default: the run's)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
                             "rounding sends them apart (experiment 44)")

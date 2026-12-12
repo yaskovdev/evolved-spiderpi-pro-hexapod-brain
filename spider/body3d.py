@@ -241,7 +241,7 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
         view.lookat[:] = (0.0, 0.0, 0.0)
         renderer.update_scene(d, view, options)
         scene = renderer.scene
-        tags, normals = track["tags"][i] @ mj.T, forage2d.world([body.seed], args.foods)[2][0] @ mj.T
+        tags, normals = track["tags"][i] @ mj.T, forage2d.world([body.seed], args.foods, bool(getattr(args, "apart", False)))[2][0] @ mj.T
         for t, n, gone in zip(tags, normals, track["gone"][i]):
             a = math.atan2(n[1], n[0])
             turn = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
