@@ -48,8 +48,9 @@ recurrent memory), and note what it suggests in Goals-and-plan ("Methods to try"
 method with its links and what we found when we tried it) and in the experiment's Why: a method someone has shown to
 work beats one we invent.
 
-Every experiment's result gets a film (`spider.film2d`, a GIF in `films/` shown in the wiki with a caption), failures
-included: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
+Every experiment's result gets a film (`spider.film2d`; for planner2d brains in the dock world
+`python -m spider.planner2d film BRAIN ARENA GIF`, with the plates and blows; a GIF in `films/` shown in the wiki with a
+caption), failures included, a good arena and the typical failures: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
 
 ## Choosing methods
 
