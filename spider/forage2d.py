@@ -285,7 +285,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0):
+        camera_lag=0.0, plate_clear=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -305,7 +305,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
-    camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
+    plate_clear: with pad, the barriers' posts nearer than that (m) to any plate's centre left out (a plate the robot
+    cannot stand on without touching a post otherwise; experiment 51). camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
@@ -367,6 +368,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         posts = [np.zeros((0, 2)) if k is None else
                  barrier(h, t[list(k[1])], o[list(k[1])], BARRIER_CLEAR if k[0] <= 0 else 0.0, len(k) > 2 and k[2], gap)
                  for k, h, t, o in zip(block, arena[0], tags, normals)]
+        if pad is not None and plate_clear > 0:
+            posts = [p[(np.linalg.norm(p[:, None] - (t + dock_out * o)[None], axis=2) >= plate_clear).all(axis=1)]
+                     for p, t, o in zip(posts, tags, normals)]
         width = max(map(len, posts))
         extra = np.stack([np.pad(p, ((0, width - len(p)), (0, 0))) for p in posts])
         arena = (arena[0], np.concatenate([arena[1], extra], 1), np.concatenate([arena[2], np.zeros((s, width))], 1))
@@ -457,7 +461,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     time=step * DT, vanishes=pad is None, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
                     distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
                     temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
-                    alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy())), float)
+                    alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
+                    # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
+                    truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
+                               gone=gone, dock=tags + dock_out * normals, pad=pad, still=still))), float)
             bumped[:] = False
             command[~alive | overheated] = 0.0
             if camera_lag:

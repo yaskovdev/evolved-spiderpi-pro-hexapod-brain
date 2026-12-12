@@ -646,7 +646,10 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats and share: see
     forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge)."""
-    if getattr(args, "agent", "planner") in ("reflex", "hand"):
+    if getattr(args, "agent", "planner") == "oracle":
+        from spider import oracle
+        planner = oracle.Oracle(len(np.atleast_2d(params)))
+    elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
                               getattr(args, "hidden", None))
@@ -663,6 +666,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff,
                         camera_lag=getattr(args, "camera_lag", None) or 0.0,
                         dock_out=getattr(args, "dock_out", None) or forage2d.DOCK,
+                        plate_clear=getattr(args, "plate_clear", None) or 0.0,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -696,7 +700,7 @@ def evolve(args):
                              ("price_control", False),
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
-                             ("camera_lag", None), ("dock_out", None)):
+                             ("camera_lag", None), ("dock_out", None), ("plate_clear", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -791,14 +795,19 @@ def settings(brain, args):
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
-                         ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None)):
+                         ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
+                         ("plate_clear", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     return args
 
 
 def brain_params(args):
-    """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules."""
+    """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules;
+    'oracle': the teacher that knows the world (spider/oracle.py)."""
+    if args.brain == "oracle":
+        args.agent = "oracle"
+        return np.zeros(1)
     if args.brain == "hand":
         args.agent = "hand"
         return np.zeros(RULES)
@@ -893,6 +902,7 @@ def main():
     e.add_argument("--dock-out", type=float,
                    help=f"with --pad, the plate's centre this far (m) out from its tag (default {forage2d.DOCK})")
     e.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
+    e.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
     e.add_argument("--dock-ramp", type=int,
                    help="with --pad, the dock goes gradually from the old food (plate 0.5 m, any move, filling at "
                         "once) to --pad, --rest and --charge, over this many generations")
@@ -929,8 +939,8 @@ def main():
     e.add_argument("--device", default=default_device(), help="torch's: cpu, mps (the Mac's GPU) or cuda")
     for name in ("score", "show"):
         s = sub.add_parser(name)
-        s.add_argument("brain", help="a champion.npz, 'start' for the planner's hand-set weights or 'hand' for the "
-                                      "baseline's untuned rules")
+        s.add_argument("brain", help="a champion.npz, 'start' for the planner's hand-set weights, 'hand' for the "
+                                      "baseline's untuned rules or 'oracle' for the teacher that knows the world")
         if name == "score":
             s.add_argument("--episodes", type=int, default=1024,
                            help=f"arenas from {EPISODE_BASE}; 0: evolution's {len(TEST_SEEDS)} test seeds")
@@ -961,6 +971,7 @@ def main():
         s.add_argument("--charge", type=float, help="with --pad: seconds to fill from empty")
         s.add_argument("--dock-out", type=float, help="with --pad: the plate's centre this far (m) from its tag")
         s.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
+        s.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
         s.add_argument("--collision", type=float, help="the score lost for every second touching")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
