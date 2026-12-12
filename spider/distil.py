@@ -74,7 +74,10 @@ def train(params, data, inputs, args):
     x, h, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
     t = x.shape[1] // args.window * args.window
     windows = lambda a: a[:, :t].reshape(a.shape[0] * (t // args.window), args.window, *a.shape[2:])
-    x, y, m = windows(x), windows(y), windows(m).float()
+    # Decisions within 1 m of the remembered plate (x[8] any food, x[9] its distance/4) weigh args.plate_weight times
+    # as much: the steps that keep the robot off the wall there are rare among the plain walking.
+    m = m.float() * (1 + (args.plate_weight - 1) * ((x[..., 8] > 0) & (x[..., 9] < 0.25)).float())
+    x, y, m = windows(x), windows(y), windows(m)
     h = h[:, :t:args.window].reshape(-1, args.hidden)
     keep = m.sum(1) > 0
     x, y, m, h = x[keep], y[keep], m[keep], h[keep]
@@ -144,6 +147,8 @@ def main():
                    help="with --pad, no barrier post nearer than this (m) to a plate's centre")
     p.add_argument("--near-plate", action="store_true",
                    help="the pupil also senses its plate at the centimetres docking needs (planner2d.NEAR_INPUTS)")
+    p.add_argument("--plate-weight", type=float, default=1.0,
+                   help="how many times a decision within 1 m of the remembered plate weighs in the fit")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
