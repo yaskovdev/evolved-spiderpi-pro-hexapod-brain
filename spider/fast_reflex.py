@@ -276,11 +276,12 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed):
+         y_std, command, pupil, lead, taught, sensed, approach):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
-    teacher's commands put in taught before the call, and obeys them where lead."""
+    teacher's commands put in taught before the call, and obeys them where lead. approach: how far (m) out from a tag
+    its food (the dock's plate) is."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -342,8 +343,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             angle = hd + bearing[r]
             k = min(which[r], TAG_LIMIT - 1)
-            food[r, k, 0] = ex + distance[r] * math.cos(angle) + APPROACH * normal[r, 0]
-            food[r, k, 1] = ey + distance[r] * math.sin(angle) + APPROACH * normal[r, 1]
+            food[r, k, 0] = ex + distance[r] * math.cos(angle) + approach * normal[r, 0]
+            food[r, k, 1] = ey + distance[r] * math.sin(angle) + approach * normal[r, 1]
             food[r, k, 2] = math.atan2(-normal[r, 1], -normal[r, 0])
             known[r, k] = True
             until[r, k] = 0.0
@@ -507,6 +508,6 @@ class FastReflex:
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
-             self.command, self.pupil, self.lead, self.taught, self.sensed)
+             self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)))
         self.flags[:2] = 1
         return self.command.copy()

@@ -401,7 +401,7 @@ class Planner:
             eye = pos + forage2d.CAMERA_X * direction
             angle = heading + bearing
             tag = eye + distance[:, None] * torch.stack([torch.cos(angle), torch.sin(angle)], -1)
-            approach = tag + APPROACH * normal
+            approach = tag + o.get("dock_out", APPROACH) * normal
             face = torch.atan2(-normal[:, 1], -normal[:, 0])
             k = which.clamp(0, TAG_LIMIT - 1)
             r = rows[seen]

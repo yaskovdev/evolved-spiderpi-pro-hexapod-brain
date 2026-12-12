@@ -459,7 +459,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             else:
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
                 command = np.asarray(agent(dict(
-                    time=step * DT, vanishes=pad is None, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
+                    time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
                     distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
                     temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
