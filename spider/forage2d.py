@@ -399,7 +399,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated", "gone", "tags", "centres", "radii")}
+                                 "overheated", "gone", "tags", "centres", "radii", "command")}
     every = round(DECIDE / DT)
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
@@ -490,7 +490,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         alive &= battery > 0
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
-                                          overheated, gone, tags, discs.centres, discs.radii)):
+                                          overheated, gone, tags, discs.centres, discs.radii, command)):
                 track[key].append(np.array(value).copy())
     fitness = (lived / 60 - collision * contact + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
