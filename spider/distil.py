@@ -52,7 +52,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
     recorder = Recorder(pupil)
     forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
                  heat=True, life=args.life, seconds=args.seconds, agent=recorder, changing=args.changing,
-                 gap=args.gap or forage2d.BARRIER_GAP)
+                 gap=args.gap or forage2d.BARRIER_GAP, dock_out=args.dock_out or forage2d.DOCK,
+                 **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
     return recorder.data()
 
 
@@ -129,6 +130,10 @@ def main():
     p.add_argument("--regrow", type=float, default=30.0)
     p.add_argument("--margin", type=float, default=0.06)
     p.add_argument("--robust", type=float, default=0.5)
+    p.add_argument("--pad", type=float, help="the food a charging dock: its plate's radius (m), as planner2d evolve's")
+    p.add_argument("--rest", type=float, default=1.0, help="with --pad, it charges only moving less than this")
+    p.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
+    p.add_argument("--dock-out", type=float, help="with --pad, the plate's centre this far (m) out from its tag")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
