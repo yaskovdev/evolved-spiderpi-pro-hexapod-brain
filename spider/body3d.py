@@ -7,6 +7,10 @@ obstacle, or the flat world's margin. Then a film of it in 3D, and the episode c
 
     python -m spider.body3d runs/exp68-reserve-0.5-seed1/champion.npz gaits/omni5.npz 2000002 film.mp4
 
+Or how well the brain carries over to six legs, on many arenas at once (from the seed on; score's are 2000000 on):
+
+    python -m spider.body3d runs/exp68-reserve-0.5-seed1/champion.npz gaits/omni5.npz 2000000 --arenas 64 --workers 32
+
 While asleep the gait treads in place (the real robot lies down): the robot does not move, and the film says so.
 """
 import argparse
@@ -214,6 +218,42 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     writer.wait()
 
 
+def compare(job):
+    """(brain, walking, seed, nominal): the episode's numbers on six legs and flat, for a process pool."""
+    brain, walking, seed, nominal = job
+    world, fitness, track, stats, body = episode(brain, walking, seed, nominal)
+    model = planner2d.Model(world.model, "cpu")
+    flat_stats = {}
+    flat, flat_track = planner2d.run(model, planner2d.brain_params(world), [seed], world, record=True,
+                                     robust=not nominal, device="cpu", stats=flat_stats)
+    flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
+
+    def numbers(fitness, track):
+        return dict(score=fitness, lived=(track["battery"] > 0).sum() * forage2d.DT, charges=int(track["ate"].sum()),
+                    touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT)
+
+    return seed, body.fell, numbers(fitness, track), numbers(float(flat.mean()), flat_track)
+
+
+def carry_over(args):
+    """compare on args.arenas arenas from args.seed: each arena's numbers, then the means and the score's loss."""
+    from multiprocessing import Pool
+    jobs = [(args.brain, args.walking, seed, args.nominal) for seed in range(args.seed, args.seed + args.arenas)]
+    with Pool(args.workers) as pool:
+        results = pool.map(compare, jobs, chunksize=1)
+    keys = ("score", "lived", "charges", "touching", "asleep")
+    print("arena    fell  " + "  ".join(f"{k:>8} 3d {k:>8} 2d" for k in keys))
+    for seed, fell, mj, flat in results:
+        print(f"{seed}  {'yes' if fell else ' no'}   " + "  ".join(f"{mj[k]:11.2f} {flat[k]:11.2f}" for k in keys))
+    n = len(results)
+    for k in keys:
+        a, b = (np.array([r[i][k] for r in results]) for i in (2, 3))
+        diff = a - b
+        print(f"{k:>8}: six legs {a.mean():8.2f} ± {a.std(ddof=1) / math.sqrt(n):.2f}, flat {b.mean():8.2f} ± "
+              f"{b.std(ddof=1) / math.sqrt(n):.2f}, difference {diff.mean():+8.2f} ± {diff.std(ddof=1) / math.sqrt(n):.2f}")
+    print(f"fell in {sum(r[1] for r in results)} of {n} arenas")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("brain")
@@ -228,7 +268,12 @@ def main():
     parser.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the arena's middle (m)")
     parser.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
     parser.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the arena (degrees)")
+    parser.add_argument("--arenas", type=int, help="compare six legs with flat on this many arenas from the seed on")
+    parser.add_argument("--workers", type=int, default=4, help="with --arenas: processes")
     args = parser.parse_args()
+    if args.arenas:
+        carry_over(args)
+        return
     world, fitness, track, stats, body = episode(args.brain, args.walking, args.seed, args.nominal, args.seconds)
 
     def line(name, fitness, track, stats):
