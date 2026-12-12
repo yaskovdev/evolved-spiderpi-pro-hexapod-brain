@@ -131,10 +131,11 @@ def stand_up(board):
     return gyro_bias(board)
 
 
-def walk(board, brain, seconds, commands, bias, level=False, sonar=None):
+def walk(board, brain, seconds, commands, bias, level=False, sonar=None, on_sample=None):
     """
     Walks with the brain from the stand for the seconds, 25 periods a second: commands(k, reading) gives the commands
-    of period k (turn, forward, sideways), reading being the latest sonar range (m) or None. With sonar (a function
+    of period k (turn, forward, sideways), reading being the latest sonar range (m) or None; None ends the walk.
+    on_sample(sample, period), if given, gets each period's IMU sample (or None). With sonar (a function
     that reads the range in metres, or None when the read failed), it is read every SONAR_EVERY periods, as the higher
     brain needs it. Returns the log: per period the time, servo pulses read and commanded, the IMU sample, and the
     reading and commands. A Ctrl-C stops the walk, keeping the log.
@@ -158,11 +159,16 @@ def walk(board, brain, seconds, commands, bias, level=False, sonar=None):
             fresh = sonar is not None and k % SONAR_EVERY == 0
             if fresh:
                 reading = sonar()
+            given = commands(k, reading)
+            if given is None:
+                break
             x = np.empty(INPUTS + COMMANDS)
-            x[COMMAND:] = commands(k, reading)
+            x[COMMAND:] = given
             x[0], x[1] = math.sin(2 * math.pi * CLOCK_HZ * t), math.cos(2 * math.pi * CLOCK_HZ * t)
             x[2:20] = angles - stand
             sample = imu(board, 0.012)
+            if on_sample is not None:
+                on_sample(sample, period)
             if sample is not None and not level:
                 acceleration, spin = body_imu(sample, bias)
                 gravity = smoothed_gravity(gravity, acceleration)

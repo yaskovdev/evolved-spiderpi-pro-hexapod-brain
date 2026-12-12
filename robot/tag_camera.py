@@ -70,17 +70,43 @@ def located(corners, width, fov=FOV, size=SIZE):
     return bearing, distance
 
 
-class TagCamera:
-    """The latest frame's tags, [(id, bearing, distance)], and when that frame was taken."""
+def posed(corners, width, fov=FOV, size=SIZE):
+    """A tag's bearing and distance (as located) and its normal: the direction (radians in the robot's frame, x forward,
+    y left) the tag's face looks, from its two upright edges: each edge's height gives its distance, its column its
+    side, so the line between the two edges' points is the tag's line along the wall."""
+    bearing, distance = located(corners, width, fov, size)
+    f = width / 2 / math.tan(math.radians(fov) / 2)
+    edges = np.roll(corners, -1, axis=0) - corners
+    upright = np.argsort(np.abs(edges[:, 0]) / np.maximum(np.linalg.norm(edges, axis=1), 1e-9))[:2]
+    points = []
+    for i in upright:
+        x = (corners[i, 0] + corners[(i + 1) % 4, 0]) / 2 - width / 2
+        z = size * f / max(np.linalg.norm(edges[i]), 1.0)
+        points.append((z, -x * z / f))
+    (a, b) = sorted(points, key=lambda q: q[1])
+    along = np.array(b) - np.array(a)
+    normal = math.atan2(along[0], -along[1])  # along turned right: a wall's face, seen from in front, looks back
+    return bearing, distance, normal
 
-    def __init__(self, device=0, fov=FOV, size=SIZE, width=640, height=480, scale=1):
-        """scale: enlarges the frame before detecting, for small or far tags (2: a 3.5 cm tag to about 1.2 m, not 0.8)."""
+
+class TagCamera:
+    """The latest frame's tags, [(id, bearing, distance)], and when that frame was taken; poses() adds each tag's
+    normal (see posed)."""
+
+    def __init__(self, device=0, fov=FOV, size=SIZE, width=640, height=480, scale=1, exposure=None):
+        """scale: enlarges the frame before detecting, for small or far tags (2: a 3.5 cm tag to about 1.2 m, not 0.8).
+        exposure: a fixed exposure time in 0.1 ms (the camera's own automatic one, about 31 ms indoors, blurs the tag
+        while walking); None keeps the automatic one."""
         self.fov, self.size, self.scale = fov, size, scale
         self.capture = cv2.VideoCapture(device)
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        if exposure is not None:
+            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)  # V4L2's manual mode
+            self.capture.set(cv2.CAP_PROP_EXPOSURE, exposure)
         self.name, self.detect = detector()
-        self.latest, self.taken, self.frames = [], 0.0, 0
+        self.latest, self.posed, self.taken, self.frames = [], [], 0.0, 0
+        self.last, self.hits = {}, 0  # id -> (time, pose) of its latest detection; frames with any tag
         self.running = True
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
@@ -96,12 +122,25 @@ class TagCamera:
             if self.scale != 1:
                 grey = cv2.resize(grey, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_CUBIC)
             width = grey.shape[1]
-            self.latest = [(i, *located(c, width, self.fov, self.size)) for i, c in self.detect(grey)]
+            found = self.detect(grey)
+            self.latest = [(i, *located(c, width, self.fov, self.size)) for i, c in found]
+            self.posed = [(i, *posed(c, width, self.fov, self.size)) for i, c in found]
+            for pose in self.posed:
+                self.last[pose[0]] = (taken, pose)
             self.taken = taken
             self.frames += 1
+            self.hits += bool(found)
 
     def tags(self):
         return list(self.latest)
+
+    def poses(self, within=0.0):
+        """within: also the tags missed by the latest frame but detected in the last within seconds (each tag's latest
+        detection), since single frames miss a tag now and then (blur from stepping, screen glare)."""
+        if within <= 0:
+            return list(self.posed)
+        now = time.time()
+        return [pose for taken, pose in list(self.last.values()) if now - taken <= within]
 
     def close(self):
         self.running = False

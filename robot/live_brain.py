@@ -1,0 +1,226 @@
+"""
+Runs on the Mac: an evolved brain of the flat world (planner2d's reflex, with sleep: experiment 64) drives the real
+robot, whose body (robot/body_server.py) walks the gait and tells what it senses. The flat world's rules live here, as
+forage2d.run has them: the battery and the servos' heat are virtual (the measured heat), and the robot charges asleep,
+from SIT s after it lay down, while its centre is within the pad of a plate (forage2d.DOCK in front of a tag); asleep it
+lies down. Its pose is the gyro's heading and the translation the flat world's model of the gait gives the commands
+(world2d.Discs.move, with the measured speeds), put right by each sighting of a tag whose pose is known: the first sighting of a tag
+places it (its normal from the tag's two upright edges, tag_camera.posed).
+
+    python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
+        [--seconds 900] [--battery 0.5] [--still] [--out live.jsonl]
+
+The brain's args.json (next to it) gives its world (life, pad, charge, heat). --still: the brain thinks but the robot
+stands (to check the camera and the map). Every decision goes as a JSON line into --out: the senses, the pose, the
+map's tags, the commands and the virtual state. Ctrl-C lays the robot down.
+"""
+import argparse
+import json
+import math
+import os
+import socket
+import sys
+import time
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from spider import forage2d, planner2d, world2d  # noqa: E402
+
+# How much of the pose a sighting of a known tag puts right: the camera's distance is good to a few cm, the gait's
+# model drifts a few cm a metre.
+TRUST = 0.5
+# The gait's real speeds (m/s per unit of command) on the parquet, filmed (robot/captures/live-20261212): fitted to the
+# brain's own mixed commands of the first run (run1.jsonl; full commands alone, plan.jsonl, give forward 0.173 and
+# back 0.19), well below the flat world's (world2d: 0.235, 0.19, 0.088).
+FORWARD, BACK, SIDE = 0.150, 0.128, 0.070
+
+
+class Body:
+    """The robot's body over TCP: tell sends the commands and gets what it sensed."""
+
+    def __init__(self, host, port):
+        self.socket = socket.create_connection((host, port), timeout=10)
+        self.stream = self.socket.makefile("rw")
+
+    def tell(self, command, lie, end=False):
+        self.stream.write(json.dumps({"command": [float(c) for c in command], "lie": bool(lie), "end": end}) + "\n")
+        self.stream.flush()
+        return json.loads(self.stream.readline())
+
+
+class Pose:
+    """Where the robot is in the world of its start (x forward at the start, y left), by odometry and the tags."""
+
+    def __init__(self):
+        self.pos, self.velocity = np.zeros(2), np.zeros(3)
+        self.heading, self.offset = 0.0, None
+        self.tags = {}  # real id -> (index for the brain, position, normal angle)
+
+    def walked(self, command, start_heading, end_heading, seconds):
+        """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the gyro's."""
+        steps = max(1, round(seconds / world2d.DT))
+        turn, forward, side = command
+        target = np.array([turn * world2d.TURN, (FORWARD if forward > 0 else BACK) * forward,
+                           side * SIDE])
+        for k in range(steps):
+            self.velocity += (target - self.velocity) * (world2d.DT / world2d.LAG)
+            h = start_heading + (end_heading - start_heading) * (k + 0.5) / steps
+            c, s = math.cos(h), math.sin(h)
+            self.pos += seconds / steps * np.array([c * self.velocity[1] - s * self.velocity[2],
+                                                    s * self.velocity[1] + c * self.velocity[2]])
+        self.heading = end_heading
+
+    def stop(self):
+        self.velocity[:] = 0.0
+
+    def eye(self):
+        return self.pos + forage2d.CAMERA_X * np.array([math.cos(self.heading), math.sin(self.heading)])
+
+    def saw(self, tags):
+        """Maps new tags, puts the pose right by known ones; returns the nearest one the flat world's camera would see
+        (forage2d.camera: in the field, within REACH, not too slanted) as (seen, bearing, distance, which, normal)."""
+        best = (False, 0.0, 0.0, -1, np.zeros(2))
+        for i, bearing, distance, normal in tags:
+            angle = self.heading + bearing
+            v = distance * np.array([math.cos(angle), math.sin(angle)])
+            if i not in self.tags:
+                self.tags[i] = (len(self.tags), self.eye() + v, self.heading + normal)
+            else:
+                index, at, _ = self.tags[i]
+                self.pos += TRUST * (at - v - self.eye())
+            index, at, facing = self.tags[i]
+            n = np.array([math.cos(facing), math.sin(facing)])
+            if (abs(bearing) < forage2d.FIELD and distance < forage2d.REACH
+                    and -(v @ n) / distance > math.cos(forage2d.SLANT) and (not best[0] or distance < best[2])):
+                best = (True, bearing, distance, index, n)
+        return best
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("brain")
+    parser.add_argument("--robot", default="192.168.1.161")
+    parser.add_argument("--port", type=int, default=5005)
+    parser.add_argument("--seconds", type=float, default=900.0)
+    parser.add_argument("--battery", type=float, default=0.5)
+    parser.add_argument("--room", type=float, default=25.0)
+    parser.add_argument("--still", action="store_true")
+    parser.add_argument("--out", default="live.jsonl")
+    args = parser.parse_args()
+    world = json.load(open(os.path.join(os.path.dirname(args.brain), "args.json")))
+    life, pad, charge = world["life"], world["pad"], world["charge"]
+    heat = world.get("heat") or "guess"
+    delay = forage2d.SIT if world.get("delay") is None else world["delay"]
+    dock_out = world.get("dock_out") or forage2d.DOCK
+    model = planner2d.Model(os.path.join(ROOT, world["model"]))
+    params = np.load(args.brain)["params"][None]
+    brain = planner2d.make_reflex(model, params, 1, life, hidden=world.get("hidden"))
+
+    body = Body(args.robot, args.port)
+    pose = Pose()
+    battery, room = args.battery, args.room
+    fast, slow, temperature = 0.0, 0.0, args.room
+    hot, cooled = forage2d.hot_and_cooled(heat)
+    overheated = asleep = charging = False
+    since = getting_up = 0.0
+    command = np.zeros(3)
+    reading = world2d.SONAR_MAX
+    sensed = body.tell(command, lie=True)
+    start = last = time.time()
+    heading0 = sensed["heading"]
+    lie = True
+    awake = 0.0
+    held = []
+    out = open(args.out, "w")
+    try:
+        while time.time() - start < args.seconds and battery > 0:
+            wait = start + math.ceil((time.time() - start) / world2d.DECIDE + 1e-6) * world2d.DECIDE - time.time()
+            time.sleep(max(0.0, wait))
+            now = time.time()
+            dt = now - last
+            last = now
+            before = pose.heading
+            sensed = body.tell(command, lie)
+            heading = sensed["heading"] - heading0
+            moving = not (lie or sensed["lying"] or getting_up > 0)
+            if moving:
+                pose.walked(command, before, heading, dt)
+            else:
+                pose.stop()
+                pose.heading = heading
+            # The virtual body over the last dt, as forage2d.run's steps.
+            released = asleep or (overheated and heat == "measured")
+            battery -= dt / life * (forage2d.LYING_DRAIN if released else float(forage2d.drain(command)))
+            if heat == "measured":
+                rise = 0.0 if (overheated or asleep) else forage2d.RISE
+                fast += dt / forage2d.FAST_TAU * (forage2d.FAST_SHARE * rise - fast)
+                slow += dt / forage2d.SLOW_TAU * ((1 - forage2d.FAST_SHARE) * rise - slow)
+                temperature = room + fast + slow
+            overheated = temperature > cooled if overheated else temperature >= hot
+            awake += dt * (not (asleep or getting_up > 0))
+            if sensed["reading"] is not None:
+                # As the flat world's sonar: no echo (the board's 65.535 m) reads its reach.
+                reading = min(max(sensed["reading"], 0.02), world2d.SONAR_MAX)
+            # Lying down, lying or getting up the robot stays where it is, so it sees what it saw: the flat world's camera
+            # does, while the real one, moving with the body, misses the tag for a moment (and the brain woke at once).
+            tags = sensed["tags"] if sensed["tags"] or moving else held
+            held = tags
+            seen, bearing, distance, which, normal = pose.saw(tags)
+            plates = [at + dock_out * np.array([math.cos(f), math.sin(f)]) for _, at, f in pose.tags.values()]
+            near = min((float(np.linalg.norm(pose.pos - p)) for p in plates), default=math.inf)
+            was = charging
+            charging = asleep and since >= delay and near < pad
+            if charging:
+                battery = min(1.0, battery + world2d.DECIDE / charge)
+            o = dict(time=now - start, vanishes=False, dock_out=dock_out, reading=np.array([reading]),
+                     battery=np.array([battery]), seen=np.array([seen]), bearing=np.array([bearing]),
+                     distance=np.array([distance]), which=np.array([which]), normal=normal[None],
+                     temperature=np.array([forage2d.sensed(temperature, heat)]), overheated=np.array([overheated]),
+                     alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
+                     asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]))
+            decided = brain(o)[0]
+            wish = len(decided) > 3 and decided[3] > 0
+            lying_down = not asleep and getting_up <= 0 and wish
+            rising = asleep and not wish
+            since = world2d.DECIDE if lying_down else since + world2d.DECIDE
+            getting_up = forage2d.WAKE if rising else max(getting_up - world2d.DECIDE, 0.0)
+            if rising or sensed["lying"] and not lie:
+                getting_up = max(getting_up, world2d.DECIDE)  # until the body says it stands
+            asleep = (asleep or lying_down) and not rising
+            command = np.array(decided[:3], float)
+            if asleep or getting_up > 0 or overheated or args.still:
+                command[:] = 0.0
+            lie = asleep or overheated
+            body.tell(command, lie)  # at once: the next tell's dt walks this command, as the flat world acts on a decision
+            record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"], robot_clock=sensed.get("clock"), pos=np.round(pose.pos, 3).tolist(),
+                          heading=round(pose.heading, 4), reading=reading, tags=sensed["tags"],
+                          seen=bool(seen), bearing=round(bearing, 4), distance=round(distance, 3), which=int(which),
+                          map={str(i): [k, np.round(at, 3).tolist(), round(f, 3)] for i, (k, at, f) in pose.tags.items()},
+                          battery=round(battery, 4), temperature=round(temperature, 2), overheated=overheated,
+                          asleep=asleep, getting_up=getting_up, charging=charging, plate=round(near, 3),
+                          decided=np.round(decided, 3).tolist(), command=command.round(3).tolist(), lie=lie,
+                          lying=sensed["lying"], meal=charging and not was,
+                          frames=sensed.get("frames"), hits=sensed.get("hits"))
+            out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
+            out.flush()
+            print(f"{record['time']:6.1f}s pos ({pose.pos[0]:+.2f},{pose.pos[1]:+.2f}) "
+                  f"head {math.degrees(pose.heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
+                  f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
+                  f"plate {near:.2f} {'ASLEEP' if asleep else ''}{' CHARGING' if charging else ''} "
+                  f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        print(f"awake {awake / 60:.2f} min of {(time.time() - start) / 60:.2f}, battery {battery:.3f}")
+        try:
+            body.tell(np.zeros(3), lie=True, end=True)
+        except OSError:
+            pass
+        out.close()
+
+
+if __name__ == "__main__":
+    main()

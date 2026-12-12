@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""
+Runs on the SpiderPi Pro: the body for a higher brain that runs elsewhere (robot/live_brain.py on the Mac). It walks the
+gait 25 times a second with the latest commands, lies down and stands up when told, and tells what it senses. Stop the
+Hiwonder service first: sudo systemctl stop spiderpi.
+
+    python3 body_server.py gaits/omni5.npz [port=5005] [wrist=260] [sizes=1:0.15,0:0.05] [exposure=100|auto]
+
+One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
+"lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
+the gyro's yaw summed since the start (radians, left positive), "reading": the latest sonar range (m) or null, "tags":
+[[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
+bool}. Each walk's log (walk_brain.walk's, with the robot's
+clock at its start, "began") goes into body-walk-<i>.json, for learning the gait's physics from the robot. A client
+that stops talking for STALE seconds gets the robot standing still; "end" or Ctrl-C lays it down and
+stops the server. The wrist (servo 24) tilts the claw's camera down so a tag 10 cm high stays in view from about 0.45 m
+(robot/drift_test.py).
+"""
+import json
+import math
+import socket
+import sys
+import threading
+import time
+
+sys.path.append("/home/pi/spiderpi")
+from common.ros_robot_controller_sdk import Board  # noqa: E402
+from smbus2 import SMBus  # noqa: E402
+
+import sonar_probe  # noqa: E402
+import tag_camera  # noqa: E402
+
+RECENT = 0.5  # s: a tag detected this recently counts as seen (camera.poses)
+import walk_brain  # noqa: E402
+
+STALE = 3.0
+
+
+class Body:
+    def __init__(self, sizes):
+        self.lock = threading.Lock()
+        self.command, self.lie, self.end, self.heard = [0.0, 0.0, 0.0], True, False, time.time()
+        self.heading, self.reading, self.lying, self.bias = 0.0, None, True, None
+        self.sizes = sizes
+        self.start = time.time()
+
+    def told(self, message, camera):
+        with self.lock:
+            self.command = [float(c) for c in message.get("command", [0, 0, 0])]
+            self.lie, self.end = bool(message.get("lie", self.lie)), bool(message.get("end", False))
+            self.heard = time.time()
+            tags = [[int(i), b, d * self.sizes.get(int(i), camera.size) / camera.size, n]
+                    for i, b, d, n in camera.poses(within=RECENT)]
+            return {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading, "reading": self.reading,
+                    "tags": tags, "lying": self.lying, "frames": camera.frames, "hits": camera.hits}
+
+    def turned(self, sample, period):
+        if sample is not None and self.bias is not None:
+            with self.lock:
+                self.heading += math.radians(sample[5] - self.bias[2]) * period
+
+
+def serve(body, camera, port):
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("", port))
+    server.listen(1)
+    while not body.end:
+        connection, address = server.accept()
+        print("client", address, flush=True)
+        with connection, connection.makefile("rw") as stream:
+            for line in stream:
+                stream.write(json.dumps(body.told(json.loads(line), camera), default=lambda v: v.item()) + "\n")
+                stream.flush()
+                if body.end:
+                    break
+        print("client gone", flush=True)
+
+
+def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100):
+    sizes = {int(k): float(v) for k, v in (pair.split(":") for pair in sizes.split(","))}
+    camera = tag_camera.TagCamera(exposure=exposure)
+    body = Body(sizes)
+    bus = SMBus(1)
+    board = Board()
+    board.enable_reception()
+    time.sleep(0.5)
+    threading.Thread(target=serve, args=(body, camera, port), daemon=True).start()
+    brain = walk_brain.load_brain(path)
+    print(f"detector {camera.name}, listening on {port}", flush=True)
+
+    def commands(k, reading):
+        with body.lock:
+            body.reading = reading
+            if body.lie or body.end:
+                return None
+            return body.command if time.time() - body.heard < STALE else [0.0, 0.0, 0.0]
+
+    walks = 0
+    try:
+        while not body.end:
+            if body.lie:
+                if not body.lying:
+                    walk_brain.finish(board)
+                    body.lying = True
+                body.reading = sonar_probe.metres(bus)
+                time.sleep(0.2)
+                continue
+            body.bias = walk_brain.stand_up(board)
+            board.bus_servo_set_position(0.5, [[24, wrist]])
+            body.lying = False
+            began = time.time()
+            log = walk_brain.walk(board, brain, 1e6, commands, body.bias, sonar=lambda: sonar_probe.metres(bus),
+                                  on_sample=body.turned)
+            walks += 1
+            with open(f"body-walk-{walks}.json", "w") as f:
+                json.dump({"began": began, "gyro_bias": [float(b) for b in body.bias], "log": log}, f)
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        if not body.lying:
+            walk_brain.finish(board)
+        camera.close()
+
+
+if __name__ == "__main__":
+    given = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
+    main(sys.argv[1], int(given.get("port", 5005)), int(given.get("wrist", 260)), given.get("sizes", "1:0.15,0:0.05"),
+         None if given.get("exposure") == "auto" else int(given.get("exposure", 100)))

@@ -57,6 +57,8 @@ class Sim:
         d.ctrl[:] = self.walker.stand
         while d.time < 0.5:
             mujoco.mj_step(m, d)
+        # A servo released (lie_down) holds again once it is told a position, as the robot's do.
+        self.gains, self.biases = m.actuator_gainprm[:, 0].copy(), m.actuator_biasprm[:, 1].copy()
         self.target = self.walker.stand.copy()
         self.command = self.walker.stand.copy()
         self.pending = []
@@ -106,12 +108,13 @@ class Sim:
                 best = min(best, t)
         return int(round(best * 1000))
 
-    def tags_seen(self, fov):
-        """The tags the camera at the head sees: [(id, bearing, distance)]."""
+    def tags_seen(self, fov, posed=False):
+        """The tags the camera at the head sees: [(id, bearing, distance)]; posed: also each tag's normal (radians, in
+        the robot's frame), as tag_camera.posed gives it."""
         with self.lock:
-            return self._tags_seen(fov)
+            return self._tags_seen(fov, posed)
 
-    def _tags_seen(self, fov):
+    def _tags_seen(self, fov, posed=False):
         self.sync()
         m, d = self.m, self.d
         origin = d.site_xpos[self.sonar]
@@ -131,7 +134,7 @@ class Sim:
                                     np.array([0, 1, 0, 0, 0, 0], np.uint8), 1, -1, hit)
             if 0 <= blocked < distance - 0.05:
                 continue
-            seen.append((i, bearing, distance))
+            seen.append((i, bearing, distance) + ((math.atan2(n[1], n[0]) - a,) if posed else ()))
         return seen
 
     def summary(self):
@@ -160,6 +163,7 @@ class FakeBoard:
             if servo not in SERVOS:
                 continue
             i = SERVOS.index(servo)
+            self.sim.m.actuator_gainprm[i, 0], self.sim.m.actuator_biasprm[i, 1] = self.sim.gains[i], self.sim.biases[i]
             self.sim.pending.append((self.sim.d.time + SERVO_DELAY, i, (pulse - B[i]) / K[i]))
 
     def bus_servo_read_position(self, servo):
@@ -236,10 +240,15 @@ def fake_tag_camera():
         name = "MuJoCo"
 
         def __init__(self, device=0, fov=module.FOV, size=module.SIZE, **kwargs):
-            self.fov = fov
+            self.fov, self.size = fov, size
 
         def tags(self):
             return FakeBoard.sim.tags_seen(self.fov)
+
+        frames = hits = 0
+
+        def poses(self, within=0.0):
+            return FakeBoard.sim.tags_seen(self.fov, posed=True)
 
         def close(self):
             pass

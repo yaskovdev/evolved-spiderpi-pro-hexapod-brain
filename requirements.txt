@@ -4,3 +4,5 @@ numba
 pillow
 cma
 torch
+opencv-contrib-python-headless
+scipy
