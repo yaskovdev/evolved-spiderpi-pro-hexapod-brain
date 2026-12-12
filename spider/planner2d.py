@@ -46,8 +46,10 @@ MODEL_HIDDEN = 32
 MODEL_INPUTS = 8
 MODEL_OUTPUTS = 5
 CELL = 0.1
-# The map's reach from the start (m): SPIDER_EXTENT, or enough for a flat (SPIDER_FLAT, see spider/flat.py).
-EXTENT = float(os.environ.get("SPIDER_EXTENT") or (10.0 if os.environ.get("SPIDER_FLAT") else 2.8))
+# The map's reach from the start (m): SPIDER_EXTENT, or enough for the biggest flat (SPIDER_FLAT, see spider/flat.py).
+# A whole number of the frontier's blocks (BLOCK cells): else the blocks lie half a block off from the start, and the
+# same brain does differently (exp68's lost 3.5 in one arena at 15 m; at 10 and 15.2 m it does as at 2.8).
+EXTENT = float(os.environ.get("SPIDER_EXTENT") or (15.2 if os.environ.get("SPIDER_FLAT") else 2.8))
 GRID = round(2 * EXTENT / CELL)
 FREE, OCCUPIED, LIMIT = -0.4, 2.0, 4.0
 HORIZON = 8
@@ -93,6 +95,7 @@ REFLEX_INPUTS = 17
 # also sense the nearest (whether any, how far, which way).
 BLOCK = 4
 UNLOOKED = 0.5
+assert abs(EXTENT / (BLOCK * CELL) - round(EXTENT / (BLOCK * CELL))) < 1e-9, f"EXTENT {EXTENT} is not a whole number of blocks"
 FRONTIER_INPUTS = 4
 
 
