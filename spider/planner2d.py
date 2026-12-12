@@ -884,6 +884,26 @@ def show(args):
     print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
 
 
+def film(args):
+    """One arena (score's robust world unless --nominal) as a top-down GIF (spider.film2d), with the docks and blows."""
+    args = settings(args.brain, args)
+    model = Model(args.model, args.device)
+    params = brain_params(args)
+    stats = {}
+    fitness, track = run(model, params, [args.seed], args, record=True, robust=not args.nominal, device=args.device,
+                         stats=stats)
+    track = {k: v[0] for k, v in track.items()}
+    half = forage2d.world([args.seed], args.foods)[0][0][0]
+    title = args.title or f"{Path(args.brain).parent.name}, arena {args.seed}"
+    from spider import film2d
+    from spider.show import save_gif
+    images = film2d.frames(track, half, title, args.every, pad=args.pad, dock_out=args.dock_out or forage2d.DOCK)
+    save_gif(images, args.gif, args.fps)
+    print(f"{args.gif}: {len(images)} frames, score {fitness.mean():.2f}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
+          f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
+          f"{stats['blows'].sum():.0f} blows weighing {stats['hits'].sum():.2f}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -984,13 +1004,20 @@ def main():
     e.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
     e.add_argument("--threads", type=int, default=4)
     e.add_argument("--device", default=default_device(), help="torch's: cpu, mps (the Mac's GPU) or cuda")
-    for name in ("score", "show"):
+    for name in ("score", "show", "film"):
         s = sub.add_parser(name)
         s.add_argument("brain", help="a champion.npz, 'start' for the planner's hand-set weights, 'hand' for the "
                                       "baseline's untuned rules or 'oracle' for the teacher that knows the world")
         if name == "score":
             s.add_argument("--episodes", type=int, default=1024,
                            help=f"arenas from {EPISODE_BASE}; 0: evolution's {len(TEST_SEEDS)} test seeds")
+        if name == "film":
+            s.add_argument("seed", type=int, help=f"the arena (score's are from {EPISODE_BASE})")
+            s.add_argument("gif")
+            s.add_argument("--nominal", action="store_true", help="the nominal world, not the robust one")
+            s.add_argument("--every", type=float, default=3.0, help="simulated seconds per frame")
+            s.add_argument("--fps", type=float, default=15.0)
+            s.add_argument("--title")
         if name == "show":
             s.add_argument("svg")
             s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])
@@ -1028,7 +1055,7 @@ def main():
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
     args = parser.parse_args()
-    {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show}[args.command](args)
+    {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 
 
 if __name__ == "__main__":

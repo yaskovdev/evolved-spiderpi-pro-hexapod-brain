@@ -19,29 +19,53 @@ from PIL import Image, ImageDraw, ImageFont
 
 from spider import experiments, forage2d, heldout
 from spider.show import save_gif
-from spider.world2d import DT, RADIUS
+from spider.world2d import DT, FORWARD, RADIUS
 
 SIZE = 420
 HUD = 44
 LEGEND = 22
 COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("overheated", "purple"), ("flat", "black"),
            ("tag", "#2e7d32"), ("meal", "orange"))
+# With docks (planner2d film): the plates, and the blows as crosses sized by their weight.
+DOCK_COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("flat", "black"), ("plate", "#fff176"),
+                ("docking", "orange"), ("blow", "#b71c1c"))
 TRAIL = 60.0
 
 
-def frames(track, half, title, every, size=SIZE):
+def contact(track, k, half):
+    """Where the robot's rim met what stopped it at step k: the nearest post or wall."""
+    pos = track["pos"][k]
+    gaps = [(half - abs(pos[i]) - RADIUS, np.eye(2)[i] * np.sign(pos[i])) for i in (0, 1)]
+    for c, r in zip(track["centres"][k], track["radii"][k]):
+        if r > 0:
+            u = np.asarray(c) - pos
+            gaps.append((np.linalg.norm(u) - r - RADIUS, u / max(np.linalg.norm(u), 1e-9)))
+    return pos + RADIUS * min(gaps, key=lambda g: g[0])[1]
+
+
+def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
+    """With pad, the docks' plates (pad m in radius, dock_out m out from their tags) and the blows (track's "impact":
+    the speed into an obstacle the step it stopped the robot) are drawn, a blow as a cross sized by its weight
+    ((speed / full speed)^2, see forage2d.HIT_SPEED)."""
+    hud = HUD + (18 if pad is not None else 0)
     scale = (size / 2 - 10) / half
     centre = size / 2
 
     def xy(p):
-        return centre + p[0] * scale, HUD + centre - p[1] * scale
+        return centre + p[0] * scale, hud + centre - p[1] * scale
 
     eaten = np.flatnonzero(track["ate"])
     font = ImageFont.load_default(13)
     step = round(every / DT)
+    blows, weights = np.zeros(0, int), np.zeros(0)
+    if pad is not None and "impact" in track:
+        impact = np.asarray(track["impact"], float)
+        before = np.concatenate([[-1.0], impact[:-1]])
+        blows = np.flatnonzero((impact >= 0) & (before < 0) & (track["battery"] > 0))
+        weights = (impact[blows] / FORWARD) ** 2
     out = []
     for k in range(0, len(track["pos"]), step):
-        image = Image.new("RGB", (size, size + HUD + LEGEND), "white")
+        image = Image.new("RGB", (size, size + hud + LEGEND), "white")
         d = ImageDraw.Draw(image)
         (x0, y0), (x1, y1) = xy((-half, half)), xy((half, -half))
         d.rectangle((x0, y0, x1, y1), fill="#f8f8f8", outline="black", width=2)
@@ -57,6 +81,10 @@ def frames(track, half, title, every, size=SIZE):
             w = 0.1 * scale
             box = (tx - 3, ty - w, tx + 3, ty + w) if vertical else (tx - w, ty - 3, tx + w, ty + 3)
             d.rectangle(box, fill="#c8e6c9" if gone else "#2e7d32")
+            if pad is not None:
+                normal = -np.sign(t) * (np.abs(np.abs(t) - half) < 1e-6)
+                (cx, cy), rr = xy(t + dock_out * normal), pad * scale
+                d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill="#fff176", outline="#f9a825")
         first = max(0, k - round(TRAIL / DT))
         trail = [xy(p) for p in track["pos"][first:k + 1:5]]
         if len(trail) > 1:
@@ -64,6 +92,11 @@ def frames(track, half, title, every, size=SIZE):
         for e in eaten[eaten <= k]:
             ex, ey = xy(track["pos"][e])
             d.ellipse((ex - 4, ey - 4, ex + 4, ey + 4), fill="orange")
+        for b, w in zip(blows[blows <= k], weights[blows <= k]):
+            bx, by = xy(contact(track, b, half))
+            r = 3 + 9 * min(1.0, math.sqrt(w))
+            d.line((bx - r, by - r, bx + r, by + r), fill="#b71c1c", width=2)
+            d.line((bx - r, by + r, bx + r, by - r), fill="#b71c1c", width=2)
         (px, py), heading = xy(track["pos"][k]), track["heading"][k]
         alive = track["battery"][k] > 0
         seen = bool(track["seen"][k])
@@ -85,12 +118,15 @@ def frames(track, half, title, every, size=SIZE):
         touching = track["touched"][:k + 1].sum() * DT
         d.text((8, 4), title, fill="black", font=font)
         d.text((8, 22), f"{k * DT:4.0f} s   battery {max(0.0, track['battery'][k]) * 100:3.0f}%   "
-                        f"{track['temperature'][k]:3.0f} °C   meals {track['ate'][:k + 1].sum()}   "
+                        f"{track['temperature'][k]:3.0f} °C   {'dockings' if pad is not None else 'meals'} {track['ate'][:k + 1].sum()}   "
                         f"touching {touching:.0f} s", fill="black", font=font)
+        if pad is not None:
+            d.text((8, 40), f"blows {(blows <= k).sum()} weighing {weights[blows <= k].sum():.2f}", fill="black",
+                   font=font)
         x = 8
-        for name, c in COLOURS:
-            d.ellipse((x, HUD + size + 6, x + 10, HUD + size + 16), fill=c)
-            d.text((x + 14, HUD + size + 4), name, fill="black", font=font)
+        for name, c in (DOCK_COLOURS if pad is not None else COLOURS):
+            d.ellipse((x, hud + size + 6, x + 10, hud + size + 16), fill=c)
+            d.text((x + 14, hud + size + 4), name, fill="black", font=font)
             x += 22 + d.textlength(name, font=font)
         out.append(image)
     return out
