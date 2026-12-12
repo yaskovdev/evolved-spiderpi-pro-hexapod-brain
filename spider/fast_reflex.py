@@ -14,7 +14,7 @@ from numba import njit, prange
 
 from spider import forage2d, planner2d
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
-                              NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
+                              NEAR_SCALE, NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
                               TAG_LIMIT, UNLOOKED)
 
 CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
@@ -276,12 +276,12 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed, approach):
+         y_std, command, pupil, lead, taught, sensed, approach, with_near):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
     teacher's commands put in taught before the call, and obeys them where lead. approach: how far (m) out from a tag
-    its food (the dock's plate) is."""
+    its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -426,6 +426,16 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if not has and frontier and far < np.inf:
                 tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
             path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier)
+        if with_near and any_food > 0:
+            at = 17 + 4 * frontier + 3 * with_path
+            # The plate's frame: out from the tag's wall (the way the robot docked faces back), and along the wall.
+            ox, oy = -math.cos(food[r, nearest, 2]), -math.sin(food[r, nearest, 2])
+            dx, dy = px - food[r, nearest, 0], py - food[r, nearest, 1]
+            x[at] = min(max(best * math.cos(towards) / NEAR_SCALE, -1.0), 1.0)
+            x[at + 1] = min(max(best * math.sin(towards) / NEAR_SCALE, -1.0), 1.0)
+            x[at + 2] = min(max(dx * ox + dy * oy + approach, 0.0), 1.0)
+            x[at + 3] = min(max((dy * ox - dx * oy) / NEAR_SCALE, -1.0), 1.0)
+            x[at + 4] = 1.0 if best < 1.0 else 0.0
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
@@ -475,7 +485,7 @@ class FastReflex:
             self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
-        self.frontier, self.path, self.forgetting, hidden = planner2d.layout(params.shape[1], hidden)
+        self.frontier, self.path, self.forgetting, hidden, self.near = planner2d.layout(params.shape[1], hidden)
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -483,7 +493,7 @@ class FastReflex:
             self.growth = params[:, -1].copy()
             params = params[:, :-planner2d.FORGET_PARAMETERS]
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
-                  planner2d.PATH_INPUTS * self.path)
+                  planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near)
         k = hidden * (inputs + hidden)
         self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, hidden, inputs + hidden))
         self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3, hidden + 1))
@@ -508,6 +518,6 @@ class FastReflex:
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
-             self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)))
+             self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near)
         self.flags[:2] = 1
         return self.command.copy()

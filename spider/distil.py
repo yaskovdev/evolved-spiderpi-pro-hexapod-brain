@@ -142,6 +142,8 @@ def main():
     p.add_argument("--dock-out", type=float, help="with --pad, the plate's centre this far (m) out from its tag")
     p.add_argument("--plate-clear", type=float, default=0.0,
                    help="with --pad, no barrier post nearer than this (m) to a plate's centre")
+    p.add_argument("--near-plate", action="store_true",
+                   help="the pupil also senses its plate at the centimetres docking needs (planner2d.NEAR_INPUTS)")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
@@ -166,10 +168,11 @@ def main():
     model = planner2d.Model(args.model)
     rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher in ("oracle", "oracle-seen")
              else np.load(args.teacher)["params"])
-    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden)
-    inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden, near=args.near_plate)
+    inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS + planner2d.NEAR_INPUTS * args.near_plate
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
-                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden) if args.init
+                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate)
+              if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")
     (out / "rounds.csv").write_text("round,share,loss_epochs,test,seconds\n")

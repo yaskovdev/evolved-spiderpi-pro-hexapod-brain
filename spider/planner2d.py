@@ -112,22 +112,31 @@ def with_forgetting(params):
 # its map to its target (the nearest food not gone, else the nearest frontier): which way its first steps go and how
 # long it is. See spider/fast_reflex.py's path.
 PATH_INPUTS = 3
+# Near the plate (experiment 59): with NEAR_INPUTS more inputs (after the way's) the reflex also senses its nearest
+# food's plate at the centimetres docking needs: where the plate is from it (ahead, left; NEAR_SCALE m to 1), how far
+# it is from the tag's wall and along it from the plate (in the plate's frame), and whether the plate is within 1 m.
+# Its memory has all this already (bearing and distance / 4 to the plate), but too coarse to dock 8 cm off touching.
+NEAR_INPUTS = 5
+NEAR_SCALE = 0.5
 # The hand-written baseline's settings (spider/fast_reflex.py rules).
 RULES = 12
 
 
-def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN):
+def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN, near=False):
     """How many params a reflex with these senses and hidden units has."""
-    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path
+    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path + NEAR_INPUTS * near
     return hidden * (inputs + hidden) + 3 * (hidden + 1) + FORGET_PARAMETERS * forgetting
 
 
 def layout(size, hidden=None):
-    """(frontier, path, forgetting, hidden) of a reflex with size params (and hidden units, if known). A few sizes fit
+    """(frontier, path, forgetting, hidden, near) of a reflex with size params (and hidden units, if known). A few sizes fit
     two networks (16 units and no senses beyond the forager's have as many params as 14 with them all): unless hidden
     says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
-    fits = [(*map(bool, kind), h) for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
-            for kind in np.ndindex(2, 2, 2) if reflex_size(*map(bool, kind), hidden=h) == size]
+    fits = [(*map(bool, kind[:3]), h, bool(kind[3])) for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
+            for kind in np.ndindex(2, 2, 2, 2) if reflex_size(*map(bool, kind[:3]), hidden=h, near=bool(kind[3])) == size]
+    if len(fits) > 1:
+        # Brains from before the near senses (experiment 59) lack them: a size that also fits one with them is theirs.
+        fits = [f for f in fits if not f[4]] or fits
     if len(fits) > 1:
         fits = ([f for f in fits if f[3] == REFLEX_HIDDEN] or [f for f in fits if f[3] & (f[3] - 1) == 0] or fits)
     if len(fits) != 1:
@@ -136,16 +145,16 @@ def layout(size, hidden=None):
     return fits[0]
 
 
-def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None):
+def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None, near=False):
     """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params) and, if hidden
     is more units than it has (has_hidden, else read from its size), the new units with zero weights in and out: it
     behaves exactly as before until they evolve."""
-    *has, units = layout(len(params), has_hidden)
+    *has, units, has_near = layout(len(params), has_hidden)
     hidden = hidden or units
     if hidden < units:
         raise ValueError(f"a reflex of {units} hidden units cannot shrink to {hidden}")
     want = [a or b for a, b in zip(has, (frontier, path, forgetting))]
-    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1]
+    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1] + NEAR_INPUTS * has_near
     k = units * (inputs + units)
     w_in = params[:k].reshape(units, inputs + units)
     w_out = params[k:k + 3 * (units + 1)].reshape(3, units + 1)
@@ -154,6 +163,9 @@ def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_
     if want[1] and not has[1]:
         at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0]
         w_in = np.insert(w_in, [at] * PATH_INPUTS, 0.0, axis=1)
+    if near and not has_near:
+        at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1]
+        w_in = np.insert(w_in, [at] * NEAR_INPUTS, 0.0, axis=1)
     # New units: no weights in (so they stay at tanh(0) = 0), none from them to the others or to the commands.
     w_in = np.pad(w_in, ((0, hidden - units), (0, hidden - units)))
     w_out = np.pad(w_out, ((0, 0), (0, hidden - units)))
@@ -521,7 +533,10 @@ class Reflex(Planner):
     def __init__(self, model, params, copies, life, device="cpu", hidden=None):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.frontier, self.path, self.forgetting, hidden = layout(params.shape[1], hidden)
+        self.frontier, self.path, self.forgetting, hidden, near = layout(params.shape[1], hidden)
+        if near:
+            raise NotImplementedError("the near-plate senses (NEAR_INPUTS) are only the compiled reflex's "
+                                      "(spider/fast_reflex.py)")
         inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier + PATH_INPUTS * self.path
         t = torch.tensor(params, dtype=torch.float32, device=device)
         if self.forgetting:
@@ -702,7 +717,7 @@ def evolve(args):
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
                              ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
                              ("collision_ramp", None), ("collision_from", 0.1),
-                             ("dock_out_ramp", None), ("dock_out_from", 0.8)):
+                             ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -726,7 +741,8 @@ def evolve(args):
                  np.zeros(RULES) if args.agent == "hand" else np.append(START.ravel(), 0.0))
         if args.agent == "reflex":
             start = grow(start, args.frontier, args.path, args.forgetting, args.hidden,
-                         settings(args.init, argparse.Namespace()).hidden if args.init else None)
+                         settings(args.init, argparse.Namespace()).hidden if args.init else None,
+                         near=bool(getattr(args, "near_plate", False)))
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -943,6 +959,8 @@ def main():
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
                    help="reflex: also senses a shortest way over its map to its target (needs numba)")
+    e.add_argument("--near-plate", action="store_true",
+                   help="reflex: also senses its nearest food's plate at the centimetres docking needs (NEAR_INPUTS)")
     e.add_argument("--hidden", type=int, default=REFLEX_HIDDEN,
                    help="the reflex's hidden units; more than --init's brain has start with zero weights")
     e.add_argument("--generations", type=int, default=300)
