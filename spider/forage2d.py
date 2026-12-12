@@ -27,6 +27,7 @@ it lies with its servos released: asleep, and while overheated, from MEASURED_HO
 import argparse
 import json
 import math
+import os
 import pickle
 import time
 from pathlib import Path
@@ -141,7 +142,11 @@ def world(seeds, foods=FOODS, apart=False):
     positions and the normals of their walls. With apart, no tag is in the camera's sight (REACH, SLANT) from another's
     plate (DOCK out), so that turning round at a dark charger finds no other (issue 35): the tags are drawn again until
     so, on different walls if that comes within APART_TRIES draws (not in about a tenth of the arenas, the smallest),
-    else on any walls (two or more on one, far enough apart along it)."""
+    else on any walls (two or more on one, far enough apart along it). With SPIDER_FLAT set, a flat's instead (see
+    spider/flat.py)."""
+    if os.environ.get("SPIDER_FLAT"):
+        from spider import flat
+        return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None)
     half, centres, radii = arenas(seeds)
     tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
     walls = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)], float)

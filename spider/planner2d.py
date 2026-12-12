@@ -25,6 +25,7 @@ The robot's pose is perfect odometry for now (the real robot will need the tags 
 import argparse
 import json
 import math
+import os
 import pickle
 import time
 from pathlib import Path
@@ -44,7 +45,8 @@ MODEL_HIDDEN = 32
 MODEL_INPUTS = 8
 MODEL_OUTPUTS = 5
 CELL = 0.1
-EXTENT = 2.8
+# The map's reach from the start (m): SPIDER_EXTENT, or enough for a flat (SPIDER_FLAT, see spider/flat.py).
+EXTENT = float(os.environ.get("SPIDER_EXTENT") or (10.0 if os.environ.get("SPIDER_FLAT") else 2.8))
 GRID = round(2 * EXTENT / CELL)
 FREE, OCCUPIED, LIMIT = -0.4, 2.0, 4.0
 HORIZON = 8

@@ -21,6 +21,7 @@ replaced by the flat world's drift (the real robot's, back). Asleep, getting up 
 """
 import argparse
 import math
+import os
 import queue
 import sys
 import threading
@@ -79,8 +80,19 @@ class Body(world2d.Discs):
         self.turn = -float(self._heading[0])
         c, s = math.cos(self.turn), math.sin(self.turn)
         self.rotation = np.array([[c, -s], [s, c]])
-        radii = np.where(self.radii[0] > 0, self.radii[0], forage2d.BARRIER_POST)
-        self.walker = Walker(world=arena_xml(self.seed, self.turn, (self.half, self.centres, radii[None])))
+        home = os.environ.get("SPIDER_FLAT")
+        if home:
+            # A flat (spider/flat.py): its walls and fixtures as boxes in MuJoCo; its posts are only the flat world's.
+            from spider import flat
+            self.home = flat.load(home)
+            self.start = flat.arena(self.home, self.seed, 1)[3]
+            xml = arena_xml(self.seed, self.turn, (self.half, np.zeros((1, 0, 2)), np.zeros((1, 0)))) + home_xml(
+                self.home, self.start, self.turn)
+            radii = np.zeros(0)
+        else:
+            radii = np.where(self.radii[0] > 0, self.radii[0], forage2d.BARRIER_POST)
+            xml = arena_xml(self.seed, self.turn, (self.half, self.centres, radii[None]))
+        self.walker = Walker(world=xml)
         m = self.walker.model
         self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(radii))]
         self.solid = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
@@ -184,6 +196,23 @@ class Body(world2d.Discs):
         return np.clip(want / gain, -1.0, 1.0)
 
 
+def home_xml(home, start, turn):
+    """A flat's walls and fixtures (spider/flat.py) as MJCF boxes, the start at the origin, turned by the angle as
+    arena_xml turns the arena."""
+    from spider import flat
+    c, s = math.cos(turn), math.sin(turn)
+    style = 'contype="1" conaffinity="2" group="1" friction="0.5 0.02 0.001"'
+    geoms = []
+    for i, (box, fixture) in enumerate(zip(*flat.boxes(home))):
+        x0, y0, x1, y1 = box
+        x, y = (x0 + x1) / 2 - start[0], (y0 + y1) / 2 - start[1]
+        rgba = "0.75 0.68 0.55 1" if fixture else "0.55 0.45 0.35 1"
+        geoms.append(f'<geom name="arena_home{i}" type="box" pos="{c * x - s * y} {s * x + c * y} {HEIGHT / 2}" '
+                     f'size="{(x1 - x0) / 2} {(y1 - y0) / 2} {HEIGHT / 2}" euler="0 0 {math.degrees(turn)}" '
+                     f'rgba="{rgba}" {style}/>')
+    return "\n    " + "\n    ".join(geoms)
+
+
 def episode(brain, walking, seed, nominal=False, seconds=None):
     """The brain's episode in the arena of the seed (its run's world, score's robust one unless nominal), on the
     six-legged robot in MuJoCo: its world settings, score, track (as planner2d film's), stats and the Body."""
@@ -232,16 +261,22 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     # It ends 10 s after the battery runs out: the robot lies there from then on.
     flat = np.flatnonzero(track["battery"] <= 0)
     end = len(body.poses) if len(flat) == 0 else min(len(body.poses), round((flat[0] + 100) * per_step))
+    wall_normals = forage2d.world([body.seed], args.foods, bool(getattr(args, "apart", False)))[2][0] @ mj.T
+    # A flat is looked at from its middle; an arena from the start.
+    middle = np.zeros(2)
+    if getattr(body, "home", None) is not None:
+        outline = np.array(body.home["outline"], float)
+        middle = ((outline.min(axis=0) + outline.max(axis=0)) / 2 - body.start) @ mj.T
     for k in range(0, end, frame_every):
         i = min(int(k / per_step), len(path) - 1)
         d.qpos[:] = body.poses[k]
         for g, r in zip(body.obstacles, track["radii"][i]):
             m.geom_pos[g, 2] = HEIGHT / 2 if r > 0 else -2 * HEIGHT
         mujoco.mj_forward(m, d)
-        view.lookat[:] = (0.0, 0.0, 0.0)
+        view.lookat[:] = (*middle, 0.0)
         renderer.update_scene(d, view, options)
         scene = renderer.scene
-        tags, normals = track["tags"][i] @ mj.T, forage2d.world([body.seed], args.foods, bool(getattr(args, "apart", False)))[2][0] @ mj.T
+        tags, normals = track["tags"][i] @ mj.T, wall_normals
         for t, n, gone in zip(tags, normals, track["gone"][i]):
             a = math.atan2(n[1], n[0])
             turn = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])

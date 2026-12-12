@@ -2,12 +2,22 @@
 against the floor plan:
 
     python -m spider.flat --png flat.png
+
+With SPIDER_FLAT set to a flat's file, forage2d.world gives the flat instead of its square arenas (see arena): its
+walls, built-in fixtures and closed doors (the doors named in SPIDER_FLAT_CLOSED, comma-separated; the balcony's if
+unset) as rows of overlapping posts, which the sonar, the camera and the touching already know; the chargers on its
+walls, and the robot's start in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT).
 """
 import argparse
 import json
+import math
+import os
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw
+
+from spider.world2d import RADIUS
 
 FLAT = Path(__file__).resolve().parent.parent / "worlds" / "flat.json"
 
@@ -16,6 +26,169 @@ def load(path=FLAT):
     """The flat as saved: outline (the floor's edge, a polygon), walls (boxes inside it), doors (each a box that is a
     wall when closed), fixtures (built-in boxes), rooms."""
     return json.loads(Path(path).read_text())
+
+
+# The posts: those behind the outline's edges (m, radius and spacing); walls and fixtures are filled with rows of posts
+# at most FILL_POST in radius, as many rows as their thickness needs.
+OUTLINE_POST = 0.08
+FILL_POST = 0.1
+# Where the map's grid for start and plates is checked (m a cell), and the robot's clearance at its start (m).
+CHECK = 0.05
+START_CLEAR = 0.25
+
+
+def closed_doors():
+    """The doors closed: SPIDER_FLAT_CLOSED's names, or only the balcony's."""
+    names = os.environ.get("SPIDER_FLAT_CLOSED")
+    return ("balcony",) if names is None else tuple(n for n in names.split(",") if n)
+
+
+def posts(flat, closed=()):
+    """Centres and radii of the posts making the flat's outline, walls, fixtures and the doors named in closed."""
+    centres, radii = [], []
+
+    def row(a, b, r):
+        n = max(1, math.ceil(np.linalg.norm(b - a) / r))
+        centres.extend(a + (b - a) * t for t in np.linspace(0, 1, n + 1))
+        radii.extend([r] * (n + 1))
+
+    o = np.array(flat["outline"], float)
+    ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
+    for a, b in zip(o, np.roll(o, -1, 0)):
+        d = (b - a) / np.linalg.norm(b - a)
+        out = np.array([d[1], -d[0]]) * (1 if ccw else -1) * OUTLINE_POST
+        row(a + out, b + out, OUTLINE_POST)
+    boxes = flat["walls"] + [f["box"] for f in flat["fixtures"]] + [d["box"] for d in flat["doors"] if d["name"] in closed]
+    for x0, y0, x1, y1 in boxes:
+        long, short = (x1 - x0, y1 - y0) if x1 - x0 >= y1 - y0 else (y1 - y0, x1 - x0)
+        rows = math.ceil(short / (2 * FILL_POST) - 1e-9)
+        r = short / (2 * rows)
+        for k in range(rows):
+            across = r * (2 * k + 1)
+            if x1 - x0 >= y1 - y0:
+                row(np.array([x0 + min(r, long / 2), y0 + across]), np.array([x1 - min(r, long / 2), y0 + across]), r)
+            else:
+                row(np.array([x0 + across, y0 + min(r, long / 2)]), np.array([x0 + across, y1 - min(r, long / 2)]), r)
+    return np.array(centres), np.array(radii)
+
+
+def clearance(points, centres, radii):
+    """How far each point is from the nearest post's edge (m)."""
+    best = np.full(len(points), np.inf)
+    for c, r in zip(centres, radii):
+        best = np.minimum(best, np.linalg.norm(points - c, axis=1) - r)
+    return best
+
+
+def faces(flat, step=0.1):
+    """Where a tag may hang: points along the outline's edges and the walls' faces, with the normals into the room."""
+    points, normals = [], []
+
+    def face(a, b, n):
+        k = max(1, round(np.linalg.norm(b - a) / step))
+        points.extend(a + (b - a) * t for t in (np.arange(k) + 0.5) / k)
+        normals.extend([n] * k)
+
+    o = np.array(flat["outline"], float)
+    ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
+    for a, b in zip(o, np.roll(o, -1, 0)):
+        d = (b - a) / np.linalg.norm(b - a)
+        face(a, b, -np.array([d[1], -d[0]]) * (1 if ccw else -1))
+    for x0, y0, x1, y1 in flat["walls"]:
+        face(np.array([x0, y0]), np.array([x1, y0]), np.array([0.0, -1.0]))
+        face(np.array([x0, y1]), np.array([x1, y1]), np.array([0.0, 1.0]))
+        face(np.array([x0, y0]), np.array([x0, y1]), np.array([-1.0, 0.0]))
+        face(np.array([x1, y0]), np.array([x1, y1]), np.array([1.0, 0.0]))
+    return np.array(points), np.array(normals)
+
+
+def reachable(flat, centres, radii, start):
+    """The grid (CHECK a cell) over the flat's box, and which of its cells the robot's centre can get to from start."""
+    o = np.array(flat["outline"], float)
+    low = o.min(axis=0) - 0.2
+    shape = np.ceil((o.max(axis=0) + 0.2 - low) / CHECK).astype(int)
+    grid = low + (np.stack(np.meshgrid(*map(np.arange, shape), indexing="ij"), -1) + 0.5) * CHECK
+    free = (clearance(grid.reshape(-1, 2), centres, radii) > RADIUS).reshape(shape)
+    seen = np.zeros(shape, bool)
+    stack = [tuple(np.floor((np.asarray(start) - low) / CHECK).astype(int))]
+    while stack:
+        i, j = stack.pop()
+        if 0 <= i < shape[0] and 0 <= j < shape[1] and free[i, j] and not seen[i, j]:
+            seen[i, j] = True
+            stack += [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
+    return low, grid, seen
+
+
+def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
+    """One episode's flat world, the start at the origin: (half, centres, radii) as world2d.arenas' (half takes in the
+    whole flat; its square's walls stay outside), and the tags' positions and their walls' normals. The robot starts at
+    a random place in a room reachable from the living room with START_CLEAR around it; foods tags hang on walls at
+    random, each with a wall behind it 0.2 m either way, its first 0.15 m in front clear for 0.25 m either way, and its
+    plate (dock out) where the robot can reach from the start; at least 1.5 m apart, and with apart (a function of the
+    tags and normals saying whether one is in sight of another), out of each other's sight where they can be."""
+    closed = closed_doors() if closed is None else closed
+    centres, radii = posts(flat, closed)
+    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
+    low, grid, seen = reachable(flat, centres, radii, living)
+    rng = np.random.default_rng([seed, 17])
+    cells = grid[seen & (clearance(grid.reshape(-1, 2), centres, radii).reshape(seen.shape) > RADIUS + START_CLEAR)]
+    start = cells[rng.integers(len(cells))]
+    points, normals = faces(flat)
+    side = normals[:, ::-1] * np.array([1.0, -1.0])
+    ok = np.ones(len(points), bool)
+    for along in (-0.2, 0.0, 0.2):
+        ok &= clearance(points - 0.03 * normals + along * side, centres, radii) < 0
+    for along in (-0.25, 0.0, 0.25):
+        ok &= clearance(points + 0.15 * normals + along * side, centres, radii) > 0.05
+    plates = points + dock * normals
+    index = np.floor((plates - low) / CHECK).astype(int)
+    inside = (index >= 0).all(axis=1) & (index < seen.shape).all(axis=1)
+    ok &= inside & seen[np.clip(index[:, 0], 0, seen.shape[0] - 1), np.clip(index[:, 1], 0, seen.shape[1] - 1)]
+    choices = np.flatnonzero(ok)
+    best = None
+    for k in range(2000):
+        pick = rng.choice(choices, foods, replace=False)
+        p = points[pick]
+        d = np.linalg.norm(p[:, None] - p[None], axis=2) + 9 * np.eye(foods)
+        if d.min() < 1.5:
+            continue
+        best = pick
+        if apart is None or not apart(points[pick], normals[pick]):
+            break
+    if best is None:
+        raise ValueError(f"no {foods} places for tags in the flat")
+    centres = centres - start
+    half = np.abs(centres).max() + 0.3
+    return (half, centres, radii), points[best] - start, normals[best], start
+
+
+def worlds(path, seeds, foods, apart=None):
+    """The flat's arena for each seed (arena), as forage2d.world gives them: ((half, centres, radii), tags, normals),
+    the posts padded with absent ones (radius 0) to the most."""
+    flat = load(path)
+    each = [arena(flat, seed, foods, apart=apart)[:3] for seed in seeds]
+    width = max(len(a[0][1]) for a in each)
+    half = np.array([a[0][0] for a in each])
+    centres = np.stack([np.pad(a[0][1], ((0, width - len(a[0][1])), (0, 0))) for a in each])
+    radii = np.stack([np.pad(a[0][2], (0, width - len(a[0][2]))) for a in each])
+    return (half, centres, radii), np.stack([a[1] for a in each]), np.stack([a[2] for a in each])
+
+
+def boxes(flat, closed=None, wall=0.1):
+    """The flat's solid parts as boxes [x0, y0, x1, y1] for MuJoCo, and which are fixtures: the outline's edges (wall
+    thick, outside the floor), the walls, the closed doors and the fixtures."""
+    closed = closed_doors() if closed is None else closed
+    o = np.array(flat["outline"], float)
+    ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
+    solid = []
+    for a, b in zip(o, np.roll(o, -1, 0)):
+        d = (b - a) / np.linalg.norm(b - a)
+        out = np.array([d[1], -d[0]]) * (1 if ccw else -1) * wall
+        corners = np.array([a, b, a + out, b + out])
+        solid.append([*corners.min(axis=0), *corners.max(axis=0)])
+    solid += flat["walls"] + [d["box"] for d in flat["doors"] if d["name"] in closed]
+    fixtures = [f["box"] for f in flat["fixtures"]]
+    return solid + fixtures, [False] * len(solid) + [True] * len(fixtures)
 
 
 def draw(flat, png, scale=100, closed=()):
