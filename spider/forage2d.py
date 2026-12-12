@@ -81,6 +81,10 @@ FAST_SHARE = 0.32
 MEASURED_HOT = 85.0
 MEASURED_COOLED = 70.0
 REST = 0.1
+# Sleep (experiment 64, forage2d.run's sleep): sitting down takes SIT s, getting up WAKE s; the robot cannot walk
+# meanwhile nor while asleep. Guesses: the real robot sits and stands in about a second or two.
+SIT = 2.0
+WAKE = 2.0
 
 
 def parameter_count(hidden, inputs=INPUTS):
@@ -290,7 +294,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0, plate_clear=0.0, hit=0.0):
+        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -314,6 +318,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for a blow at full speed,
     less for a slower one as its energy (see HIT_SPEED; stats gets their weight, "hits", and the number of those at
     HIT_SPEED or faster, "blows").
+    sleep (with pad and an agent): the only way to charge is to sleep (experiment 64). The agent's fourth command above 0
+    asks to sleep, at or below 0 to wake; it sits down, cannot walk while asleep and takes wake s to get up again. It
+    charges asleep, from delay s after it lay down, if its centre is within pad of a plate (pad inf: anywhere) and
+    this sleep's charging works (a chance of reliability each time it lies down); the agent senses "asleep" (also
+    while getting up) and "charging". The fitness counts only the time awake (a robot asleep earns nothing), and
+    stats gets "awake", "asleep" (s) and "sleeps".
     camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
@@ -405,6 +415,13 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     hits = np.zeros(n)
     blows = np.zeros(n)
     stopped = np.zeros(n, bool)
+    asleep = np.zeros(n, bool)
+    since = np.zeros(n)
+    getting_up = np.zeros(n)
+    works = np.ones(n, bool)
+    charging = np.zeros(n, bool)
+    awake = np.zeros(n)
+    sleeps = np.zeros(n)
     meals = np.zeros(n)
     close = np.zeros(n)
     edge = float(np.max(arena[0]))
@@ -414,7 +431,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact")}
+                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact", "asleep")}
     every = round(DECIDE / DT)
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
@@ -438,7 +455,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
-            if pad is not None:
+            if sleep:
+                dock = tags + dock_out * normals
+                d = np.where(gone > 0, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
+                was = charging
+                charging = alive & asleep & (since >= delay) & works & (d.min(axis=1) < pad)
+                # A meal is the start of a charge.
+                ate = charging & ~was
+                battery[charging] = np.minimum(1.0, battery[charging] + DECIDE / charge)
+                meals += ate
+            elif pad is not None:
                 dock = tags + dock_out * normals
                 d = np.where(gone > 0, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
                 on = alive & (d.min(axis=1) < pad) & (np.abs(command).max(axis=1) < still)
@@ -474,32 +500,47 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
                     temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
+                    asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=gone, dock=tags + dock_out * normals, pad=pad, still=still))), float)
             bumped[:] = False
+            if sleep:
+                wish = command[:, 3] > 0 if command.shape[1] > 3 else np.zeros(n, bool)
+                lie = alive & ~asleep & (getting_up <= 0) & wish
+                rise = asleep & ~wish
+                sleeps += lie
+                works = np.where(lie, rng.random(n) < reliability, works)
+                since = np.where(lie, DECIDE, since + DECIDE)  # since it lay down, at the next decision
+                getting_up = np.where(rise, wake, np.maximum(getting_up - DECIDE, 0.0))
+                asleep = (asleep | lie) & ~rise
+                charging &= asleep
+                command[:, :3] *= ~(asleep | (getting_up > 0))[:, None]
+            command = command[:, :3]
             command[~alive | overheated] = 0.0
             if camera_lag:
                 seen, bearing, distance, which = views[-1]
-        dead = ~alive
+        # A robot whose battery is flat lies still, and one asleep sits: without this the drift would carry them on.
+        dead = ~alive | asleep | (getting_up > 0)
         if dead.any():
             pos, heading = discs.pos.copy(), np.array(discs.heading, float).copy()
         touched = discs.move(command) & alive
         if dead.any():
-            # A robot whose battery is flat lies still: without this the drift would carry it on.
             discs.pos[dead], discs.velocity[dead] = pos[dead], 0.0
             discs.heading = np.where(dead, heading, discs.heading)
         bumped |= touched
         contact += touched * DT
-        blow = alive & ~stopped & (discs.impact >= 0)
+        blow = ~dead & ~stopped & (discs.impact >= 0)
         hits += np.where(blow, (discs.impact / world2d.FORWARD) ** 2, 0.0)
         blows += blow & (discs.impact >= HIT_SPEED)
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
         battery -= alive * DT / life * (1 + EFFORT * effort)
+        if sleep:
+            awake += alive * ~(asleep | (getting_up > 0)) * DT
         if heat == "measured":
-            lying = overheated | (effort < REST)
+            lying = overheated | (effort < REST) | asleep
             rise = np.where(lying, 0.0, RISE)
             fast += alive * DT / FAST_TAU * (FAST_SHARE * rise - fast)
             slow += alive * DT / SLOW_TAU * ((1 - FAST_SHARE) * rise - slow)
@@ -514,14 +555,18 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, gone, tags, discs.centres, discs.radii, command,
-                                          np.where(stopped, discs.impact, -1.0))):
+                                          np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
                 track[key].append(np.array(value).copy())
-    fitness = (lived / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
+    fitness = ((awake if sleep else lived) / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
         stats["hits"] = hits.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
+        if sleep:
+            stats["awake"] = awake.reshape(b, s)
+            stats["asleep"] = (lived - awake).reshape(b, s)
+            stats["sleeps"] = sleeps.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness

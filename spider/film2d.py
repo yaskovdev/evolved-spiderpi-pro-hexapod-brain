@@ -29,7 +29,9 @@ COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("overheated", "purple")
 # With docks (planner2d film): the plates, and the blows as crosses sized by their weight.
 DOCK_COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("flat", "black"), ("plate", "#fff176"),
                 ("docking", "orange"), ("blow", "#b71c1c"))
+SLEEP_COLOUR = "#00897b"
 TRAIL = 60.0
+LARGE = 0.5
 
 
 def contact(track, k, half):
@@ -46,7 +48,8 @@ def contact(track, k, half):
 def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
     """With pad, the docks' plates (pad m in radius, dock_out m out from their tags) and the blows (track's "impact":
     the speed into an obstacle the step it stopped the robot) are drawn, a blow as a cross sized by its weight
-    ((speed / full speed)^2, see forage2d.HIT_SPEED)."""
+    ((speed / full speed)^2, see forage2d.HIT_SPEED). A plate wider than LARGE (where a sleep charges, experiment 64)
+    is drawn as its outline only, an infinite one not at all; a robot asleep (track's "asleep") is filled teal."""
     hud = HUD + (18 if pad is not None else 0)
     scale = (size / 2 - 10) / half
     centre = size / 2
@@ -84,7 +87,10 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
             if pad is not None:
                 normal = -np.sign(t) * (np.abs(np.abs(t) - half) < 1e-6)
                 (cx, cy), rr = xy(t + dock_out * normal), pad * scale
-                d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill="#fff176", outline="#f9a825")
+                if pad <= LARGE:
+                    d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill="#fff176", outline="#f9a825")
+                elif np.isfinite(pad):
+                    d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline="#f9a825", width=2)
         first = max(0, k - round(TRAIL / DT))
         trail = [xy(p) for p in track["pos"][first:k + 1:5]]
         if len(trail) > 1:
@@ -110,10 +116,11 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
             wedge.append((px + length * u[0], py - length * u[1]))
         if alive:
             d.line(wedge + [(px, py)], fill="#43a047" if seen else "#dddddd", width=1)
+        sleeping = "asleep" in track and bool(track["asleep"][k])
         colour = ("black" if not alive else "red" if track["touched"][k] else
                   "purple" if track["overheated"][k] else "#1565c0")
         r = RADIUS * scale
-        d.ellipse((px - r, py - r, px + r, py + r), outline=colour, width=3)
+        d.ellipse((px - r, py - r, px + r, py + r), outline=colour, width=3, fill=SLEEP_COLOUR if sleeping and alive else None)
         d.line((px, py, px + r * math.cos(heading), py - r * math.sin(heading)), fill=colour, width=3)
         touching = track["touched"][:k + 1].sum() * DT
         d.text((8, 4), title, fill="black", font=font)
@@ -121,10 +128,12 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
                         f"{track['temperature'][k]:3.0f} °C   {'dockings' if pad is not None else 'meals'} {track['ate'][:k + 1].sum()}   "
                         f"touching {touching:.0f} s", fill="black", font=font)
         if pad is not None:
-            d.text((8, 40), f"blows {(blows <= k).sum()} weighing {weights[blows <= k].sum():.2f}", fill="black",
-                   font=font)
+            asleep = f"   asleep {np.sum(track['asleep'][:k + 1]) * DT:.0f} s" if np.any(track.get("asleep", False)) else ""
+            d.text((8, 40), f"blows {(blows <= k).sum()} weighing {weights[blows <= k].sum():.2f}{asleep}",
+                   fill="black", font=font)
         x = 8
-        for name, c in (DOCK_COLOURS if pad is not None else COLOURS):
+        legend = DOCK_COLOURS + ((("asleep", SLEEP_COLOUR),) if np.any(track.get("asleep", False)) else ())
+        for name, c in (legend if pad is not None else COLOURS):
             d.ellipse((x, hud + size + 6, x + 10, hud + size + 16), fill=c)
             d.text((x + 14, hud + size + 4), name, fill="black", font=font)
             x += 22 + d.textlength(name, font=font)

@@ -276,12 +276,14 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed, approach, with_near):
+         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
     teacher's commands put in taught before the call, and obeys them where lead. approach: how far (m) out from a tag
-    its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS)."""
+    its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS). with_sleep: it
+    also senses whether it is asleep and charging, and its fourth output asks to sleep (planner2d.SLEEP_INPUTS); while
+    asleep its walking commands are not obeyed, so it expects them to do nothing."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -436,6 +438,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             x[at + 2] = min(max(dx * ox + dy * oy + approach, 0.0), 1.0)
             x[at + 3] = min(max((dy * ox - dx * oy) / NEAR_SCALE, -1.0), 1.0)
             x[at + 4] = 1.0 if best < 1.0 else 0.0
+        if with_sleep:
+            at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
+            x[at], x[at + 1] = asleep[r], charging[r]
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
@@ -452,9 +457,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     for q in range(hidden):
                         s += w_out[r, a, q + 1] * h[r, q]
                     command[r, a] = math.tanh(s) * stopped
+                if with_sleep:
+                    s = w_out[r, 3, 0]
+                    for q in range(hidden):
+                        s += w_out[r, 3, q + 1] * h[r, q]
+                    command[r, 3] = math.tanh(s)
             if pupil and not teacher and lead[r]:
                 for a in range(3):
                     command[r, a] = taught[r, a] * stopped
+        if asleep[r] > 0 or (with_sleep and command[r, 3] > 0):
+            for a in range(3):
+                command[r, a] = 0.0
         # What it expects the command to do, for the next surprise.
         features = np.empty(8)
         for a in range(3):
@@ -485,7 +498,8 @@ class FastReflex:
             self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
-        self.frontier, self.path, self.forgetting, hidden, self.near = planner2d.layout(params.shape[1], hidden)
+        self.frontier, self.path, self.forgetting, hidden, self.near, self.sleep = planner2d.layout(params.shape[1],
+                                                                                                    hidden)
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -493,10 +507,11 @@ class FastReflex:
             self.growth = params[:, -1].copy()
             params = params[:, :-planner2d.FORGET_PARAMETERS]
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
-                  planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near)
+                  planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near +
+                  planner2d.SLEEP_INPUTS * self.sleep)
         k = hidden * (inputs + hidden)
         self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, hidden, inputs + hidden))
-        self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3, hidden + 1))
+        self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3 + self.sleep, hidden + 1))
         self.model = tuple(np.ascontiguousarray(getattr(model, key).cpu().numpy(), float) for key in
                            ("w1", "b1", "w2", "b2", "w3", "b3", "x_mean", "x_std", "y_mean", "y_std"))
         self.grid, self.looked = np.zeros((n, GRID * GRID)), np.zeros((n, GRID * GRID))
@@ -507,7 +522,7 @@ class FastReflex:
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery, self.flags = np.zeros(n), np.zeros(3, np.int64)
-        self.command = np.zeros((n, 3))
+        self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3)), np.zeros((n, inputs))
 
     def __call__(self, o):
@@ -518,6 +533,8 @@ class FastReflex:
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
              self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos, self.last_heading,
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
-             self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near)
+             self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
+             self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
+             f("charging") if "charging" in o else np.zeros(len(self.h)))
         self.flags[:2] = 1
         return self.command.copy()

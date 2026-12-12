@@ -118,24 +118,32 @@ PATH_INPUTS = 3
 # Its memory has all this already (bearing and distance / 4 to the plate), but too coarse to dock 8 cm off touching.
 NEAR_INPUTS = 5
 NEAR_SCALE = 0.5
+# Sleep (experiment 64): with SLEEP_INPUTS more inputs (after the near ones) the reflex also senses whether it is asleep
+# and whether it is charging, and has a fourth output: above 0 it asks to sleep (forage2d.run's sleep).
+SLEEP_INPUTS = 2
 # The hand-written baseline's settings (spider/fast_reflex.py rules).
 RULES = 12
 
 
-def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN, near=False):
+def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN, near=False, sleep=False):
     """How many params a reflex with these senses and hidden units has."""
-    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path + NEAR_INPUTS * near
-    return hidden * (inputs + hidden) + 3 * (hidden + 1) + FORGET_PARAMETERS * forgetting
+    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path + NEAR_INPUTS * near + SLEEP_INPUTS * sleep
+    return hidden * (inputs + hidden) + (3 + sleep) * (hidden + 1) + FORGET_PARAMETERS * forgetting
 
 
 def layout(size, hidden=None):
-    """(frontier, path, forgetting, hidden, near) of a reflex with size params (and hidden units, if known). A few sizes fit
-    two networks (16 units and no senses beyond the forager's have as many params as 14 with them all): unless hidden
-    says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
-    fits = [(*map(bool, kind[:3]), h, bool(kind[3])) for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
-            for kind in np.ndindex(2, 2, 2, 2) if reflex_size(*map(bool, kind[:3]), hidden=h, near=bool(kind[3])) == size]
+    """(frontier, path, forgetting, hidden, near, sleep) of a reflex with size params (and hidden units, if known). A few
+    sizes fit two networks (16 units and no senses beyond the forager's have as many params as 14 with them all):
+    unless hidden says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
+    fits = [(*map(bool, kind[:3]), h, bool(kind[3]), bool(kind[4]))
+            for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
+            for kind in np.ndindex(2, 2, 2, 2, 2)
+            if reflex_size(*map(bool, kind[:3]), hidden=h, near=bool(kind[3]), sleep=bool(kind[4])) == size]
     if len(fits) > 1:
-        # Brains from before the near senses (experiment 59) lack them: a size that also fits one with them is theirs.
+        # Brains from before the sleep (experiment 64) and the near senses (59) lack them: a size that also fits one
+        # with them is theirs.
+        fits = [f for f in fits if not f[5]] or fits
+    if len(fits) > 1:
         fits = [f for f in fits if not f[4]] or fits
     if len(fits) > 1:
         fits = ([f for f in fits if f[3] == REFLEX_HIDDEN] or [f for f in fits if f[3] & (f[3] - 1) == 0] or fits)
@@ -145,19 +153,20 @@ def layout(size, hidden=None):
     return fits[0]
 
 
-def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None, near=False):
+def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None, near=False, sleep=False):
     """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params) and, if hidden
     is more units than it has (has_hidden, else read from its size), the new units with zero weights in and out: it
-    behaves exactly as before until they evolve."""
-    *has, units, has_near = layout(len(params), has_hidden)
+    behaves exactly as before until they evolve. sleep: also the sleep senses and output (zero: it never asks to)."""
+    *has, units, has_near, has_sleep = layout(len(params), has_hidden)
     hidden = hidden or units
     if hidden < units:
         raise ValueError(f"a reflex of {units} hidden units cannot shrink to {hidden}")
     want = [a or b for a, b in zip(has, (frontier, path, forgetting))]
-    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1] + NEAR_INPUTS * has_near
+    inputs = (REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1] + NEAR_INPUTS * has_near +
+              SLEEP_INPUTS * has_sleep)
     k = units * (inputs + units)
     w_in = params[:k].reshape(units, inputs + units)
-    w_out = params[k:k + 3 * (units + 1)].reshape(3, units + 1)
+    w_out = params[k:k + (3 + has_sleep) * (units + 1)].reshape(3 + has_sleep, units + 1)
     if want[0] and not has[0]:
         w_in = np.insert(w_in, [REFLEX_INPUTS] * FRONTIER_INPUTS, 0.0, axis=1)
     if want[1] and not has[1]:
@@ -166,6 +175,10 @@ def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_
     if near and not has_near:
         at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1]
         w_in = np.insert(w_in, [at] * NEAR_INPUTS, 0.0, axis=1)
+    if sleep and not has_sleep:
+        at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1] + NEAR_INPUTS * (near or has_near)
+        w_in = np.insert(w_in, [at] * SLEEP_INPUTS, 0.0, axis=1)
+        w_out = np.vstack([w_out, np.zeros(units + 1)])
     # New units: no weights in (so they stay at tanh(0) = 0), none from them to the others or to the commands.
     w_in = np.pad(w_in, ((0, hidden - units), (0, hidden - units)))
     w_out = np.pad(w_out, ((0, 0), (0, hidden - units)))
@@ -533,8 +546,8 @@ class Reflex(Planner):
     def __init__(self, model, params, copies, life, device="cpu", hidden=None):
         params = np.asarray(params)
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.frontier, self.path, self.forgetting, hidden, near = layout(params.shape[1], hidden)
-        if near:
+        self.frontier, self.path, self.forgetting, hidden, near, sleep = layout(params.shape[1], hidden)
+        if near or sleep:
             raise NotImplementedError("the near-plate senses (NEAR_INPUTS) are only the compiled reflex's "
                                       "(spider/fast_reflex.py)")
         inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier + PATH_INPUTS * self.path
@@ -682,6 +695,9 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         camera_lag=getattr(args, "camera_lag", None) or 0.0,
                         dock_out=getattr(args, "dock_out", None) or forage2d.DOCK,
                         plate_clear=getattr(args, "plate_clear", None) or 0.0,
+                        sleep=bool(getattr(args, "sleep", False)),
+                        delay=forage2d.SIT if getattr(args, "delay", None) is None else args.delay,
+                        reliability=1.0 if getattr(args, "reliability", None) is None else args.reliability,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -717,7 +733,9 @@ def evolve(args):
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
                              ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
                              ("collision_ramp", None), ("collision_from", 0.1),
-                             ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False)):
+                             ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
+                             ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
+                             ("pad_from", 6.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -742,7 +760,7 @@ def evolve(args):
         if args.agent == "reflex":
             start = grow(start, args.frontier, args.path, args.forgetting, args.hidden,
                          settings(args.init, argparse.Namespace()).hidden if args.init else None,
-                         near=bool(getattr(args, "near_plate", False)))
+                         near=bool(getattr(args, "near_plate", False)), sleep=bool(getattr(args, "sleep", False)))
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -763,6 +781,9 @@ def evolve(args):
         # The food moves out from the walls gradually too, if asked: from the wall to args.standoff (m).
         standoff = (args.standoff or 0.0) * (min(1.0, generation / args.standoff_ramp) if args.standoff_ramp else 1.0)
         dock = docking(args, min(1.0, generation / args.dock_ramp) if args.dock_ramp else 1.0)
+        # Where it can charge narrowing gradually, if asked: geometrically from args.pad_from to --pad (m).
+        if args.pad_ramp:
+            dock = (args.pad_from * (args.pad / args.pad_from) ** min(1.0, generation / args.pad_ramp),) + dock[1:]
         # The price of touching rising gradually, if asked: geometrically from args.collision_from to args.collision.
         world = args
         if args.collision_ramp and args.budget is None:
@@ -825,7 +846,8 @@ def settings(brain, args):
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
-                         ("plate_clear", None), ("hit", 0.0)):
+                         ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
+                         ("reliability", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
@@ -868,7 +890,9 @@ def score(args):
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
               f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['blows'].mean():.1f} blows, weighing {stats['hits'].mean():.2f}), overheated {hot.mean():.0f}"
-              f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
+              f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C" +
+              (f"; awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
+               f"{stats['sleeps'].mean():.1f} sleeps" if "awake" in stats else ""), flush=True)
     # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
     # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
@@ -989,6 +1013,16 @@ def main():
                    help="reflex: also senses a shortest way over its map to its target (needs numba)")
     e.add_argument("--near-plate", action="store_true",
                    help="reflex: also senses its nearest food's plate at the centimetres docking needs (NEAR_INPUTS)")
+    e.add_argument("--sleep", action="store_true",
+                   help="reflex with --pad: charges only asleep (a fourth output, senses asleep and charging; "
+                        "forage2d.run's sleep); only the time awake counts. --pad is then where (m from a plate; inf: "
+                        "anywhere)")
+    e.add_argument("--delay", type=float, help=f"with --sleep: charging starts that long after lying down (s; default "
+                                               f"forage2d.SIT {forage2d.SIT:g})")
+    e.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works (default 1)")
+    e.add_argument("--pad-ramp", type=int,
+                   help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
+    e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
     e.add_argument("--hidden", type=int, default=REFLEX_HIDDEN,
                    help="the reflex's hidden units; more than --init's brain has start with zero weights")
     e.add_argument("--generations", type=int, default=300)
@@ -1049,6 +1083,9 @@ def main():
         s.add_argument("--collision", type=float, help="the score lost for every second touching (default: the run's, "
                                                                      "or forage2d.COLLISION with a budget)")
         s.add_argument("--hit", type=float, help="the score lost for every blow (default: the run's)")
+        s.add_argument("--sleep", action="store_true", default=None, help="charging only asleep (default: the run's)")
+        s.add_argument("--delay", type=float, help="with --sleep: charging that long after lying down (s)")
+        s.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
                             "rounding sends them apart (experiment 44)")
