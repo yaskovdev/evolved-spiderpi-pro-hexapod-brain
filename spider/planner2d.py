@@ -701,7 +701,8 @@ def evolve(args):
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
                              ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
-                             ("collision_ramp", None), ("collision_from", 0.1)):
+                             ("collision_ramp", None), ("collision_from", 0.1),
+                             ("dock_out_ramp", None), ("dock_out_from", 0.8)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -752,6 +753,11 @@ def evolve(args):
             final = forage2d.COLLISION if args.collision is None else args.collision
             price = args.collision_from * (final / args.collision_from) ** min(1.0, generation / args.collision_ramp)
             world = argparse.Namespace(**{**vars(args), "collision": price})
+        # The plate coming in from far off the wall gradually, if asked: linearly from args.dock_out_from to --dock-out.
+        if args.dock_out_ramp:
+            final = args.dock_out or forage2d.DOCK
+            out_now = args.dock_out_from + (final - args.dock_out_from) * min(1.0, generation / args.dock_out_ramp)
+            world = argparse.Namespace(**{**vars(world), "dock_out": out_now})
         fitness = run(model, np.array(candidates), seeds, world, robust=args.robust, device=args.device,
                       hints=True, stats=stats, share=share, standoff=standoff, dock=dock).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
@@ -908,6 +914,10 @@ def main():
     e.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
     e.add_argument("--dock-out", type=float,
                    help=f"with --pad, the plate's centre this far (m) out from its tag (default {forage2d.DOCK})")
+    e.add_argument("--dock-out-ramp", type=int,
+                   help="with --pad, the plate comes in from --dock-out-from to --dock-out over this many generations "
+                        "(the test is always at --dock-out): far off the wall, docking needs no touching")
+    e.add_argument("--dock-out-from", type=float, default=0.8, help="with --dock-out-ramp, the plate's distance at first")
     e.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
     e.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
     e.add_argument("--dock-ramp", type=int,
