@@ -163,6 +163,8 @@ def paths(grid, pos, heading, goal, has):
 
 
 HOME = 0.15
+# The hand rules approach a tag squarely: from a point this far (m) out along its wall's normal (0: straight; experiment 48).
+PREDOCK = 0.4
 
 
 @njit(cache=True, inline="always")
@@ -204,6 +206,11 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
             out[0] = max(-1.0, min(1.0, gain * wrap(food_face - hd)))
             return False
         tx, ty = food_x, food_y
+        # Square on to the plate: first to a point PREDOCK further out along the wall's normal, then straight in.
+        ux, uy = math.cos(food_face), math.sin(food_face)
+        rx, ry = px - food_x, py - food_y
+        if PREDOCK > 0 and abs(rx * uy - ry * ux) > arrive and best < 2 * PREDOCK + 0.5:
+            tx, ty = food_x - PREDOCK * ux, food_y - PREDOCK * uy
     elif has_frontier and (starving or explore):
         tx, ty = frontier_x, frontier_y
         exploring = True
