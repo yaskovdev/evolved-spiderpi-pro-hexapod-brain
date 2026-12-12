@@ -11,7 +11,7 @@ circling in the open.
 The disc's speeds for commands of 1 are omni3's on the real robot (wiki, Robot sessions, session 0): against MuJoCo
 (0.195, 0.168, 0.088 m/s and 29 degrees a second) replaying the same walks, 22 % faster forward, 14 % back, 10 %
 turning and the same sideways (the overhead camera's distances divided by 1.08 for the body's height). Every episode
-scales them by its own errors and adds a drift while it walks (as strong as it steps), and the robot reaches a new command with a lag. The walking brain was evolved with
+scales them by its own errors and adds a drift while it steps (none standing, below STAND), and the robot reaches a new command with a lag. The walking brain was evolved with
 commands held for seconds, so the higher brain decides every DECIDE seconds.
 
     python -m spider.world2d evolve --run runs/world2d-wander1
@@ -37,6 +37,8 @@ FORWARD, BACK, SIDE, TURN = 0.235, 0.19, 0.088, math.radians(31.5)
 LAG = 0.5
 SPEED_ERROR = 0.1
 DRIFT, TURN_DRIFT = 0.01, math.radians(1.0)
+# Below this of every command the robot stops its gait and stands (forage2d.REST: then its servos rest too).
+STAND = 0.1
 SONAR_X = 0.115
 SONAR_MAX = 4.0
 SONAR_RAYS = np.radians([-8.0, 0.0, 8.0])
@@ -186,9 +188,12 @@ class Discs:
                                self.half, self.centres, self.radii, float(self.margin), self.impact)
         turn, forward, side = command.T
         target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
-        # The drift comes from the legs stepping unevenly: as strong as the gait steps (the command's largest part),
-        # whether or not the body moves (pressed on a wall it slides), and none standing.
+        # The drift comes from the legs stepping unevenly, whether or not the body moves (pressed on a wall it
+        # slides): none below STAND, where the robot stops the gait and stands; half of it treading in place (MuJoCo,
+        # spider/drift_check.py: omni5 at no command treads and creeps as at full speed), the rest growing with the
+        # command's largest part.
         stepping = np.abs(command).max(axis=1, keepdims=True)
+        stepping = np.where(stepping < STAND, 0.0, 0.5 + 0.5 * stepping)
         self.velocity += (target * self.gains + self.drift * stepping - self.velocity) * (DT / self.lag)
         self.heading = self.heading + self.velocity[:, 0] * DT
         c, si = np.cos(self.heading), np.sin(self.heading)

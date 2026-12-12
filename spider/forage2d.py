@@ -80,7 +80,7 @@ FAST_SHARE = 0.32
 # The servos' own limit (read from them); they ran at 82 °C without stopping. COOLED is a guess.
 MEASURED_HOT = 85.0
 MEASURED_COOLED = 70.0
-REST = 0.1
+REST = world2d.STAND
 # Sleep (experiment 64, forage2d.run's sleep): sitting down takes SIT s, getting up WAKE s; the robot cannot walk
 # meanwhile nor while asleep. Guesses: the real robot sits and stands in about a second or two.
 SIT = 2.0
