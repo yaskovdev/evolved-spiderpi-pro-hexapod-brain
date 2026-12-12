@@ -1,4 +1,5 @@
 """Remembers how a run was launched, so that a good brain from it can be grown again."""
+import os
 import shlex
 import subprocess
 import sys
@@ -17,7 +18,9 @@ def commit():
 
 def record(run):
     """Appends the date, the commit and the command of this launch (a start or a resume) to launches.txt of the run."""
-    command = shlex.join([Path(sys.executable).name, "-m", _main_module(), *sys.argv[1:]])
+    # The world's settings that come from the environment (see spider/flat.py) go before the command.
+    env = [f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith("SPIDER_")]
+    command = shlex.join([*env, Path(sys.executable).name, "-m", _main_module(), *sys.argv[1:]])
     Path(run).mkdir(parents=True, exist_ok=True)
     with open(Path(run) / "launches.txt", "a") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {commit()} {command}\n")

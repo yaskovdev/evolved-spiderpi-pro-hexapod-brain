@@ -3,12 +3,13 @@ against the floor plan:
 
     python -m spider.flat --png flat.png
 
-With SPIDER_FLAT set to a flat's file, forage2d.world gives the flat instead of its square arenas (see arena): its
+With SPIDER_FLAT set to a flat's file (or several, see worlds), forage2d.world gives the flat instead of its square arenas (see arena): its
 walls, built-in fixtures and closed doors (the doors named in SPIDER_FLAT_CLOSED, comma-separated; the balcony's if
 unset) as rows of overlapping posts, which the sonar, the camera and the touching already know; the chargers on its
 walls, and the robot's start in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT).
 """
 import argparse
+import glob
 import json
 import math
 import os
@@ -176,11 +177,23 @@ def places(flat, closed=None, dock=0.42):
     return _places[key]
 
 
-def worlds(path, seeds, foods, apart=None):
-    """The flat's arena for each seed (arena), as forage2d.world gives them: ((half, centres, radii), tags, normals),
-    the posts padded with absent ones (radius 0) to the most."""
-    flat = load(path)
-    each = [arena(flat, seed, foods, apart=apart)[:3] for seed in seeds]
+def worlds(paths, seeds, foods, apart=None):
+    """Each seed's arena (arena) in one of the flats (paths: comma-separated files, globs or folders of them) at random,
+    mirrored at random if there are several (with one, the flat is the test: as it is), as forage2d.world gives them:
+    ((half, centres, radii), tags, normals), the posts padded with absent ones (radius 0) to the most. Turning a flat
+    is not needed: the robot starts facing any way."""
+    files = sorted({f for p in paths.split(",") for f in (glob.glob(os.path.join(p, "*.json")) if os.path.isdir(p) else
+                                                         glob.glob(p) if any(c in p for c in "*?[") else [p])})
+    flats = [load(f) for f in files]
+    each = []
+    for seed in seeds:
+        rng = np.random.default_rng([seed, 43])
+        k = rng.integers(len(flats))
+        (half, centres, radii), tags, normals, _ = arena(flats[k], seed, foods, apart=apart)
+        if len(flats) > 1 and rng.random() < 0.5:
+            flip = np.array([-1.0, 1.0])
+            centres, tags, normals = centres * flip, tags * flip, normals * flip
+        each.append(((half, centres, radii), tags, normals))
     width = max(len(a[0][1]) for a in each)
     half = np.array([a[0][0] for a in each])
     centres = np.stack([np.pad(a[0][1], ((0, width - len(a[0][1])), (0, 0))) for a in each])

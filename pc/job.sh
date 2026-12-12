@@ -3,6 +3,8 @@
 # other args spider.evolve --gpu with those args. Runs niced from the repo, so the machine stays usable, with the
 # libraries' noise filtered out of the log (pueue log <id>). A run started again resumes from its last generation.
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+# Leading KEY=VALUE args (SPIDER_FLAT=worlds/train-*.json) are the run's environment.
+while [[ "$1" == *=* ]]; do export "$1"; shift; done
 if [[ "$1" == spider.* ]]; then command=("$@"); else command=(spider.evolve --gpu "$@"); fi
 echo "=== $(date) $(hostname) $(git rev-parse --short HEAD): ${command[*]}"
 PYTHONPATH=. nice -n 10 .venv/bin/python -u -m "${command[@]}" 2>&1 \

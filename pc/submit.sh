@@ -2,7 +2,7 @@
 # Run on the Mac: queues a run on a machine, without touching the runs already going there. The machine's pueue daemon
 # starts it as soon as one of its slots (pueue parallel) is free.
 #
-#     pc/submit.sh HOST spider.planner2d evolve ... --run runs/<name>
+#     pc/submit.sh HOST [SPIDER_FLAT=worlds/train-*.json] spider.planner2d evolve ... --run runs/<name>
 #
 # HOST is mac (this Mac) or an ssh name of a PC (pc1, pc2); the label is the run's name. Args must not need quoting
 # (no spaces or shell characters). The machine's repo must be at the commit the run needs (git pull there first).

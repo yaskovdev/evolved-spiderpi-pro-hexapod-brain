@@ -27,6 +27,7 @@ import json
 import math
 import os
 import pickle
+import sys
 import time
 from pathlib import Path
 
@@ -754,9 +755,13 @@ def evolve(args):
                 last = rows[-1].split(",") if rows else None
                 control = ((float(last[3]), float(last[4])) if last else
                            (None, float(np.log(max(args.collision, PRICE_FLOOR)))))
+        if (saved.get("flat"), saved.get("extent", 2.8)) != (os.environ.get("SPIDER_FLAT"), EXTENT):
+            raise SystemExit(f"{out} was evolved with SPIDER_FLAT={saved.get('flat')} and a map of "
+                             f"{saved.get('extent', 2.8)} m: set them as then")
         print(f"Resuming {out} at generation {es.countiter}")
     else:
         out.mkdir(parents=True, exist_ok=True)
+        args.flat, args.extent = os.environ.get("SPIDER_FLAT"), EXTENT
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         if args.budget is not None:
@@ -861,6 +866,9 @@ def settings(brain, args):
                          ("refill", None), ("apart", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
+    if saved.get("extent", 2.8) != EXTENT:
+        print(f"note: {brain} was evolved with a map of {saved.get('extent', 2.8)} m, it runs with {EXTENT} m "
+              f"(SPIDER_EXTENT, SPIDER_FLAT)", file=sys.stderr)
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
     if getattr(args, "collision", None) is None and saved.get("budget") is None:
         args.collision = saved.get("collision")
