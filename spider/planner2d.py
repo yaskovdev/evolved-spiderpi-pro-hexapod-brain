@@ -699,9 +699,13 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         sleep=bool(getattr(args, "sleep", False)),
                         delay=forage2d.SIT if getattr(args, "delay", None) is None else args.delay,
                         reliability=1.0 if getattr(args, "reliability", None) is None else args.reliability,
-                        real=bool(getattr(args, "real", False)),
+                        real=bool(getattr(args, "real", False)), reserve=getattr(args, "reserve", None),
+                        refill=tuple(getattr(args, "refill", None) or REFILL),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
+
+# How long a depleting charger takes to refill from empty (s, from and to; --refill, forage2d.run's refill).
+REFILL = (600.0, 1200.0)
 
 # The dock's settings that start from the old food (a generous plate, any move, filling at once) when ramped.
 DOCK_START = (0.5, 1.0, forage2d.EAT)
@@ -737,7 +741,8 @@ def evolve(args):
                              ("collision_ramp", None), ("collision_from", 0.1),
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
-                             ("pad_from", 6.0), ("heat", "guess"), ("real", False)):
+                             ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
+                             ("refill", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -849,7 +854,8 @@ def settings(brain, args):
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
-                         ("reliability", None), ("heat", "guess"), ("real", False)):
+                         ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
+                         ("refill", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
@@ -894,7 +900,8 @@ def score(args):
               f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['blows'].mean():.1f} blows, weighing {stats['hits'].mean():.2f}), overheated {hot.mean():.0f}"
               f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C" +
               (f"; awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
-               f"{stats['sleeps'].mean():.1f} sleeps" if "awake" in stats else ""), flush=True)
+               f"{stats['sleeps'].mean():.1f} sleeps" if "awake" in stats else "") +
+              (f"; chargers went dark {stats['darks'].mean():.1f} times" if "darks" in stats else ""), flush=True)
     # The do-nothing baseline: a robot that treads in place drains its starting battery at that rate and eats nothing
     # (its gait's drift, which would carry it into a wall, ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
@@ -1027,6 +1034,12 @@ def main():
                         "cools) or the old guess (runs before it: guess)")
     e.add_argument("--real", action="store_true",
                    help="the real robot's measured walk, sonar and camera (world2d.REAL_GAINS, forage2d.BLINK)")
+    e.add_argument("--reserve", type=float,
+                   help="with --sleep: depleting chargers, each holding this many full batteries at most, dark "
+                        "while empty (forage2d.run's reserve, issue 35)")
+    e.add_argument("--refill", type=float, nargs=2,
+                   help=f"with --reserve: a charger refills from empty in a time drawn from these (s; default "
+                        f"{REFILL[0]:g} {REFILL[1]:g})")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
@@ -1094,6 +1107,8 @@ def main():
         s.add_argument("--delay", type=float, help="with --sleep: charging that long after lying down (s)")
         s.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works")
         s.add_argument("--heat", choices=("guess", "measured"), help="the servos' heat (default: the run's)")
+        s.add_argument("--reserve", type=float, help="with --sleep: depleting chargers (default: the run's)")
+        s.add_argument("--refill", type=float, nargs=2, help="with --reserve: refilling times (s; default: the run's)")
         s.add_argument("--real", action="store_true", default=None,
                        help="the real robot's measured walk, sonar and camera (default: the run's)")
         s.add_argument("--device", default="cpu",

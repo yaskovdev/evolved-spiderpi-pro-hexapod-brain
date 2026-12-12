@@ -95,6 +95,10 @@ WAKE = 2.0
 # seconds lying down takes, and while getting up; for now a blink: that chance at every decision then.
 REAL_SITTING = 3.0
 BLINK = 0.5
+# Depleting chargers (run's reserve, issue 35): a charger emptied goes dark (its tag shown no more) until it has
+# refilled to REAPPEAR of its reserve; each starts the episode with a random part of it, from STOCKED.
+REAPPEAR = 0.5
+STOCKED = (0.3, 1.0)
 
 
 def parameter_count(hidden, inputs=INPUTS):
@@ -315,7 +319,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False):
+        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
+        reserve=None, refill=(600.0, 1200.0)):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -349,6 +354,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     real: the real robot's walk and sonar (world2d.REAL_GAINS) and, with sleep, its camera blinking while it lies
     down and gets up (BLINK).
+    reserve (with sleep): every charger holds that many full batteries at most (issue 35, patch foraging); charging
+    takes from the nearest one, which refills from empty to full in its own time, drawn for the episode from refill
+    (s, from and to). Emptied, it goes dark until it has refilled to REAPPEAR of its reserve (stats gets "darks", how
+    many times one went dark): one charger alone cannot keep a robot awake for long, several can.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -430,6 +439,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     lying = np.zeros(n, bool)
     overheated = np.zeros(n, bool)
     gone = np.zeros((n, foods))
+    # The chargers' reserves (with reserve): what each holds, how fast it refills and whether it has gone dark.
+    dark = np.zeros((n, foods), bool)
+    if reserve is not None:
+        stock = reserve * np.tile([np.random.default_rng([seed, 53]).uniform(*STOCKED, foods) for seed in seeds], (b, 1))
+        fill = reserve / np.tile([np.random.default_rng([seed, 59]).uniform(*refill, foods) for seed in seeds], (b, 1))
+    darks = np.zeros(n)
     eating = np.zeros(n)
     docked = np.zeros(n, bool)
     alive = np.ones(n, bool)
@@ -470,22 +485,32 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 discs.radii[i::s, -len(up):] = up * BARRIER_POST
         ate = np.zeros(n, bool)
         if camera_lag:
-            views = (views + [camera(discs, tags, normals, gone > 0, rng)])[-(lag_steps + 2):]
+            views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
-            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, gone > 0, rng)
+            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
             if sleep:
                 dock = tags + dock_out * normals
-                d = np.where(gone > 0, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
+                d = np.where((gone > 0) | dark, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
                 was = charging
                 charging = alive & asleep & (since >= delay) & works & (d.min(axis=1) < pad)
                 # A meal is the start of a charge.
                 ate = charging & ~was
-                battery[charging] = np.minimum(1.0, battery[charging] + DECIDE / charge)
+                if reserve is None:
+                    battery[charging] = np.minimum(1.0, battery[charging] + DECIDE / charge)
+                else:
+                    rows = np.nonzero(charging)[0]
+                    k = d[rows].argmin(axis=1)
+                    take = np.minimum(np.minimum(DECIDE / charge, 1.0 - battery[rows]), stock[rows, k])
+                    battery[rows] += take
+                    stock[rows, k] -= take
+                    emptied = stock[rows, k] <= 1e-9
+                    dark[rows[emptied], k[emptied]] = True
+                    darks[rows[emptied]] += 1
                 meals += ate
             elif pad is not None:
                 dock = tags + dock_out * normals
@@ -530,7 +555,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
-                               gone=gone, dock=tags + dock_out * normals, pad=pad, still=still))), float)
+                               gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
             bumped[:] = False
             if sleep:
                 wish = command[:, 3] > 0 if command.shape[1] > 3 else np.zeros(n, bool)
@@ -562,6 +587,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         blows += blow & (discs.impact >= HIT_SPEED)
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
+        if reserve is not None:
+            stock = np.minimum(reserve, stock + fill * DT)
+            dark &= stock < REAPPEAR * reserve
         effort = np.abs(command).max(axis=1)
         released = asleep | (overheated if heat == "measured" else False)
         battery -= alive * DT / life * np.where(released, LYING_DRAIN, drain(command))
@@ -582,7 +610,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         alive &= battery > 0
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
-                                          overheated, gone, tags, discs.centres, discs.radii, command,
+                                          overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
                 track[key].append(np.array(value).copy())
     fitness = ((awake if sleep else lived) / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
@@ -595,6 +623,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             stats["awake"] = awake.reshape(b, s)
             stats["asleep"] = (lived - awake).reshape(b, s)
             stats["sleeps"] = sleeps.reshape(b, s)
+        if reserve is not None:
+            stats["darks"] = darks.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness
