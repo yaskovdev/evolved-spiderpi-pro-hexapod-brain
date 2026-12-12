@@ -51,26 +51,28 @@ def episodes(model, params, rules, seeds, share, args, rng):
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                        rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden)
     pupil.lead[:] = rng.random(len(seeds)) < share
-    recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen")
+    recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
     forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
-                 heat=True, life=args.life, seconds=args.seconds, agent=recorder, changing=args.changing,
+                 heat=args.heat, life=args.life, sleep=args.sleep,
+                 delay=forage2d.SIT if args.delay is None else args.delay, seconds=args.seconds, agent=recorder, changing=args.changing,
                  gap=args.gap or forage2d.BARRIER_GAP, dock_out=args.dock_out or forage2d.DOCK,
                  plate_clear=args.plate_clear,
                  **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
     return recorder.data()
 
 
-def unpack(params, inputs, hidden):
+def unpack(params, inputs, hidden, outputs=3):
     k = hidden * (inputs + hidden)
     return (params[:k].reshape(hidden, inputs + hidden),
-            params[k:k + 3 * (hidden + 1)].reshape(3, hidden + 1))
+            params[k:k + outputs * (hidden + 1)].reshape(outputs, hidden + 1))
 
 
 def train(params, data, inputs, args):
     """Fits the network to the rules' commands: truncated back-propagation through time over windows of args.window
     decisions, each starting from the hidden state the network had there."""
-    w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True) for w in unpack(params, inputs, args.hidden))
+    w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True)
+                   for w in unpack(params, inputs, args.hidden, 3 + args.sleep))
     x, h, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
     t = x.shape[1] // args.window * args.window
     windows = lambda a: a[:, :t].reshape(a.shape[0] * (t // args.window), args.window, *a.shape[2:])
@@ -105,7 +107,7 @@ def train(params, data, inputs, args):
 def fit(params, data, inputs, args):
     """How well the network copies the rules on these episodes, run from the start with its own hidden state: the mean
     squared error per decision and the share of decisions with every command within 0.1 of the rules'."""
-    w_in, w_out = (torch.tensor(w, dtype=torch.float32) for w in unpack(params, inputs, args.hidden))
+    w_in, w_out = (torch.tensor(w, dtype=torch.float32) for w in unpack(params, inputs, args.hidden, 3 + args.sleep))
     x, _, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
     state, error, close = torch.zeros(len(x), args.hidden), 0.0, 0.0
     with torch.no_grad():
@@ -147,6 +149,12 @@ def main():
                    help="with --pad, no barrier post nearer than this (m) to a plate's centre")
     p.add_argument("--near-plate", action="store_true",
                    help="the pupil also senses its plate at the centimetres docking needs (planner2d.NEAR_INPUTS)")
+    p.add_argument("--sleep", action="store_true",
+                   help="with --pad and an oracle teacher: charging only asleep (planner2d evolve's --sleep); the "
+                        "pupil also senses asleep and charging and learns the teacher's fourth output, the sleep")
+    p.add_argument("--delay", type=float, help="with --sleep: charging starts that long after lying down (s)")
+    p.add_argument("--heat", choices=("guess", "measured"), default="guess",
+                   help="the servos' heat (the pupils before experiment 65: guess)")
     p.add_argument("--plate-weight", type=float, default=1.0,
                    help="how many times a decision within 1 m of the remembered plate weighs in the fit")
     p.add_argument("--rounds", type=int, default=8)
@@ -173,10 +181,14 @@ def main():
     model = planner2d.Model(args.model)
     rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher in ("oracle", "oracle-seen")
              else np.load(args.teacher)["params"])
-    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden, near=args.near_plate)
-    inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS + planner2d.NEAR_INPUTS * args.near_plate
+    if args.sleep and args.teacher not in ("oracle", "oracle-seen"):
+        p.error("--sleep needs an oracle teacher")
+    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden, near=args.near_plate, sleep=args.sleep)
+    inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
+              planner2d.NEAR_INPUTS * args.near_plate + planner2d.SLEEP_INPUTS * args.sleep)
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
-                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate)
+                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate,
+                             sleep=args.sleep)
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")

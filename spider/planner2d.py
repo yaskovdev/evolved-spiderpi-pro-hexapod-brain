@@ -676,7 +676,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     args' (--pad, --rest, --charge)."""
     if getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
         from spider import oracle
-        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen")
+        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen",
+                                sleep=bool(getattr(args, "sleep", False)))
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,

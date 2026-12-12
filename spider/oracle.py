@@ -45,6 +45,10 @@ EXPLORE_ROOM = 0.05
 SEGMENT = 0.25
 # Where it turns round it needs this much more room (m): turning on the spot it drifts about 10 cm.
 LOOK_ROOM = 0.12
+# With sleep: on a plate it lies down below LOW of the battery and gets up at HIGH (scripted sleepers, experiment 64:
+# sleeping low and charging full scores near the best; the margin keeps it alive if the walk there takes longer).
+LOW = 0.1
+HIGH = 0.95
 
 
 def wrap(a):
@@ -52,10 +56,12 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False):
+    def __init__(self, copies=1, seen_only=False, sleep=False):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
-        camera has seen, forgets one it finds gone when it gets there, and else explores (see explore)."""
-        self.copies, self.seen_only = copies, seen_only
+        camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
+        world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
+        on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command)."""
+        self.copies, self.seen_only, self.sleep = copies, seen_only, sleep
         self.known, self.visited, self.goal, self.spin, self.looked = None, {}, {}, None, {}
         self.fields = {}
         self.trail, self.backing, self.since = None, None, None
@@ -130,6 +136,21 @@ class Oracle:
         return points[np.argmax(gap)], False
 
     def __call__(self, s):
+        command = self.walk(s)
+        if not self.sleep:
+            return command
+        truth = s["truth"]
+        # On a plate it can charge at: one there, and (seen_only) known.
+        d = np.where(truth["gone"] > 0, np.inf, np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2))
+        if self.seen_only:
+            d = np.where(self.known, d, np.inf)
+        on = d.min(axis=1) < ON * truth["pad"]
+        battery, asleep = np.asarray(s["battery"]), np.asarray(s["asleep"]) > 0
+        wish = on & np.where(asleep, battery < HIGH, battery < LOW)
+        command[wish] = 0.0
+        return np.concatenate([command, np.where(wish, 1.0, -1.0)[:, None]], axis=1)
+
+    def walk(self, s):
         truth = s["truth"]
         pos, heading = s["pos"], s["heading"]
         command = np.zeros((len(pos), 3))

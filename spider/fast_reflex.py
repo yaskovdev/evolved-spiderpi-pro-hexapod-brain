@@ -465,6 +465,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if pupil and not teacher and lead[r]:
                 for a in range(3):
                     command[r, a] = taught[r, a] * stopped
+                if with_sleep:
+                    command[r, 3] = taught[r, 3]
         if asleep[r] > 0 or (with_sleep and command[r, 3] > 0):
             for a in range(3):
                 command[r, a] = 0.0
@@ -523,7 +525,7 @@ class FastReflex:
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery, self.flags = np.zeros(n), np.zeros(3, np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
-        self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3)), np.zeros((n, inputs))
+        self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
