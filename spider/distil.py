@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from spider import forage2d, planner2d, provenance
+from spider import forage2d, oracle, planner2d, provenance
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
 
@@ -27,12 +27,14 @@ class Recorder:
     """A pupil (FastReflex with the rules) that keeps, every decision, the network's inputs and hidden state before it,
     the rules' command, and whether the command counts (alive and not overheated: then any command is zero)."""
 
-    def __init__(self, pupil):
-        self.pupil, self.copies, self.life = pupil, pupil.copies, pupil.life
+    def __init__(self, pupil, oracle=None):
+        self.pupil, self.copies, self.life, self.oracle = pupil, pupil.copies, pupil.life, oracle
         self.x, self.h, self.y, self.m = [], [], [], []
 
     def __call__(self, o):
         h = self.pupil.h.copy()
+        if self.oracle is not None:
+            self.pupil.taught[:] = self.oracle(o)
         command = self.pupil(o)
         self.x.append(self.pupil.sensed.astype(np.float32))
         self.h.append(h.astype(np.float32))
@@ -49,10 +51,11 @@ def episodes(model, params, rules, seeds, share, args, rng):
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                        rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden)
     pupil.lead[:] = rng.random(len(seeds)) < share
-    recorder = Recorder(pupil)
+    recorder = Recorder(pupil, oracle.Oracle() if args.teacher == "oracle" else None)
     forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
                  heat=True, life=args.life, seconds=args.seconds, agent=recorder, changing=args.changing,
                  gap=args.gap or forage2d.BARRIER_GAP, dock_out=args.dock_out or forage2d.DOCK,
+                 plate_clear=args.plate_clear,
                  **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
     return recorder.data()
 
@@ -113,7 +116,8 @@ def fit(params, data, inputs, args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned) or a hand agent's champion.npz")
+    p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned), a hand agent's champion.npz, or 'oracle' (spider.oracle, "
+                                                     "which knows the world; experiment 50)")
     p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way; more "
                                   "--hidden units than it has start with zero weights); default small random weights")
     p.add_argument("--hidden", type=int, default=planner2d.REFLEX_HIDDEN, help="the pupil's hidden units")
@@ -134,6 +138,8 @@ def main():
     p.add_argument("--rest", type=float, default=1.0, help="with --pad, it charges only moving less than this")
     p.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
     p.add_argument("--dock-out", type=float, help="with --pad, the plate's centre this far (m) out from its tag")
+    p.add_argument("--plate-clear", type=float, default=0.0,
+                   help="with --pad, no barrier post nearer than this (m) to a plate's centre")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
@@ -156,7 +162,8 @@ def main():
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     model = planner2d.Model(args.model)
-    rules = np.zeros(planner2d.RULES) if args.teacher == "hand" else np.load(args.teacher)["params"]
+    rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher == "oracle"
+             else np.load(args.teacher)["params"])
     size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden)
     inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,

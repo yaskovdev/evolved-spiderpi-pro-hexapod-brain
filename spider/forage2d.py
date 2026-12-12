@@ -306,7 +306,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     plate_clear: with pad, the barriers' posts nearer than that (m) to any plate's centre left out (a plate the robot
-    cannot stand on without touching a post otherwise; experiment 51). camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
+    cannot stand on without touching a post otherwise; experiment 50). camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of

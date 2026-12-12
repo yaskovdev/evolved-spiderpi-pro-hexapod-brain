@@ -1,4 +1,4 @@
-"""A teacher that knows the world (experiment 51): where every charging plate, wall and post is, which tags are there.
+"""A teacher that knows the world (experiment 50): where every charging plate, wall and post is, which tags are there.
 It goes the shortest way that keeps CLEAR from everything to the nearest plate there is, and stays on it with commands
 under the dock's still, correcting the gait's drift. What no brain can do (it sees only its sensors); what it scores is
 the ceiling of the world, and its moves are what a student (spider.distil) can copy."""

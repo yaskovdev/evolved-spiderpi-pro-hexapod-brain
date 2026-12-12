@@ -279,7 +279,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          y_std, command, pupil, lead, taught, sensed):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
-    sensed, and a robot obeys the rules where lead, else the network."""
+    sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
+    teacher's commands put in taught before the call, and obeys them where lead."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -440,6 +441,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     for q in range(hidden):
                         s += w_out[r, a, q + 1] * h[r, q]
                     command[r, a] = math.tanh(s) * stopped
+            if pupil and not teacher and lead[r]:
+                for a in range(3):
+                    command[r, a] = taught[r, a] * stopped
         # What it expects the command to do, for the next surprise.
         features = np.empty(8)
         for a in range(3):
@@ -458,7 +462,8 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
-        call leaves the rules' commands in taught and the network's inputs in sensed. hidden: the network's units, if
+        call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
+        whose commands the caller puts in taught before every call). hidden: the network's units, if
         known (else read from the params' number, see planner2d.layout)."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
