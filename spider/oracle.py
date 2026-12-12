@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from spider import world2d
+from spider import forage2d, world2d
 
 # Keeps this far between its centre and anything (m): the body (RADIUS), touching's margin and a little more.
 CLEAR = world2d.RADIUS + 0.06 + 0.05
@@ -35,6 +35,16 @@ BACK = 2
 TURN_FIRST = 0.6
 # Room (m) beyond which a place to wait is no better.
 ROOMY = 0.8
+# Exploring (seen_only): blocks this wide (m), reached within REACHED (m), where it turns round for SPIN decisions.
+BLOCK = 0.5
+REACHED = 0.3
+SPIN = 12
+# Exploring, its way keeps this much more room (m): no hurry, and a post's touching costs more than a longer way.
+EXPLORE_ROOM = 0.05
+# The walls' stretches it keeps track of having looked at (m).
+SEGMENT = 0.25
+# Where it turns round it needs this much more room (m): turning on the spot it drifts about 10 cm.
+LOOK_ROOM = 0.12
 
 
 def wrap(a):
@@ -42,8 +52,11 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1):
-        self.copies = copies
+    def __init__(self, copies=1, seen_only=False):
+        """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
+        camera has seen, forgets one it finds gone when it gets there, and else explores (see explore)."""
+        self.copies, self.seen_only = copies, seen_only
+        self.known, self.visited, self.goal, self.spin, self.looked = None, {}, {}, None, {}
         self.fields = {}
         self.trail, self.backing, self.since = None, None, None
         self.waits = {}
@@ -70,15 +83,15 @@ class Oracle:
         i, j = np.unravel_index(np.argmax(score), score.shape)
         return np.array([-half + GRID * i, -half + GRID * j])
 
-    def field(self, half, centres, radii, target):
+    def field(self, half, centres, radii, target, clear=CLEAR):
         """The way's length (m) from every cell to target over a grid of the arena, cells near something PENALTY
         times as costly."""
-        key = (round(float(half), 3), tuple(np.round(target, 3)), np.round(radii, 3).tobytes(),
+        key = (clear, round(float(half), 3), tuple(np.round(target, 3)), np.round(radii, 3).tobytes(),
                np.round(centres, 3).tobytes())
         if key in self.fields:
             return self.fields[key]
         size, gap = self.gaps(half, centres, radii)
-        cost = np.where(gap >= CLEAR, 1.0, np.where(gap >= world2d.RADIUS, PENALTY, BLOCKED))
+        cost = np.where(gap >= clear, 1.0, np.where(gap >= world2d.RADIUS, PENALTY, BLOCKED))
         goal = (min(max(int(round((target[0] + half) / GRID)), 0), size - 1),
                 min(max(int(round((target[1] + half) / GRID)), 0), size - 1))
         dist = np.full((size, size), np.inf)
@@ -126,16 +139,30 @@ class Oracle:
         self.trail = (self.trail + [pos.copy()])[-STUCK:]
         self.since += 1
         stuck = (self.since >= STUCK) & (np.linalg.norm(self.trail[-1] - self.trail[0], axis=1) < 0.03)
+        if self.seen_only and self.known is None:
+            self.known, self.spin = np.zeros(truth["gone"].shape, bool), np.zeros(len(pos), int)
         for k in range(len(pos)):
             if not s["alive"][k]:
                 continue
+            if self.seen_only and s["which"][k] >= 0:
+                self.known[k, s["which"][k]] = True
+            if self.seen_only:
+                self.look(k, float(truth["half"][k]), truth, pos[k], heading[k])
             if self.backing[k] > 0:
                 self.backing[k] -= 1
                 command[k] = (0.5, -1.0, 0.0)
                 continue
             half = float(truth["half"][k])
-            there = np.nonzero(truth["gone"][k] <= 0)[0]
+            if self.seen_only:
+                # Got to a plate it knew and its tag is gone: it forgets it.
+                near = np.hypot(*(truth["dock"][k] - pos[k]).T) < NEAR
+                self.known[k] &= ~(near & (truth["gone"][k] > 0))
+                there = np.nonzero(self.known[k])[0]
+            else:
+                there = np.nonzero(truth["gone"][k] <= 0)[0]
             if len(there) == 0:
+                if self.seen_only:
+                    command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
                 continue
             best = None
             for f in there:
@@ -154,6 +181,9 @@ class Oracle:
             length, target, dist, size, i, j, normal = best
             face = math.atan2(-normal[1], -normal[0])
             limit = 0.9 * still
+            if length >= BLOCKED * GRID and self.seen_only:
+                command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
+                continue
             if length >= BLOCKED * GRID:
                 # Every way to a plate goes through something: no charging here, so it waits somewhere roomy.
                 world = (k, float(half), truth["centres"][k].tobytes(), truth["radii"][k].tobytes())
@@ -163,39 +193,139 @@ class Oracle:
                 dist, size, _ = self.field(half, truth["centres"][k], truth["radii"][k], target)
                 i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos[k])
                 face, limit = heading[k], 1.0
-            c, si = math.cos(heading[k]), math.sin(heading[k])
-            off = target - pos[k]
-            if np.hypot(*off) < HOLD * pad:
-                # On the plate: hold its centre and the tag in view, every command under still.
-                command[k] = (np.clip(wrap(face - heading[k]) / (world2d.TURN * world2d.DECIDE), -limit, limit),
-                              np.clip((c * off[0] + si * off[1]) / (world2d.FORWARD * world2d.DECIDE), -limit, limit),
-                              np.clip((-si * off[0] + c * off[1]) / (world2d.SIDE * world2d.DECIDE), -limit, limit))
-                continue
-            for _ in range(AHEAD):
-                options = [(dist[a, b], a, b) for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)
-                           if 0 <= a < size and 0 <= b < size]
-                d, a, b = min(options)
-                if d >= dist[i, j]:
-                    break
-                i, j = a, b
-            aim = np.array([-half + GRID * i, -half + GRID * j]) - pos[k]
-            if np.hypot(*off) < NEAR:
-                # Near: slide straight on, turning to the tag.
-                aim = off
-                ahead = (c * aim[0] + si * aim[1]) / (world2d.FORWARD * world2d.DECIDE)
-                side = (-si * aim[0] + c * aim[1]) / (world2d.SIDE * world2d.DECIDE)
-                scale = max(1.0, abs(ahead), abs(side))
-                command[k] = (np.clip(wrap(face - heading[k]) / (world2d.TURN * world2d.DECIDE), -1, 1),
-                              ahead / scale, side / scale)
-                continue
-            err = wrap(math.atan2(aim[1], aim[0]) - heading[k])
-            if stuck[k]:
-                # Walking and not moving: pressed against something the way does not see; back off a little.
-                self.backing[k], self.since[k] = BACK, -BACK
-                command[k] = (0.5, -1.0, 0.0)
-                continue
-            # Turning hard, it turns on the spot first: walking on, it would circle its aim.
-            command[k] = (np.clip(err / (world2d.TURN * world2d.DECIDE), -1, 1),
-                          max(0.0, math.cos(err)) if abs(err) < TURN_FIRST else 0.0,
-                          np.clip(math.sin(err) * world2d.FORWARD / world2d.SIDE, -1, 1) if abs(err) < 1.0 else 0.0)
+            command[k] = self.steer(k, target, face, limit, dist, size, i, j, half, pos[k], heading[k], pad,
+                                    stuck[k])
         return command
+
+    @staticmethod
+    def wall(half):
+        """Points along the walls every SEGMENT m and their normals (into the room): where a tag may be."""
+        xs = np.arange(-half + SEGMENT / 2, half, SEGMENT)
+        one, zero = np.ones_like(xs), np.zeros_like(xs)
+        points = np.concatenate([np.stack([xs, -half * one], 1), np.stack([xs, half * one], 1),
+                                 np.stack([-half * one, xs], 1), np.stack([half * one, xs], 1)])
+        normals = np.concatenate([np.stack([zero, one], 1), np.stack([zero, -one], 1), np.stack([one, zero], 1),
+                                  np.stack([-one, zero], 1)])
+        return points, normals
+
+    @staticmethod
+    def visible(at, points, normals, centres, radii):
+        """Which of the wall's points (rows) the camera at each of at (columns) would see turned their way (near
+        enough, not too slanted, no post in between), and their directions."""
+        v = points[:, None, :] - at[None, :, :]
+        distance = np.maximum(np.linalg.norm(v, axis=2), 1e-9)
+        facing = -np.einsum("sak,sk->sa", v, normals) / distance
+        ok = (distance < forage2d.REACH) & (facing > math.cos(forage2d.SLANT))
+        for c, r in zip(centres, radii):
+            if r > 0:
+                t = np.clip(np.einsum("sak,sak->sa", c - at[None], v) / distance ** 2, 0, 1)
+                closest = at[None] + t[..., None] * v
+                ok &= np.linalg.norm(closest - c, axis=2) >= r
+        return ok, np.arctan2(v[..., 1], v[..., 0])
+
+    def look(self, k, half, truth, pos, heading):
+        """Marks the wall's points its camera sees now as looked at."""
+        if k not in self.looked or self.looked[k][0] != round(half, 3):
+            points, normals = self.wall(half)
+            self.looked[k] = (round(half, 3), points, normals, np.zeros(len(points), bool))
+        _, points, normals, looked = self.looked[k]
+        ok, direction = self.visible(pos[None], points, normals, truth["centres"][k], truth["radii"][k])
+        looked |= ok[:, 0] & (np.abs(np.vectorize(wrap)(direction[:, 0] - heading)) < forage2d.FIELD)
+
+    def explore(self, k, half, truth, pos, heading, stuck):
+        """Seen_only with no known plate it can reach: on to the point with room that shows the most of the walls'
+        stretches it has not looked at for the way there, turning to them there; once it has looked everywhere, all
+        over again (the tags move)."""
+        centres, radii = truth["centres"][k], truth["radii"][k]
+        _, points, normals, looked = self.looked[k]
+        bad = self.visited.setdefault(k, set())
+        if self.spin[k] > 0:
+            ok, direction = self.visible(pos[None], points, normals, centres, radii)
+            left = ok[:, 0] & ~looked
+            self.spin[k] -= 1
+            if left.any():
+                turn = np.vectorize(wrap)(direction[left, 0] - heading)
+                return (float(np.sign(turn[np.argmin(np.abs(turn))])) or 1.0, 0.0, 0.0)
+            self.spin[k] = 0
+        for _ in range(3):
+            goal = self.goal.get(k)
+            if goal is not None:
+                ok, _ = self.visible(goal[0][None], points, normals, centres, radii)
+                if not (ok[:, 0] & ~looked).any():
+                    goal = self.goal[k] = None
+            if goal is not None and np.hypot(*(goal[0] - pos)) < REACHED:
+                self.goal[k] = None
+                self.spin[k] = SPIN
+                return self.explore(k, half, truth, pos, heading, stuck)
+            if goal is None:
+                size, gap = self.gaps(half, centres, radii)
+                cells = int(round(BLOCK / GRID))
+                spots, keys = [], []
+                for bi in range(0, size, cells):
+                    for bj in range(0, size, cells):
+                        part = gap[bi:bi + cells, bj:bj + cells]
+                        ci, cj = np.meshgrid(np.arange(part.shape[0]), np.arange(part.shape[1]), indexing="ij")
+                        off = np.where(part >= CLEAR + LOOK_ROOM, np.hypot(ci - (cells - 1) / 2, cj - (cells - 1) / 2),
+                                       np.inf)
+                        a, b = np.unravel_index(np.argmin(off), off.shape)
+                        if (bi, bj) not in bad and off[a, b] < np.inf:
+                            spots.append((-half + GRID * (bi + a), -half + GRID * (bj + b)))
+                            keys.append((bi, bj))
+                if not spots:
+                    return (0.0, 0.0, 0.0)
+                spots = np.array(spots)
+                ok, _ = self.visible(spots, points, normals, centres, radii)
+                gain = (ok & ~looked[:, None]).sum(0)
+                if gain.max() == 0:
+                    looked[:] = False
+                    continue
+                value = gain / (np.hypot(*(spots - pos).T) + 1.0)
+                best = int(np.argmax(value))
+                goal = self.goal[k] = (spots[best], keys[best])
+            dist, size, inside = self.field(half, centres, radii, goal[0], CLEAR + EXPLORE_ROOM)
+            i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos)
+            if inside[i, j]:
+                i, j = min(((dist[a, b], a, b) for a in range(max(i - SNAP, 0), min(i + SNAP + 1, size))
+                            for b in range(max(j - SNAP, 0), min(j + SNAP + 1, size)) if not inside[a, b]),
+                           default=(0, i, j))[1:]
+            if dist[i, j] >= BLOCKED * GRID:
+                bad.add(goal[1])
+                self.goal[k] = None
+                continue
+            return self.steer(k, goal[0], heading, 1.0, dist, size, i, j, half, pos, heading, 1.0, stuck, hold=False)
+        return (0.0, 0.0, 0.0)
+
+    def steer(self, k, target, face, limit, dist, size, i, j, half, pos, heading, pad, stuck, hold=True):
+        """The command that takes robot k along the field dist towards target and, with hold, holds it there facing
+        face with every command under limit."""
+        c, si = math.cos(heading), math.sin(heading)
+        off = target - pos
+        if hold and np.hypot(*off) < HOLD * pad:
+            # On the plate: hold its centre and the tag in view, every command under still.
+            return (np.clip(wrap(face - heading) / (world2d.TURN * world2d.DECIDE), -limit, limit),
+                    np.clip((c * off[0] + si * off[1]) / (world2d.FORWARD * world2d.DECIDE), -limit, limit),
+                    np.clip((-si * off[0] + c * off[1]) / (world2d.SIDE * world2d.DECIDE), -limit, limit))
+        for _ in range(AHEAD):
+            options = [(dist[a, b], a, b) for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1)
+                       if 0 <= a < size and 0 <= b < size]
+            d, a, b = min(options)
+            if d >= dist[i, j]:
+                break
+            i, j = a, b
+        aim = np.array([-half + GRID * i, -half + GRID * j]) - pos
+        if hold and np.hypot(*off) < NEAR:
+            # Near: slide straight on, turning to the tag.
+            ahead = (c * off[0] + si * off[1]) / (world2d.FORWARD * world2d.DECIDE)
+            side = (-si * off[0] + c * off[1]) / (world2d.SIDE * world2d.DECIDE)
+            scale = max(1.0, abs(ahead), abs(side))
+            return (np.clip(wrap(face - heading) / (world2d.TURN * world2d.DECIDE), -1, 1), ahead / scale,
+                    side / scale)
+        err = wrap(math.atan2(aim[1], aim[0]) - heading)
+        if stuck:
+            # Walking and not moving: pressed against something the way does not see; back off a little.
+            self.backing[k], self.since[k] = BACK, -BACK
+            return (0.5, -1.0, 0.0)
+        # Turning hard, it turns on the spot first: walking on, it would circle its aim.
+        return (np.clip(err / (world2d.TURN * world2d.DECIDE), -1, 1),
+                max(0.0, math.cos(err)) if abs(err) < TURN_FIRST else 0.0,
+                np.clip(math.sin(err) * world2d.FORWARD / world2d.SIDE, -1, 1) if abs(err) < 1.0 else 0.0)

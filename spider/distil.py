@@ -51,7 +51,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                        rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden)
     pupil.lead[:] = rng.random(len(seeds)) < share
-    recorder = Recorder(pupil, oracle.Oracle() if args.teacher == "oracle" else None)
+    recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen")
+                        if args.teacher in ("oracle", "oracle-seen") else None)
     forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
                  heat=True, life=args.life, seconds=args.seconds, agent=recorder, changing=args.changing,
                  gap=args.gap or forage2d.BARRIER_GAP, dock_out=args.dock_out or forage2d.DOCK,
@@ -116,8 +117,9 @@ def fit(params, data, inputs, args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned), a hand agent's champion.npz, or 'oracle' (spider.oracle, "
-                                                     "which knows the world; experiment 50)")
+    p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned), a hand agent's champion.npz, 'oracle' (spider.oracle, "
+                                                     "which knows the world; experiment 50) or 'oracle-seen' (it "
+                                                     "goes only to tags it has seen; 52)")
     p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way; more "
                                   "--hidden units than it has start with zero weights); default small random weights")
     p.add_argument("--hidden", type=int, default=planner2d.REFLEX_HIDDEN, help="the pupil's hidden units")
@@ -162,7 +164,7 @@ def main():
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     model = planner2d.Model(args.model)
-    rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher == "oracle"
+    rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher in ("oracle", "oracle-seen")
              else np.load(args.teacher)["params"])
     size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden)
     inputs = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS

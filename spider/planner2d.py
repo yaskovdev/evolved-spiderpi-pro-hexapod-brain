@@ -646,9 +646,9 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats and share: see
     forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge)."""
-    if getattr(args, "agent", "planner") == "oracle":
+    if getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
         from spider import oracle
-        planner = oracle.Oracle(len(np.atleast_2d(params)))
+        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen")
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -811,9 +811,9 @@ def settings(brain, args):
 
 def brain_params(args):
     """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules;
-    'oracle': the teacher that knows the world (spider/oracle.py)."""
-    if args.brain == "oracle":
-        args.agent = "oracle"
+    'oracle': the teacher that knows the world (spider/oracle.py); 'oracle-seen': it goes only to tags it has seen."""
+    if args.brain in ("oracle", "oracle-seen"):
+        args.agent = args.brain
         return np.zeros(1)
     if args.brain == "hand":
         args.agent = "hand"
