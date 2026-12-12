@@ -415,7 +415,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         for i, k, at in moves.get(step, []):
             tags[i::s, k] = at
         for i, up in raising.get(step, []):
-            discs.radii[i::s, -len(up):] = up * BARRIER_POST
+            if len(up):  # --plate-clear may have taken every post of the barrier away
+                discs.radii[i::s, -len(up):] = up * BARRIER_POST
         ate = np.zeros(n, bool)
         if camera_lag:
             views = (views + [camera(discs, tags, normals, gone > 0, rng)])[-(lag_steps + 2):]
