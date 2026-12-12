@@ -12,6 +12,9 @@ odometry, as in the flat world:
 
     python -m spider.forage runs/planner2d-ablation-reflex-with-memory/champion.npz gaits/omni5.npz 1000001 forage.gif
 
+This world is its own copy of forage2d.run's and lacks sleep, depleting chargers and --real; spider/body3d.py runs a
+planner2d brain in forage2d.run's world itself, with only the body in MuJoCo.
+
 In the dock world (its run's --pad) the food is a charging plate on the floor in front of each tag (yellow), as in
 forage2d.run: the robot charges while its centre is on one and it moves less than --rest; dockings are orange:
 

@@ -1,0 +1,254 @@
+"""
+A planner2d brain on the six-legged robot in MuJoCo, in its own world: forage2d.run's world as it is (the chargers,
+sleep, depleting reserves, the heat, the real camera's blinks, roaming tags, barriers), with the flat world's disc
+(world2d.Discs) replaced by the robot walked by a gait in MuJoCo (Body). The sonar and the camera read the robot's
+pose there by the flat world's rules (the arena's shapes are the same); touching is MuJoCo's contact with a wall or an
+obstacle, or the flat world's margin. Then a film of it in 3D, and the episode compared with the flat world's:
+
+    python -m spider.body3d runs/exp68-reserve-0.5-seed1/champion.npz gaits/omni5.npz 2000002 film.mp4
+
+While asleep the gait treads in place (the real robot lies down): the robot does not move, and the film says so.
+"""
+import argparse
+import math
+import queue
+import threading
+
+import mujoco
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from spider import forage2d, planner2d, world2d
+from spider.forage import TAG, mp4_writer
+from spider.walker import CONTROL_HZ, Walker, heading
+from spider.wander import HEIGHT, arena_xml
+
+
+class Body(world2d.Discs):
+    """One episode's robot in MuJoCo, as world2d.Discs is to forage2d.run: move steps it DT on with the command, the
+    gait walking it; pos and heading are its body's, in the flat world's frame. Barrier posts rise when run gives them a
+    radius. Keeps the pose of every control step (poses) for a film."""
+
+    def __init__(self, seeds, b, robust=False, arena=None, margin=0.0, real=False, walking=None, seconds=None):
+        assert b * len(seeds) == 1, "one episode at a time"
+        self.thread = None
+        super().__init__(seeds, b, robust, arena, margin, real)
+        self.seed = seeds[0]
+        # The flat world starts the robot at the middle facing its heading; MuJoCo's faces along x: the arena turns.
+        self.turn = -float(self._heading[0])
+        c, s = math.cos(self.turn), math.sin(self.turn)
+        self.rotation = np.array([[c, -s], [s, c]])
+        radii = np.where(self.radii[0] > 0, self.radii[0], forage2d.BARRIER_POST)
+        self.walker = Walker(world=arena_xml(self.seed, self.turn, (self.half, self.centres, radii[None])))
+        m = self.walker.model
+        self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(radii))]
+        self.solid = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
+        self.raised = None
+        self.gait = np.load(walking)
+        self.seconds = seconds
+        self.command = np.zeros(3)
+        self.poses = []
+        self.fell = False
+        self.contact, self.speed = False, 0.0
+        self.time, self.until = 0.0, 0.0
+        self.go, self.done = queue.Queue(), queue.Queue()
+        self.velocity = np.zeros((1, 3))
+
+    # Discs sets these as it starts; then they are MuJoCo's.
+    @property
+    def pos(self):
+        if self.thread is None:
+            return self._pos
+        return (self.walker.data.qpos[:2] @ self.rotation)[None]
+
+    @pos.setter
+    def pos(self, value):
+        self._pos = np.asarray(value, float)
+
+    @property
+    def heading(self):
+        if self.thread is None:
+            return self._heading
+        return np.array([heading(self.walker.data.xmat[self.walker.body].reshape(3, 3)) - self.turn])
+
+    @heading.setter
+    def heading(self, value):
+        if self.thread is None:
+            self._heading = np.atleast_1d(np.asarray(value, float))
+
+    def _walk(self):
+        g = self.gait
+        self.walker.episode(g["params"], int(g["hidden"]), self.seed, self.seconds + 1.0, randomise=False,
+                            on_step=self._step, kind=str(g["brain"]), task="omni", steer=lambda d, k: self.command)
+        self.fell = True
+        self.done.put(None)
+
+    def _step(self, d):
+        self.poses.append(d.qpos.copy())
+        if any(d.contact[i].geom1 in self.solid or d.contact[i].geom2 in self.solid for i in range(d.ncon)):
+            self.contact = True
+            self.speed = max(self.speed, math.hypot(*d.qvel[:2]))
+        self.time += 1 / CONTROL_HZ
+        if self.time >= self.until - 1e-9:
+            self.done.put(None)
+            self.go.get()
+
+    def move(self, command):
+        """One step of DT with the command; returns whether the robot touched something, as Discs.move does."""
+        radii = self.radii[0]
+        up = radii > 0
+        if self.raised is None or (up != self.raised).any():
+            m = self.walker.model
+            for g, r in zip(self.obstacles, up):
+                m.geom_pos[g, 2] = HEIGHT / 2 if r else -2 * HEIGHT
+            self.raised = up
+        self.command = np.asarray(command, float)[0, :3].copy()
+        self.contact, self.speed = False, 0.0
+        self.until += forage2d.DT
+        if not self.fell:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._walk, daemon=True)
+                self.thread.start()
+            else:
+                self.go.put(None)
+            self.done.get()
+        self.impact = np.array([self.speed if self.contact else -1.0])
+        touched = np.array([self.contact])
+        if self.margin > 0:
+            gap = np.where(self.radii > 0, np.linalg.norm(self.pos[:, None, :] - self.centres, axis=2) - self.radii,
+                           np.inf)
+            touched |= (gap.min(axis=1) < world2d.RADIUS + self.margin) | (np.abs(self.pos).max(axis=1) >
+                                                                           self.half - world2d.RADIUS - self.margin)
+        return touched
+
+
+def episode(brain, walking, seed, nominal=False, seconds=None):
+    """The brain's episode in the arena of the seed (its run's world, score's robust one unless nominal), on the
+    six-legged robot in MuJoCo: its world settings, score, track (as planner2d film's), stats and the Body."""
+    args = planner2d.settings(brain, argparse.Namespace(brain=brain, seed=seed, device="cpu", nominal=nominal))
+    if seconds:
+        args.seconds = seconds
+    bodies = []
+
+    def body(*a):
+        bodies.append(Body(*a, walking=walking, seconds=args.seconds))
+        return bodies[-1]
+
+    model = planner2d.Model(args.model, "cpu")
+    stats = {}
+    fitness, track = planner2d.run(model, planner2d.brain_params(args), [seed], args, record=True,
+                                   robust=not nominal, device="cpu", stats=stats, body=body)
+    return args, float(fitness.mean()), {k: np.asarray(v[0]) for k, v in track.items()}, stats, bodies[0]
+
+
+def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, view_distance=4.9, elevation=-70.0,
+         azimuth=0.0):
+    """The episode in 3D, the robot as it walked (body's poses) and the world as the track has it, into out (MP4):
+    yellow plates are chargers, grey ones empty (dark) chargers; the trail blue with a full battery, red with an empty
+    one; dockings orange."""
+    m, d = body.walker.model, body.walker.data
+    pad, dock_out = args.pad, args.dock_out or forage2d.DOCK
+    renderer = mujoco.Renderer(m, size[1], size[0])
+    view = mujoco.MjvCamera()
+    view.distance, view.elevation = view_distance, elevation
+    view.azimuth = 90 + math.degrees(body.turn) + azimuth
+    options = mujoco.MjvOption()
+    options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
+    per_step = forage2d.DT * CONTROL_HZ
+    frame_every = max(1, round(speed * CONTROL_HZ / fps))
+    writer = mp4_writer(out, size, speed * CONTROL_HZ / frame_every)
+    font, small = ImageFont.load_default(size=22), ImageFont.load_default(size=16)
+    mj = body.rotation
+    path = track["pos"] @ mj.T
+
+    def geom(scene, kind, size_, pos, rotation, rgba):
+        if scene.ngeom < scene.maxgeom:
+            mujoco.mjv_initGeom(scene.geoms[scene.ngeom], kind, np.asarray(size_, float), np.asarray(pos, float),
+                                np.asarray(rotation, float).ravel(), np.array(rgba, np.float32))
+            scene.ngeom += 1
+
+    for k in range(0, len(body.poses), frame_every):
+        i = min(int(k / per_step), len(path) - 1)
+        d.qpos[:] = body.poses[k]
+        for g, r in zip(body.obstacles, track["radii"][i]):
+            m.geom_pos[g, 2] = HEIGHT / 2 if r > 0 else -2 * HEIGHT
+        mujoco.mj_forward(m, d)
+        view.lookat[:] = (0.0, 0.0, 0.0)
+        renderer.update_scene(d, view, options)
+        scene = renderer.scene
+        tags, normals = track["tags"][i] @ mj.T, forage2d.world([body.seed], args.foods)[2][0] @ mj.T
+        for t, n, gone in zip(tags, normals, track["gone"][i]):
+            a = math.atan2(n[1], n[0])
+            turn = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+            dark = gone > 0
+            geom(scene, mujoco.mjtGeom.mjGEOM_BOX, (0.005, TAG, TAG), (*(t + 0.025 * n), HEIGHT / 2), turn,
+                 (0.15, 0.15, 0.15, 1) if dark else (0.15, 0.55, 0.2, 1))
+            geom(scene, mujoco.mjtGeom.mjGEOM_CYLINDER, (pad, 0.002, 0), (*(t + dock_out * n), 0.002), np.eye(3),
+                 (0.35, 0.35, 0.3, 1) if dark else (1, 0.95, 0.45, 1))
+        for q, b in zip(path[:i + 1:20], track["battery"][:i + 1:20]):
+            b = min(max(b, 0.0), 1.0)
+            geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, (0.012, 0, 0), (*q, 0.006), np.eye(3),
+                 (0.9 * (1 - b) + 0.1 * b, 0.25, 0.9 * b + 0.1 * (1 - b), 0.8))
+        for e in np.flatnonzero(track["ate"][:i + 1]):
+            geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, (0.05, 0, 0), (*path[e], 0.006), np.eye(3), (1.0, 0.6, 0.0, 0.9))
+        image = Image.fromarray(renderer.render()).convert("RGBA")
+        shade = Image.new("RGBA", image.size)
+        ImageDraw.Draw(shade).rectangle((0, 0, size[0], 70), fill=(255, 255, 255, 200))
+        ImageDraw.Draw(shade).rectangle((0, size[1] - 42, size[0], size[1]), fill=(255, 255, 255, 200))
+        image = Image.alpha_composite(image, shade).convert("RGB")
+        draw = ImageDraw.Draw(image)
+        b = min(max(float(track["battery"][i]), 0.0), 1.0)
+        status = ("battery flat" if b <= 0 else "asleep" if track["asleep"][i] else
+                  "overheated" if track["overheated"][i] else "")
+        draw.text((14, 10), title, fill=(20, 20, 20), font=font)
+        draw.text((14, 38), f"{i * forage2d.DT:5.0f} s   battery {b * 100:3.0f} %   {track['temperature'][i]:3.0f} °C   "
+                            f"dockings {track['ate'][:i + 1].sum()}   asleep {track['asleep'][:i + 1].sum() * forage2d.DT:.0f} s"
+                            f"   {status}", fill=(20, 20, 20), font=font)
+        draw.text((14, size[1] - 36), "yellow: charger   grey: empty charger   orange: docking   "
+                                      "trail: blue full battery, red empty", fill=(60, 60, 60), font=small)
+        draw.rectangle((14, size[1] - 12, 14 + int(b * (size[0] - 28)), size[1] - 4),
+                       fill=(40, 170, 60) if b > 0.25 else (210, 50, 40))
+        writer.stdin.write(np.asarray(image).tobytes())
+    renderer.close()
+    writer.stdin.close()
+    writer.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("brain")
+    parser.add_argument("walking", help="the gait (gaits/omni5.npz)")
+    parser.add_argument("seed", type=int)
+    parser.add_argument("mp4", nargs="?")
+    parser.add_argument("--title")
+    parser.add_argument("--nominal", action="store_true", help="the nominal episode, not score's robust one")
+    parser.add_argument("--seconds", type=float, help="instead of the run's episode length")
+    parser.add_argument("--speed", type=float, default=20, help="times real time")
+    parser.add_argument("--size", type=int, nargs=2, default=(1280, 720), metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the arena's middle (m)")
+    parser.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
+    parser.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the arena (degrees)")
+    args = parser.parse_args()
+    world, fitness, track, stats, body = episode(args.brain, args.walking, args.seed, args.nominal, args.seconds)
+
+    def line(name, fitness, track, stats):
+        print(f"{name}: score {fitness:.2f}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
+              f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
+              f"asleep {track['asleep'].sum() * forage2d.DT:.0f} s" +
+              (f", chargers dark {stats['darks'].sum():.0f} times" if "darks" in stats else ""))
+
+    line("MuJoCo" + (" (fell)" if body.fell else ""), fitness, track, stats)
+    model = planner2d.Model(world.model, "cpu")
+    flat_stats = {}
+    flat, flat_track = planner2d.run(model, planner2d.brain_params(world), [args.seed], world, record=True,
+                                     robust=not args.nominal, device="cpu", stats=flat_stats)
+    line("flat  ", float(flat.mean()), {k: np.asarray(v[0]) for k, v in flat_track.items()}, flat_stats)
+    if args.mp4:
+        title = args.title or f"{args.brain.split('/')[-2]}, arena {args.seed}, six legs in MuJoCo, score {fitness:.2f}"
+        film(body, track, world, args.mp4, title, args.speed, tuple(args.size), view_distance=args.distance,
+             elevation=args.elevation, azimuth=args.azimuth)
+        print(args.mp4)
+
+
+if __name__ == "__main__":
+    main()

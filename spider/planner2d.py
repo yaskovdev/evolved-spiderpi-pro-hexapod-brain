@@ -669,9 +669,9 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None):
+        standoff=None, dock=None, body=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
-    with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats and share: see
+    with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
     forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge)."""
     if getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
@@ -700,7 +700,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         delay=forage2d.SIT if getattr(args, "delay", None) is None else args.delay,
                         reliability=1.0 if getattr(args, "reliability", None) is None else args.reliability,
                         real=bool(getattr(args, "real", False)), reserve=getattr(args, "reserve", None),
-                        refill=tuple(getattr(args, "refill", None) or REFILL),
+                        refill=tuple(getattr(args, "refill", None) or REFILL), body=body,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 

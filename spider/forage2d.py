@@ -320,7 +320,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
-        reserve=None, refill=(600.0, 1200.0)):
+        reserve=None, refill=(600.0, 1200.0), body=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -358,6 +358,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     takes from the nearest one, which refills from empty to full in its own time, drawn for the episode from refill
     (s, from and to). Emptied, it goes dark until it has refilled to REAPPEAR of its reserve (stats gets "darks", how
     many times one went dark): one charger alone cannot keep a robot awake for long, several can.
+    body: makes the robot's body instead of world2d.Discs, called as Discs is (spider/body3d.py: the six-legged
+    robot in MuJoCo); the world around it stays this one.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -427,7 +429,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         for i, k in enumerate(block):
             if k is not None:
                 raising.setdefault(round(k[0] / DT), []).append((i, np.arange(width) < len(posts[i])))
-    discs = Discs(seeds, b, robust, arena, margin, real)
+    discs = (body or Discs)(seeds, b, robust, arena, margin, real)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
