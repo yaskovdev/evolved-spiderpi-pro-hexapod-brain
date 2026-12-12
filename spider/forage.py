@@ -11,6 +11,11 @@ battery's life, the tags, their regrowth and the servos' heat of its run (args.j
 odometry, as in the flat world:
 
     python -m spider.forage runs/planner2d-ablation-reflex-with-memory/champion.npz gaits/omni5.npz 1000001 forage.gif
+
+In the dock world (its run's --pad) the food is a charging plate on the floor in front of each tag (yellow), as in
+forage2d.run: the robot charges while its centre is on one and it moves less than --rest; dockings are orange:
+
+    python -m spider.forage runs/exp52-pupil-of-seen-oracle-seed1/champion.npz gaits/omni5.npz 2000005 dock.mp4
 """
 import argparse
 import math
@@ -30,7 +35,7 @@ TAG = 0.08
 def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=forage2d.REGROW, foods=forage2d.FOODS,
             gif=None, speed=6, size=(600, 400), colors=256, agent=None, life=forage2d.LIFE, heat=False,
             remove=None, block=None, gap=forage2d.BARRIER_GAP, view_distance=3.2, elevation=-60.0, fps=10, azimuth=0.0,
-            restore=None):
+            restore=None, pad=None, still=1.0, charge=forage2d.EAT, dock_out=forage2d.DOCK, plate_clear=0.0):
     """The forager (its params and hidden units) with the walking brain (a saved gait's path) in MuJoCo, in the flat
     world's arena of the seed: how long it lived (s), its meals, how long it touched the arena (s) and its fitness.
     With gif, also a GIF of it. agent, if given, decides instead of the forager (params and hidden are then ignored),
@@ -38,7 +43,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     remove: (time, tags), those tags are taken away for good at that time (s), dark in the GIF; block: (time, tags),
     forage2d.barrier goes up at that time (a third item: the gap at the nearer end), its gap gap (m); restore: (time,
     tags), tags taken away come back then (remove and restore may also be lists of these, as forage2d.run's for the
-    roaming food). The camera looks
+    roaming food); pad, still, charge, dock_out and plate_clear: the dock world, as forage2d.run's. The camera looks
     at the arena's middle from view_distance (m), elevation (degrees) above, turned by azimuth (degrees: 180 looks
     from the other side); the film (a GIF, or an MP4 if gif ends
     with .mp4) has fps frames a second, speed times real time."""
@@ -47,6 +52,9 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     if block is not None:
         posts = forage2d.barrier(arena[0][0], tags[0][list(block[1])], normals[0][list(block[1])],
                                  forage2d.BARRIER_CLEAR if block[0] <= 0 else 0.0, len(block) > 2 and block[2], gap)
+        if pad is not None and plate_clear > 0:
+            plates = tags[0] + dock_out * normals[0]
+            posts = posts[(np.linalg.norm(posts[:, None] - plates[None], axis=2) >= plate_clear).all(axis=1)]
         arena = (arena[0], np.concatenate([arena[1], posts[None]], 1),
                  np.concatenate([arena[2], np.full((1, len(posts)), forage2d.BARRIER_POST)], 1))
     turn = -world2d.Discs([seed], 1).heading[0]
@@ -60,10 +68,16 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
         marks.append(f'<geom name="tag{i}" type="box" pos="{p[0]} {p[1]} {HEIGHT / 2}" size="0.005 {TAG} {TAG}" '
                      f'euler="0 0 {math.degrees(math.atan2(n[1], n[0]))}" rgba="0.15 0.55 0.2 1" contype="0" '
                      'conaffinity="0" group="2"/>')
+    docks = tags + dock_out * normals
+    if pad is not None:
+        for i, p in enumerate(docks):
+            marks.append(f'<geom name="plate{i}" type="cylinder" pos="{p[0]} {p[1]} 0.002" size="{pad} 0.002" '
+                         'rgba="1 0.95 0.45 1" contype="0" conaffinity="0" group="2"/>')
     walker = Walker(world=arena_xml(seed, turn, arena) + "\n    " + "\n    ".join(marks))
     m = walker.model
     walls = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
     tag_geoms = [m.geom(f"tag{i}").id for i in range(len(tags))]
+    plate_geoms = [m.geom(f"plate{i}").id for i in range(len(tags))] if pad is not None else []
     # The barrier's posts wait under the floor.
     post_geoms = [m.geom(f"arena_obstacle{world2d.OBSTACLES + i}").id for i in range(len(posts))]
     if block is not None and block[0] > 0:
@@ -75,10 +89,10 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
 
     brain = forage2d.ForagerBrain(params, hidden) if agent is None else None
     every = round(world2d.DECIDE * CONTROL_HZ)
-    charge = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
-    state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": charge,
+    start = float(np.random.default_rng([seed, 23]).uniform(0.6, 1.0))
+    state = {"command": np.zeros(3), "range": world2d.SONAR_MAX, "battery": start,
              "eating": 0.0, "gone": np.zeros(len(tags)), "alive": True, "lived": 0.0, "meals": [], "seen": -1,
-             "bumped": False, "overheated": False, "time": 0.0, "eaten": []}
+             "bumped": False, "overheated": False, "time": 0.0, "eaten": [], "docked": False}
     # The food's changes in time order: (time, tags, gone from then: inf taken away, 0 back).
     events = sorted([(t, list(k), np.inf) for t, k in ([] if remove is None else remove if isinstance(remove, list)
                                                           else [remove])] +
@@ -131,11 +145,21 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             state["range"] = reading(d)
             seen = camera(d)
             state["seen"] = -1 if seen is None else seen[0]
-            if seen is not None and seen[2] < forage2d.EAT_RANGE:
+            if pad is not None:
+                # The command here is still the last decision's, as in forage2d.run.
+                near = np.where(state["gone"] > 0, np.inf, np.linalg.norm(docks - d.qpos[:2], axis=1))
+                on = near.min() < pad and np.abs(state["command"]).max() < still
+                if on and not state["docked"]:
+                    state["meals"].append(d.qpos[:2].copy())
+                    state["eaten"].append((state["time"], int(near.argmin())))
+                state["docked"] = on
+                if on:
+                    state["battery"] = min(1.0, state["battery"] + world2d.DECIDE / charge)
+            elif seen is not None and seen[2] < forage2d.EAT_RANGE:
                 state["eating"] += world2d.DECIDE
             else:
                 state["eating"] = 0.0
-            if state["eating"] >= forage2d.EAT:
+            if pad is None and state["eating"] >= forage2d.EAT:
                 state["battery"], state["eating"] = 1.0, 0.0
                 state["gone"][seen[0]] = regrow
                 state["meals"].append(d.qpos[:2].copy())
@@ -147,7 +171,8 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
                 _, a = head(d)
                 which = -1 if seen is None else seen[0]
                 state["command"] = np.asarray(agent(dict(
-                    time=state["time"], reading=np.array([state["range"]]), battery=np.array([state["battery"]]),
+                    time=state["time"], vanishes=pad is None, dock_out=dock_out, reading=np.array([state["range"]]),
+                    battery=np.array([state["battery"]]),
                     seen=np.array([seen is not None]), bearing=np.array([0.0 if seen is None else seen[1]]),
                     distance=np.array([0.0 if seen is None else seen[2]]), which=np.array([which]),
                     normal=normals[[max(which, 0)]], temperature=np.array([state["temperature"]]),
@@ -206,9 +231,11 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             for i, g in enumerate(tag_geoms):
                 m.geom_rgba[g] = ((0.15, 0.55, 0.2, 1) if state["gone"][i] <= 0 else (0.75, 0.75, 0.75, 1)
                                   if np.isfinite(state["gone"][i]) else (0.15, 0.15, 0.15, 1))
+            for i, g in enumerate(plate_geoms):
+                m.geom_rgba[g] = (1, 0.95, 0.45, 1) if state["gone"][i] <= 0 else (0.35, 0.35, 0.3, 1)
             renderer.update_scene(d, view, options)
             scene = renderer.scene
-            # The trail: blue with a full battery, red with an empty one; meals orange.
+            # The trail: blue with a full battery, red with an empty one; meals (dockings) orange.
             for q, b in path[::10]:
                 b = min(max(b, 0.0), 1.0)
                 dot(scene, q, 0.012, (0.9 * (1 - b) + 0.1 * b, 0.25, 0.9 * b + 0.1 * (1 - b), 0.8))
@@ -242,7 +269,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
     contact = sum(touching) / CONTROL_HZ
     return {"lived": state["lived"], "meals": len(state["meals"]), "contact": contact,
             "fitness": state["lived"] / 60 - forage2d.COLLISION * contact, "hottest": state["temperature"],
-            "eaten": state["eaten"]}
+            "eaten": state["eaten"], "docks": pad is not None}
 
 
 
@@ -292,9 +319,10 @@ def main():
 
 def report(mj, disc_fitness, disc):
     lived_disc = (disc["battery"][0] > 0).sum() * world2d.DT
-    print(f"MuJoCo: lived {mj['lived']:.0f} s, {mj['meals']} meals, touched {mj['contact']:.1f} s, "
+    meals = "dockings" if mj.get("docks") else "meals"
+    print(f"MuJoCo: lived {mj['lived']:.0f} s, {mj['meals']} {meals}, touched {mj['contact']:.1f} s, "
           f"fitness {mj['fitness']:.2f}")
-    print(f"disc:   lived {lived_disc:.0f} s, {int(disc['ate'][0].sum())} meals, touched "
+    print(f"disc:   lived {lived_disc:.0f} s, {int(disc['ate'][0].sum())} {meals}, touched "
           f"{disc['touched'][0].sum() * world2d.DT:.1f} s, fitness {disc_fitness[0, 0]:.2f}")
 
 
@@ -312,6 +340,8 @@ def planner_brain(args, params):
         return planner2d.make_planner(model, params, [args.seed], world.life)
 
     gap = getattr(world, "gap", None) or forage2d.BARRIER_GAP
+    dock = dict(pad=world.pad, still=world.rest, charge=world.charge, dock_out=world.dock_out or forage2d.DOCK,
+                plate_clear=world.plate_clear or 0.0)
     restore = None
     if world.changing == "roam" or world.changing == "mixed" and forage2d.roaming(args.seed):
         # This seed's roaming food, as forage2d.run makes it.
@@ -326,11 +356,12 @@ def planner_brain(args, params):
                                       foods=world.foods, heat=True, life=world.life, seconds=world.seconds,
                                       agent=make(), gap=gap, block=args.block,
                                       # One seed's lists of changes are wrapped: run takes a list as one per seed.
-                                      remove=[args.remove] if restore else args.remove, restore=[restore] if restore else None)
+                                      remove=[args.remove] if restore else args.remove, restore=[restore] if restore else None,
+                                      **dock)
     mj = episode(None, 0, args.walking, args.seed, world.seconds, world.regrow, world.foods, args.gif, args.speed,
                  args.size, args.colors, agent=make(), life=world.life, heat=True, remove=args.remove,
                  block=args.block, gap=gap, view_distance=args.distance, elevation=args.elevation, fps=args.fps,
-                 azimuth=args.azimuth, restore=restore)
+                 azimuth=args.azimuth, restore=restore, **dock)
     report(mj, disc_fitness, disc)
 
 if __name__ == "__main__":
