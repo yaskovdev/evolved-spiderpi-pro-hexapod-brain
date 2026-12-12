@@ -17,8 +17,8 @@ room of about 26.6 °C (robot session 0); the rest are guesses.
 
 With --heat measured, the heat as measured on the robot (heat session 2, robot/captures/heat-20261209), for its hottest
 servo: two parts, a fast one (FAST_TAU) and a slow one (SLOW_TAU), both warming towards ROOM + RISE while the robot
-stands or walks (standing heats it as much as walking), cooling towards ROOM while it lies with its servos released. It
-lies when the brain asks for less than REST of any move, and while overheated: from MEASURED_HOT until MEASURED_COOLED.
+stands or walks (standing heats it as much as walking, and the gait treads at any command), cooling towards ROOM while
+it lies with its servos released: asleep, and while overheated, from MEASURED_HOT until MEASURED_COOLED.
 
     python -m spider.forage2d evolve --run runs/forage2d-1
     python -m spider.forage2d score runs/forage2d-1/champion.npz
@@ -80,8 +80,6 @@ FAST_SHARE = 0.32
 # The servos' own limit (read from them); they ran at 82 °C without stopping. COOLED is a guess.
 MEASURED_HOT = 85.0
 MEASURED_COOLED = 70.0
-# Below this of every move the servos rest as if lying (the heat model's guess).
-REST = 0.1
 # Sleep (experiment 64, forage2d.run's sleep): sitting down takes SIT s, getting up WAKE s; the robot cannot walk
 # meanwhile nor while asleep. Guesses: the real robot sits and stands in about a second or two.
 SIT = 2.0
@@ -105,6 +103,12 @@ def unpack(params, hidden, inputs=INPUTS):
 def hot_and_cooled(heat):
     """Where the servos stop and where they may start again: the guessed heat (True or "guess") or "measured"."""
     return (MEASURED_HOT, MEASURED_COOLED) if heat == "measured" else (HOT, COOLED)
+
+
+def sensed(temperature, heat):
+    """The temperature as the brains read it (on the guessed heat's scale, heat_level with heat True): its level up to
+    where the servos stop is the same in either heat."""
+    return AMBIENT + heat_level(temperature, heat) * (HOT - AMBIENT)
 
 
 def heat_level(temperature, heat=True):
@@ -499,7 +503,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 command = np.asarray(agent(dict(
                     time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
                     distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
-                    temperature=temperature.copy(), overheated=overheated.copy(), bumped=bumped.copy(),
+                    temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
@@ -541,7 +545,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if sleep:
             awake += alive * ~(asleep | (getting_up > 0)) * DT
         if heat == "measured":
-            lying = overheated | (effort < REST) | asleep
+            lying = overheated | asleep
             rise = np.where(lying, 0.0, RISE)
             fast += alive * DT / FAST_TAU * (FAST_SHARE * rise - fast)
             slow += alive * DT / SLOW_TAU * ((1 - FAST_SHARE) * rise - slow)

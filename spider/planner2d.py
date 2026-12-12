@@ -685,7 +685,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
     return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
-                        foods=args.foods, heat=True, life=args.life, seconds=args.seconds, agent=planner,
+                        foods=args.foods, heat=getattr(args, "heat", None) or "guess", life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
                         gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
@@ -735,7 +735,7 @@ def evolve(args):
                              ("collision_ramp", None), ("collision_from", 0.1),
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
-                             ("pad_from", 6.0)):
+                             ("pad_from", 6.0), ("heat", "guess")):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -847,7 +847,7 @@ def settings(brain, args):
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
-                         ("reliability", None)):
+                         ("reliability", None), ("heat", "guess")):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
@@ -1020,6 +1020,9 @@ def main():
     e.add_argument("--delay", type=float, help=f"with --sleep: charging starts that long after lying down (s; default "
                                                f"forage2d.SIT {forage2d.SIT:g})")
     e.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works (default 1)")
+    e.add_argument("--heat", choices=("guess", "measured"), default="measured",
+                   help="the servos' heat: measured on the robot (standing or treading heats as walking, only lying "
+                        "cools) or the old guess (runs before it: guess)")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
@@ -1086,6 +1089,7 @@ def main():
         s.add_argument("--sleep", action="store_true", default=None, help="charging only asleep (default: the run's)")
         s.add_argument("--delay", type=float, help="with --sleep: charging that long after lying down (s)")
         s.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works")
+        s.add_argument("--heat", choices=("guess", "measured"), help="the servos' heat (default: the run's)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
                             "rounding sends them apart (experiment 44)")
