@@ -54,9 +54,11 @@ REACH = 2.0
 SLANT = math.radians(60.0)
 MISS = 0.1
 COLLISION = 1.0
-# A blow: a touch after this many seconds untouched (a robot sliding along a wall or pressed to it is not struck
-# again and again; a gap shorter than this is 5-25 % of gaps between touches, experiment 62).
-HIT_GAP = 1.0
+# A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
+# (speed into the obstacle / full speed forward)^2: a ram at full speed is 1, at half speed 0.25, drift (about
+# 0.01 m/s) under 0.002. Pressing on or sliding along a wall is one contact, not blows; the 6 cm margin is closeness,
+# not a blow (experiment 62). HIT_SPEED only counts the blows worth counting in stats ("blows").
+HIT_SPEED = 0.05
 NEAR = 1.0
 # The squares (m) of the arena counted by the curiosity hint (run's explore).
 CELL = 0.5
@@ -309,8 +311,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     plate_clear: with pad, the barriers' posts nearer than that (m) to any plate's centre left out (a plate the robot
-    cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for every blow, a touch
-    after at least HIT_GAP s untouched (stats gets their number, "hits").
+    cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for a blow at full speed,
+    less for a slower one as its energy (see HIT_SPEED; stats gets their weight, "hits", and the number of those at
+    HIT_SPEED or faster, "blows").
     camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
@@ -400,7 +403,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     lived = np.zeros(n)
     contact = np.zeros(n)
     hits = np.zeros(n)
-    untouched = np.full(n, np.inf)
+    blows = np.zeros(n)
+    stopped = np.zeros(n, bool)
     meals = np.zeros(n)
     close = np.zeros(n)
     edge = float(np.max(arena[0]))
@@ -410,7 +414,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated", "gone", "tags", "centres", "radii", "command")}
+                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact")}
     every = round(DECIDE / DT)
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
@@ -487,8 +491,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             discs.heading = np.where(dead, heading, discs.heading)
         bumped |= touched
         contact += touched * DT
-        hits += touched & (untouched >= HIT_GAP)
-        untouched = np.where(touched, 0.0, untouched + DT)
+        blow = alive & ~stopped & (discs.impact >= 0)
+        hits += np.where(blow, (discs.impact / world2d.FORWARD) ** 2, 0.0)
+        blows += blow & (discs.impact >= HIT_SPEED)
+        stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
         battery -= alive * DT / life * (1 + EFFORT * effort)
@@ -507,13 +513,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         alive &= battery > 0
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
-                                          overheated, gone, tags, discs.centres, discs.radii, command)):
+                                          overheated, gone, tags, discs.centres, discs.radii, command,
+                                          np.where(stopped, discs.impact, -1.0))):
                 track[key].append(np.array(value).copy())
     fitness = (lived / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
         stats["hits"] = hits.reshape(b, s)
+        stats["blows"] = blows.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness

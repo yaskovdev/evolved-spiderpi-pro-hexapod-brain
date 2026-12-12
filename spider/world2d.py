@@ -175,20 +175,23 @@ class Discs:
         return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor)
 
     def move(self, command):
-        """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something."""
+        """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something.
+        Sets impact: each disc's speed (m/s) into what stopped it this step (a wall or an obstacle), -1 if nothing did."""
+        self.impact = np.full(len(self.pos), -1.0)
         if fast2d is not None:
             lag = np.broadcast_to(self.lag, (len(self.pos), 1)).astype(float).ravel()
             self.heading = np.array(self.heading, float)
             return fast2d.move(np.ascontiguousarray(command, float), self.velocity, self.heading, self.pos,
                                np.ascontiguousarray(self.gains, float), np.ascontiguousarray(self.drift, float), lag,
-                               self.half, self.centres, self.radii, float(self.margin))
+                               self.half, self.centres, self.radii, float(self.margin), self.impact)
         turn, forward, side = command.T
         target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
         self.velocity += (target * self.gains + self.drift - self.velocity) * (DT / self.lag)
         self.heading = self.heading + self.velocity[:, 0] * DT
         c, si = np.cos(self.heading), np.sin(self.heading)
         v = self.velocity
-        pos = self.pos + DT * np.stack([c * v[:, 1] - si * v[:, 2], si * v[:, 1] + c * v[:, 2]], -1)
+        world = np.stack([c * v[:, 1] - si * v[:, 2], si * v[:, 1] + c * v[:, 2]], -1)
+        pos = self.pos + DT * world
         touched = np.zeros(len(pos), bool)
         delta = pos[:, None, :] - self.centres
         dist = np.linalg.norm(delta, axis=2)
@@ -197,11 +200,15 @@ class Discs:
             k = inside.argmax(axis=1)
             rows = np.nonzero(inside.any(axis=1))[0]
             d = delta[rows, k[rows]] / np.maximum(dist[rows, k[rows]], 1e-9)[:, None]
+            self.impact[rows] = np.maximum(0.0, -(world[rows] * d).sum(axis=1))
             pos[rows] = self.centres[rows, k[rows]] + d * (RADIUS + self.radii[rows, k[rows]])[:, None]
             touched[rows] = True
         limit = (self.half - RADIUS)[:, None]
         clipped = np.clip(pos, -limit, limit)
-        touched |= (clipped != pos).any(axis=1)
+        walled = (clipped != pos).any(axis=1)
+        into = np.where(pos > limit, world, np.where(pos < -limit, -world, 0.0)).max(axis=1)
+        self.impact = np.where(walled, np.maximum(self.impact, np.maximum(into, 0.0)), self.impact)
+        touched |= walled
         self.pos = clipped
         if self.margin > 0:
             # Too close counts as touching too: the legged robot reaches further than the disc.

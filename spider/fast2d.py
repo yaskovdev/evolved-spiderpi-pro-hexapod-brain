@@ -15,8 +15,9 @@ JIT = dict(cache=True, error_model="numpy", fastmath=False)
 
 
 @njit(**JIT)
-def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radii, margin):
-    """world2d.Discs.move in place on velocity, heading and pos (lag: n); returns which discs touched something."""
+def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radii, margin, impact):
+    """world2d.Discs.move in place on velocity, heading, pos and impact (lag: n); returns which discs touched
+    something."""
     n, m = len(pos), centres.shape[1]
     touched = np.zeros(n, np.bool_)
     for i in range(n):
@@ -27,14 +28,17 @@ def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radi
         heading[i] = heading[i] + velocity[i, 0] * DT
         c, s = math.cos(heading[i]), math.sin(heading[i])
         v1, v2 = velocity[i, 1], velocity[i, 2]
-        x = pos[i, 0] + DT * (c * v1 - s * v2)
-        y = pos[i, 1] + DT * (s * v1 + c * v2)
+        vx, vy = c * v1 - s * v2, s * v1 + c * v2
+        x = pos[i, 0] + DT * vx
+        y = pos[i, 1] + DT * vy
+        impact[i] = -1.0
         for k in range(m):
             r = radii[i, k]
             dx, dy = x - centres[i, k, 0], y - centres[i, k, 1]
             dist = math.sqrt(dx * dx + dy * dy)
             if dist < RADIUS + r and r > 0:
                 d = max(dist, 1e-9)
+                impact[i] = max(0.0, -(vx * dx + vy * dy) / d)
                 x = centres[i, k, 0] + dx / d * (RADIUS + r)
                 y = centres[i, k, 1] + dy / d * (RADIUS + r)
                 touched[i] = True
@@ -43,6 +47,8 @@ def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radi
         cx, cy = min(max(x, -limit), limit), min(max(y, -limit), limit)
         if cx != x or cy != y:
             touched[i] = True
+            into = max(vx if x > limit else -vx if x < -limit else 0.0, vy if y > limit else -vy if y < -limit else 0.0)
+            impact[i] = max(impact[i], into, 0.0)
         pos[i, 0], pos[i, 1] = cx, cy
         if margin > 0:
             gap = np.inf

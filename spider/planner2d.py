@@ -857,7 +857,7 @@ def score(args):
     # Evolution's 16 test seeds give a standard error of about 20 (experiment 44): by default many more arenas.
     seeds = list(range(EPISODE_BASE, EPISODE_BASE + args.episodes)) if args.episodes else TEST_SEEDS
     collision = forage2d.COLLISION if args.collision is None else args.collision
-    print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow")
+    print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
     for robust in (False, True):
         stats = {}
         fitness, track = run(model, params, seeds, args, record=True, robust=robust, device=args.device, stats=stats)
@@ -867,7 +867,7 @@ def score(args):
         hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
-              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['hits'].mean():.1f} blows), overheated {hot.mean():.0f}"
+              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['blows'].mean():.1f} blows, weighing {stats['hits'].mean():.2f}), overheated {hot.mean():.0f}"
               f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
     # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
     # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
@@ -956,7 +956,7 @@ def main():
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
     e.add_argument("--hit", type=float, default=0.0,
-                   help="the score lost for every blow (a touch after forage2d.HIT_GAP s untouched): experiment 62")
+                   help="the score lost for a blow at full speed, less for a slower one as its energy (see forage2d.HIT_SPEED): experiment 62")
     e.add_argument("--collision-ramp", type=int,
                    help="the price of touching rises geometrically from --collision-from to --collision over this many "
                         "generations (the test is always at --collision): the strict world comes gradually")
