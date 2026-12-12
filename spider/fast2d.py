@@ -16,9 +16,9 @@ JIT = dict(cache=True, error_model="numpy", fastmath=False)
 
 
 @njit(**JIT)
-def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radii, margin, impact):
-    """world2d.Discs.move in place on velocity, heading, pos and impact (lag: n); returns which discs touched
-    something."""
+def move(command, velocity, heading, pos, gains, drift, lag, skew, half, centres, radii, margin, impact):
+    """world2d.Discs.move in place on velocity, heading, pos and impact (lag: n, skew: n x 2); returns which discs
+    touched something."""
     n, m = len(pos), centres.shape[1]
     touched = np.zeros(n, np.bool_)
     for i in range(n):
@@ -28,6 +28,7 @@ def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radi
         cross = (1 + TURN_DRIFT_SIDE * abs(side), 1.0, 1 + SIDE_DRIFT_TURN * abs(turn))
         for a in range(3):
             velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] * cross[a] - velocity[i, a]) * (DT / lag[i])
+        velocity[i, 0] += (skew[i, 0] * abs(turn) + skew[i, 1] * max(forward, 0.0)) * (DT / lag[i])
         heading[i] = heading[i] + velocity[i, 0] * DT
         c, s = math.cos(heading[i]), math.sin(heading[i])
         v1, v2 = velocity[i, 1], velocity[i, 2]

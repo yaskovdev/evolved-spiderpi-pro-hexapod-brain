@@ -91,6 +91,10 @@ MEASURED_COOLED = 70.0
 # meanwhile nor while asleep. Guesses: the real robot sits and stands in about a second or two.
 SIT = 2.0
 WAKE = 2.0
+# The real robot's camera (--real, issue 32): moving with the body, it misses the tag about one decision in the three
+# seconds lying down takes, and while getting up; for now a blink: that chance at every decision then.
+REAL_SITTING = 3.0
+BLINK = 0.5
 
 
 def parameter_count(hidden, inputs=INPUTS):
@@ -311,7 +315,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0):
+        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -343,6 +347,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     stats gets "awake", "asleep" (s) and "sleeps".
     camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
+    real: the real robot's walk and sonar (world2d.REAL_GAINS) and, with sleep, its camera blinking while it lies
+    down and gets up (BLINK).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -412,7 +418,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         for i, k in enumerate(block):
             if k is not None:
                 raising.setdefault(round(k[0] / DT), []).append((i, np.arange(width) < len(posts[i])))
-    discs = Discs(seeds, b, robust, arena, margin)
+    discs = Discs(seeds, b, robust, arena, margin, real)
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
@@ -503,6 +509,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             if camera_lag:
                 back = np.minimum(lag_steps + (rng.random(n) < lag_part), len(views) - 1)
                 seen, bearing, distance, which = (np.stack(v)[-1 - back, np.arange(n)] for v in zip(*views))
+            if real and sleep:
+                moving = (asleep & (since <= REAL_SITTING)) | (getting_up > 0)
+                blink = moving & (rng.random(n) < BLINK)
+                seen, which = seen & ~blink, np.where(blink, -1, which)
             if agent is None:
                 x = np.concatenate([np.ones((n, 1)), (reading / SONAR_MAX)[:, None], battery[:, None], seen[:, None],
                                     np.where(seen, bearing / FIELD, 0)[:, None],

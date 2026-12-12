@@ -54,6 +54,15 @@ CELL = 0.25
 GRID = 16
 COLLISION = 1.0
 TEST_SEEDS = list(range(1_000_000, 1_000_016))
+# The real robot (--real): omni5 on the parquet, measured on 12.12.2026 (robot/captures/live-20261212, wiki Robot
+# sessions): the speeds against the nominal ones above (forward 0.150 m/s, back 0.128, sideways 0.070, turning left
+# 91-97 %, right 82-86 %), the turn without a turn command walking forward (18 degrees right in 5 s at full), the lag
+# (it reacts within 0.1 s) and the sonar's lost echoes (14-17 % of readings).
+REAL_GAINS = (0.89, 0.65, 0.80)
+REAL_TURN_SKEW = 0.05 * TURN
+REAL_CURVE = math.radians(-3.6)
+REAL_LAG = 0.15
+REAL_DROPOUT = 0.15
 
 
 def parameter_count(hidden):
@@ -153,7 +162,7 @@ class Discs:
     in a row for each), moving as omni3 does the commands and stopped by the walls and obstacles.
     """
 
-    def __init__(self, seeds, b, robust=False, arena=None, margin=0.0):
+    def __init__(self, seeds, b, robust=False, arena=None, margin=0.0, real=False):
         n = b * len(seeds)
         arena = arenas(seeds) if arena is None else arena
         self.half, self.centres, self.radii = (np.tile(a, (b,) + (1,) * (a.ndim - 1)) for a in arena)
@@ -175,6 +184,17 @@ class Discs:
             own = np.tile(own, (b, 1))
             self.sensor = dict(zip(("spread", "noise", "dropout", "blind", "reach"), own[:, :5].T))
             self.gains, self.lag = own[:, 5:8], own[:, 8:9]
+        # The turn's lean: per unit of turning either way, and per unit of going forward.
+        self.skew = np.zeros((n, 2))
+        if real:
+            # The real robot's walk and sonar (REAL_GAINS): the nominal and robust ones scaled to it.
+            self.gains = self.gains * np.array(REAL_GAINS)
+            self.lag = np.maximum(np.asarray(self.lag, float) * REAL_LAG / LAG, DT)
+            if self.sensor is None:
+                self.sensor = {"spread": np.full(n, SONAR_RAYS[-1]), "noise": SONAR_NOISE, "dropout": SONAR_DROPOUT,
+                               "blind": 0.0, "reach": SONAR_MAX}
+            self.sensor["dropout"] = self.sensor["dropout"] + REAL_DROPOUT - SONAR_DROPOUT
+            self.skew[:] = REAL_TURN_SKEW, REAL_CURVE
         self.pos = np.zeros((n, 2))
         self.velocity = np.zeros((n, 3))
         self.margin = margin
@@ -191,13 +211,16 @@ class Discs:
             self.heading = np.array(self.heading, float)
             return fast2d.move(np.ascontiguousarray(command, float), self.velocity, self.heading, self.pos,
                                np.ascontiguousarray(self.gains, float), np.ascontiguousarray(self.drift, float), lag,
+                               self.skew,
                                self.half, self.centres, self.radii, float(self.margin), self.impact)
         turn, forward, side = command.T
         target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
+        lean = self.skew[:, 0] * np.abs(turn) + self.skew[:, 1] * np.maximum(forward, 0.0)
         # The drift comes from the legs stepping unevenly, whether or not the body moves (pressed on a wall it
         # slides), so it is there at any command, growing only off the other axes (see TURN_DRIFT).
         cross = np.stack([1 + TURN_DRIFT_SIDE * np.abs(side), np.ones_like(side), 1 + SIDE_DRIFT_TURN * np.abs(turn)], -1)
         self.velocity += (target * self.gains + self.drift * cross - self.velocity) * (DT / self.lag)
+        self.velocity[:, 0] += lean * (DT / np.ravel(np.broadcast_to(self.lag, (len(self.pos), 1))))
         self.heading = self.heading + self.velocity[:, 0] * DT
         c, si = np.cos(self.heading), np.sin(self.heading)
         v = self.velocity
