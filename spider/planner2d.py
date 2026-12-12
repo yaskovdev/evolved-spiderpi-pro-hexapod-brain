@@ -700,7 +700,8 @@ def evolve(args):
                              ("price_control", False),
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
                              ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
-                             ("camera_lag", None), ("dock_out", None), ("plate_clear", None)):
+                             ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
+                             ("collision_ramp", None), ("collision_from", 0.1)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -745,7 +746,13 @@ def evolve(args):
         # The food moves out from the walls gradually too, if asked: from the wall to args.standoff (m).
         standoff = (args.standoff or 0.0) * (min(1.0, generation / args.standoff_ramp) if args.standoff_ramp else 1.0)
         dock = docking(args, min(1.0, generation / args.dock_ramp) if args.dock_ramp else 1.0)
-        fitness = run(model, np.array(candidates), seeds, args, robust=args.robust, device=args.device,
+        # The price of touching rising gradually, if asked: geometrically from args.collision_from to args.collision.
+        world = args
+        if args.collision_ramp and args.budget is None:
+            final = forage2d.COLLISION if args.collision is None else args.collision
+            price = args.collision_from * (final / args.collision_from) ** min(1.0, generation / args.collision_ramp)
+            world = argparse.Namespace(**{**vars(args), "collision": price})
+        fitness = run(model, np.array(candidates), seeds, world, robust=args.robust, device=args.device,
                       hints=True, stats=stats, share=share, standoff=standoff, dock=dock).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
         if args.budget is not None:
@@ -916,6 +923,10 @@ def main():
                         "instead of --price-step: meta-experiment 47")
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
+    e.add_argument("--collision-ramp", type=int,
+                   help="the price of touching rises geometrically from --collision-from to --collision over this many "
+                        "generations (the test is always at --collision): the strict world comes gradually")
+    e.add_argument("--collision-from", type=float, default=0.1, help="with --collision-ramp, the price at first")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
     e.add_argument("--forgetting", action="store_true",
