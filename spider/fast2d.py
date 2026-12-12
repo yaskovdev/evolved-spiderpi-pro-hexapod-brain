@@ -23,8 +23,10 @@ def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radi
     for i in range(n):
         turn, forward, side = command[i, 0], command[i, 1], command[i, 2]
         target = (turn * TURN, (FORWARD if forward > 0 else BACK) * forward, side * SIDE)
+        # The drift is the gait's: as strong as it steps (see world2d.Discs.move), none standing.
+        stepping = max(abs(turn), abs(forward), abs(side))
         for a in range(3):
-            velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] - velocity[i, a]) * (DT / lag[i])
+            velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] * stepping - velocity[i, a]) * (DT / lag[i])
         heading[i] = heading[i] + velocity[i, 0] * DT
         c, s = math.cos(heading[i]), math.sin(heading[i])
         v1, v2 = velocity[i, 1], velocity[i, 2]
