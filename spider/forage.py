@@ -189,7 +189,7 @@ def episode(params, hidden, walking, seed, seconds=forage2d.SECONDS, regrow=fora
             m.geom_pos[post_geoms, 2] += 2 * HEIGHT
         state["gone"] = np.maximum(state["gone"] - dt, 0)
         effort = np.abs(state["command"]).max()
-        state["battery"] -= dt / life * (1 + forage2d.EFFORT * effort)
+        state["battery"] -= dt / life * forage2d.drain(state["command"])
         if heat:
             state["temperature"] += dt / forage2d.HEAT_TAU * (room + forage2d.STAND_RISE + forage2d.WALK_RISE * effort
                                                               - state["temperature"])

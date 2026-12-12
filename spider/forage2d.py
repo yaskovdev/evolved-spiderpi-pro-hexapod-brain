@@ -40,9 +40,15 @@ from spider.world2d import DECIDE, DT, RADIUS, SONAR_MAX, Discs, arenas
 
 SECONDS = 240.0
 FOODS = 2
-# The battery lasts LIFE seconds standing, 1 / (1 + EFFORT) as long walking flat out.
+# The battery lasts LIFE seconds treading in place (the gait never stops, so no command is the cheapest), less the
+# harder it walks: the drain grows as DRAIN's (turn, forward, sideways) times the command squared, the servos' summed
+# squared torque in MuJoCo (spider/drift_check.py, omni5, wiki experiment 64), what their copper losses follow.
 LIFE = 120.0
-EFFORT = 0.5
+DRAIN = np.array([0.30, 0.87, 0.55])
+# Lying with the servos released (asleep, or overheated in the measured heat), only the Pi, the board and the servos'
+# electronics drain it. A guess from the heat session's voltages (robot/captures/heat-20261209): about 5 A walking,
+# 0.7-0.9 A lying, 1.87 times treading at full speed; to be measured on the bench supply.
+LYING_DRAIN = 0.3
 EAT = 3.0
 EAT_RANGE = 0.5
 REGROW = 60.0
@@ -103,6 +109,11 @@ def unpack(params, hidden, inputs=INPUTS):
 def hot_and_cooled(heat):
     """Where the servos stop and where they may start again: the guessed heat (True or "guess") or "measured"."""
     return (MEASURED_HOT, MEASURED_COOLED) if heat == "measured" else (HOT, COOLED)
+
+
+def drain(command):
+    """The battery's drain for commands (n x 3 or more: turn, forward, sideways, ...) relative to treading in place."""
+    return 1 + np.square(np.asarray(command)[..., :3]) @ DRAIN
 
 
 def sensed(temperature, heat):
@@ -541,7 +552,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
-        battery -= alive * DT / life * (1 + EFFORT * effort)
+        released = asleep | (overheated if heat == "measured" else False)
+        battery -= alive * DT / life * np.where(released, LYING_DRAIN, drain(command))
         if sleep:
             awake += alive * ~(asleep | (getting_up > 0)) * DT
         if heat == "measured":
