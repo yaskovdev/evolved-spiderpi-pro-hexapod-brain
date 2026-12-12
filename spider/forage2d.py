@@ -54,6 +54,9 @@ REACH = 2.0
 SLANT = math.radians(60.0)
 MISS = 0.1
 COLLISION = 1.0
+# A blow: a touch after this many seconds untouched (a robot sliding along a wall or pressed to it is not struck
+# again and again; a gap shorter than this is 5-25 % of gaps between touches, experiment 62).
+HIT_GAP = 1.0
 NEAR = 1.0
 # The squares (m) of the arena counted by the curiosity hint (run's explore).
 CELL = 0.5
@@ -285,7 +288,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0, plate_clear=0.0):
+        camera_lag=0.0, plate_clear=0.0, hit=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -306,7 +309,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     plate_clear: with pad, the barriers' posts nearer than that (m) to any plate's centre left out (a plate the robot
-    cannot stand on without touching a post otherwise; experiment 50). camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
+    cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for every blow, a touch
+    after at least HIT_GAP s untouched (stats gets their number, "hits").
+    camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
@@ -394,6 +399,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     alive = np.ones(n, bool)
     lived = np.zeros(n)
     contact = np.zeros(n)
+    hits = np.zeros(n)
+    untouched = np.full(n, np.inf)
     meals = np.zeros(n)
     close = np.zeros(n)
     edge = float(np.max(arena[0]))
@@ -480,6 +487,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             discs.heading = np.where(dead, heading, discs.heading)
         bumped |= touched
         contact += touched * DT
+        hits += touched & (untouched >= HIT_GAP)
+        untouched = np.where(touched, 0.0, untouched + DT)
         gone = np.maximum(gone - DT, 0)
         effort = np.abs(command).max(axis=1)
         battery -= alive * DT / life * (1 + EFFORT * effort)
@@ -500,10 +509,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, gone, tags, discs.centres, discs.radii, command)):
                 track[key].append(np.array(value).copy())
-    fitness = (lived / 60 - collision * contact + meal * meals + near * close / 60
+    fitness = (lived / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
+        stats["hits"] = hits.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items()}
     return fitness

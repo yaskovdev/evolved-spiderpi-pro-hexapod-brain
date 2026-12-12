@@ -677,7 +677,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
                         gap=getattr(args, "gap", None) or forage2d.BARRIER_GAP,
                         collision=forage2d.COLLISION if getattr(args, "collision", None) is None else args.collision,
-                        stats=stats, share=share,
+                        hit=getattr(args, "hit", None) or 0.0, stats=stats, share=share,
                         standoff=(getattr(args, "standoff", None) or 0.0) if standoff is None else standoff,
                         camera_lag=getattr(args, "camera_lag", None) or 0.0,
                         dock_out=getattr(args, "dock_out", None) or forage2d.DOCK,
@@ -825,9 +825,12 @@ def settings(brain, args):
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
-                         ("plate_clear", None)):
+                         ("plate_clear", None), ("hit", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
+    # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
+    if getattr(args, "collision", None) is None and saved.get("budget") is None:
+        args.collision = saved.get("collision")
     return args
 
 
@@ -853,15 +856,18 @@ def score(args):
     params = brain_params(args)
     # Evolution's 16 test seeds give a standard error of about 20 (experiment 44): by default many more arenas.
     seeds = list(range(EPISODE_BASE, EPISODE_BASE + args.episodes)) if args.episodes else TEST_SEEDS
+    collision = forage2d.COLLISION if args.collision is None else args.collision
+    print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow")
     for robust in (False, True):
-        fitness, track = run(model, params, seeds, args, record=True, robust=robust, device=args.device)
+        stats = {}
+        fitness, track = run(model, params, seeds, args, record=True, robust=robust, device=args.device, stats=stats)
         error = fitness.std() / np.sqrt(fitness.size)
         lived = (track["battery"] > 0).sum(axis=1) * forage2d.DT
         touched = track["touched"].sum(axis=1) * forage2d.DT
         hot = (track["overheated"] & (track["battery"] > 0)).sum(axis=1) * forage2d.DT
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
-              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s, overheated {hot.mean():.0f}"
+              f"{track['ate'].sum(axis=1).mean():.1f} meals, touched {touched.mean():.2f} s ({stats['hits'].mean():.1f} blows), overheated {hot.mean():.0f}"
               f" s, hottest {track['temperature'].max(axis=1).mean():.0f} °C", flush=True)
     # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
     # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
@@ -949,6 +955,8 @@ def main():
                         "instead of --price-step: meta-experiment 47")
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
+    e.add_argument("--hit", type=float, default=0.0,
+                   help="the score lost for every blow (a touch after forage2d.HIT_GAP s untouched): experiment 62")
     e.add_argument("--collision-ramp", type=int,
                    help="the price of touching rises geometrically from --collision-from to --collision over this many "
                         "generations (the test is always at --collision): the strict world comes gradually")
@@ -1011,7 +1019,9 @@ def main():
         s.add_argument("--dock-out", type=float, help="with --pad: the plate's centre this far (m) from its tag")
         s.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
         s.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
-        s.add_argument("--collision", type=float, help="the score lost for every second touching")
+        s.add_argument("--collision", type=float, help="the score lost for every second touching (default: the run's, "
+                                                                     "or forage2d.COLLISION with a budget)")
+        s.add_argument("--hit", type=float, help="the score lost for every blow (default: the run's)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
                             "rounding sends them apart (experiment 44)")
