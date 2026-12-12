@@ -126,25 +126,9 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     random, each with a wall behind it 0.2 m either way, its first 0.15 m in front clear for 0.25 m either way, and its
     plate (dock out) where the robot can reach from the start; at least 1.5 m apart, and with apart (a function of the
     tags and normals saying whether one is in sight of another), out of each other's sight where they can be."""
-    closed = closed_doors() if closed is None else closed
-    centres, radii = posts(flat, closed)
-    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
-    low, grid, seen = reachable(flat, centres, radii, living)
+    centres, radii, cells, points, normals, choices = places(flat, closed, dock)
     rng = np.random.default_rng([seed, 17])
-    cells = grid[seen & (clearance(grid.reshape(-1, 2), centres, radii).reshape(seen.shape) > RADIUS + START_CLEAR)]
     start = cells[rng.integers(len(cells))]
-    points, normals = faces(flat)
-    side = normals[:, ::-1] * np.array([1.0, -1.0])
-    ok = np.ones(len(points), bool)
-    for along in (-0.2, 0.0, 0.2):
-        ok &= clearance(points - 0.03 * normals + along * side, centres, radii) < 0
-    for along in (-0.25, 0.0, 0.25):
-        ok &= clearance(points + 0.15 * normals + along * side, centres, radii) > 0.05
-    plates = points + dock * normals
-    index = np.floor((plates - low) / CHECK).astype(int)
-    inside = (index >= 0).all(axis=1) & (index < seen.shape).all(axis=1)
-    ok &= inside & seen[np.clip(index[:, 0], 0, seen.shape[0] - 1), np.clip(index[:, 1], 0, seen.shape[1] - 1)]
-    choices = np.flatnonzero(ok)
     best = None
     for k in range(2000):
         pick = rng.choice(choices, foods, replace=False)
@@ -160,6 +144,36 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     centres = centres - start
     half = np.abs(centres).max() + 0.3
     return (half, centres, radii), points[best] - start, normals[best], start
+
+
+_places = {}
+
+
+def places(flat, closed=None, dock=0.42):
+    """What arena draws from, the same for every episode with these doors closed (kept: building it takes most of
+    a second): the posts' centres and radii, the cells a start may be in, the walls' points and normals, and which of
+    those points a tag may hang at."""
+    closed = closed_doors() if closed is None else tuple(closed)
+    key = (json.dumps(flat, sort_keys=True), closed, dock)
+    if key in _places:
+        return _places[key]
+    centres, radii = posts(flat, closed)
+    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
+    low, grid, seen = reachable(flat, centres, radii, living)
+    cells = grid[seen & (clearance(grid.reshape(-1, 2), centres, radii).reshape(seen.shape) > RADIUS + START_CLEAR)]
+    points, normals = faces(flat)
+    side = normals[:, ::-1] * np.array([1.0, -1.0])
+    ok = np.ones(len(points), bool)
+    for along in (-0.2, 0.0, 0.2):
+        ok &= clearance(points - 0.03 * normals + along * side, centres, radii) < 0
+    for along in (-0.25, 0.0, 0.25):
+        ok &= clearance(points + 0.15 * normals + along * side, centres, radii) > 0.05
+    plates = points + dock * normals
+    index = np.floor((plates - low) / CHECK).astype(int)
+    inside = (index >= 0).all(axis=1) & (index < seen.shape).all(axis=1)
+    ok &= inside & seen[np.clip(index[:, 0], 0, seen.shape[0] - 1), np.clip(index[:, 1], 0, seen.shape[1] - 1)]
+    _places[key] = centres, radii, cells, points, normals, np.flatnonzero(ok)
+    return _places[key]
 
 
 def worlds(path, seeds, foods, apart=None):
