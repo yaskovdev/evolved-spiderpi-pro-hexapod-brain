@@ -9,7 +9,8 @@ import math
 import numpy as np
 from numba import njit
 
-from spider.world2d import BACK, DT, FORWARD, RADIUS, SIDE, SONAR_MAX, SONAR_X, STAND, TURN
+from spider.world2d import (BACK, DT, FORWARD, RADIUS, SIDE, SIDE_DRIFT_TURN, SONAR_MAX, SONAR_X, TURN,
+                            TURN_DRIFT_SIDE)
 
 JIT = dict(cache=True, error_model="numpy", fastmath=False)
 
@@ -23,11 +24,10 @@ def move(command, velocity, heading, pos, gains, drift, lag, half, centres, radi
     for i in range(n):
         turn, forward, side = command[i, 0], command[i, 1], command[i, 2]
         target = (turn * TURN, (FORWARD if forward > 0 else BACK) * forward, side * SIDE)
-        # The drift is the gait's (see world2d.Discs.move): none standing, half of it treading in place.
-        stepping = max(abs(turn), abs(forward), abs(side))
-        stepping = 0.0 if stepping < STAND else 0.5 + 0.5 * stepping
+        # The drift is the gait's (see world2d.Discs.move): at any command, growing only off the other axes.
+        cross = (1 + TURN_DRIFT_SIDE * abs(side), 1.0, 1 + SIDE_DRIFT_TURN * abs(turn))
         for a in range(3):
-            velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] * stepping - velocity[i, a]) * (DT / lag[i])
+            velocity[i, a] += (target[a] * gains[i, a] + drift[i, a] * cross[a] - velocity[i, a]) * (DT / lag[i])
         heading[i] = heading[i] + velocity[i, 0] * DT
         c, s = math.cos(heading[i]), math.sin(heading[i])
         v1, v2 = velocity[i, 1], velocity[i, 2]

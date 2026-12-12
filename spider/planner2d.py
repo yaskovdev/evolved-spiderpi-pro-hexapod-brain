@@ -894,7 +894,7 @@ def score(args):
               (f"; awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
                f"{stats['sleeps'].mean():.1f} sleeps" if "awake" in stats else ""), flush=True)
     # The do-nothing baseline: a robot that stands drains its starting battery at the standing rate and eats nothing
-    # (its gait's drift ignored), so any behaviour has to beat this to pay at all.
+    # (its gait's drift, which would carry it into a wall, ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(track["battery"][:, 0] * args.life, args.seconds)
     print(f"{'still':8} test {np.mean(still / 60):.3f} ± {np.std(still / 60) / np.sqrt(still.size):.3f}: lived {still.mean():.0f} s standing, 0 meals", flush=True)
 
