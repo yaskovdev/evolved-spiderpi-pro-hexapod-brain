@@ -28,6 +28,7 @@ import numpy as np
 SIZE = (320, 240)
 FOV = 73.0
 SETTLE = 1.5
+STALL = 25
 
 
 def open_camera(exposure):
@@ -96,6 +97,42 @@ def pose(shoulder, elbow, wrist, exposure="auto", out="pose.jpg", stand=False, l
     with open(out.rsplit(".", 1)[0] + ".json", "w") as f:
         json.dump(entry, f)
     print(json.dumps(entry), flush=True)
+
+
+def sweep(poses, exposure="auto", out="/tmp/sweep"):
+    """Standing, puts the arm into each SHOULDER:ELBOW:WRIST in turn and saves a frame (OUT_S_E_W.jpg); a servo that
+    stops more than STALL pulses short of where it was told is held where it is (it would heat against what stops it).
+    The arm goes back to rest and the robot lies down at the end; OUT.json has each pose's reads, sonar and stalls."""
+    import cv2
+    import servo_temps
+    import walk_brain
+    board, bus = board_and_sonar()
+    walk_brain.stand_up(board)
+    camera = open_camera(exposure)
+    log = []
+    try:
+        for given in poses.split(","):
+            shoulder, elbow, wrist = (int(v) for v in given.split(":"))
+            arm(board, shoulder, elbow, wrist, 0.8)
+            read = arm_read(board)
+            stalled = [s for s, v in zip((22, 23, 24), (shoulder, elbow, wrist))
+                       if read[s] is not None and abs(read[s] - v) > STALL]
+            if stalled:
+                board.bus_servo_set_position(0.2, [[s, read[s]] for s in stalled])
+            end = time.time() + 0.8
+            while time.time() < end:
+                ok, frame = camera.read()
+            cv2.imwrite(f"{out}_{shoulder}_{elbow}_{wrist}.jpg", frame)
+            log.append({"pose": [shoulder, elbow, wrist], "arm": read, "stalled": stalled, "sonar": sonar_median(bus, 3)})
+            print(json.dumps(log[-1]), flush=True)
+    finally:
+        camera.release()
+        arm(board, 709, 91, 327, 1.0)
+        walk_brain.hold_arm(board)
+        walk_brain.lie_down(board)
+        servo_temps.main("after sweep", board=board)
+        with open(out + ".json", "w") as f:
+            json.dump(log, f)
 
 
 def recorder(exposure, frames, times, stop):
@@ -180,5 +217,7 @@ if __name__ == "__main__":
     elif command == "shake":
         shake(plain[0], plain[1], float(given.get("still", 3)), float(given.get("tread", 6)),
               given.get("out", "shake.npz"))
+    elif command == "sweep":
+        sweep(plain[0], given.get("exposure", "auto"), given.get("out", "/tmp/sweep"))
     elif command == "analyse":
         analyse(plain[0])
