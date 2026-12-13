@@ -9,6 +9,10 @@ what to do where its own mistakes take it, which copying the rules' episodes alo
 round) would never show it. The rules' share halves every round.
 
   python -m spider.distil --teacher hand --alone --gap 1 --life 600 --run runs/NAME
+
+With --like RUN the world (and the pupil's senses, hidden units and forgetting) are those RUN (planner2d evolve's) was
+evolved in, from its args.json, so the pupil learns in exactly the world it will then be evolved in; the flags given
+override them. The world comes from planner2d.run, as evolve's and score's.
 """
 import argparse
 import json
@@ -21,6 +25,11 @@ import torch
 from spider import forage2d, oracle, planner2d, provenance
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
+
+
+# What --like does not take from the run: the run's own bookkeeping and evolution's settings.
+LOCAL = {"command", "run", "init", "seed", "threads", "episodes", "generations", "population", "sigma", "device",
+         "agent", "model"}
 
 
 class Recorder:
@@ -53,13 +62,29 @@ def episodes(model, params, rules, seeds, share, args, rng):
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
-    forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
-                 heat=args.heat, life=args.life, sleep=args.sleep,
-                 delay=forage2d.SIT if args.delay is None else args.delay, seconds=args.seconds, agent=recorder, changing=args.changing,
-                 gap=args.gap or forage2d.BARRIER_GAP, dock_out=args.dock_out or forage2d.DOCK,
-                 plate_clear=args.plate_clear,
-                 **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
+    if args.like:
+        planner2d.run(model, None, seeds, args, robust=args.robust, agent=recorder)
+    else:
+        forage2d.run(None, 0, seeds, robust=args.robust, regrow=args.regrow, margin=args.margin, foods=args.foods,
+                     heat=args.heat, life=args.life, sleep=args.sleep,
+                     delay=forage2d.SIT if args.delay is None else args.delay, seconds=args.seconds, agent=recorder,
+                     changing=args.changing, gap=args.gap or forage2d.BARRIER_GAP,
+                     dock_out=args.dock_out or forage2d.DOCK, plate_clear=args.plate_clear,
+                     **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
     return recorder.data()
+
+
+def shared(model, params, rules, seeds, share, args, rng):
+    """episodes, the seeds split among args.processes processes (the oracles' Python is single-threaded)."""
+    n = min(args.processes, len(seeds))
+    if n <= 1:
+        return episodes(model, params, rules, seeds, share, args, rng)
+    import multiprocessing
+    chunks = np.array_split(np.asarray(seeds), n)
+    with multiprocessing.get_context("fork").Pool(n) as pool:
+        parts = pool.starmap(episodes, [(model, params, rules, c.tolist(), share, args,
+                                         np.random.default_rng(rng.integers(2 ** 63))) for c in chunks])
+    return tuple(np.concatenate([part[i] for part in parts]) for i in range(4))
 
 
 def unpack(params, inputs, hidden, outputs=3):
@@ -101,7 +126,8 @@ def train(params, data, inputs, args):
             total += loss.item() * len(i)
         if epoch % 10 == 0 or epoch == args.epochs - 1:
             print(f"  epoch {epoch}: loss {total / len(x):.4f}", flush=True)
-    return np.concatenate([w_in.detach().numpy().ravel(), w_out.detach().numpy().ravel()])
+    forget = params[len(params) - planner2d.FORGET_PARAMETERS * args.forgetting:] if args.forgetting else []
+    return np.concatenate([w_in.detach().numpy().ravel(), w_out.detach().numpy().ravel(), forget])
 
 
 def fit(params, data, inputs, args):
@@ -165,13 +191,23 @@ def main():
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--processes", type=int, default=1,
+                   help="processes to run a round's episodes in (each with --threads numba threads)")
     p.add_argument("--holdout", type=int, default=0,
                    help="also this many other episodes, the rules driving, to measure the fit on (not trained on)")
+    p.add_argument("--like", help="a planner2d evolve run whose world, senses and hidden units to take (its args.json)")
     p.add_argument("--run", required=True)
+    like = argparse.ArgumentParser(add_help=False)
+    like.add_argument("--like")
+    saved = like.parse_known_args()[0].like
+    if saved:
+        saved = json.loads((Path(saved) / "args.json").read_text())
+        p.set_defaults(**{k: v for k, v in saved.items() if k not in LOCAL})
     args = p.parse_args()
     out = Path(args.run)
     provenance.record(out)
-    args.agent, args.frontier, args.path, args.forgetting = "reflex", True, True, False
+    args.agent, args.frontier, args.path = "reflex", True, True
+    args.forgetting = bool(getattr(args, "forgetting", False))
     (out / "args.json").write_text(json.dumps(vars(args), indent=2))
     torch.set_num_threads(args.threads)
     import numba
@@ -183,12 +219,13 @@ def main():
              else np.load(args.teacher)["params"])
     if args.sleep and args.teacher not in ("oracle", "oracle-seen"):
         p.error("--sleep needs an oracle teacher")
-    size = planner2d.reflex_size(frontier=True, path=True, hidden=args.hidden, near=args.near_plate, sleep=args.sleep)
+    size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
+                                 near=args.near_plate, sleep=args.sleep)
     inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
               planner2d.NEAR_INPUTS * args.near_plate + planner2d.SLEEP_INPUTS * args.sleep)
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
                              has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate,
-                             sleep=args.sleep)
+                             sleep=args.sleep, forgetting=args.forgetting)
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")
@@ -197,7 +234,7 @@ def main():
         start = time.time()
         share = 0.5 ** k
         seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
-        data.append(episodes(model, params, rules, seeds, share, args, rng))
+        data.append(shared(model, params, rules, seeds, share, args, rng))
         params = train(params, data, inputs, args)
         test = float(planner2d.run(model, params, TEST_SEEDS, args, robust=args.robust).mean())
         if test > best:
@@ -208,7 +245,7 @@ def main():
             f.write(f"{k},{share:.4f},{args.epochs},{test:.4f},{time.time() - start:.1f}\n")
         print(f"round {k}: rules' share {share:.3f}, test {test:.3f} ({time.time() - start:.0f} s)", flush=True)
         if args.holdout:
-            other = [episodes(model, params, rules, rng.integers(0, 2 ** 31, args.holdout).tolist(), 1.0, args, rng)]
+            other = [shared(model, params, rules, rng.integers(0, 2 ** 31, args.holdout).tolist(), 1.0, args, rng)]
             fits = {"trained": fit(params, data, inputs, args), "held_out": fit(params, other, inputs, args)}
             (out / f"fit{k}.json").write_text(json.dumps(fits, indent=2))
             print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items()),

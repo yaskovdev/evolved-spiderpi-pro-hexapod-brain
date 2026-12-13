@@ -675,12 +675,15 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None, body=None):
-    """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory;
+        standoff=None, dock=None, body=None, agent=None):
+    """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
+    agent (one made by the caller, e.g. spider.distil's recorder; params are then unused);
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
     forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge)."""
-    if getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
+    if agent is not None:
+        planner = agent
+    elif getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
         from spider import oracle
         planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen",
                                 sleep=bool(getattr(args, "sleep", False)))
