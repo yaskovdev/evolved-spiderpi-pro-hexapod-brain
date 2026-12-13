@@ -384,13 +384,80 @@ def wall_ranges(discs, rng, near=False):
     out = np.clip(out, 0.02, WALL_REACH)
     return np.maximum(out, WALL_NEAR) if near else out
 
+# How much of the flat a robot looks at (score's stats, not the fitness): its floor in cells SIGHT_CELL wide, a cell
+# seen once the camera's view (SIGHT_RAYS rays across its FIELD, up to REACH, stopped by walls and obstacles) has
+# passed over it. "seen": the share of the floor seen at least once; "fresh": the share seen within the last FRESH s,
+# averaged over the time alive (a rat that keeps going round its home scores high; one that looked once and parks, low).
+SIGHT_CELL = 0.25
+SIGHT_RAYS = 15
+FRESH = 600.0
+
+
+class Sight:
+    """The stats "seen" and "fresh" (see SIGHT_CELL) for every robot of a run. Its floor: the cells the robot's centre
+    can get to from where it starts (clear of everything by its RADIUS, joined side to side)."""
+
+    def __init__(self, discs):
+        from scipy import ndimage
+        n = len(discs.pos)
+        self.edge = float(np.max(discs.half))
+        self.cells = int(np.ceil(2 * self.edge / SIGHT_CELL))
+        centre = (np.arange(self.cells) + 0.5) * SIGHT_CELL - self.edge
+        x, y = np.meshgrid(centre, centre, indexing="ij")
+        self.floor = np.zeros((n, self.cells * self.cells), bool)
+        arenas = {}
+        for r in range(n):
+            start = tuple(np.clip(((discs.pos[r] + self.edge) / SIGHT_CELL).astype(int), 0, self.cells - 1))
+            key = (float(discs.half[r]), discs.centres[r].tobytes(), discs.radii[r].tobytes(), start)
+            if key not in arenas:
+                room = float(discs.half[r]) - RADIUS
+                clear = (np.abs(x) < room) & (np.abs(y) < room)
+                for c, radius in zip(discs.centres[r], discs.radii[r]):
+                    if radius > 0:
+                        clear &= np.hypot(x - c[0], y - c[1]) > radius + RADIUS
+                parts, _ = ndimage.label(clear)
+                # Pressed against something at the start: the part of the nearest clear cell.
+                i, j = np.argwhere(clear)[np.argmin(np.hypot(*(np.argwhere(clear) - start).T))] if clear.any() else start
+                arenas[key] = (parts == parts[i, j]).ravel() if parts[i, j] else clear.ravel()
+            self.floor[r] = arenas[key]
+        self.last = np.full((n, self.cells * self.cells), -np.inf)
+        self.fresh = np.zeros(n)
+        self.time = np.zeros(n)
+
+    def look(self, discs, now, alive):
+        heading = np.asarray(discs.heading, float)
+        if world2d.fast2d is not None:
+            world2d.fast2d.look(discs.pos, heading, np.asarray(discs.half, float), discs.centres, discs.radii,
+                                np.asarray(alive), self.floor, self.last, float(now), FIELD, SIGHT_RAYS, REACH,
+                                SIGHT_CELL, self.edge, FRESH, self.fresh, self.time)
+            return
+        n = len(discs.pos)
+        rows = np.arange(n)
+        for a in np.linspace(-FIELD, FIELD, SIGHT_RAYS):
+            reach = np.minimum(world2d.nearest_hit(discs.pos - world2d.SONAR_X * np.stack(
+                [np.cos(heading + a), np.sin(heading + a)], -1), heading + a, discs.half, discs.centres, discs.radii,
+                np.zeros(n)), REACH)
+            for d in np.arange(0.0, REACH, SIGHT_CELL / 2):
+                at = discs.pos + d * np.stack([np.cos(heading + a), np.sin(heading + a)], -1)
+                ij = ((at + self.edge) / SIGHT_CELL).astype(int)
+                ok = alive & (d < reach) & (ij >= 0).all(1) & (ij < self.cells).all(1)
+                self.last[rows[ok], ij[ok, 0] * self.cells + ij[ok, 1]] = now
+        floor = np.maximum(self.floor.sum(1), 1)
+        self.fresh += alive * ((now - self.last < FRESH) & self.floor).sum(1) / floor
+        self.time += alive
+
+    def stats(self):
+        floor = np.maximum(self.floor.sum(1), 1)
+        return (np.isfinite(self.last) & self.floor).sum(1) / floor, self.fresh / np.maximum(self.time, 1)
+
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False):
+        camera_near=False, sight=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -546,6 +613,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
                                  "overheated", "gone", "tags", "centres", "radii", "command", "impact", "asleep")}
     every = round(DECIDE / DT)
+    sight = Sight(discs) if sight and stats is not None else None
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
     for step in range(round(seconds / DT)):
@@ -566,6 +634,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             walls = wall_ranges(discs, rng, camera_near) if camera_walls else None
             seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
+            if sight is not None:
+                sight.look(discs, step * DT, alive)
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
@@ -704,6 +774,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             stats["sleeps"] = sleeps.reshape(b, s)
         if reserve is not None:
             stats["darks"] = darks.reshape(b, s)
+        if sight is not None:
+            seen_share, fresh_share = sight.stats()
+            stats["seen"], stats["fresh"] = seen_share.reshape(b, s), fresh_share.reshape(b, s)
     if record:
         return fitness, {key: np.stack(value, 1) for key, value in track.items() if value}
     return fitness

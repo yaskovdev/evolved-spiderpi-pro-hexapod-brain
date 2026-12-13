@@ -684,7 +684,7 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None, body=None, agent=None):
+        standoff=None, dock=None, body=None, agent=None, sight=False):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
     agent (one made by the caller, e.g. spider.distil's recorder; params are then unused);
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
@@ -723,7 +723,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         apart=bool(getattr(args, "apart", False)),
                         camera_walls=bool(getattr(args, "camera_walls", False))
                         or getattr(args, "agent", None) == "oracle-camera",
-                        camera_near=bool(getattr(args, "camera_near", False)),
+                        camera_near=bool(getattr(args, "camera_near", False)), sight=sight,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -941,7 +941,7 @@ def score(args):
         for start in range(0, len(seeds), SCORE_BATCH):
             stats = {}
             fitness, track = run(model, params, seeds[start:start + SCORE_BATCH], args, record="light", robust=robust,
-                                 device=args.device, stats=stats)
+                                 device=args.device, stats=stats, sight=True)
             alive = track["battery"] > 0
             parts.append({"fitness": fitness, "lived": alive.sum(axis=1) * forage2d.DT,
                           "touched": track["touched"].sum(axis=1) * forage2d.DT,
@@ -958,7 +958,9 @@ def score(args):
               f" s, hottest {got['hottest'].mean():.0f} °C" +
               (f"; awake {got['awake'].mean():.0f} s, asleep {got['asleep'].mean():.0f} s in "
                f"{got['sleeps'].mean():.1f} sleeps" if "awake" in got else "") +
-              (f"; chargers went dark {got['darks'].mean():.1f} times" if "darks" in got else ""), flush=True)
+              (f"; chargers went dark {got['darks'].mean():.1f} times" if "darks" in got else "") +
+              (f"; looked at {got['seen'].mean() * 100:.0f} % of the floor, {got['fresh'].mean() * 100:.0f} % within "
+               f"{forage2d.FRESH / 60:.0f} min" if "seen" in got else ""), flush=True)
     # The do-nothing baseline: a robot that treads in place drains its starting battery at that rate and eats nothing
     # (its gait's drift, which would carry it into a wall, ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(got["battery"] * args.life, args.seconds)

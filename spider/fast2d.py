@@ -129,3 +129,48 @@ def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, 
         if best < np.inf:
             seen[i], which[i] = True, nearest
     return seen, bearing_out, distance_out, which
+
+
+@njit(**PARALLEL)
+def look(pos, heading, half, centres, radii, alive, floor, last, now, field, rays, reach, cell, edge, window, shares,
+         time):
+    """forage2d.Sight.look: marks in last (n x cells²) the floor cells the camera's rays pass over until they hit
+    something, and adds to shares the share of floor (n x cells²) seen within window s."""
+    n, m = len(pos), centres.shape[1]
+    cells = int(round(math.sqrt(last.shape[1])))
+    for i in prange(n):
+        if not alive[i]:
+            continue
+        for q in range(rays):
+            a = heading[i] - field + q * (2 * field / (rays - 1))
+            d = (math.cos(a), math.sin(a))
+            ox, oy = pos[i, 0], pos[i, 1]
+            hit = reach
+            for axis in range(2):
+                t = (np.sign(d[axis]) * half[i] - (ox, oy)[axis]) / d[axis]
+                if t > 0:
+                    hit = min(hit, t)
+            for k in range(m):
+                r = radii[i, k]
+                if r > 0:
+                    px, py = ox - centres[i, k, 0], oy - centres[i, k, 1]
+                    b = d[0] * px + d[1] * py
+                    disc = b * b - ((px * px + py * py) - r * r)
+                    t = -b - math.sqrt(max(disc, 0.0))
+                    if disc > 0 and t > 0:
+                        hit = min(hit, t)
+            s = 0.0
+            while s < hit:
+                ci = int((ox + s * d[0] + edge) / cell)
+                cj = int((oy + s * d[1] + edge) / cell)
+                if 0 <= ci < cells and 0 <= cj < cells:
+                    last[i, ci * cells + cj] = now
+                s += cell / 2
+        count, total = 0, 0
+        for c in range(last.shape[1]):
+            if floor[i, c]:
+                total += 1
+                if now - last[i, c] < window:
+                    count += 1
+        shares[i] += count / max(total, 1)
+        time[i] += 1
