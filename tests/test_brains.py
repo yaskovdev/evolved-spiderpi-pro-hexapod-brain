@@ -40,6 +40,7 @@ def test_oracle_seen_is_pinned():
 
 @pytest.mark.parametrize("brain, settings", [
     ("oracle", {}), ("oracle-sonar", {}), ("oracle-camera", {}), ("oracle-sonar-explorer", {}),
+    ("oracle-sonar-settled", {}),
     (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True})])
 def test_runs(brain, settings):
     # One arena: the sensors' noise depends on the batch, and alone on this one the oracles start knowing no wall.

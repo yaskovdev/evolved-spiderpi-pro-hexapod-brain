@@ -67,7 +67,8 @@ LOOK = 1.5
 # The explorer (explore_above, issue 40): it explores with the battery above EXPLORE_ABOVE of full, and below it goes
 # to a plate and sleeps there (not waiting for LOW); it starts again only once charged (getting up, or at HIGH: charging
 # awake, it would leave at once). A wall's point it looked at more than STALE s ago counts as not looked at; a known
-# tag in its camera's view (by its map) not seen for MISSES decisions it forgets (that charger has gone dark).
+# tag in its camera's view (by its map) not seen for MISSES decisions it forgets (that charger has gone dark). Its
+# control (roam False, "settled") does all that but explores only when it knows no plate it can reach, as the oracle.
 EXPLORE_ABOVE = 0.6
 STALE = 600.0
 MISSES = 3
@@ -80,7 +81,7 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None):
+    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
@@ -88,7 +89,8 @@ class Oracle:
         walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
         free and exploring also where its sensors have not been; 'camera' also by the camera as a range finder
         (forage2d's camera_walls; experiment 78). explore_above (seen_only): an explorer that explores also when it
-        knows a plate, while its battery is above that share of full (see EXPLORE_ABOVE)."""
+        knows a plate, while its battery is above that share of full (see EXPLORE_ABOVE); with roam False, its
+        control: the same but exploring only when it knows no plate it can reach."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
         self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
         self.swept, self.since_swept = {}, None
@@ -98,6 +100,7 @@ class Oracle:
         self.waits = {}
         self.reach = {}
         self.above, self.roaming, self.times, self.misses = explore_above, None, {}, None
+        self.roam = roam
         if explore_above is not None and not self.seen_only:
             raise ValueError("the explorer goes only to the tags it has seen (seen_only)")
 
@@ -304,7 +307,7 @@ class Oracle:
                 there = np.nonzero(self.known[k])[0]
             else:
                 there = np.nonzero(truth["gone"][k] <= 0)[0]
-            if len(there) == 0 or self.above is not None and self.roaming[k]:
+            if len(there) == 0 or self.above is not None and self.roam and self.roaming[k]:
                 if self.seen_only:
                     command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
                 continue
