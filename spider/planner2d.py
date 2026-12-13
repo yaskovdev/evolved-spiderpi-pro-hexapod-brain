@@ -929,7 +929,8 @@ def score(args):
     model = Model(args.model, args.device)
     params = brain_params(args)
     # Evolution's 16 test seeds give a standard error of about 20 (experiment 44): by default many more arenas.
-    seeds = list(range(EPISODE_BASE, EPISODE_BASE + args.episodes)) if args.episodes else TEST_SEEDS
+    first = EPISODE_BASE + args.first
+    seeds = list(range(first, first + args.episodes)) if args.episodes else TEST_SEEDS
     collision = forage2d.COLLISION if args.collision is None else args.collision
     print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
     for robust in (False, True):
@@ -1132,6 +1133,8 @@ def main():
         if name == "score":
             s.add_argument("--episodes", type=int, default=1024,
                            help=f"arenas from {EPISODE_BASE}; 0: evolution's {len(TEST_SEEDS)} test seeds")
+            s.add_argument("--first", type=int, default=0,
+                           help="start that many arenas on (to split a slow score, the oracles', into parallel parts)")
         if name == "film":
             s.add_argument("seed", type=int, help=f"the arena (score's are from {EPISODE_BASE})")
             s.add_argument("gif")
