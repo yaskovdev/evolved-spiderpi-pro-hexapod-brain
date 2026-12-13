@@ -2,7 +2,10 @@
 """
 The world through the brain's senses (wiki experiment 77): turns a film of the claw camera (camera_probe.py film) into
 a video with, beside each frame, what an evolved forager with camera walls would sense then: the WALL_RAYS distances
-to the walls across the camera's field (spider/forage2d.py wall_ranges), here measured from the frame, and the sonar.
+to the walls across the camera's field (spider/forage2d.py wall_ranges), here measured from the frame, and the sonar;
+and the map the reflex brain makes of them (BrainMap): what it holds as free and as walls, what its camera has not
+looked at yet (the nearest such block is where it would explore) and its four senses of danger around the body. The
+robot's pose there is its odometry: the gyro's turning and the commands forward at SPEED.
 
     python robot/eyes_video.py film.npz eyes.mp4 [h=0.39] [pitch=16.9] [tilt=1]
 
@@ -21,8 +24,9 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, __file__.rsplit("/", 2)[0])
-from spider.forage2d import FIELD, WALL_RAYS, WALL_REACH
-from spider.world2d import SONAR_MAX
+from spider.forage2d import CAMERA_X, FIELD, WALL_RAYS, WALL_REACH
+from spider.planner2d import BLOCK, CELL, FREE, LIMIT, OBSTACLE, OCCUPIED, UNLOOKED
+from spider.world2d import DECIDE, RADIUS, SONAR_MAX, SONAR_X
 
 F = 505.0
 CX, CY = 320, 240
@@ -30,6 +34,10 @@ CX, CY = 320, 240
 CLAWS = (370, 200, 460)
 PANEL = 480
 SCALE = 100  # px per m in the top view
+# The brain's map: VIEW m either side of where the robot started, drawn PANEL px wide.
+VIEW = 3.0
+# The real walk's speed (m/s) at the full command forward, from the sonar walking to a bin (film of 2026-12-13).
+SPEED = 0.15
 
 
 def lab_of(frame):
@@ -110,6 +118,133 @@ def body_pitch(log, start):
     return np.array(t), smooth - np.median(smooth)
 
 
+class BrainMap:
+    """The reflex's map (spider/fast_reflex.py), fed as on the robot: every DECIDE s the sonar's echo and the camera's
+    rays put in at the robot's pose from its odometry; also what the camera has looked at (the frontier, exp76's
+    occlusion included) and the four senses of danger the brain reads off the map."""
+
+    def __init__(self):
+        self.cells = round(2 * VIEW / CELL)
+        self.grid = np.zeros((self.cells, self.cells))
+        self.looked = np.zeros((self.cells, self.cells), bool)
+        self.danger = np.zeros(4)
+        self.frontier = None
+
+    def cell(self, x, y):
+        i, j = math.floor((x + VIEW) / CELL), math.floor((y + VIEW) / CELL)
+        return (i, j) if 0 <= i < self.cells and 0 <= j < self.cells else None
+
+    def add(self, x, y, value):
+        k = self.cell(x, y)
+        if k is not None:
+            self.grid[k] = min(max(self.grid[k] + value, -LIMIT), LIMIT)
+
+    def ray(self, ox, oy, a, d, reach):
+        for q in range(len(np.arange(0.0, reach, CELL / 2))):
+            r = q * CELL / 2
+            if r < d - CELL:
+                self.add(ox + r * math.cos(a), oy + r * math.sin(a), FREE)
+        if d < reach - 0.1:
+            self.add(ox + d * math.cos(a), oy + d * math.sin(a), OCCUPIED)
+
+    def update(self, x, y, hd, sonar, found):
+        if sonar is not None:
+            self.ray(x + SONAR_X * math.cos(hd), y + SONAR_X * math.sin(hd), hd, min(sonar, SONAR_MAX), SONAR_MAX)
+        ex, ey = x + CAMERA_X * math.cos(hd), y + CAMERA_X * math.sin(hd)
+        for a, _, _, d, bound, _ in found:
+            if not bound:
+                self.ray(ex, ey, hd + a, d, WALL_REACH)
+        for ax, ay in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            self.add(x + ax * (RADIUS - CELL), y + ay * (RADIUS - CELL), 2 * FREE)
+        for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
+            for q in range(len(np.arange(0.0, WALL_REACH, CELL / 2))):
+                k = self.cell(ex + q * CELL / 2 * math.cos(hd + a), ey + q * CELL / 2 * math.sin(hd + a))
+                if k is None:
+                    break
+                self.looked[k] = True
+                if self.grid[k] > OBSTACLE:
+                    break
+        for q in range(4):
+            danger = 0.0
+            for spread in (0.0, -0.4, 0.4):
+                a = hd + spread + q * 0.5 * math.pi
+                k = self.cell(x + (RADIUS + 0.1) * math.cos(a), y + (RADIUS + 0.1) * math.sin(a))
+                danger = max(danger, max(self.grid[k], 0.0) / LIMIT if k else 1.0)
+            self.danger[q] = danger
+        blocks = self.looked.reshape(self.cells // BLOCK, BLOCK, self.cells // BLOCK, BLOCK).sum((1, 3))
+        centres = (np.arange(self.cells // BLOCK) + 0.5) * BLOCK * CELL - VIEW
+        bi, bj = np.nonzero(blocks < UNLOOKED * BLOCK * BLOCK)
+        if len(bi):
+            d = np.hypot(centres[bi] - x, centres[bj] - y)
+            self.frontier = (centres[bi[d.argmin()]], centres[bj[d.argmin()]])
+        else:
+            self.frontier = None
+
+    def draw(self, x, y, hd, trail):
+        px = PANEL / (2 * VIEW)
+
+        def at(u, v):
+            # Up the panel is the robot's first heading (x), left is y.
+            return int(PANEL / 2 - v * px), int(PANEL / 2 - u * px)
+
+        image = np.zeros((self.cells, self.cells, 3), np.uint8)
+        image[:] = (34, 34, 34)
+        image[self.looked] = (70, 70, 70)
+        free = self.grid < 0
+        shade = (70 + 150 * np.clip(-self.grid / LIMIT, 0, 1)).astype(np.uint8)
+        image[free] = np.stack([shade, shade, shade], -1)[free]
+        occupied = self.grid > 0
+        image[occupied] = np.where((self.grid > OBSTACLE)[..., None], (40, 40, 255), (40, 120, 200))[occupied]
+        # Cell (i, j) is at x = i, y = j: up the panel is x, left is y.
+        panel = cv2.resize(np.ascontiguousarray(image[::-1, ::-1]), (PANEL, PANEL), interpolation=cv2.INTER_NEAREST)
+        for k in range(1, len(trail)):
+            cv2.line(panel, at(*trail[k - 1]), at(*trail[k]), (0, 160, 160), 1)
+        if self.frontier is not None:
+            fx, fy = self.frontier
+            half = BLOCK * CELL / 2
+            cv2.rectangle(panel, at(fx + half, fy + half), at(fx - half, fy - half), (0, 220, 255), 2)
+            cv2.arrowedLine(panel, at(x, y), at(fx, fy), (0, 220, 255), 1, tipLength=0.05)
+        cv2.circle(panel, at(x, y), int(RADIUS * px), (230, 230, 230), 1)
+        cv2.line(panel, at(x, y), at(x + RADIUS * math.cos(hd), y + RADIUS * math.sin(hd)), (255, 255, 255), 3)
+        for q in range(4):
+            a = hd + q * 0.5 * math.pi
+            c = self.danger[q]
+            cv2.circle(panel, at(x + (RADIUS + 0.1) * math.cos(a), y + (RADIUS + 0.1) * math.sin(a)), 5,
+                       (0, int(255 * (1 - c)), int(255 * c)), -1)
+        cv2.putText(panel, "the brain's map (each 1 s)", (8, 16), 0, 0.45, (220, 220, 220), 1)
+        cv2.putText(panel, "free", (8, PANEL - 30), 0, 0.4, (200, 200, 200), 1)
+        cv2.putText(panel, "wall", (44, PANEL - 30), 0, 0.4, (40, 40, 255), 1)
+        cv2.putText(panel, "unsure", (82, PANEL - 30), 0, 0.4, (40, 120, 200), 1)
+        cv2.putText(panel, "looked at", (136, PANEL - 30), 0, 0.4, (130, 130, 130), 1)
+        cv2.putText(panel, "nearest unexplored", (214, PANEL - 30), 0, 0.4, (0, 220, 255), 1)
+        cv2.putText(panel, "danger ahead/left/behind/right " + " ".join(f"{d:.2f}" for d in self.danger),
+                    (8, PANEL - 10), 0, 0.4, (200, 200, 200), 1)
+        cv2.line(panel, (PANEL - 70, 30), (PANEL - 70 + int(px), 30), (200, 200, 200), 2)
+        cv2.putText(panel, "1 m", (PANEL - 62, 24), 0, 0.4, (200, 200, 200), 1)
+        return panel
+
+
+def odometry(log, start):
+    """Times and poses (x, y, heading; m, rad) from the walk's log: the heading from the gyro, the position from the
+    commands forward at SPEED."""
+    t, poses = [], []
+    x = y = hd = 0.0
+    last = None
+    for row in log:
+        now = start + row[0]
+        if last is not None:
+            dt = now - last
+            if row[3]:
+                hd += math.radians(row[3][5]) * dt
+            ahead = row[5][1]
+            x += SPEED * ahead * math.cos(hd) * dt
+            y += SPEED * ahead * math.sin(hd) * dt
+        last = now
+        t.append(now)
+        poses.append((x, y, hd))
+    return np.array(t), np.array(poses)
+
+
 def draw(frame, found, sonar, h, pitch):
     view = frame.copy()
     horizon = int(CY - F * math.tan(pitch))
@@ -159,9 +294,11 @@ def main(film, out, h=0.39, pitch=16.9, tilt=True):
     sonar_v = [row[4] if row[4] < 60 else None for row in log if row[4] is not None]
     pitch_t, pitch_v = body_pitch(log, start)
     rate = (len(times) - 1) / (times[-1] - times[0])
-    writer = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), rate, (640 + PANEL, 480))
+    writer = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), rate, (640 + 2 * PANEL, 480))
     centre = []
     model = floor_model(frames)
+    odo_t, odo = odometry(log, start)
+    brain_map, decided, trail = BrainMap(), -math.inf, []
     for t, jpeg in zip(times, frames):
         frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
         p = math.radians(pitch) + (float(np.interp(t, pitch_t, pitch_v)) if tilt and len(pitch_t) else 0.0)
@@ -169,7 +306,12 @@ def main(film, out, h=0.39, pitch=16.9, tilt=True):
         k = np.searchsorted(sonar_t, t) - 1
         sonar = sonar_v[k] if k >= 0 else None
         centre.append((t - times[0], found[WALL_RAYS // 2][3], sonar))
-        writer.write(draw(frame, found, sonar, h, p))
+        x, y, hd = (float(np.interp(t, odo_t, odo[:, i])) for i in range(3))
+        if t >= decided + DECIDE:
+            decided = t
+            brain_map.update(x, y, hd, sonar, found)
+            trail.append((x, y))
+        writer.write(np.hstack([draw(frame, found, sonar, h, p), brain_map.draw(x, y, hd, trail + [(x, y)])]))
     writer.release()
     return centre
 
