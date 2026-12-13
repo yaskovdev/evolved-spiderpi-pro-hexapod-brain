@@ -7,21 +7,24 @@ them when numba is installed (not on the robot) and fall back to numpy otherwise
 import math
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 from spider.world2d import (BACK, DT, FORWARD, RADIUS, SIDE, SIDE_DRIFT_TURN, SONAR_MAX, SONAR_X, TURN,
                             TURN_DRIFT_SIDE)
 
 JIT = dict(cache=True, error_model="numpy", fastmath=False)
+# The robots are independent: their loop runs on numba's threads (planner2d's --threads), with the same results. A
+# flat's thousand posts made these loops most of an episode's time (experiment 72).
+PARALLEL = dict(JIT, parallel=True)
 
 
-@njit(**JIT)
+@njit(**PARALLEL)
 def move(command, velocity, heading, pos, gains, drift, lag, skew, half, centres, radii, margin, impact):
     """world2d.Discs.move in place on velocity, heading, pos and impact (lag: n, skew: n x 2); returns which discs
     touched something."""
     n, m = len(pos), centres.shape[1]
     touched = np.zeros(n, np.bool_)
-    for i in range(n):
+    for i in prange(n):
         turn, forward, side = command[i, 0], command[i, 1], command[i, 2]
         target = (turn * TURN, (FORWARD if forward > 0 else BACK) * forward, side * SIDE)
         # The drift is the gait's (see world2d.Discs.move): at any command, growing only off the other axes.
@@ -65,12 +68,12 @@ def move(command, velocity, heading, pos, gains, drift, lag, skew, half, centres
     return touched
 
 
-@njit(**JIT)
+@njit(**PARALLEL)
 def sonar(pos, heading, half, centres, radii, spread):
     """world2d.sonar's nearest hit of the rays (before noise and lost echoes)."""
     n, m = len(pos), centres.shape[1]
     best = np.full(n, SONAR_MAX)
-    for i in range(n):
+    for i in prange(n):
         ox = pos[i, 0] + SONAR_X * math.cos(heading[i])
         oy = pos[i, 1] + SONAR_X * math.sin(heading[i])
         origin = (ox, oy)
@@ -91,13 +94,13 @@ def sonar(pos, heading, half, centres, radii, spread):
     return best
 
 
-@njit(**JIT)
+@njit(**PARALLEL)
 def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, field, reach, slant, miss):
     """forage2d.camera with chance (n x tags) the uniform numbers it draws for missed sightings."""
     n, f, m = len(pos), tags.shape[1], centres.shape[1]
     seen = np.zeros(n, np.bool_)
     bearing_out, distance_out, which = np.zeros(n), np.zeros(n), np.full(n, -1)
-    for i in range(n):
+    for i in prange(n):
         ex = pos[i, 0] + camera_x * math.cos(heading[i])
         ey = pos[i, 1] + camera_x * math.sin(heading[i])
         nearest, best = 0, np.inf
