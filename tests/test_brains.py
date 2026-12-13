@@ -1,0 +1,64 @@
+"""Pins the brains' behaviour and catches what breaks it: python -m pytest tests (a few minutes). Each run is in a
+process of its own (tests/run_brain.py): the map's size is fixed when spider is imported. A pinned number that changes
+means the behaviour changed: if that was meant, pin the new number in the same commit; if not (a bug, a stale numba
+cache on one machine), find why before running experiments."""
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+FLAT = "tests/brains/flat-reflex/champion.npz"
+SQUARE = "tests/brains/square-reflex/champion.npz"
+
+
+def run(flat, **job):
+    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    env.pop("SPIDER_FLAT", None)
+    if flat:
+        env["SPIDER_FLAT"] = flat
+    done = subprocess.run([sys.executable, "tests/run_brain.py", json.dumps(job)], cwd=ROOT, env=env,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_flat_reflex_is_pinned():
+    # exp73 seed 1 in the home flat.
+    fitness = run("worlds/flat.json", what="fitness", brain=FLAT, seconds=900, seeds=[2000000, 2000001])
+    assert fitness == pytest.approx(FLAT_PIN, abs=1e-6)
+
+
+def test_oracle_seen_is_pinned():
+    fitness = run("worlds/flat.json", what="fitness", brain="oracle-seen", world=FLAT, seconds=600, seeds=[2000001])
+    assert fitness == pytest.approx(ORACLE_PIN, abs=1e-6)
+
+
+@pytest.mark.parametrize("brain, settings", [
+    ("oracle", {}), ("oracle-sonar", {}), ("oracle-camera", {}),
+    (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True})])
+def test_runs(brain, settings):
+    # One arena: the sensors' noise depends on the batch, and alone on this one the oracles start knowing no wall.
+    fitness = run("worlds/flat.json", what="fitness", brain=brain, world=FLAT, seconds=120, seeds=[2000001],
+                  set=settings)
+    assert all(math.isfinite(f) for f in fitness)
+
+
+@pytest.mark.parametrize("occlude", [False, True])
+def test_fast_reflex_matches_torch(occlude):
+    fast, torch = run(None, what="parity", brain=SQUARE, seconds=300, seeds=list(range(2000000, 2000004)),
+                      set={"occlude": occlude})
+    assert fast == pytest.approx(torch, abs=0.01)
+
+
+def test_map_follows_path():
+    # A map built for another size (a stale numba cache) puts its free cells metres off the path.
+    assert run("worlds/flat.json", what="map", brain=FLAT, seconds=60, seeds=[2000003]) < 2.0
+
+
+FLAT_PIN = [12.650000000001734, 10.481754268590462]
+ORACLE_PIN = [9.016666666667573]

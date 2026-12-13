@@ -6,3 +6,4 @@ cma
 torch
 opencv-contrib-python-headless
 scipy
+pytest

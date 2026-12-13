@@ -61,6 +61,14 @@ Gradient descent suits what has a right answer to learn from (the servo model, a
 brains into one); evolution suits behaviour judged only by its outcome over a walk; reinforcement learning (e.g. PPO in
 massively parallel simulation, the state of the art for legged walking) is a full peer of both, not only a fallback.
 
+## Tests
+
+`PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about a minute; `tests/test_brains.py`) pins the behaviour of a
+flat reflex and the oracle to the last digit, checks every agent and flag runs, that the compiled reflex matches the
+torch one, and that the reflex's map follows its path. Run it before committing a change to `spider/` and on each
+machine before launching runs there (a stale numba cache changes the pinned numbers). Add a test when fixing a bug
+that one would have caught; when a behaviour change is meant, pin the new numbers in the same commit.
+
 ## Documentation and GitHub
 
 The README is the shop window: what the project is, the highlights with their pictures, the gaits to use and how to run
