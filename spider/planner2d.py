@@ -918,7 +918,7 @@ def score(args):
         parts = []
         for start in range(0, len(seeds), SCORE_BATCH):
             stats = {}
-            fitness, track = run(model, params, seeds[start:start + SCORE_BATCH], args, record=True, robust=robust,
+            fitness, track = run(model, params, seeds[start:start + SCORE_BATCH], args, record="light", robust=robust,
                                  device=args.device, stats=stats)
             alive = track["battery"] > 0
             parts.append({"fitness": fitness, "lived": alive.sum(axis=1) * forage2d.DT,

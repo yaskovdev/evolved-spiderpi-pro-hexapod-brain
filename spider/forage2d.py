@@ -356,7 +356,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
-    episodes step by step. regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
+    episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
@@ -650,7 +650,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
-                track[key].append(np.array(value).copy())
+                if record != "light" or key not in ("centres", "radii"):
+                    track[key].append(np.array(value).copy())
     fitness = ((awake if sleep else lived) / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
                + explore * visited.sum(axis=1)).reshape(b, s)
     if stats is not None:
@@ -664,7 +665,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if reserve is not None:
             stats["darks"] = darks.reshape(b, s)
     if record:
-        return fitness, {key: np.stack(value, 1) for key, value in track.items()}
+        return fitness, {key: np.stack(value, 1) for key, value in track.items() if value}
     return fitness
 
 
