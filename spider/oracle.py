@@ -50,6 +50,20 @@ LOOK_ROOM = 0.12
 # sleeping low and charging full scores near the best; the margin keeps it alive if the walk there takes longer).
 LOW = 0.1
 HIGH = 0.95
+# Knowing only what it has felt (knows 'camera' or 'sonar', experiment 78): a post counts as felt when an echo or a
+# camera's range ends within FELT (m, plus FELT_SHARE of the range) of its surface, or it bumped within BUMP (m) of it;
+# its map takes in what it felt at most every UPDATE decisions (each new map costs its ways anew), at once on a bump; exploring, every
+# UNSEEN_AREA (m^2) not yet in its sensors' sight within LOOK (m) of a spot counts as one of the walls' stretches.
+FELT = 0.05
+FELT_SHARE = 0.05
+BUMP = world2d.RADIUS + 0.08
+UPDATE = 10
+UNSEEN_AREA = 0.25
+# Its ways go UNSEEN_COST times as costly through cells its sensors have not swept (a wall beside its way the sonar
+# never saw would be touched); what it has swept its ways take in with its map, and at least every SWEPT decisions.
+UNSEEN_COST = 3.0
+SWEPT = 30
+LOOK = 1.5
 
 _gaps = {}
 
@@ -59,17 +73,83 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False, sleep=False):
+    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all"):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
-        on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command)."""
-        self.copies, self.seen_only, self.sleep = copies, seen_only, sleep
+        on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command). knows: 'all' the
+        walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
+        free and exploring also where its sensors have not been; 'camera' also by the camera as a range finder
+        (forage2d's camera_walls; experiment 78)."""
+        self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
+        self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
+        self.swept, self.since_swept = {}, None
         self.known, self.visited, self.goal, self.spin, self.looked = None, {}, {}, None, {}
         self.fields = {}
         self.trail, self.backing, self.since = None, None, None
         self.waits = {}
         self.reach = {}
+
+    def world(self, k, truth):
+        """Robot k's walls and posts as it knows them: a post it has not felt has radius 0."""
+        if self.knows == "all":
+            return truth["centres"][k], truth["radii"][k]
+        return truth["centres"][k], np.where(self.mapped[k], truth["radii"][k], 0.0)
+
+    def feel(self, s):
+        """Takes in the posts its sensors hit now and the cells they swept (knows 'camera' or 'sonar')."""
+        truth, pos, heading = s["truth"], s["pos"], s["heading"]
+        n = len(pos)
+        if self.felt is None:
+            self.felt = np.zeros(truth["radii"].shape, bool)
+            self.mapped, self.since_map, self.version = self.felt.copy(), np.zeros(n, int), np.zeros(n, int)
+            self.since_swept = np.zeros(n, int)
+        walls = s.get("walls") if self.knows == "camera" else None
+        for k in range(n):
+            if not s["alive"][k]:
+                continue
+            centres, radii = truth["centres"][k], truth["radii"][k]
+            half = float(truth["half"][k])
+            size = int(math.ceil(2 * half / GRID)) + 1
+            if k not in self.unseen or self.unseen[k].shape[0] != size:
+                self.unseen[k] = np.ones((size, size), bool)
+            ends = []
+            h = float(heading[k])
+            o = pos[k] + world2d.SONAR_X * np.array([math.cos(h), math.sin(h)])
+            r = float(s["reading"][k])
+            if r < world2d.SONAR_MAX - 0.01:
+                ends += [(o + r * np.array([math.cos(h + a), math.sin(h + a)]), FELT + FELT_SHARE * r)
+                         for a in world2d.SONAR_RAYS]
+            self.sweep(k, half, o, h, min(r, world2d.SONAR_MAX))
+            if walls is not None:
+                e = pos[k] + forage2d.CAMERA_X * np.array([math.cos(h), math.sin(h)])
+                for q, a in enumerate(np.linspace(-forage2d.FIELD, forage2d.FIELD, walls.shape[1])):
+                    d = float(walls[k, q])
+                    if d < forage2d.WALL_REACH - 0.01:
+                        ends.append((e + d * np.array([math.cos(h + a), math.sin(h + a)]), FELT + FELT_SHARE * d))
+                    self.sweep(k, half, e, h + a, d)
+            surface = np.hypot(*(centres - pos[k]).T) - radii
+            if s["bumped"][k]:
+                self.felt[k] |= (radii > 0) & (surface < BUMP)
+            for end, tolerance in ends:
+                self.felt[k] |= (radii > 0) & (np.abs(np.hypot(*(centres - end).T) - radii) < tolerance)
+            self.since_map[k] += 1
+            self.since_swept[k] += 1
+            if (self.since_map[k] >= UPDATE or s["bumped"][k]) and (self.felt[k] != self.mapped[k]).any() \
+                    or self.since_swept[k] >= SWEPT or k not in self.swept:
+                self.mapped[k], self.since_map[k], self.since_swept[k] = self.felt[k], 0, 0
+                self.swept[k] = ~self.unseen[k]
+                self.version[k] += 1
+        if len(self.fields) > 256:
+            self.fields.clear()
+
+    def sweep(self, k, half, origin, angle, length):
+        """Marks the cells along a sensor's ray (and where it stands) as in its sight."""
+        size = self.unseen[k].shape[0]
+        t = np.arange(0.0, length, GRID / 2)
+        points = np.concatenate([origin + t[:, None] * np.array([math.cos(angle), math.sin(angle)]), origin[None]])
+        cells = np.clip(np.round((points + half) / GRID).astype(int), 0, size - 1)
+        self.unseen[k][cells[:, 0], cells[:, 1]] = False
 
     @staticmethod
     def gaps(half, centres, radii):
@@ -103,15 +183,18 @@ class Oracle:
         i, j = np.unravel_index(np.argmax(score), score.shape)
         return np.array([-half + GRID * i, -half + GRID * j])
 
-    def field(self, half, centres, radii, target, clear=CLEAR):
+    def field(self, half, centres, radii, target, clear=CLEAR, k=None):
         """The way's length (m) from every cell to target over a grid of the arena, cells near something PENALTY
-        times as costly."""
+        times as costly; with robot k knowing only what it felt, those its sensors have not swept UNSEEN_COST times."""
+        swept = self.swept.get(k) if k is not None and self.knows != "all" else None
         key = (clear, round(float(half), 3), tuple(np.round(target, 3)), np.round(radii, 3).tobytes(),
-               np.round(centres, 3).tobytes())
+               np.round(centres, 3).tobytes()) + (() if swept is None else (k, int(self.version[k])))
         if key in self.fields:
             return self.fields[key]
         size, gap = self.gaps(half, centres, radii)
         cost = np.where(gap >= clear, 1.0, np.where(gap >= world2d.RADIUS, PENALTY, BLOCKED))
+        if swept is not None and swept.shape == cost.shape:
+            cost = np.where(~swept & (cost < BLOCKED), cost * UNSEEN_COST, cost)
         goal = (min(max(int(round((target[0] + half) / GRID)), 0), size - 1),
                 min(max(int(round((target[1] + half) / GRID)), 0), size - 1))
         dist = np.full((size, size), np.inf)
@@ -174,6 +257,8 @@ class Oracle:
         self.trail = (self.trail + [pos.copy()])[-STUCK:]
         self.since += 1
         stuck = (self.since >= STUCK) & (np.linalg.norm(self.trail[-1] - self.trail[0], axis=1) < 0.03)
+        if self.knows != "all":
+            self.feel(s)
         if self.seen_only and self.known is None:
             self.known, self.spin = np.zeros(truth["gone"].shape, bool), np.zeros(len(pos), int)
         for k in range(len(pos)):
@@ -201,8 +286,8 @@ class Oracle:
                 continue
             best = None
             for f in there:
-                target, clear = self.spot(half, truth["centres"][k], truth["radii"][k], truth["dock"][k, f], pad)
-                dist, size, inside = self.field(half, truth["centres"][k], truth["radii"][k], target)
+                target, clear = self.spot(half, *self.world(k, truth), truth["dock"][k, f], pad)
+                dist, size, inside = self.field(half, *self.world(k, truth), target, k=k)
                 i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos[k])
                 if inside[i, j]:
                     # Pressed against something, its cell counts as inside it: the best cell it can stand on nearby.
@@ -223,9 +308,9 @@ class Oracle:
                 # Every way to a plate goes through something: no charging here, so it waits somewhere roomy.
                 world = (k, float(half), truth["centres"][k].tobytes(), truth["radii"][k].tobytes())
                 if world not in self.waits:
-                    self.waits[world] = self.refuge(half, truth["centres"][k], truth["radii"][k], pos[k])
+                    self.waits[world] = self.refuge(half, *self.world(k, truth), pos[k])
                 target = self.waits[world]
-                dist, size, _ = self.field(half, truth["centres"][k], truth["radii"][k], target)
+                dist, size, _ = self.field(half, *self.world(k, truth), target, k=k)
                 i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos[k])
                 face, limit = heading[k], 1.0
             command[k] = self.steer(k, target, face, limit, dist, size, i, j, half, pos[k], heading[k], pad,
@@ -263,6 +348,13 @@ class Oracle:
         point every SEGMENT m, normals along the room's gradient (the flat's own list of places is not in the episode's
         truth; these are the same faces, give or take a few cm), and which cells it can get to."""
         size, gap = self.gaps(half, centres, radii)
+        i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos)
+        if gap[i, j] < world2d.RADIUS:
+            # Pressed against a wall it has just felt, its cell is inside it: from the nearest cell with room.
+            free = np.argwhere(gap >= CLEAR)
+            if len(free):
+                i, j = free[np.argmin(np.hypot(free[:, 0] - i, free[:, 1] - j))]
+                pos = np.array([-half + GRID * i, -half + GRID * j])
         dist, _, _ = self.field(half, centres, radii, pos)
         reach = dist < BLOCKED * GRID
         gx, gy = np.gradient(gap, GRID)
@@ -286,28 +378,54 @@ class Oracle:
             key = (int((point[0] + half) // SEGMENT), int((point[1] + half) // SEGMENT),
                    int(round(math.atan2(n[1], n[0]) / (math.pi / 2))) % 4)
             keys.setdefault(key, (point, n))
-        points = np.array([p for p, _ in keys.values()])
-        normals = np.array([n for _, n in keys.values()])
+        points = np.array([p for p, _ in keys.values()]).reshape(-1, 2)
+        normals = np.array([n for _, n in keys.values()]).reshape(-1, 2)
         return points, normals, reach
 
     def look(self, k, half, truth, pos, heading):
         """Marks the wall's points its camera sees now as looked at."""
-        if k not in self.looked or self.looked[k][0] != round(half, 3):
+        version = 0 if self.version is None else int(self.version[k])
+        if k not in self.looked or self.looked[k][0] != (round(half, 3), version):
             if os.environ.get("SPIDER_FLAT"):
-                points, normals, reach = self.surfaces(half, truth["centres"][k], truth["radii"][k], pos)
+                points, normals, reach = self.surfaces(half, *self.world(k, truth), pos)
                 self.reach[k] = reach
             else:
                 points, normals = self.wall(half)
-            self.looked[k] = (round(half, 3), points, normals, np.zeros(len(points), bool))
+            looked = np.zeros(len(points), bool)
+            if k in self.looked and self.looked[k][0][0] == round(half, 3) and len(points):
+                # Its map grew: what it had looked at stays looked at.
+                _, before, normals_before, looked_before = self.looked[k]
+                was = {self.key(p, q, half) for p, q, l in zip(before, normals_before, looked_before) if l}
+                looked = np.array([self.key(p, q, half) in was for p, q in zip(points, normals)], bool)
+            self.looked[k] = ((round(half, 3), version), points, normals, looked)
         _, points, normals, looked = self.looked[k]
-        ok, direction = self.visible(pos[None], points, normals, truth["centres"][k], truth["radii"][k])
-        looked |= ok[:, 0] & (np.abs(np.vectorize(wrap)(direction[:, 0] - heading)) < forage2d.FIELD)
+        ok, direction = self.visible(pos[None], points, normals, *self.world(k, truth))
+        looked |= ok[:, 0] & (np.abs(np.vectorize(wrap, otypes=[float])(direction[:, 0] - heading)) < forage2d.FIELD)
+
+    @staticmethod
+    def key(point, normal, half):
+        return (int((point[0] + half) // SEGMENT), int((point[1] + half) // SEGMENT),
+                int(round(math.atan2(normal[1], normal[0]) / (math.pi / 2))) % 4)
+
+    def unseen_near(self, k, half, spots):
+        """How many UNSEEN_AREA its sensors have not swept within LOOK of each spot, among cells it can get to."""
+        if self.knows == "all" or k not in self.unseen:
+            return np.zeros(len(spots))
+        unseen = self.unseen[k] & self.reach.get(k, np.ones_like(self.unseen[k]))
+        size, w = unseen.shape[0], int(round(LOOK / GRID))
+        table = np.zeros((size + 1, size + 1))
+        table[1:, 1:] = unseen.cumsum(0).cumsum(1)
+        i, j = (np.clip(np.round((spots[:, q] + half) / GRID).astype(int), 0, size - 1) for q in (0, 1))
+        a0, a1 = np.maximum(i - w, 0), np.minimum(i + w + 1, size)
+        b0, b1 = np.maximum(j - w, 0), np.minimum(j + w + 1, size)
+        cells = table[a1, b1] - table[a0, b1] - table[a1, b0] + table[a0, b0]
+        return np.floor(cells * GRID ** 2 / UNSEEN_AREA)
 
     def explore(self, k, half, truth, pos, heading, stuck):
         """Seen_only with no known plate it can reach: on to the point with room that shows the most of the walls'
         stretches it has not looked at for the way there, turning to them there; once it has looked everywhere, all
         over again (the tags move)."""
-        centres, radii = truth["centres"][k], truth["radii"][k]
+        centres, radii = self.world(k, truth)
         _, points, normals, looked = self.looked[k]
         bad = self.visited.setdefault(k, set())
         if self.spin[k] > 0:
@@ -315,14 +433,14 @@ class Oracle:
             left = ok[:, 0] & ~looked
             self.spin[k] -= 1
             if left.any():
-                turn = np.vectorize(wrap)(direction[left, 0] - heading)
+                turn = np.vectorize(wrap, otypes=[float])(direction[left, 0] - heading)
                 return (float(np.sign(turn[np.argmin(np.abs(turn))])) or 1.0, 0.0, 0.0)
             self.spin[k] = 0
         for _ in range(3):
             goal = self.goal.get(k)
             if goal is not None:
                 ok, _ = self.visible(goal[0][None], points, normals, centres, radii)
-                if not (ok[:, 0] & ~looked).any():
+                if not (ok[:, 0] & ~looked).any() and not self.unseen_near(k, half, goal[0][None])[0]:
                     goal = self.goal[k] = None
             if goal is not None and np.hypot(*(goal[0] - pos)) < REACHED:
                 self.goal[k] = None
@@ -347,14 +465,14 @@ class Oracle:
                     return (0.0, 0.0, 0.0)
                 spots = np.array(spots)
                 ok, _ = self.visible(spots, points, normals, centres, radii)
-                gain = (ok & ~looked[:, None]).sum(0)
+                gain = (ok & ~looked[:, None]).sum(0) + self.unseen_near(k, half, spots)
                 if gain.max() == 0:
                     looked[:] = False
                     continue
                 value = gain / (np.hypot(*(spots - pos).T) + 1.0)
                 best = int(np.argmax(value))
                 goal = self.goal[k] = (spots[best], keys[best])
-            dist, size, inside = self.field(half, centres, radii, goal[0], CLEAR + EXPLORE_ROOM)
+            dist, size, inside = self.field(half, centres, radii, goal[0], CLEAR + EXPLORE_ROOM, k)
             i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos)
             if inside[i, j]:
                 i, j = min(((dist[a, b], a, b) for a in range(max(i - SNAP, 0), min(i + SNAP + 1, size))

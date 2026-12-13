@@ -692,10 +692,10 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     args' (--pad, --rest, --charge)."""
     if agent is not None:
         planner = agent
-    elif getattr(args, "agent", "planner") in ("oracle", "oracle-seen"):
+    elif getattr(args, "agent", "planner") in ORACLES:
         from spider import oracle
         planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen",
-                                sleep=bool(getattr(args, "sleep", False)))
+                                sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent])
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -721,7 +721,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         real=bool(getattr(args, "real", False)), reserve=getattr(args, "reserve", None),
                         refill=tuple(getattr(args, "refill", None) or REFILL), body=body,
                         apart=bool(getattr(args, "apart", False)),
-                        camera_walls=bool(getattr(args, "camera_walls", False)),
+                        camera_walls=bool(getattr(args, "camera_walls", False))
+                        or getattr(args, "agent", None) == "oracle-camera",
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -889,8 +890,9 @@ def settings(brain, args):
 
 def brain_params(args):
     """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules;
-    'oracle': the teacher that knows the world (spider/oracle.py); 'oracle-seen': it goes only to tags it has seen."""
-    if args.brain in ("oracle", "oracle-seen"):
+    'oracle': the teacher that knows the world (spider/oracle.py); 'oracle-seen': it goes only to tags it has seen;
+    'oracle-camera', 'oracle-sonar': it also knows only the walls and posts it has felt (experiment 78)."""
+    if args.brain in ORACLES:
         args.agent = args.brain
         return np.zeros(1)
     if args.brain == "hand":
@@ -899,6 +901,8 @@ def brain_params(args):
     return np.load(args.brain)["params"] if args.brain.endswith(".npz") else np.append(START.ravel(), 0.0)
 
 
+# The classical teachers (spider/oracle.py) by name, and what each knows of the walls and posts (Oracle's knows).
+ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar"}
 # score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.
