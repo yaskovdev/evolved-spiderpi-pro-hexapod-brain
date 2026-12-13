@@ -783,12 +783,7 @@ def evolve(args):
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
     model = Model(args.model, args.device)
-    torch.set_num_threads(args.threads)
-    try:
-        import numba
-        numba.set_num_threads(min(args.threads, numba.config.NUMBA_NUM_THREADS))
-    except ImportError:
-        pass
+    limit_threads(args.threads)
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
         seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
@@ -869,7 +864,7 @@ def settings(brain, args):
                          ("refill", None), ("apart", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
-    if saved.get("extent", 2.8) != EXTENT:
+    if saved and saved.get("extent", 2.8) != EXTENT:
         print(f"note: {brain} was evolved with a map of {saved.get('extent', 2.8)} m, it runs with {EXTENT} m "
               f"(SPIDER_EXTENT, SPIDER_FLAT)", file=sys.stderr)
     # Judged at the price it was trained at (Lessons: one metric); a budget's price moved, so the usual one then.
@@ -896,7 +891,19 @@ EPISODE_BASE = 2_000_000
 SCORE_BATCH = 128
 
 
+def limit_threads(threads):
+    """At most that many threads for torch and numba (else each takes every core: several runs on one machine choke)."""
+    torch.set_num_threads(threads)
+    try:
+        import numba
+        numba.set_num_threads(min(threads, numba.config.NUMBA_NUM_THREADS))
+    except ImportError:
+        pass
+
+
 def score(args):
+    if args.threads:
+        limit_threads(args.threads)
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
     params = brain_params(args)
@@ -1143,6 +1150,7 @@ def main():
                        help="the real robot's measured walk, sonar and camera (default: the run's)")
         s.add_argument("--apart", action="store_true", default=None,
                        help="no tag in sight from another's plate (default: the run's)")
+        s.add_argument("--threads", type=int, help="at most that many threads (default: every core)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
                             "rounding sends them apart (experiment 44)")
