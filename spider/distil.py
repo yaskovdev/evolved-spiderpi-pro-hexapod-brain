@@ -79,12 +79,25 @@ def shared(model, params, rules, seeds, share, args, rng):
     n = min(args.processes, len(seeds))
     if n <= 1:
         return episodes(model, params, rules, seeds, share, args, rng)
-    import multiprocessing
     chunks = np.array_split(np.asarray(seeds), n)
-    with multiprocessing.get_context("fork").Pool(n) as pool:
-        parts = pool.starmap(episodes, [(model, params, rules, c.tolist(), share, args,
-                                         np.random.default_rng(rng.integers(2 ** 63))) for c in chunks])
+    parts = pool(args).starmap(episodes, [(model, params, rules, c.tolist(), share, args,
+                                           np.random.default_rng(rng.integers(2 ** 63))) for c in chunks])
     return tuple(np.concatenate([part[i] for part in parts]) for i in range(4))
+
+
+_pool = None
+
+
+def pool(args):
+    """One pool of args.processes for the whole run, spawned, not forked: numba's OpenMP threads (Linux) do not survive
+    a fork, the workers die and the pool waits for ever. Each worker gets args.threads numba threads."""
+    global _pool
+    if _pool is None:
+        import multiprocessing
+        import os
+        os.environ["NUMBA_NUM_THREADS"] = str(args.threads)
+        _pool = multiprocessing.get_context("spawn").Pool(args.processes)
+    return _pool
 
 
 def unpack(params, inputs, hidden, outputs=3):
