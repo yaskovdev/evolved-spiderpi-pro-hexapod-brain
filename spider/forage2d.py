@@ -355,10 +355,24 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 WALL_RAYS = 7
 WALL_REACH = REACH
 WALL_NOISE = 0.05
+# The real camera cannot see the floor near the robot (robot session of 2026-12-13, the arm at 550:91:450 standing):
+# below the frame it ends WALL_NEAR_SIDE m ahead, and behind the claws, which hide the middle WALL_CLAWS either side,
+# WALL_NEAR_CLAWS m. A wall nearer than that shows no floor before it: the camera only tells it is that near or nearer.
+WALL_NEAR_SIDE = 0.43
+WALL_NEAR_CLAWS = 0.63
+WALL_CLAWS = math.radians(13.4)
+WALL_NEAR = np.array([WALL_NEAR_CLAWS if abs(a) < WALL_CLAWS else WALL_NEAR_SIDE / math.cos(a)
+                      for a in np.linspace(-FIELD, FIELD, WALL_RAYS)])
 
 
-def wall_ranges(discs, rng):
-    """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none)."""
+def wall_bound(walls):
+    """Which rays say only "this near or nearer" (with camera_near): those at the near limit."""
+    return walls <= WALL_NEAR[:walls.shape[-1]] + 1e-9 if walls.shape[-1] == WALL_RAYS else np.zeros(walls.shape, bool)
+
+
+def wall_ranges(discs, rng, near=False):
+    """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none);
+    with near, no nearer than WALL_NEAR (see wall_bound)."""
     n = len(discs.pos)
     heading = np.asarray(discs.heading, float)
     out = np.empty((n, WALL_RAYS))
@@ -367,14 +381,16 @@ def wall_ranges(discs, rng):
             if world2d.fast2d is None else world2d.fast2d.sonar(discs.pos, heading + a, discs.half, discs.centres,
                                                                 discs.radii, np.zeros(n))
         out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
-    return np.clip(out, 0.02, WALL_REACH)
+    out = np.clip(out, 0.02, WALL_REACH)
+    return np.maximum(out, WALL_NEAR) if near else out
 
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
-        reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False):
+        reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
+        camera_near=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -416,7 +432,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     robot in MuJoCo); the world around it stays this one.
     apart: no tag in sight from another's plate (see world).
     camera_walls: the agent also gets walls, how far (m) the walls and obstacles are along WALL_RAYS rays across the
-    camera's field (see wall_ranges; experiment 77).
+    camera's field (see wall_ranges; experiment 77). camera_near: as near as WALL_NEAR, they cannot tell how near.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -547,7 +563,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
-            walls = wall_ranges(discs, rng) if camera_walls else None
+            walls = wall_ranges(discs, rng, camera_near) if camera_walls else None
             seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
             if explore:

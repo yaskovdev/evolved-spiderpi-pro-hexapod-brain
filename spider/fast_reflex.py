@@ -333,6 +333,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
         for ray in range(walls.shape[1]):
             a = hd - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
+            # At the near limit (forage2d.wall_bound) the ray says only that something is that near or nearer.
+            if walls.shape[1] == forage2d.WALL_RAYS and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
+                continue
             for q in range(CAMERA_STEPS):
                 d = q * (CELL / 2)
                 if d < walls[r, ray] - CELL:

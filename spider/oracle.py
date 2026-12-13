@@ -123,8 +123,11 @@ class Oracle:
             self.sweep(k, half, o, h, min(r, world2d.SONAR_MAX))
             if walls is not None:
                 e = pos[k] + forage2d.CAMERA_X * np.array([math.cos(h), math.sin(h)])
+                bound = forage2d.wall_bound(walls[k])
                 for q, a in enumerate(np.linspace(-forage2d.FIELD, forage2d.FIELD, walls.shape[1])):
                     d = float(walls[k, q])
+                    if bound[q]:
+                        continue
                     if d < forage2d.WALL_REACH - 0.01:
                         ends.append((e + d * np.array([math.cos(h + a), math.sin(h + a)]), FELT + FELT_SHARE * d))
                     self.sweep(k, half, e, h + a, d)

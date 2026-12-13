@@ -723,6 +723,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         apart=bool(getattr(args, "apart", False)),
                         camera_walls=bool(getattr(args, "camera_walls", False))
                         or getattr(args, "agent", None) == "oracle-camera",
+                        camera_near=bool(getattr(args, "camera_near", False)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -764,7 +765,8 @@ def evolve(args):
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
-                             ("refill", None), ("apart", False)):
+                             ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
+                             ("occlude", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -876,7 +878,8 @@ def settings(brain, args):
                          ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
-                         ("refill", None), ("apart", False)):
+                         ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
+                         ("occlude", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1072,6 +1075,9 @@ def main():
     e.add_argument("--camera-walls", action="store_true",
                    help="reflex: its camera also gives how far the walls are across its field, put in its map as the "
                         "sonar's echoes are (forage2d.wall_ranges; experiment 77)")
+    e.add_argument("--camera-near", action="store_true",
+                   help="with --camera-walls (or oracle-camera): the camera cannot see the floor near the robot, as "
+                        "the real one (forage2d.WALL_NEAR): a nearer wall reads as that near")
     e.add_argument("--occlude", action="store_true",
                    help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle (not "
                         "through walls into the next room)")
@@ -1174,6 +1180,8 @@ def main():
                        help="the real robot's measured walk, sonar and camera (default: the run's)")
         s.add_argument("--apart", action="store_true", default=None,
                        help="no tag in sight from another's plate (default: the run's)")
+        s.add_argument("--camera-near", action="store_true", default=None,
+                       help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
         s.add_argument("--threads", type=int, help="at most that many threads (default: every core)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "
