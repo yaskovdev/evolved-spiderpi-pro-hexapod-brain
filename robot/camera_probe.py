@@ -5,6 +5,8 @@ Runs on the SpiderPi Pro: how well the claw camera could see walls, for the came
 
     python3 camera_probe.py pose SHOULDER ELBOW WRIST [exposure=auto|E] [out=pose.jpg] [stand] [lie]
     python3 camera_probe.py shake gaits/omni5.npz COMBOS [still=3] [tread=6] [out=shake.npz]
+    python3 camera_probe.py sweep S:E:W[:BASE[:CLAW]],... [exposure=auto|E] [out=/tmp/sweep]
+    python3 camera_probe.py film gaits/omni5.npz SECONDS S:E:W [turn=T] [ahead=A] [stop_at=0.4] [out=film.npz]
     python camera_probe.py analyse shake.npz          (on the Mac)
 
 pose: puts the arm (bus servos 22 shoulder, 23 elbow, 24 wrist; the base 21 at 500, the claw 25 kept) where told,
@@ -44,9 +46,21 @@ def open_camera(exposure):
     return camera
 
 
-def arm(board, shoulder, elbow, wrist, seconds=1.0):
-    board.bus_servo_set_position(seconds, [[21, 500], [22, int(shoulder)], [23, int(elbow)], [24, int(wrist)]])
+def arm(board, shoulder, elbow, wrist, seconds=1.0, base=500, claw=None):
+    # The SDK's names are backwards: enable_torque(s, False) loads the servo, True releases it.
+    board.bus_servo_enable_torque(22, False)
+    given = [[21, int(base)], [22, int(shoulder)], [23, int(elbow)], [24, int(wrist)]]
+    board.bus_servo_set_position(seconds, given + ([[25, int(claw)]] if claw is not None else []))
     time.sleep(seconds + 0.3)
+
+
+def rest_arm(board):
+    """The arm to rest with the claw closed. There it lies on the body, and the shoulder (22), told to hold it there,
+    pushes the body and heats to 60 °C; released, it stays where it is and cools."""
+    arm(board, 709, 91, 327, 1.0, claw=613)
+    import walk_brain
+    walk_brain.hold_arm(board)
+    board.bus_servo_enable_torque(22, True)
 
 
 def arm_read(board):
@@ -100,7 +114,8 @@ def pose(shoulder, elbow, wrist, exposure="auto", out="pose.jpg", stand=False, l
 
 
 def sweep(poses, exposure="auto", out="/tmp/sweep"):
-    """Standing, puts the arm into each SHOULDER:ELBOW:WRIST in turn and saves a frame (OUT_S_E_W.jpg); a servo that
+    """Standing, puts the arm into each SHOULDER:ELBOW:WRIST[:BASE[:CLAW]] in turn (the base 21 by default at 500, the
+    claw 25 left as it is) and saves a frame (OUT_S_E_W[_BASE[_CLAW]].jpg); a servo that
     stops more than STALL pulses short of where it was told is held where it is (it would heat against what stops it).
     The arm goes back to rest and the robot lies down at the end; OUT.json has each pose's reads, sonar and stalls."""
     import cv2
@@ -112,27 +127,77 @@ def sweep(poses, exposure="auto", out="/tmp/sweep"):
     log = []
     try:
         for given in poses.split(","):
-            shoulder, elbow, wrist = (int(v) for v in given.split(":"))
-            arm(board, shoulder, elbow, wrist, 0.8)
+            values = [int(v) for v in given.split(":")]
+            shoulder, elbow, wrist = values[:3]
+            base = values[3] if len(values) > 3 else 500
+            claw = values[4] if len(values) > 4 else None
+            arm(board, shoulder, elbow, wrist, 0.8, base, claw)
             read = arm_read(board)
-            stalled = [s for s, v in zip((22, 23, 24), (shoulder, elbow, wrist))
-                       if read[s] is not None and abs(read[s] - v) > STALL]
+            told = {21: base, 22: shoulder, 23: elbow, 24: wrist, 25: claw}
+            stalled = [s for s, v in told.items() if v is not None and read[s] is not None and abs(read[s] - v) > STALL]
             if stalled:
                 board.bus_servo_set_position(0.2, [[s, read[s]] for s in stalled])
             end = time.time() + 0.8
             while time.time() < end:
                 ok, frame = camera.read()
-            cv2.imwrite(f"{out}_{shoulder}_{elbow}_{wrist}.jpg", frame)
-            log.append({"pose": [shoulder, elbow, wrist], "arm": read, "stalled": stalled, "sonar": sonar_median(bus, 3)})
+            cv2.imwrite(f"{out}_{'_'.join(str(v) for v in values)}.jpg", frame)
+            log.append({"pose": values, "arm": read, "stalled": stalled, "sonar": sonar_median(bus, 3)})
             print(json.dumps(log[-1]), flush=True)
     finally:
         camera.release()
-        arm(board, 709, 91, 327, 1.0)
-        walk_brain.hold_arm(board)
+        rest_arm(board)
         walk_brain.lie_down(board)
         servo_temps.main("after sweep", board=board)
         with open(out + ".json", "w") as f:
             json.dump(log, f)
+
+
+def film(path, seconds, given_pose, exposure="auto", turn=0.0, ahead=0.0, stop_at=0.4, out="film.npz"):
+    """Walks with the omni brain at PATH for SECONDS with the arm at SHOULDER:ELBOW:WRIST, turning at TURN and going
+    forward at AHEAD (the brain's commands; forward only while the sonar reads more than STOP_AT m), filming in colour
+    (640 x 480, JPEG) with each frame's time; OUT.npz also has the walk's log (sonar, IMU) on the same clock."""
+    import cv2
+    import servo_temps
+    import sonar_probe
+    import walk_brain
+    board, bus = board_and_sonar()
+    frames, times, stop = [], [], threading.Event()
+
+    def record():
+        camera = open_camera(exposure)
+        try:
+            while not stop.is_set():
+                ok, frame = camera.read()
+                if ok:
+                    times.append(time.time())
+                    frames.append(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes())
+        finally:
+            camera.release()
+
+    brain = walk_brain.load_brain(path)
+    log, start = [], None
+    try:
+        bias = walk_brain.stand_up(board)
+        arm(board, *given_pose.split(":"))
+        thread = threading.Thread(target=record, daemon=True)
+        thread.start()
+        time.sleep(SETTLE)
+        start = time.time()
+        log = walk_brain.walk(board, brain, seconds,
+                              lambda k, r: [turn, ahead if r is None or r > stop_at else 0.0, 0.0], bias,
+                              sonar=lambda: sonar_probe.metres(bus))
+        stop.set()
+        thread.join(2.0)
+    finally:
+        stop.set()
+        walk_brain.finish(board)
+        rest_arm(board)
+        servo_temps.main("after film", board=board)
+        meta = {"gait": path, "pose": given_pose, "turn": turn, "ahead": ahead, "start": start,
+                "arm": arm_read(board), "log": log}
+        np.savez(out, meta=json.dumps(meta), times=np.array(times),
+                 frames=np.array([np.frombuffer(f, np.uint8) for f in frames], dtype=object))
+        print(len(frames), "frames", flush=True)
 
 
 def recorder(exposure, frames, times, stop):
@@ -219,5 +284,8 @@ if __name__ == "__main__":
               given.get("out", "shake.npz"))
     elif command == "sweep":
         sweep(plain[0], given.get("exposure", "auto"), given.get("out", "/tmp/sweep"))
+    elif command == "film":
+        film(plain[0], float(plain[1]), plain[2], given.get("exposure", "auto"), float(given.get("turn", 0)),
+             float(given.get("ahead", 0)), float(given.get("stop_at", 0.4)), given.get("out", "film.npz"))
     elif command == "analyse":
         analyse(plain[0])

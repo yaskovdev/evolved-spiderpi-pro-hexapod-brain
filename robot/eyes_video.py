@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""
+The world through the brain's senses (wiki experiment 77): turns a film of the claw camera (camera_probe.py film) into
+a video with, beside each frame, what an evolved forager with camera walls would sense then: the WALL_RAYS distances
+to the walls across the camera's field (spider/forage2d.py wall_ranges), here measured from the frame, and the sonar.
+
+    python robot/eyes_video.py film.npz eyes.mp4 [h=0.39] [pitch=16.9] [tilt=1]
+
+Each ray's distance is where the floor ends in the frame's column for that ray: the floor is told by its colour, as
+beside the claws (Lab, Mahalanobis distance), the tape strips on it counted as floor; the row where it ends gives the
+distance on a flat floor seen from the camera's height h (m) and pitch (degrees down), as calibrated on the taped floor
+(captures/camera-20261213/tape_geometry.py; 0.39 m and 16.9° for the arm at 550:91:450). With tilt=1 the pitch follows
+the body's, from the accelerometer (smoothed). A ray whose floor ends beyond WALL_REACH, or at the horizon, sees
+nothing; one with no floor in sight says only that the wall is nearer than the frame's lowest floor.
+"""
+import json
+import math
+import sys
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, __file__.rsplit("/", 2)[0])
+from spider.forage2d import FIELD, WALL_RAYS, WALL_REACH
+from spider.world2d import SONAR_MAX
+
+F = 505.0
+CX, CY = 320, 240
+# The claws hide the floor below this row in the middle columns.
+CLAWS = (370, 200, 460)
+PANEL = 480
+SCALE = 100  # px per m in the top view
+
+
+def lab_of(frame):
+    return cv2.cvtColor(cv2.GaussianBlur(frame, (7, 7), 0), cv2.COLOR_BGR2Lab).astype(np.float32)
+
+
+def patches(lab):
+    """The floor beside the claws, where it nearly always is."""
+    h = lab.shape[0]
+    return np.concatenate([lab[h - 80:h - 30, 40:200].reshape(-1, 3), lab[h - 80:h - 30, 440:600].reshape(-1, 3)])
+
+
+def floor_model(frames):
+    """The floor's colour over the whole film (mean, inverse covariance): the patches beside the claws of every
+    frame, without the 20 % least like the rest (a shadow or an obstacle beside the claws in some frames)."""
+    pixels = np.concatenate([patches(lab_of(cv2.imdecode(f, cv2.IMREAD_COLOR)))[::7] for f in frames[::3]])
+    mu, cov = np.median(pixels, 0), np.cov(pixels.T)
+    for _ in range(2):
+        diff = pixels - mu
+        d = np.einsum("ni,ij,nj->n", diff, np.linalg.inv(cov), diff)
+        kept = pixels[d < np.percentile(d, 80)]
+        mu, cov = kept.mean(0), np.cov(kept.T) + np.eye(3) * 4
+    return mu, np.linalg.inv(cov)
+
+
+def floor_mask(frame, model):
+    lab = lab_of(frame)
+    mu, inverse = model
+    diff = lab - mu
+    floor = np.einsum("hwi,ij,hwj->hw", diff, inverse, diff) < 16
+    # Tape: brighter than the floor around it and greyer.
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV).astype(np.float32)
+    s, v = hsv[..., 1], hsv[..., 2]
+    tape = (v > cv2.blur(v, (61, 61)) + 12) & (s < cv2.blur(s, (61, 61)) - 8) & (lab[..., 0] > mu[0])
+    m = (floor | tape).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    return cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+
+
+def floor_distance(row, h, pitch):
+    a = math.atan((row - CY) / F) + pitch
+    return h / math.tan(a) if a > 0 else math.inf
+
+
+def rays(frame, h, pitch, model):
+    """Per ray (left first, as in the simulation: angles from FIELD to -FIELD... reversed below): the row where the
+    floor ends, the distance and whether it is only an upper bound (no floor in sight)."""
+    m = floor_mask(frame, model)
+    out = []
+    horizon = CY - F * math.tan(pitch)
+    for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
+        # Positive angles are to the left, the frame's lower columns.
+        x = int(round(CX - F * math.tan(a)))
+        x = min(max(x, 3), frame.shape[1] - 4)
+        column = m[:, x - 3:x + 4].mean(1) > 0.5
+        bottom = CLAWS[0] if CLAWS[1] <= x <= CLAWS[2] else frame.shape[0] - 1
+        row, bound = bottom, True
+        if column[bottom]:
+            bound = False
+            while row > max(horizon, 0) and column[row - 1]:
+                row -= 1
+        d = floor_distance(row, h, pitch) / math.cos(a)
+        out.append((a, x, row, min(d, WALL_REACH), bound, d >= WALL_REACH or row <= horizon + 1))
+    return out
+
+
+def body_pitch(log, start):
+    """Times and the body's pitch (rad, nose down positive) from the accelerometer, smoothed over 0.4 s."""
+    t, p = [], []
+    for row in log:
+        if row[3]:
+            ax, ay, az = row[3][:3]
+            t.append(start + row[0])
+            p.append(-math.atan2(ay, az))
+    p = np.array(p)
+    k = 10
+    smooth = np.convolve(np.pad(p, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
+    return np.array(t), smooth - np.median(smooth)
+
+
+def draw(frame, found, sonar, h, pitch):
+    view = frame.copy()
+    horizon = int(CY - F * math.tan(pitch))
+    cv2.line(view, (0, horizon), (639, horizon), (255, 255, 0), 1)
+    panel = np.full((PANEL, PANEL, 3), 24, np.uint8)
+    origin = (PANEL // 2, PANEL - 40)
+    for r in (1, 2, 3, 4):
+        cv2.circle(panel, origin, r * SCALE, (60, 60, 60), 1)
+        cv2.putText(panel, f"{r} m", (origin[0] + 4, origin[1] - r * SCALE - 4), 0, 0.4, (110, 110, 110), 1)
+    for a in (-FIELD, FIELD):
+        end = (int(origin[0] - 2.2 * SCALE * math.sin(a)), int(origin[1] - 2.2 * SCALE * math.cos(a)))
+        cv2.line(panel, origin, end, (70, 70, 70), 1)
+    if sonar is not None and sonar < SONAR_MAX:
+        cv2.ellipse(panel, origin, (int(sonar * SCALE),) * 2, -90, -12, 12, (0, 200, 255), 3)
+    for a, x, row, d, bound, nothing in found:
+        colour = (110, 110, 110) if nothing else (80, 80, 255) if bound else (80, 255, 80)
+        cv2.line(view, (x, 479), (x, row), colour, 1)
+        if not nothing:
+            cv2.circle(view, (x, row), 5, colour, -1)
+        end = (int(origin[0] - d * SCALE * math.sin(a)), int(origin[1] - d * SCALE * math.cos(a)))
+        cv2.line(panel, origin, end, colour, 2)
+        if not nothing:
+            cv2.circle(panel, end, 4, colour, -1)
+    cv2.rectangle(panel, (origin[0] - 12, origin[1] - 8), (origin[0] + 12, origin[1] + 14), (200, 200, 200), -1)
+    # The brain's inputs as it gets them: the sonar over SONAR_MAX and each ray over WALL_REACH, left to right.
+    values = [("sonar", (sonar if sonar is not None else SONAR_MAX) / SONAR_MAX)] + \
+             [(f"{math.degrees(a):+.0f}", d / WALL_REACH) for a, _, _, d, _, _ in reversed(found)]
+    y = 12
+    cv2.putText(panel, "inputs", (8, y + 4), 0, 0.4, (200, 200, 200), 1)
+    for i, (name, v) in enumerate(values):
+        x0 = 60 + i * 52
+        cv2.rectangle(panel, (x0, y - 6), (x0 + int(46 * min(v, 1)), y + 6),
+                      (0, 200, 255) if i == 0 else (80, 255, 80), -1)
+        cv2.putText(panel, f"{v:.2f}", (x0, y + 20), 0, 0.38, (220, 220, 220), 1)
+    cv2.putText(panel, "sonar " + (f"{sonar:.2f} m" if sonar is not None else "-"), (8, PANEL - 8), 0, 0.45,
+                (0, 200, 255), 1)
+    cv2.putText(panel, "charger: not in sight", (250, PANEL - 8), 0, 0.45, (160, 160, 160), 1)
+    return np.hstack([view, panel])
+
+
+def main(film, out, h=0.39, pitch=16.9, tilt=True):
+    data = np.load(film, allow_pickle=True)
+    meta = json.loads(str(data["meta"]))
+    times, frames = data["times"], data["frames"]
+    log, start = meta["log"], meta["start"] or times[0]
+    sonar_t = np.array([start + row[0] for row in log if row[4] is not None])
+    sonar_v = [row[4] if row[4] < 60 else None for row in log if row[4] is not None]
+    pitch_t, pitch_v = body_pitch(log, start)
+    rate = (len(times) - 1) / (times[-1] - times[0])
+    writer = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), rate, (640 + PANEL, 480))
+    centre = []
+    model = floor_model(frames)
+    for t, jpeg in zip(times, frames):
+        frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+        p = math.radians(pitch) + (float(np.interp(t, pitch_t, pitch_v)) if tilt and len(pitch_t) else 0.0)
+        found = rays(frame, h, p, model)
+        k = np.searchsorted(sonar_t, t) - 1
+        sonar = sonar_v[k] if k >= 0 else None
+        centre.append((t - times[0], found[WALL_RAYS // 2][3], sonar))
+        writer.write(draw(frame, found, sonar, h, p))
+    writer.release()
+    return centre
+
+
+if __name__ == "__main__":
+    given = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in sys.argv[3:] if "=" in a}
+    main(sys.argv[1], sys.argv[2], float(given.get("h", 0.39)), float(given.get("pitch", 16.9)),
+         given.get("tilt", "1") == "1")

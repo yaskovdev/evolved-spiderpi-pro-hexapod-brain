@@ -175,7 +175,7 @@ class FakeBoard:
         return [int(round(K[i] * self.sim.d.qpos[7 + i] + B[i]))]
 
     def bus_servo_enable_torque(self, servo, enable):
-        if enable:
+        if enable and servo in SERVOS:
             i = SERVOS.index(servo)
             self.sim.m.actuator_gainprm[i, 0] = 0
             self.sim.m.actuator_biasprm[i, 1] = 0
