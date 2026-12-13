@@ -451,6 +451,13 @@ class Sight:
         return (np.isfinite(self.last) & self.floor).sum(1) / floor, self.fresh / np.maximum(self.time, 1)
 
 
+def fitness_of(lived, contact, hits, meals, close, visited, collision, hit, meal, near, explore):
+    """run's fitness from its totals so far: minutes lived (awake, with sleep) less the touching and the blows, plus the
+    hints."""
+    return (lived / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
+            + (explore * visited.sum(axis=1) if explore else 0.0))
+
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
@@ -700,6 +707,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     **({} if walls is None else {"walls": walls}),
+                    # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
+                    score=fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
+                                     meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
@@ -762,8 +772,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
                 if record != "light" or key not in ("centres", "radii"):
                     track[key].append(np.array(value).copy())
-    fitness = ((awake if sleep else lived) / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
-               + explore * visited.sum(axis=1)).reshape(b, s)
+    fitness = fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
+                         explore).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
         stats["hits"] = hits.reshape(b, s)

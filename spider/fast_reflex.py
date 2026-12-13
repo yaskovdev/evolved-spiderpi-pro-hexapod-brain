@@ -275,14 +275,15 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging, walls):
+         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging, walls, noise):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
     teacher's commands put in taught before the call, and obeys them where lead. approach: how far (m) out from a tag
     its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS). with_sleep: it
     also senses whether it is asleep and charging, and its fourth output asks to sleep (planner2d.SLEEP_INPUTS); while
-    asleep its walking commands are not obeyed, so it expects them to do nothing."""
+    asleep its walking commands are not obeyed, so it expects them to do nothing. noise (n x outputs) is added to the
+    network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -478,12 +479,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     s = w_out[r, a, 0]
                     for q in range(hidden):
                         s += w_out[r, a, q + 1] * h[r, q]
-                    command[r, a] = math.tanh(s) * stopped
+                    command[r, a] = math.tanh(s + noise[r, a]) * stopped
                 if with_sleep:
                     s = w_out[r, 3, 0]
                     for q in range(hidden):
                         s += w_out[r, 3, q + 1] * h[r, q]
-                    command[r, 3] = math.tanh(s)
+                    command[r, 3] = math.tanh(s + noise[r, 3])
             if pupil and not teacher and lead[r]:
                 for a in range(3):
                     command[r, a] = taught[r, a] * stopped
@@ -549,6 +550,7 @@ class FastReflex:
         self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
+        self.noise = np.zeros((n, 3 + self.sleep))
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
@@ -561,6 +563,6 @@ class FastReflex:
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
-             f("walls") if "walls" in o else np.zeros((len(self.h), 0)))
+             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise)
         self.flags[:2] = 1
         return self.command.copy()
