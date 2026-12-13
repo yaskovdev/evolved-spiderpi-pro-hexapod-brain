@@ -694,8 +694,11 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = agent
     elif getattr(args, "agent", "planner") in ORACLES:
         from spider import oracle
-        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent == "oracle-seen",
-                                sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent])
+        explorer = args.agent.endswith("-explorer")
+        above = getattr(args, "explore_above", None)
+        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
+                                sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
+                                explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None)
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -722,7 +725,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         refill=tuple(getattr(args, "refill", None) or REFILL), body=body,
                         apart=bool(getattr(args, "apart", False)),
                         camera_walls=bool(getattr(args, "camera_walls", False))
-                        or getattr(args, "agent", None) == "oracle-camera",
+                        or str(getattr(args, "agent", None)).startswith("oracle-camera"),
                         camera_near=bool(getattr(args, "camera_near", False)), sight=sight,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
@@ -894,7 +897,8 @@ def settings(brain, args):
 def brain_params(args):
     """A saved brain's params; 'start': the planner's hand-set weights; 'hand': the baseline's untuned rules;
     'oracle': the teacher that knows the world (spider/oracle.py); 'oracle-seen': it goes only to tags it has seen;
-    'oracle-camera', 'oracle-sonar': it also knows only the walls and posts it has felt (experiment 78)."""
+    'oracle-camera', 'oracle-sonar': it also knows only the walls and posts it has felt (experiment 78); with
+    '-explorer' after these three, it explores also while it has charge to spare (--explore-above, issue 40)."""
     if args.brain in ORACLES:
         args.agent = args.brain
         return np.zeros(1)
@@ -905,7 +909,8 @@ def brain_params(args):
 
 
 # The classical teachers (spider/oracle.py) by name, and what each knows of the walls and posts (Oracle's knows).
-ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar"}
+ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar",
+           "oracle-seen-explorer": "all", "oracle-camera-explorer": "camera", "oracle-sonar-explorer": "sonar"}
 # score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.
@@ -1187,6 +1192,9 @@ def main():
                        help="no tag in sight from another's plate (default: the run's)")
         s.add_argument("--camera-near", action="store_true", default=None,
                        help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
+        s.add_argument("--explore-above", type=float,
+                       help="an oracle's '-explorer': it explores with the battery above this share of full (default: "
+                            "spider/oracle.py's EXPLORE_ABOVE)")
         s.add_argument("--threads", type=int, help="at most that many threads (default: every core)")
         s.add_argument("--device", default="cpu",
                        help="torch's; the CPU as evolution's, since the episodes are chaotic and another device's "

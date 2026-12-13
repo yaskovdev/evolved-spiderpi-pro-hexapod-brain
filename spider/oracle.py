@@ -64,6 +64,13 @@ UNSEEN_AREA = 0.25
 UNSEEN_COST = 3.0
 SWEPT = 30
 LOOK = 1.5
+# The explorer (explore_above, issue 40): it explores with the battery above EXPLORE_ABOVE of full, and below it goes
+# to a plate and sleeps there (not waiting for LOW); it starts again only once charged (getting up, or at HIGH: charging
+# awake, it would leave at once). A wall's point it looked at more than STALE s ago counts as not looked at; a known
+# tag in its camera's view (by its map) not seen for MISSES decisions it forgets (that charger has gone dark).
+EXPLORE_ABOVE = 0.6
+STALE = 600.0
+MISSES = 3
 
 _gaps = {}
 
@@ -73,14 +80,15 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all"):
+    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
         on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command). knows: 'all' the
         walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
         free and exploring also where its sensors have not been; 'camera' also by the camera as a range finder
-        (forage2d's camera_walls; experiment 78)."""
+        (forage2d's camera_walls; experiment 78). explore_above (seen_only): an explorer that explores also when it
+        knows a plate, while its battery is above that share of full (see EXPLORE_ABOVE)."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
         self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
         self.swept, self.since_swept = {}, None
@@ -89,6 +97,9 @@ class Oracle:
         self.trail, self.backing, self.since = None, None, None
         self.waits = {}
         self.reach = {}
+        self.above, self.roaming, self.times, self.misses = explore_above, None, {}, None
+        if explore_above is not None and not self.seen_only:
+            raise ValueError("the explorer goes only to the tags it has seen (seen_only)")
 
     def world(self, k, truth):
         """Robot k's walls and posts as it knows them: a post it has not felt has radius 0."""
@@ -246,7 +257,8 @@ class Oracle:
             d = np.where(self.known, d, np.inf)
         on = d.min(axis=1) < ON * truth["pad"]
         battery, asleep = np.asarray(s["battery"]), np.asarray(s["asleep"]) > 0
-        wish = on & np.where(asleep, battery < HIGH, battery < LOW)
+        # The explorer lies down at once: what it would spend standing there it spends exploring.
+        wish = on & np.where(asleep, battery < HIGH, battery < (LOW if self.above is None else self.above))
         command[wish] = 0.0
         return np.concatenate([command, np.where(wish, 1.0, -1.0)[:, None]], axis=1)
 
@@ -264,13 +276,22 @@ class Oracle:
             self.feel(s)
         if self.seen_only and self.known is None:
             self.known, self.spin = np.zeros(truth["gone"].shape, bool), np.zeros(len(pos), int)
+        if self.above is not None and self.roaming is None:
+            self.roaming, self.misses = np.asarray(s["battery"]) >= self.above, np.zeros(truth["gone"].shape, int)
+            self.lying = np.zeros(len(pos), bool)
         for k in range(len(pos)):
             if not s["alive"][k]:
                 continue
             if self.seen_only and s["which"][k] >= 0:
                 self.known[k, s["which"][k]] = True
             if self.seen_only:
-                self.look(k, float(truth["half"][k]), truth, pos[k], heading[k])
+                self.look(k, float(truth["half"][k]), truth, pos[k], heading[k], float(s.get("time", 0.0)))
+            if self.above is not None:
+                self.unsee(k, truth, pos[k], heading[k], s["which"][k])
+                battery = float(s["battery"][k])
+                woke = self.lying[k] and not s["asleep"][k]
+                self.lying[k] = s["asleep"][k] > 0
+                self.roaming[k] = battery >= self.above and (self.roaming[k] or woke or battery >= HIGH)
             if self.backing[k] > 0:
                 self.backing[k] -= 1
                 command[k] = (0.5, -1.0, 0.0)
@@ -283,7 +304,7 @@ class Oracle:
                 there = np.nonzero(self.known[k])[0]
             else:
                 there = np.nonzero(truth["gone"][k] <= 0)[0]
-            if len(there) == 0:
+            if len(there) == 0 or self.above is not None and self.roaming[k]:
                 if self.seen_only:
                     command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
                 continue
@@ -385,8 +406,21 @@ class Oracle:
         normals = np.array([n for _, n in keys.values()]).reshape(-1, 2)
         return points, normals, reach
 
-    def look(self, k, half, truth, pos, heading):
-        """Marks the wall's points its camera sees now as looked at."""
+    def unsee(self, k, truth, pos, heading, which):
+        """The explorer forgets a known tag its camera should see now (by its map) but has not for MISSES decisions:
+        that charger has gone dark."""
+        known = np.nonzero(self.known[k])[0]
+        if len(known) == 0:
+            return
+        ok, direction = self.visible(pos[None], truth["tags"][k, known], truth["normals"][k, known],
+                                     *self.world(k, truth))
+        view = ok[:, 0] & (np.abs(np.vectorize(wrap, otypes=[float])(direction[:, 0] - heading)) < forage2d.FIELD)
+        missed = view & (which < 0)
+        self.misses[k, known] = np.where(missed, self.misses[k, known] + 1, 0)
+        self.known[k] &= self.misses[k] < MISSES
+
+    def look(self, k, half, truth, pos, heading, now=0.0):
+        """Marks the wall's points its camera sees now as looked at (the explorer: for STALE s)."""
         version = 0 if self.version is None else int(self.version[k])
         if k not in self.looked or self.looked[k][0] != (round(half, 3), version):
             if os.environ.get("SPIDER_FLAT"):
@@ -394,16 +428,24 @@ class Oracle:
                 self.reach[k] = reach
             else:
                 points, normals = self.wall(half)
-            looked = np.zeros(len(points), bool)
+            looked, times = np.zeros(len(points), bool), np.full(len(points), -np.inf)
             if k in self.looked and self.looked[k][0][0] == round(half, 3) and len(points):
                 # Its map grew: what it had looked at stays looked at.
                 _, before, normals_before, looked_before = self.looked[k]
                 was = {self.key(p, q, half) for p, q, l in zip(before, normals_before, looked_before) if l}
                 looked = np.array([self.key(p, q, half) in was for p, q in zip(points, normals)], bool)
+                if self.above is not None:
+                    when = {self.key(p, q, half): t for p, q, t in zip(before, normals_before, self.times[k])}
+                    times = np.array([when.get(self.key(p, q, half), -np.inf) for p, q in zip(points, normals)])
             self.looked[k] = ((round(half, 3), version), points, normals, looked)
+            self.times[k] = times
         _, points, normals, looked = self.looked[k]
         ok, direction = self.visible(pos[None], points, normals, *self.world(k, truth))
-        looked |= ok[:, 0] & (np.abs(np.vectorize(wrap, otypes=[float])(direction[:, 0] - heading)) < forage2d.FIELD)
+        now_seen = ok[:, 0] & (np.abs(np.vectorize(wrap, otypes=[float])(direction[:, 0] - heading)) < forage2d.FIELD)
+        looked |= now_seen
+        if self.above is not None:
+            self.times[k][now_seen] = now
+            looked[:] = now - self.times[k] < STALE
 
     @staticmethod
     def key(point, normal, half):
@@ -425,9 +467,9 @@ class Oracle:
         return np.floor(cells * GRID ** 2 / UNSEEN_AREA)
 
     def explore(self, k, half, truth, pos, heading, stuck):
-        """Seen_only with no known plate it can reach: on to the point with room that shows the most of the walls'
-        stretches it has not looked at for the way there, turning to them there; once it has looked everywhere, all
-        over again (the tags move)."""
+        """Seen_only with no known plate it can reach (the explorer: also with charge to spare): on to the point with
+        room that shows the most of the walls' stretches it has not looked at for the way there, turning to them there;
+        once it has looked everywhere, all over again (the tags move)."""
         centres, radii = self.world(k, truth)
         _, points, normals, looked = self.looked[k]
         bad = self.visited.setdefault(k, set())
@@ -471,6 +513,8 @@ class Oracle:
                 gain = (ok & ~looked[:, None]).sum(0) + self.unseen_near(k, half, spots)
                 if gain.max() == 0:
                     looked[:] = False
+                    if self.above is not None:
+                        self.times[k][:] = -np.inf
                     continue
                 value = gain / (np.hypot(*(spots - pos).T) + 1.0)
                 best = int(np.argmax(value))
