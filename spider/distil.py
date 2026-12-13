@@ -58,7 +58,8 @@ class Recorder:
 
 def episodes(model, params, rules, seeds, share, args, rng):
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
-                       rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden)
+                       rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
+                       occlude=bool(getattr(args, "occlude", False)))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)

@@ -14,7 +14,7 @@ from numba import njit, prange
 
 from spider import forage2d, planner2d
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
-                              NEAR_SCALE, NOTICE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
+                              NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
                               TAG_LIMIT, UNLOOKED)
 
 CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
@@ -41,7 +41,6 @@ def cell(x, y):
 # The way: cells the map holds as OCCUPIED as one echo, grown by INFLATE cells (the body), cost PENALTY times as much to
 # cross (not forbidden: the map is often wrong, and a robot inside one must still get out). The way's first steps: the
 # farthest of its first AHEAD cells in a straight clear line.
-OBSTACLE = 1.0
 INFLATE = 2
 PENALTY = 20.0
 AHEAD = 15
@@ -403,6 +402,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     if inside and looked[r, k] == 0:
                         looked[r, k] = 1.0
                         counts[r, (k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
+                    if flags[3] == 1 and inside and grid[r, k] > OBSTACLE:
+                        break
             for b in range(BLOCKS * BLOCKS):
                 if counts[r, b] < UNLOOKED * BLOCK * BLOCK:
                     d = math.sqrt((blocks[b // BLOCKS] - px) ** 2 + (blocks[b % BLOCKS] - py) ** 2)
@@ -485,12 +486,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None):
+    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
         whose commands the caller puts in taught before every call). hidden: the network's units, if
-        known (else read from the params' number, see planner2d.layout)."""
+        known (else read from the params' number, see planner2d.layout). occlude: the camera's look stops at what
+        the map holds as an obstacle (see planner2d.Reflex.nearest_frontier)."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
@@ -523,7 +525,7 @@ class FastReflex:
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
-        self.battery, self.flags = np.zeros(n), np.zeros(3, np.int64)
+        self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
 

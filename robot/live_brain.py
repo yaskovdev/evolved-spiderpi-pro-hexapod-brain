@@ -117,7 +117,8 @@ def main():
     dock_out = world.get("dock_out") or forage2d.DOCK
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
-    brain = planner2d.make_reflex(model, params, 1, life, hidden=world.get("hidden"))
+    brain = planner2d.make_reflex(model, params, 1, life, hidden=world.get("hidden"),
+                                 occlude=bool(world.get("occlude")))
 
     body = Body(args.robot, args.port)
     pose = Pose()

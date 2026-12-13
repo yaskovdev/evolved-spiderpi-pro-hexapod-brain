@@ -52,6 +52,9 @@ CELL = 0.1
 EXTENT = float(os.environ.get("SPIDER_EXTENT") or (15.2 if os.environ.get("SPIDER_FLAT") else 2.8))
 GRID = round(2 * EXTENT / CELL)
 FREE, OCCUPIED, LIMIT = -0.4, 2.0, 4.0
+# A cell the map holds as more than this is an obstacle (OCCUPIED: one echo): the way goes round it, the camera
+# stops at it.
+OBSTACLE = 1.0
 HORIZON = 8
 SAMPLES = 128
 NOISE = 0.6
@@ -549,8 +552,9 @@ class Reflex(Planner):
     forgetting too.
     """
 
-    def __init__(self, model, params, copies, life, device="cpu", hidden=None):
+    def __init__(self, model, params, copies, life, device="cpu", hidden=None, occlude=False):
         params = np.asarray(params)
+        self.occlude = occlude
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
         self.frontier, self.path, self.forgetting, hidden, near, sleep = layout(params.shape[1], hidden)
         if near or sleep:
@@ -575,7 +579,9 @@ class Reflex(Planner):
 
     def nearest_frontier(self, pos, heading):
         """Marks what the camera looks at now (its field to its reach, through anything: looking at a wall checks it
-        for tags) and gives whether a frontier is left, the distance to the nearest and its bearing."""
+        for tags; with occlude only up to and with the first cell its map holds as an obstacle, not the room behind it)
+        and gives whether a frontier is
+        left, the distance to the nearest and its bearing."""
         n = len(pos)
         angles = heading[:, None] + torch.linspace(-forage2d.FIELD, forage2d.FIELD, 7, device=self.device)
         eye = pos + forage2d.CAMERA_X * torch.stack([torch.cos(heading), torch.sin(heading)], -1)
@@ -583,8 +589,9 @@ class Reflex(Planner):
         points = eye[:, None, None] + steps[None, None, :, None] * \
             torch.stack([torch.cos(angles), torch.sin(angles)], -1)[:, :, None]
         index, inside = self.cells(points.reshape(n, -1, 2))
-        self.looked.scatter_(1, index, torch.maximum(self.looked.gather(1, index), inside.float()))
-        b = GRID // BLOCK
+        wall = ((self.grid.gather(1, index) > OBSTACLE) & inside).reshape(n, len(angles[0]), -1).int()
+        seen = (wall.cumsum(-1) - wall == 0).reshape(n, -1) | (not self.occlude)
+        self.looked.scatter_(1, index, torch.maximum(self.looked.gather(1, index), (inside & seen).float()))
         share = (self.summing @ self.looked.reshape(n, GRID, GRID) @ self.summing.T).reshape(n, -1) / BLOCK ** 2
         d = torch.linalg.norm(self.blocks[None] - pos[:, None], dim=-1)
         d = torch.where(share < UNLOOKED, d, torch.full_like(d, 1e3))
@@ -652,20 +659,20 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
-def make_reflex(model, params, copies, life, device="cpu", hidden=None):
+def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
-    only the compiled one has."""
+    only the compiled one has. occlude: see Reflex.nearest_frontier."""
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
-            return FastReflex(model, params, copies, life, hidden=hidden)
+            return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude)
         except ImportError:
             pass
-    return Reflex(model, params, copies, life, device, hidden)
+    return Reflex(model, params, copies, life, device, hidden, occlude)
 
 
 def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forget=False):
@@ -690,7 +697,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
-                              getattr(args, "hidden", None))
+                              getattr(args, "hidden", None),
+                              bool(getattr(args, "occlude", False)))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -1054,6 +1062,9 @@ def main():
     e.add_argument("--collision-from", type=float, default=0.1, help="with --collision-ramp, the price at first")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
+    e.add_argument("--occlude", action="store_true",
+                   help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle (not "
+                        "through walls into the next room)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
