@@ -1,0 +1,278 @@
+{
+ "about": "A flat of two rooms (50.6 m2 + balcony 7.2 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm); furniture that moves is left out. Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall.",
+ "outline": [
+  [
+   10.16,
+   8.08
+  ],
+  [
+   10.16,
+   1.98
+  ],
+  [
+   8.33,
+   1.98
+  ],
+  [
+   8.33,
+   1.47
+  ],
+  [
+   5.86,
+   1.47
+  ],
+  [
+   5.86,
+   0
+  ],
+  [
+   3.29,
+   0
+  ],
+  [
+   3.29,
+   0.6
+  ],
+  [
+   2.69,
+   0.6
+  ],
+  [
+   2.69,
+   1.42
+  ],
+  [
+   2.31,
+   1.42
+  ],
+  [
+   2.31,
+   0.23
+  ],
+  [
+   0,
+   0.23
+  ],
+  [
+   0,
+   3.48
+  ],
+  [
+   2.31,
+   3.48
+  ],
+  [
+   2.31,
+   3.27
+  ],
+  [
+   2.69,
+   3.27
+  ],
+  [
+   2.69,
+   8.08
+  ]
+ ],
+ "walls": [
+  [
+   6.6,
+   4.55,
+   6.73,
+   8.08
+  ],
+  [
+   6.73,
+   4.55,
+   7.38,
+   4.65
+  ],
+  [
+   8.32,
+   4.54,
+   10.16,
+   4.65
+  ],
+  [
+   8.32,
+   3.58,
+   8.43,
+   4.54
+  ],
+  [
+   8.32,
+   1.98,
+   8.43,
+   2.79
+  ],
+  [
+   5.85,
+   1.47,
+   5.95,
+   3.54
+  ],
+  [
+   5.95,
+   3.44,
+   6.73,
+   3.54
+  ],
+  [
+   5.95,
+   2.23,
+   6.6,
+   2.38
+  ],
+  [
+   2.31,
+   2.44,
+   2.69,
+   3.27
+  ]
+ ],
+ "doors": [
+  {
+   "name": "bedroom",
+   "box": [
+    7.38,
+    4.55,
+    8.32,
+    4.65
+   ]
+  },
+  {
+   "name": "bathroom",
+   "box": [
+    8.32,
+    2.79,
+    8.43,
+    3.58
+   ]
+  },
+  {
+   "name": "balcony",
+   "box": [
+    2.31,
+    1.42,
+    2.69,
+    2.44
+   ]
+  }
+ ],
+ "fixtures": [
+  {
+   "name": "fridge",
+   "box": [
+    3.29,
+    0,
+    3.92,
+    0.6
+   ]
+  },
+  {
+   "name": "kitchen counter",
+   "box": [
+    3.92,
+    0,
+    5.24,
+    0.6
+   ]
+  },
+  {
+   "name": "kitchen counter",
+   "box": [
+    5.24,
+    0,
+    5.85,
+    2.72
+   ]
+  },
+  {
+   "name": "tall kitchen unit",
+   "box": [
+    5.95,
+    1.47,
+    6.6,
+    2.23
+   ]
+  },
+  {
+   "name": "shower",
+   "box": [
+    9.24,
+    1.98,
+    10.16,
+    2.9
+   ]
+  },
+  {
+   "name": "toilet",
+   "box": [
+    8.67,
+    1.98,
+    9.01,
+    2.65
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    8.63,
+    4.07,
+    9.22,
+    4.54
+   ]
+  },
+  {
+   "name": "washing machine",
+   "box": [
+    9.54,
+    3.96,
+    10.16,
+    4.54
+   ]
+  }
+ ],
+ "rooms": [
+  {
+   "name": "living room",
+   "area": 28.1,
+   "at": [
+    4.3,
+    5.5
+   ]
+  },
+  {
+   "name": "bedroom",
+   "area": 11.6,
+   "at": [
+    8.4,
+    6.5
+   ]
+  },
+  {
+   "name": "hall",
+   "area": 6.5,
+   "at": [
+    7.4,
+    3
+   ]
+  },
+  {
+   "name": "bathroom",
+   "area": 4.4,
+   "at": [
+    9.3,
+    3.4
+   ]
+  },
+  {
+   "name": "balcony",
+   "area": 7.2,
+   "at": [
+    1.15,
+    1.8
+   ]
+  }
+ ]
+}

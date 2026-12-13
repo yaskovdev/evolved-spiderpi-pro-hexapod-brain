@@ -1,0 +1,310 @@
+{
+ "about": "A flat of three rooms (66.5 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm); furniture that moves is left out. Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall.",
+ "outline": [
+  [
+   10.52,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   6.25
+  ],
+  [
+   2.04,
+   6.25
+  ],
+  [
+   2.04,
+   6.75
+  ],
+  [
+   5.19,
+   6.75
+  ],
+  [
+   5.19,
+   6.3
+  ],
+  [
+   5.77,
+   6.3
+  ],
+  [
+   5.77,
+   6.75
+  ],
+  [
+   10.52,
+   6.75
+  ]
+ ],
+ "walls": [
+  [
+   0,
+   3.61,
+   2.08,
+   3.73
+  ],
+  [
+   3.02,
+   0,
+   3.14,
+   3.71
+  ],
+  [
+   3.14,
+   3.61,
+   4.94,
+   3.71
+  ],
+  [
+   5.83,
+   3.61,
+   6.66,
+   3.71
+  ],
+  [
+   6.53,
+   0,
+   6.66,
+   3.61
+  ],
+  [
+   1.76,
+   3.73,
+   1.88,
+   4.81
+  ],
+  [
+   1.76,
+   5.61,
+   1.88,
+   6.25
+  ],
+  [
+   3.17,
+   4.8,
+   3.98,
+   4.93
+  ],
+  [
+   3.87,
+   4.93,
+   3.98,
+   6.75
+  ],
+  [
+   3.98,
+   4.8,
+   4.34,
+   4.92
+  ],
+  [
+   5.18,
+   4.8,
+   5.29,
+   6.3
+  ],
+  [
+   5.29,
+   4.8,
+   5.78,
+   4.92
+  ],
+  [
+   6.63,
+   4.8,
+   6.75,
+   6.75
+  ],
+  [
+   6.75,
+   4.8,
+   7.39,
+   4.9
+  ]
+ ],
+ "doors": [
+  {
+   "name": "bathroom",
+   "box": [
+    1.76,
+    4.81,
+    1.88,
+    5.61
+   ]
+  },
+  {
+   "name": "bedroom",
+   "box": [
+    2.08,
+    3.61,
+    3.02,
+    3.71
+   ]
+  },
+  {
+   "name": "bedroom 2",
+   "box": [
+    4.94,
+    3.61,
+    5.83,
+    3.71
+   ]
+  },
+  {
+   "name": "utility room",
+   "box": [
+    4.34,
+    4.8,
+    5.18,
+    4.92
+   ]
+  },
+  {
+   "name": "WC",
+   "box": [
+    5.78,
+    4.8,
+    6.63,
+    4.92
+   ]
+  }
+ ],
+ "fixtures": [
+  {
+   "name": "bath",
+   "box": [
+    0,
+    3.73,
+    1.73,
+    4.49
+   ]
+  },
+  {
+   "name": "washing machine",
+   "box": [
+    0,
+    5.62,
+    0.63,
+    6.25
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    0.95,
+    5.74,
+    1.55,
+    6.25
+   ]
+  },
+  {
+   "name": "washing machine",
+   "box": [
+    4.5,
+    6.23,
+    5.1,
+    6.75
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    5.27,
+    5.21,
+    5.68,
+    5.61
+   ]
+  },
+  {
+   "name": "toilet",
+   "box": [
+    5.99,
+    6.2,
+    6.45,
+    6.75
+   ]
+  },
+  {
+   "name": "fridge",
+   "box": [
+    6.75,
+    4.9,
+    7.39,
+    6.1
+   ]
+  },
+  {
+   "name": "kitchen counter",
+   "box": [
+    6.75,
+    6.1,
+    9.3,
+    6.75
+   ]
+  }
+ ],
+ "rooms": [
+  {
+   "name": "living room",
+   "area": 25.8,
+   "at": [
+    8.5,
+    3
+   ]
+  },
+  {
+   "name": "hall",
+   "area": 8.9,
+   "at": [
+    2.8,
+    5.5
+   ]
+  },
+  {
+   "name": "bathroom",
+   "area": 4.3,
+   "at": [
+    0.9,
+    5
+   ]
+  },
+  {
+   "name": "utility room",
+   "area": 2.2,
+   "at": [
+    4.6,
+    5.6
+   ]
+  },
+  {
+   "name": "WC",
+   "area": 2.2,
+   "at": [
+    5.95,
+    5.3
+   ]
+  },
+  {
+   "name": "bedroom",
+   "area": 10.8,
+   "at": [
+    1.5,
+    1.8
+   ]
+  },
+  {
+   "name": "bedroom 2",
+   "area": 12.3,
+   "at": [
+    4.8,
+    1.8
+   ]
+  }
+ ]
+}

@@ -4,6 +4,7 @@ under the dock's still, correcting the gait's drift. What no brain can do (it se
 the ceiling of the world, and its moves are what a student (spider.distil) can copy."""
 import heapq
 import math
+import os
 
 import numpy as np
 
@@ -50,6 +51,8 @@ LOOK_ROOM = 0.12
 LOW = 0.1
 HIGH = 0.95
 
+_gaps = {}
+
 
 def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
@@ -66,10 +69,21 @@ class Oracle:
         self.fields = {}
         self.trail, self.backing, self.since = None, None, None
         self.waits = {}
+        self.reach = {}
 
     @staticmethod
     def gaps(half, centres, radii):
-        """The grid's size and every cell's room (m) to the nearest wall or post."""
+        """The grid's size and every cell's room (m) to the nearest wall or post (kept: a flat's thousand posts take
+        a second)."""
+        key = (round(float(half), 3), np.asarray(centres).tobytes(), np.asarray(radii).tobytes())
+        if key not in _gaps:
+            if len(_gaps) > 64:
+                _gaps.clear()
+            _gaps[key] = Oracle._gaps(half, centres, radii)
+        return _gaps[key]
+
+    @staticmethod
+    def _gaps(half, centres, radii):
         size = int(math.ceil(2 * half / GRID)) + 1
         xs = -half + GRID * np.arange(size)
         x, y = np.meshgrid(xs, xs, indexing="ij")
@@ -244,10 +258,46 @@ class Oracle:
                 ok &= np.linalg.norm(closest - c, axis=2) >= r
         return ok, np.arctan2(v[..., 1], v[..., 0])
 
+    def surfaces(self, half, centres, radii, pos):
+        """In a flat (spider/flat.py), where a tag may be: the walls' faces with a plate the robot can get to, one
+        point every SEGMENT m, normals along the room's gradient (the flat's own list of places is not in the episode's
+        truth; these are the same faces, give or take a few cm), and which cells it can get to."""
+        size, gap = self.gaps(half, centres, radii)
+        dist, _, _ = self.field(half, centres, radii, pos)
+        reach = dist < BLOCKED * GRID
+        gx, gy = np.gradient(gap, GRID)
+        xs = -half + GRID * np.arange(size)
+        x, y = np.meshgrid(xs, xs, indexing="ij")
+        skin = (gap > 0) & (gap <= GRID) & (half - np.maximum(np.abs(x), np.abs(y)) > 2 * GRID)
+        i, j = np.nonzero(skin)
+        keys = {}
+        for a, b in zip(i, j):
+            n = np.array([gx[a, b], gy[a, b]])
+            if np.linalg.norm(n) < 0.5:
+                continue
+            n = n / np.linalg.norm(n)
+            # Just off the wall's face: on it, its own posts would hide it from the camera.
+            point = np.array([x[a, b], y[a, b]]) - (gap[a, b] - 0.02) * n
+            # Its plate (as flat's, 0.42 m out) where the robot can get to.
+            pa, pb = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in point + 0.42 * n)
+            if not reach[pa, pb]:
+                continue
+            # One point per SEGMENT-wide block and facing (both faces of a wall are different places).
+            key = (int((point[0] + half) // SEGMENT), int((point[1] + half) // SEGMENT),
+                   int(round(math.atan2(n[1], n[0]) / (math.pi / 2))) % 4)
+            keys.setdefault(key, (point, n))
+        points = np.array([p for p, _ in keys.values()])
+        normals = np.array([n for _, n in keys.values()])
+        return points, normals, reach
+
     def look(self, k, half, truth, pos, heading):
         """Marks the wall's points its camera sees now as looked at."""
         if k not in self.looked or self.looked[k][0] != round(half, 3):
-            points, normals = self.wall(half)
+            if os.environ.get("SPIDER_FLAT"):
+                points, normals, reach = self.surfaces(half, truth["centres"][k], truth["radii"][k], pos)
+                self.reach[k] = reach
+            else:
+                points, normals = self.wall(half)
             self.looked[k] = (round(half, 3), points, normals, np.zeros(len(points), bool))
         _, points, normals, looked = self.looked[k]
         ok, direction = self.visible(pos[None], points, normals, truth["centres"][k], truth["radii"][k])
@@ -289,7 +339,8 @@ class Oracle:
                         off = np.where(part >= CLEAR + LOOK_ROOM, np.hypot(ci - (cells - 1) / 2, cj - (cells - 1) / 2),
                                        np.inf)
                         a, b = np.unravel_index(np.argmin(off), off.shape)
-                        if (bi, bj) not in bad and off[a, b] < np.inf:
+                        if (bi, bj) not in bad and off[a, b] < np.inf and (
+                                k not in self.reach or self.reach[k][bi + a, bj + b]):
                             spots.append((-half + GRID * (bi + a), -half + GRID * (bj + b)))
                             keys.append((bi, bj))
                 if not spots:
