@@ -275,7 +275,7 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging):
+         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging, walls):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -289,7 +289,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     for r in prange(n):
         px, py, hd = pos[r, 0], pos[r, 1], heading[r]
         cos_h, sin_h = math.cos(hd), math.sin(hd)
-        touched = np.empty(TOUCHED, np.int64)
+        touched = np.empty(TOUCHED + walls.shape[1] * (CAMERA_STEPS + 1), np.int64)
         t_count = 0
         # The surprise: the gains learn the body, and a move much shorter than expected marks what was in the way.
         if has_expected:
@@ -329,6 +329,24 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 grid[r, k] += OCCUPIED
                 touched[t_count] = k
                 t_count += 1
+        # The camera as a range finder (forage2d.wall_ranges, experiment 77): like the sonar's, along each of its rays.
+        ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
+        for ray in range(walls.shape[1]):
+            a = hd - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
+            for q in range(CAMERA_STEPS):
+                d = q * (CELL / 2)
+                if d < walls[r, ray] - CELL:
+                    k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
+                    if inside:
+                        grid[r, k] += FREE
+                        touched[t_count] = k
+                        t_count += 1
+            if walls[r, ray] < forage2d.WALL_REACH - 0.01:
+                k, inside = cell(ex + walls[r, ray] * math.cos(a), ey + walls[r, ray] * math.sin(a))
+                if inside:
+                    grid[r, k] += OCCUPIED
+                    touched[t_count] = k
+                    t_count += 1
         # Where it stands is free.
         for ax, ay in ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
             k, inside = cell(px + ax * (RADIUS - CELL), py + ay * (RADIUS - CELL))
@@ -539,6 +557,7 @@ class FastReflex:
              self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier, self.path, self.rules, *self.model,
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
-             f("charging") if "charging" in o else np.zeros(len(self.h)))
+             f("charging") if "charging" in o else np.zeros(len(self.h)),
+             f("walls") if "walls" in o else np.zeros((len(self.h), 0)))
         self.flags[:2] = 1
         return self.command.copy()

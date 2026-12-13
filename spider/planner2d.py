@@ -604,6 +604,8 @@ class Reflex(Planner):
     def __call__(self, o):
         dev = self.device
         n = len(o["pos"])
+        if "walls" in o:
+            raise NotImplementedError("the camera's walls (--camera-walls) are only the compiled reflex's")
         pos = torch.tensor(o["pos"], dtype=torch.float32, device=dev)
         heading = torch.tensor(o["heading"], dtype=torch.float32, device=dev)
         temperature = torch.tensor(o["temperature"], dtype=torch.float32, device=dev)
@@ -719,6 +721,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         real=bool(getattr(args, "real", False)), reserve=getattr(args, "reserve", None),
                         refill=tuple(getattr(args, "refill", None) or REFILL), body=body,
                         apart=bool(getattr(args, "apart", False)),
+                        camera_walls=bool(getattr(args, "camera_walls", False)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -1062,6 +1065,9 @@ def main():
     e.add_argument("--collision-from", type=float, default=0.1, help="with --collision-ramp, the price at first")
     e.add_argument("--frontier", action="store_true",
                    help="reflex: also senses the nearest block of the map the camera has hardly looked at")
+    e.add_argument("--camera-walls", action="store_true",
+                   help="reflex: its camera also gives how far the walls are across its field, put in its map as the "
+                        "sonar's echoes are (forage2d.wall_ranges; experiment 77)")
     e.add_argument("--occlude", action="store_true",
                    help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle (not "
                         "through walls into the next room)")

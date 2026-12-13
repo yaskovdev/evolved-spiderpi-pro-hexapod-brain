@@ -349,12 +349,32 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
     return np.concatenate([ours.ravel(), out.ravel()])
 
 
+# The camera as a range finder (experiment 77: what knowing the walls in sight would be worth, before measuring whether
+# the real camera can tell them, e.g. by where the floor meets the wall): WALL_RAYS rays across its FIELD, each the
+# distance to the nearest wall or obstacle up to WALL_REACH (m; beyond: WALL_REACH, nothing), off by WALL_NOISE of it.
+WALL_RAYS = 7
+WALL_REACH = REACH
+WALL_NOISE = 0.05
+
+
+def wall_ranges(discs, rng):
+    """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none)."""
+    n = len(discs.pos)
+    heading = np.asarray(discs.heading, float)
+    out = np.empty((n, WALL_RAYS))
+    for k, a in enumerate(np.linspace(-FIELD, FIELD, WALL_RAYS)):
+        best = world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n)) \
+            if world2d.fast2d is None else world2d.fast2d.sonar(discs.pos, heading + a, discs.half, discs.centres,
+                                                                discs.radii, np.zeros(n))
+        out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
+    return np.clip(out, 0.02, WALL_REACH)
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
-        reserve=None, refill=(600.0, 1200.0), body=None, apart=False):
+        reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -395,6 +415,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     body: makes the robot's body instead of world2d.Discs, called as Discs is (spider/body3d.py: the six-legged
     robot in MuJoCo); the world around it stays this one.
     apart: no tag in sight from another's plate (see world).
+    camera_walls: the agent also gets walls, how far (m) the walls and obstacles are along WALL_RAYS rays across the
+    camera's field (see wall_ranges; experiment 77).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -525,6 +547,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
+            walls = wall_ranges(discs, rng) if camera_walls else None
             seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
             if explore:
@@ -590,6 +613,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
+                    **({} if walls is None else {"walls": walls}),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
