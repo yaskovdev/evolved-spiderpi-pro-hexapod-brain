@@ -178,11 +178,16 @@ def wait(pid, args, threads):
                 mine.unlink()
                 break
         if not said:
-            print(f"=== waiting for {takes} threads: {busy} of {whole} busy, {len(ahead)} runs ahead", flush=True)
+            before = counted(len(ahead), "run")
+            print(f"=== waiting for {counted(takes, 'thread')}: {busy} of {whole} busy, {before} ahead", flush=True)
             said = True
         time.sleep(POLL)
     if said:
         print(f"=== waited {(time.time() - since) / 60:.0f} min", flush=True)
+
+
+def counted(number, thing):
+    return f"{number} {thing}{'s' * (number != 1)}"
 
 
 def status():
@@ -190,7 +195,7 @@ def status():
     _, whole, known, let_in, others = look()
     waiting = [r for r in known if r["kind"] == "wait"]
     busy = let_in + others
-    line = f"threads: {busy} of {whole} busy ({others} outside the gate), {len(waiting)} runs waiting"
+    line = f"threads: {busy} of {whole} busy ({others} outside the gate), {counted(len(waiting), 'run')} waiting"
     return line + (f" for {sum(r['threads'] or whole for r in waiting)}" if waiting else ""), waiting
 
 
@@ -211,7 +216,7 @@ def main(argv):
         wait(pid, rest, threads)
     else:
         threads = threads or need(job(rest))
-        print(f"{threads} thread{'s' * (threads > 1)}" if threads else "every core")
+        print(counted(threads, "thread") if threads else "every core")
 
 
 if __name__ == "__main__":
