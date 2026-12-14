@@ -4,15 +4,27 @@
 # on it (an agent's background command) learns at once that a machine needs attention: a run to fetch and score, a free
 # machine to fill. Polls every 2 minutes. Hosts are mac and ssh names of the PCs (default mac pc1 pc2); leave out a
 # machine that is meant to stay idle. Work run outside pueue is invisible to it, so queue everything (pc/submit.sh).
+# Tasks labelled <job>-<number> are parts of one job (a score split into parts; so never end a run's name in a bare
+# number): they end together, reported as <highest task id>:<job>-* once all have ended, but a failed part at once.
 hosts=${@:-mac pc1 pc2}
 ended() {
   if [[ $1 == mac ]]; then pueue status --json 2>/dev/null
   else ssh -o BatchMode=yes -o ConnectTimeout=8 "$1" 'wsl -d Ubuntu-22.04 --cd ~ -- .local/bin/pueue status --json' 2>/dev/null
   fi | python3 -c '
-import json, sys
+import json, re, sys
 tasks = json.load(sys.stdin)["tasks"]
 busy = any(s in t["status"] for t in tasks.values() for s in ("Running", "Queued", "Paused", "Stashed", "Locked"))
-print(" ".join([k + ":" + (t.get("label") or k) for k, t in tasks.items() if "Done" in t["status"]] + ([] if busy else ["idle"])))' 2>/dev/null || echo "-"
+ended, jobs = [], {}
+for k, t in tasks.items():
+    label, status = t.get("label") or k, t["status"]
+    done = "Done" in status
+    part = re.fullmatch(r"(.+)-[0-9]+", label)
+    if part:
+        jobs.setdefault(part[1], []).append((int(k), done))
+    if done and (not part or (status["Done"] if isinstance(status, dict) else t).get("result") != "Success"):
+        ended.append(k + ":" + label)
+ended += [f"{max(parts)[0]}:{job}-*" for job, parts in jobs.items() if all(done for _, done in parts)]
+print(" ".join(ended + ([] if busy else ["idle"])))' 2>/dev/null || echo "-"
 }
 hosts=($hosts)
 start=(); silent=()
