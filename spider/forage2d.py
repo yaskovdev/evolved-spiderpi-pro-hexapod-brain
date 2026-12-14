@@ -742,9 +742,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
                                meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it,
-                    # but for the plates of the tags it knows from the start (known).
+                    # but for the plates of the tags it knows from the start (known). relit: the longest (s) a charger
+                    # emptied stays dark (the slowest refill's REAPPEAR).
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
-                               gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
+                               gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still,
+                               relit=REAPPEAR * refill[1] if reserve is not None else np.inf))), float)
             bumped[:] = False
             if sleep:
                 wish = command[:, 3] > 0 if command.shape[1] > 3 else np.zeros(n, bool)

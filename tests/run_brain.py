@@ -1,7 +1,7 @@
 """Runs a brain for the tests in a process of its own (the map's size is fixed when spider is imported: SPIDER_FLAT),
-printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'parity',
-'knows', 'remembers' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs in), seconds,
-seeds and set (args to override)."""
+printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'stats',
+'parity', 'knows', 'remembers' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs
+in), seconds, seeds and set (args to override)."""
 import argparse
 import json
 import sys
@@ -25,6 +25,11 @@ def main():
     seeds = job["seeds"]
     if job["what"] == "fitness":
         result = np.asarray(planner2d.run(model, params, seeds, args)[0]).ravel().tolist()
+    elif job["what"] == "stats":
+        # forage2d.run's stats of each episode (e.g. awake and asleep: how long it lived).
+        stats = {}
+        planner2d.run(model, params, seeds, args, stats=stats)
+        result = {key: np.asarray(value).ravel().tolist() for key, value in stats.items()}
     elif job["what"] == "parity":
         from spider.fast_reflex import FastReflex
         params = np.atleast_2d(params)

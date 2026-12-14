@@ -78,5 +78,15 @@ def test_knows_every_charger_from_the_start(brain):
     assert known == 4 and off < 1e-9
 
 
+def test_harvester_waits_for_its_dark_charger():
+    # Issue 46: its only charger emptied, a harvesting resident sleeps on it till it lights up again; it used to explore
+    # till its battery was empty (at about 250 s here).
+    stats = run("worlds/flat.json", what="stats", brain="oracle-seen", world=FLAT, seconds=400,
+                seeds=[2000001, 2000002],
+                set={"fitness": "energy", "refill": [1200, 2400], "know_chargers": 1.0, "foods": 1, "life": 300})
+    assert stats["darks"] == [1.0, 1.0] and stats["sleeps"] == [1.0, 1.0]
+    assert [a + b for a, b in zip(stats["awake"], stats["asleep"])] == pytest.approx([400.0, 400.0])
+
+
 FLAT_PIN = [12.650000000001734, 10.481754268590462]
 ORACLE_PIN = [9.016666666667573]

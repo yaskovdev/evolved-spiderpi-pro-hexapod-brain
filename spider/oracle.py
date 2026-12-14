@@ -67,8 +67,9 @@ LOOK = 1.5
 # The explorer (explore_above, issue 40): it explores with the battery above EXPLORE_ABOVE of full, and below it goes
 # to a plate and sleeps there (not waiting for LOW); it starts again only once charged (getting up, or at HIGH: charging
 # awake, it would leave at once). A wall's point it looked at more than STALE s ago counts as not looked at; a known
-# tag in its camera's view (by its map) not seen for MISSES decisions it forgets (that charger has gone dark). Its
-# control (roam False, "settled") does all that but explores only when it knows no plate it can reach, as the oracle.
+# tag in its camera's view (by its map) not seen for MISSES decisions it forgets (that charger has gone dark;
+# harvesting, it counts it dark). Its control (roam False, "settled") does all that but explores only when it knows no
+# plate it can reach, as the oracle.
 EXPLORE_ABOVE = 0.6
 STALE = 600.0
 MISSES = 3
@@ -85,7 +86,7 @@ class Oracle:
                  harvest=False, camp=False):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen (and those forage2d.run's known gives it from the start: a resident, experiment 90), forgets
-        one it finds gone when it gets there, and else explores (see explore). sleep: the
+        one it finds gone when it gets there (harvesting: see below), and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
         on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command). knows: 'all' the
         walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
@@ -98,13 +99,18 @@ class Oracle:
         control: the same but exploring only when it knows no plate it can reach. harvest (with sleep; the score is
         the energy gained, issue 45): it lies down on a plate it gets to at once and sleeps there till the plate goes
         dark (the battery full, the rest goes to the offspring); knowing every plate (not seen_only) and none lit, it
-        sleeps where it is till one lights up. camp (with sleep): it lies down on the first plate it gets to and never
-        gets up, charging whenever that plate is lit (issue 45's baseline)."""
+        sleeps where it is till one lights up. Seen_only, it remembers since when a plate it found dark (getting there,
+        or the explorer missing its tag) has been dark and counts it lit again once seen lit or dark so long it must
+        have relit (forage2d's relit: so no trip is wasted, and no plate is full yet); with every plate it knows dark,
+        it sleeps on the nearest (it charges when that plate lights up) and gets up when another counts lit (issue
+        46). camp (with sleep): it lies down on the first plate it gets to and never gets up, charging whenever that
+        plate is lit (issue 45's baseline)."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
         self.harvest, self.camp = harvest, camp
         self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
         self.swept, self.since_swept = {}, None
         self.known, self.visited, self.goal, self.spin, self.looked = None, {}, {}, None, {}
+        self.dark, self.waiting = None, None
         self.fields = {}
         self.trail, self.backing, self.since = None, None, None
         self.waits = {}
@@ -292,17 +298,19 @@ class Oracle:
         truth = s["truth"]
         lit = truth["gone"] <= 0
         # On a plate it can charge at: one there, and (seen_only) known; the camper's own plate even while dark.
-        d = np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2)
-        if not self.camp:
-            d = np.where(lit, d, np.inf)
+        dist = np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2)
+        d = dist if self.camp else np.where(lit, dist, np.inf)
         if self.seen_only:
             d = np.where(self.known, d, np.inf)
         on = d.min(axis=1) < ON * truth["pad"]
         battery, asleep = np.asarray(s["battery"]), np.asarray(s["asleep"]) > 0
         if self.camp:
             wish = on
+        elif self.harvest and self.seen_only:
+            # Every plate it knows dark: it sleeps on the one it has walked to, charging when that one lights up.
+            wish = on | self.waiting & (np.where(self.known, dist, np.inf).min(axis=1) < ON * truth["pad"])
         elif self.harvest:
-            wish = on | (~lit.any(axis=1) if not self.seen_only else False)
+            wish = on | ~lit.any(axis=1)
         else:
             # The explorer lies down at once: what it would spend standing there it spends exploring.
             wish = on & np.where(asleep, battery < HIGH, battery < (LOW if self.above is None else self.above))
@@ -319,11 +327,14 @@ class Oracle:
         self.trail = (self.trail + [pos.copy()])[-STUCK:]
         self.since += 1
         stuck = (self.since >= STUCK) & (np.linalg.norm(self.trail[-1] - self.trail[0], axis=1) < 0.03)
+        now = float(s.get("time", 0.0))
         if self.knows != "all":
             self.feel(s)
         if self.seen_only and self.known is None:
-            # The tags it knows: those seen, and those it knew from the start (forage2d.run's known).
+            # The tags it knows: those seen, and those it knew from the start (forage2d.run's known); harvesting, since
+            # when it has found each dark (-inf: lit as far as it knows), and whether it waits for one to light up.
             self.known = np.array(s["known"], bool) if "known" in s else np.zeros(truth["gone"].shape, bool)
+            self.dark, self.waiting = np.full(self.known.shape, -np.inf), np.zeros(len(pos), bool)
             self.spin = np.zeros(len(pos), int)
         if self.above is not None and self.roaming is None:
             self.roaming, self.misses = np.asarray(s["battery"]) >= self.above, np.zeros(truth["gone"].shape, int)
@@ -333,10 +344,11 @@ class Oracle:
                 continue
             if self.seen_only and s["which"][k] >= 0:
                 self.known[k, s["which"][k]] = True
+                self.dark[k, s["which"][k]] = -np.inf
             if self.seen_only:
-                self.look(k, float(truth["half"][k]), truth, pos[k], heading[k], float(s.get("time", 0.0)))
+                self.look(k, float(truth["half"][k]), truth, pos[k], heading[k], now)
             if self.above is not None:
-                self.unsee(k, truth, pos[k], heading[k], s["which"][k])
+                self.unsee(k, truth, pos[k], heading[k], s["which"][k], now)
                 battery = float(s["battery"][k])
                 woke = self.lying[k] and not s["asleep"][k]
                 self.lying[k] = s["asleep"][k] > 0
@@ -346,7 +358,19 @@ class Oracle:
                 command[k] = (0.5, -1.0, 0.0)
                 continue
             half = float(truth["half"][k])
-            if self.seen_only:
+            if self.seen_only and self.harvest:
+                # Got to a plate it knew and found it dark: it remembers since when; found lit, it is lit again.
+                near = np.hypot(*(truth["dock"][k] - pos[k]).T) < NEAR
+                gone = truth["gone"][k] > 0
+                self.dark[k, near & gone & self.counted(k, truth, now)] = now
+                self.dark[k, near & ~gone] = -np.inf
+                # It goes to the plates lit as far as it knows; knowing none, it waits on the nearest it knows (decide),
+                # unless the explorer roams.
+                lit = self.known[k] & self.counted(k, truth, now)
+                self.waiting[k] = self.known[k].any() and not lit.any() and not (
+                    self.above is not None and self.roam and self.roaming[k])
+                there = np.nonzero(lit if lit.any() else self.known[k])[0]
+            elif self.seen_only:
                 # Got to a plate it knew and its tag is gone: it forgets it.
                 near = np.hypot(*(truth["dock"][k] - pos[k]).T) < NEAR
                 self.known[k] &= ~(near & (truth["gone"][k] > 0))
@@ -455,9 +479,9 @@ class Oracle:
         normals = np.array([n for _, n in keys.values()]).reshape(-1, 2)
         return points, normals, reach
 
-    def unsee(self, k, truth, pos, heading, which):
+    def unsee(self, k, truth, pos, heading, which, now=0.0):
         """The explorer forgets a known tag its camera should see now (by its map) but has not for MISSES decisions:
-        that charger has gone dark."""
+        that charger has gone dark (harvesting, it remembers since when instead)."""
         known = np.nonzero(self.known[k])[0]
         if len(known) == 0:
             return
@@ -466,7 +490,15 @@ class Oracle:
         view = ok[:, 0] & (np.abs(np.vectorize(wrap, otypes=[float])(direction[:, 0] - heading)) < forage2d.FIELD)
         missed = view & (which < 0)
         self.misses[k, known] = np.where(missed, self.misses[k, known] + 1, 0)
-        self.known[k] &= self.misses[k] < MISSES
+        if self.harvest:
+            self.dark[k, (self.misses[k] >= MISSES) & self.counted(k, truth, now)] = now
+        else:
+            self.known[k] &= self.misses[k] < MISSES
+
+    def counted(self, k, truth, now):
+        """Harvesting (seen_only), the plates robot k counts lit: not found dark since it last saw them lit, or found
+        dark so long ago (forage2d's relit) that they must have relit since."""
+        return now - self.dark[k] >= truth["relit"]
 
     def look(self, k, half, truth, pos, heading, now=0.0):
         """Marks the wall's points its camera sees now as looked at (the explorer: for STALE s)."""
