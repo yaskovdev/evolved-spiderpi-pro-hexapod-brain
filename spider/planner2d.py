@@ -683,6 +683,18 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
     return Planner(model, np.repeat(params, len(seeds), axis=0), len(params), life, device, horizon, forget)
 
 
+def make_oracle(model, params, args):
+    """The teacher args.agent names (ORACLES) for every brain (rows of params)."""
+    from spider import oracle
+    explorer = args.agent.endswith(("-explorer", "-settled"))
+    above = getattr(args, "explore_above", None)
+    return oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
+                         sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
+                         explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None,
+                         roam=not args.agent.endswith("-settled"), model=model,
+                         harvest=getattr(args, "fitness", None) == "energy", camp=args.agent == "oracle-camp")
+
+
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
         standoff=None, dock=None, body=None, agent=None, sight=False):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
@@ -693,14 +705,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     if agent is not None:
         planner = agent
     elif getattr(args, "agent", "planner") in ORACLES:
-        from spider import oracle
-        explorer = args.agent.endswith(("-explorer", "-settled"))
-        above = getattr(args, "explore_above", None)
-        planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
-                                sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
-                                explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None,
-                                roam=not args.agent.endswith("-settled"), model=model,
-                                harvest=getattr(args, "fitness", None) == "energy", camp=args.agent == "oracle-camp")
+        planner = make_oracle(model, params, args)
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,

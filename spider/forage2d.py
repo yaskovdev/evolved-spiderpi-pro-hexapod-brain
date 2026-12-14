@@ -365,9 +365,9 @@ WALL_NEAR = np.array([WALL_NEAR_CLAWS if abs(a) < WALL_CLAWS else WALL_NEAR_SIDE
                       for a in np.linspace(-FIELD, FIELD, WALL_RAYS)])
 
 
-def wall_bound(walls):
-    """Which rays say only "this near or nearer" (with camera_near): those at the near limit."""
-    return walls <= WALL_NEAR[:walls.shape[-1]] + 1e-9 if walls.shape[-1] == WALL_RAYS else np.zeros(walls.shape, bool)
+def wall_bound(walls, near):
+    """Which rays say only "this near or nearer": with near (camera_near), those at the near limit."""
+    return walls <= WALL_NEAR + 1e-9 if near and walls.shape[-1] == WALL_RAYS else np.zeros(walls.shape, bool)
 
 
 def wall_ranges(discs, rng, near=False):
@@ -513,7 +513,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     robot in MuJoCo); the world around it stays this one.
     apart: no tag in sight from another's plate (see world).
     camera_walls: the agent also gets walls, how far (m) the walls and obstacles are along WALL_RAYS rays across the
-    camera's field (see wall_ranges; experiment 77). camera_near: as near as WALL_NEAR, they cannot tell how near.
+    camera's field (see wall_ranges; experiment 77). camera_near: as near as WALL_NEAR, they cannot tell how near (the
+    agent gets walls_near, so it knows to take such a ray only as "this near or nearer").
     energy (with reserve, no hints): the fitness is the energy gained instead of the time awake (issue 45): a sleep's
     charging goes on with the battery full, the charger giving as much as ever, and what the battery cannot hold goes
     to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
@@ -731,7 +732,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
-                    **({} if walls is None else {"walls": walls}),
+                    **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
                     score=energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
                     fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,

@@ -1,7 +1,7 @@
 """Runs a brain for the tests in a process of its own (the map's size is fixed when spider is imported: SPIDER_FLAT),
-printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'parity'
-or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs in), seconds, seeds and set (args
-to override)."""
+printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'parity',
+'knows' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs in), seconds, seeds and
+set (args to override)."""
 import argparse
 import json
 import sys
@@ -33,6 +33,15 @@ def main():
         torch = planner2d.Reflex(model, np.repeat(params, len(seeds), 0), 1, args.life, "cpu", hidden, occlude)
         result = [np.asarray(planner2d.run(model, params, seeds, args, agent=agent)[0]).ravel().tolist()
                   for agent in (fast, torch)]
+    elif job["what"] == "knows":
+        # What its map holds at the end: the oracle's posts felt and cells looked at; the reflex's cells taken and free.
+        params = np.atleast_2d(params)
+        oracle = getattr(args, "agent", None) in planner2d.ORACLES
+        agent = planner2d.make_oracle(model, params, args) if oracle else planner2d.make_reflex(
+            model, params, 1, args.life, "cpu", getattr(args, "hidden", None), bool(getattr(args, "occlude", False)))
+        planner2d.run(model, params, seeds[:1], args, agent=agent)
+        result = [int(agent.felt.sum()), int(sum((~u).sum() for u in agent.unseen.values()))] if oracle else \
+            [int((agent.grid[0] > planner2d.OBSTACLE).sum()), int((agent.grid[0] < 0).sum())]
     else:
         # How far (m) the cells the reflex's map holds free lie from its path: the median.
         agent = planner2d.make_reflex(model, np.atleast_2d(params), 1, args.life, "cpu", getattr(args, "hidden", None))

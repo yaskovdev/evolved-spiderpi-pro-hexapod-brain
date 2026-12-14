@@ -49,6 +49,15 @@ def test_runs(brain, settings):
     assert all(math.isfinite(f) for f in fitness)
 
 
+@pytest.mark.parametrize("brain, settings", [("oracle-camera", {}), (FLAT, {"occlude": True, "camera_walls": True})])
+def test_camera_near_limit_only_with_camera_near(brain, settings):
+    # The near limit once cut the camera's near walls out of the map with --camera-near or without it (wiki experiment
+    # 78): both maps were the same.
+    far, near = (run("worlds/flat.json", what="knows", brain=brain, world=FLAT, seconds=120, seeds=[2000001],
+                     set=dict(settings, camera_near=camera_near)) for camera_near in (False, True))
+    assert far != near
+
+
 @pytest.mark.parametrize("occlude", [False, True])
 def test_fast_reflex_matches_torch(occlude):
     fast, torch = run(None, what="parity", brain=SQUARE, seconds=300, seeds=list(range(2000000, 2000004)),

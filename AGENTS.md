@@ -63,11 +63,13 @@ massively parallel simulation, the state of the art for legged walking) is a ful
 
 ## Tests
 
-`PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about a minute; `tests/test_brains.py`) pins the behaviour of a
+`PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about two minutes; `tests/test_brains.py`) pins the behaviour of a
 flat reflex and the oracle to the last digit, checks every agent and flag runs, that the compiled reflex matches the
-torch one, and that the reflex's map follows its path. Run it before committing a change to `spider/` and on each
-machine before launching runs there (a stale numba cache changes the pinned numbers). Add a test when fixing a bug
-that one would have caught; when a behaviour change is meant, pin the new numbers in the same commit.
+torch one, that the reflex's map follows its path and that `--camera-near` changes what the camera puts in the maps.
+Run it before committing a change to `spider/` and on each machine before launching runs there (a stale numba cache
+changes the pinned numbers). Add a test when fixing a bug that one would have caught; when a behaviour change is meant,
+pin the new numbers in the same commit. A bug found in passing is fixed at once, or, if the fix is big, becomes an
+issue (label `bug`); either way, the wiki notes which results it spoiled.
 
 ## Documentation and GitHub
 

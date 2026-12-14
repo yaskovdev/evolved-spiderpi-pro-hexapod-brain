@@ -155,7 +155,7 @@ class Oracle:
             self.sweep(k, half, o, h, min(r, world2d.SONAR_MAX))
             if walls is not None:
                 e = pos[k] + forage2d.CAMERA_X * np.array([math.cos(h), math.sin(h)])
-                bound = forage2d.wall_bound(walls[k])
+                bound = forage2d.wall_bound(walls[k], s.get("walls_near", False))
                 for q, a in enumerate(np.linspace(-forage2d.FIELD, forage2d.FIELD, walls.shape[1])):
                     d = float(walls[k, q])
                     if bound[q]:

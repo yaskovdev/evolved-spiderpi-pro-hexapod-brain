@@ -334,8 +334,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
         for ray in range(walls.shape[1]):
             a = hd - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
-            # At the near limit (forage2d.wall_bound) the ray says only that something is that near or nearer.
-            if walls.shape[1] == forage2d.WALL_RAYS and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
+            # With camera_near (flags[4]), a ray at the near limit (forage2d.wall_bound) says only that something is
+            # that near or nearer.
+            if flags[4] == 1 and walls.shape[1] == forage2d.WALL_RAYS \
+                    and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
                 continue
             for q in range(CAMERA_STEPS):
                 d = q * (CELL / 2)
@@ -547,7 +549,7 @@ class FastReflex:
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
-        self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude)], np.int64)
+        self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude), 0], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
@@ -555,6 +557,7 @@ class FastReflex:
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         self.flags[2] = o.get("vanishes", True)
+        self.flags[4] = o.get("walls_near", False)
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
