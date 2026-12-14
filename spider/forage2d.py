@@ -890,7 +890,8 @@ def show(brain, svg, seeds, robust=False, regrow=REGROW, foods=FOODS, life=LIFE)
 def draw(track, seeds, foods, svg):
     """The episodes recorded (run's track) as an SVG, as show describes."""
     (half, centres, radii), tags, normals = world(seeds, foods)
-    scale, size, columns = 100, 420, 2
+    size, columns = 420, 2
+    scale = min(100, size / (2 * float(np.max(half))))  # a flat is larger than an arena: fit it in
     rows = -(-len(seeds) // columns)
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * columns}" height="{(size + 30) * rows}">',
              '<rect width="100%" height="100%" fill="white"/>']
