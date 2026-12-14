@@ -458,13 +458,20 @@ def fitness_of(lived, contact, hits, meals, close, visited, collision, hit, meal
             + (explore * visited.sum(axis=1) if explore else 0.0))
 
 
+def energy_of(offspring, battery, start, contact, hits, collision, hit, life):
+    """run's fitness with energy, from its totals so far: the batteries' worth of energy gained (what went to the
+    offspring, plus the battery's gain) less the touching and the blows at fitness_of's prices turned into batteries
+    (a minute awake was 60 / life of a battery)."""
+    return offspring + np.maximum(battery, 0.0) - start - 60.0 / life * (collision * contact + hit * hits)
+
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False, sight=False):
+        camera_near=False, sight=False, energy=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -492,8 +499,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     asks to sleep, at or below 0 to wake; it sits down, cannot walk while asleep and takes wake s to get up again. It
     charges asleep, from delay s after it lay down, if its centre is within pad of a plate (pad inf: anywhere) and
     this sleep's charging works (a chance of reliability each time it lies down); the agent senses "asleep" (also
-    while getting up) and "charging". The fitness counts only the time awake (a robot asleep earns nothing), and
-    stats gets "awake", "asleep" (s) and "sleeps".
+    while getting up) and "charging". The fitness counts only the time awake (a robot asleep earns nothing; but see
+    energy), and stats gets "awake", "asleep" (s) and "sleeps".
     camera_lag: the brain sees the camera's view of that many seconds ago (the real camera's is 0.05-0.2 s, longer in
     the dark; a fraction of a step DT is a chance of the older view), while eating and docking go by the present one.
     real: the real robot's walk and sonar (world2d.REAL_GAINS) and, with sleep, its camera blinking while it lies
@@ -507,11 +514,19 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     apart: no tag in sight from another's plate (see world).
     camera_walls: the agent also gets walls, how far (m) the walls and obstacles are along WALL_RAYS rays across the
     camera's field (see wall_ranges; experiment 77). camera_near: as near as WALL_NEAR, they cannot tell how near.
+    energy (with reserve, no hints): the fitness is the energy gained instead of the time awake (issue 45): a sleep's
+    charging goes on with the battery full, the charger giving as much as ever, and what the battery cannot hold goes
+    to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
+    battery counting 0), in batteries, less the touching and the blows (see energy_of). stats then gets "taken" (from
+    the chargers), "spent" (the drain), "offspring", "start" and "end" (the battery's), all in batteries.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
     below) and returns the commands; its copies says how many times over the seeds are run."""
+    if energy and (not sleep or reserve is None or meal or near or explore):
+        raise ValueError("energy needs sleep and reserve (else a charger never runs dry), and no hints: they are not "
+                         "energy")
     if agent is None:
         params = np.atleast_2d(params)
         b = len(params)
@@ -580,6 +595,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
+    start = battery.copy()
+    # With energy: what the chargers gave, what the drain took, and what the battery could not hold (the offspring's).
+    taken, spent, offspring = np.zeros(n), np.zeros(n), np.zeros(n)
     room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     hot, cooled = hot_and_cooled(heat)
@@ -658,8 +676,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 else:
                     rows = np.nonzero(charging)[0]
                     k = d[rows].argmin(axis=1)
-                    take = np.minimum(np.minimum(DECIDE / charge, 1.0 - battery[rows]), stock[rows, k])
-                    battery[rows] += take
+                    if energy:
+                        take = np.minimum(DECIDE / charge, stock[rows, k])
+                        kept = np.minimum(take, 1.0 - battery[rows])
+                        battery[rows] += kept
+                        offspring[rows] += take - kept
+                        taken[rows] += take
+                    else:
+                        take = np.minimum(np.minimum(DECIDE / charge, 1.0 - battery[rows]), stock[rows, k])
+                        battery[rows] += take
                     stock[rows, k] -= take
                     emptied = stock[rows, k] <= 1e-9
                     dark[rows[emptied], k[emptied]] = True
@@ -708,8 +733,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     **({} if walls is None else {"walls": walls}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
-                    score=fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
-                                     meal, near, explore),
+                    score=energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
+                    fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
+                               meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
@@ -750,7 +776,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             dark &= stock < REAPPEAR * reserve
         effort = np.abs(command).max(axis=1)
         released = asleep | (overheated if heat == "measured" else False)
-        battery -= alive * DT / life * np.where(released, LYING_DRAIN, drain(command))
+        use = alive * DT / life * np.where(released, LYING_DRAIN, drain(command))
+        battery -= use
+        spent += use
         if sleep:
             awake += alive * ~(asleep | (getting_up > 0)) * DT
         if heat == "measured":
@@ -772,12 +800,17 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
                 if record != "light" or key not in ("centres", "radii"):
                     track[key].append(np.array(value).copy())
-    fitness = fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
-                         explore).reshape(b, s)
+    fitness = (energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
+               fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
+                          explore)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
         stats["hits"] = hits.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
+        if energy:
+            for key, value in (("taken", taken), ("spent", spent), ("offspring", offspring), ("start", start),
+                               ("end", np.maximum(battery, 0.0))):
+                stats[key] = value.reshape(b, s)
         if sleep:
             stats["awake"] = awake.reshape(b, s)
             stats["asleep"] = (lived - awake).reshape(b, s)

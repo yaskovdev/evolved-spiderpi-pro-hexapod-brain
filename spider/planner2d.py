@@ -699,7 +699,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
                                 sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
                                 explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None,
-                                roam=not args.agent.endswith("-settled"), model=model)
+                                roam=not args.agent.endswith("-settled"), model=model,
+                                harvest=getattr(args, "fitness", None) == "energy", camp=args.agent == "oracle-camp")
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -728,6 +729,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         camera_walls=bool(getattr(args, "camera_walls", False))
                         or str(getattr(args, "agent", None)).startswith("oracle-camera"),
                         camera_near=bool(getattr(args, "camera_near", False)), sight=sight,
+                        energy=getattr(args, "fitness", None) == "energy",
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -770,7 +772,7 @@ def evolve(args):
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                             ("occlude", False)):
+                             ("occlude", False), ("fitness", "awake")):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -883,7 +885,7 @@ def settings(brain, args):
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                         ("occlude", False)):
+                         ("occlude", False), ("fitness", "awake")):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -901,7 +903,8 @@ def brain_params(args):
     'oracle-camera', 'oracle-sonar': it also knows only the walls and posts it has felt (experiment 78); with
     '-explorer' after these three, it explores also while it has charge to spare (--explore-above, issue 40); with
     '-settled', the explorer's control: all the explorer's habits but that one (spider/oracle.py, EXPLORE_ABOVE);
-    'oracle-sonar-map': oracle-sonar whose walls and posts are the reflex brain's own map (experiment 87)."""
+    'oracle-sonar-map': oracle-sonar whose walls and posts are the reflex brain's own map (experiment 87);
+    'oracle-camp': the oracle that lies down on the first plate it gets to and never gets up (issue 45's baseline)."""
     if args.brain in ORACLES:
         args.agent = args.brain
         return np.zeros(1)
@@ -915,7 +918,7 @@ def brain_params(args):
 ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar",
            "oracle-seen-explorer": "all", "oracle-camera-explorer": "camera", "oracle-sonar-explorer": "sonar",
            "oracle-seen-settled": "all", "oracle-camera-settled": "camera", "oracle-sonar-settled": "sonar",
-           "oracle-sonar-map": "map"}
+           "oracle-sonar-map": "map", "oracle-camp": "all"}
 # score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.
@@ -942,7 +945,13 @@ def score(args):
     first = EPISODE_BASE + args.first
     seeds = list(range(first, first + args.episodes)) if args.episodes else TEST_SEEDS
     collision = forage2d.COLLISION if args.collision is None else args.collision
-    print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
+    energy = args.fitness == "energy"
+    if energy:
+        rate = 60.0 / args.life
+        print(f"score: net energy (batteries) - {collision * rate:g} a second touching - {(args.hit or 0) * rate:g} a "
+              f"blow at full speed (speed²)")
+    else:
+        print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
     for robust in (False, True):
         # In batches of arenas: a whole recorded track of 1024 arenas took 12 GB (900 s) to 27 GB (1800 s), and
         # several scores at once ran the Mac out of memory (a watchdog panic, 2026-12-12). The episodes' noise comes from
@@ -970,7 +979,20 @@ def score(args):
                f"{got['sleeps'].mean():.1f} sleeps" if "awake" in got else "") +
               (f"; chargers went dark {got['darks'].mean():.1f} times" if "darks" in got else "") +
               (f"; looked at {got['seen'].mean() * 100:.0f} % of the floor, {got['fresh'].mean() * 100:.0f} % within "
-               f"{forage2d.FRESH / 60:.0f} min" if "seen" in got else ""), flush=True)
+               f"{forage2d.FRESH / 60:.0f} min" if "seen" in got else "") +
+              (f"; energy: took {got['taken'].mean():.3f} from chargers, spent {got['spent'].mean():.3f}, "
+               f"{got['offspring'].mean():.3f} to offspring, battery {got['start'].mean():.3f} to "
+               f"{got['end'].mean():.3f}" if energy else ""), flush=True)
+    if energy:
+        # The do-nothing baselines (issue 45): standing awake till the battery is empty, its gait's drift ignored,
+        # or lying down at once anywhere (the dark room), losing what lying drains (forage2d.LYING_DRAIN).
+        start = got["start"]
+        lie = np.minimum(start, forage2d.LYING_DRAIN * args.seconds / args.life)
+        print(f"{'still':8} test {-start.mean():.3f} ± {start.std() / np.sqrt(start.size):.3f}: stands awake till its "
+              f"battery is empty, 0 meals", flush=True)
+        print(f"{'lie':8} test {-lie.mean():.3f} ± {lie.std() / np.sqrt(lie.size):.3f}: lies down at once anywhere, "
+              f"{np.mean(lie >= start) * 100:.0f} % of them dying, 0 meals", flush=True)
+        return
     # The do-nothing baseline: a robot that treads in place drains its starting battery at that rate and eats nothing
     # (its gait's drift, which would carry it into a wall, ignored), so any behaviour has to beat this to pay at all.
     still = np.minimum(got["battery"] * args.life, args.seconds)
@@ -1120,6 +1142,9 @@ def main():
                         f"{REFILL[0]:g} {REFILL[1]:g})")
     e.add_argument("--apart", action="store_true",
                    help="no tag in the camera's sight from another's plate (forage2d.world's apart, issue 35)")
+    e.add_argument("--fitness", choices=("awake", "energy"), default="awake",
+                   help="awake: minutes awake (with --sleep); energy (with --reserve): the energy gained, in batteries "
+                        "(forage2d.run's energy, issue 45). Both less the touching and the blows")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
@@ -1197,6 +1222,9 @@ def main():
                        help="no tag in sight from another's plate (default: the run's)")
         s.add_argument("--camera-near", action="store_true", default=None,
                        help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
+        s.add_argument("--fitness", choices=("awake", "energy"),
+                       help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
+                            "with energy the oracles harvest, spider/oracle.py)")
         s.add_argument("--explore-above", type=float,
                        help="an oracle's '-explorer': it explores with the battery above this share of full, and "
                             "below it lies down on a plate at once ('-settled' only that; default: spider/oracle.py's "

@@ -81,7 +81,8 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True, model=None):
+    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True, model=None,
+                 harvest=False, camp=False):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
@@ -93,8 +94,13 @@ class Oracle:
         this oracle's commands) from the same senses, one decision late (experiment 87); it needs the body's model.
         explore_above (seen_only): an explorer that explores also when it
         knows a plate, while its battery is above that share of full (see EXPLORE_ABOVE); with roam False, its
-        control: the same but exploring only when it knows no plate it can reach."""
+        control: the same but exploring only when it knows no plate it can reach. harvest (with sleep; the score is
+        the energy gained, issue 45): it lies down on a plate it gets to at once and sleeps there till the plate goes
+        dark (the battery full, the rest goes to the offspring); knowing every plate (not seen_only) and none lit, it
+        sleeps where it is till one lights up. camp (with sleep): it lies down on the first plate it gets to and never
+        gets up, charging whenever that plate is lit (issue 45's baseline)."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
+        self.harvest, self.camp = harvest, camp
         self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
         self.swept, self.since_swept = {}, None
         self.known, self.visited, self.goal, self.spin, self.looked = None, {}, {}, None, {}
@@ -283,14 +289,22 @@ class Oracle:
         if not self.sleep:
             return command
         truth = s["truth"]
-        # On a plate it can charge at: one there, and (seen_only) known.
-        d = np.where(truth["gone"] > 0, np.inf, np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2))
+        lit = truth["gone"] <= 0
+        # On a plate it can charge at: one there, and (seen_only) known; the camper's own plate even while dark.
+        d = np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2)
+        if not self.camp:
+            d = np.where(lit, d, np.inf)
         if self.seen_only:
             d = np.where(self.known, d, np.inf)
         on = d.min(axis=1) < ON * truth["pad"]
         battery, asleep = np.asarray(s["battery"]), np.asarray(s["asleep"]) > 0
-        # The explorer lies down at once: what it would spend standing there it spends exploring.
-        wish = on & np.where(asleep, battery < HIGH, battery < (LOW if self.above is None else self.above))
+        if self.camp:
+            wish = on
+        elif self.harvest:
+            wish = on | (~lit.any(axis=1) if not self.seen_only else False)
+        else:
+            # The explorer lies down at once: what it would spend standing there it spends exploring.
+            wish = on & np.where(asleep, battery < HIGH, battery < (LOW if self.above is None else self.above))
         command[wish] = 0.0
         return np.concatenate([command, np.where(wish, 1.0, -1.0)[:, None]], axis=1)
 
