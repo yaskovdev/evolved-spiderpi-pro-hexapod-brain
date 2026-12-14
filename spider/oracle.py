@@ -81,14 +81,17 @@ def wrap(a):
 
 
 class Oracle:
-    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True):
+    def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True, model=None):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
         on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command). knows: 'all' the
         walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
         free and exploring also where its sensors have not been; 'camera' also by the camera as a range finder
-        (forage2d's camera_walls; experiment 78). explore_above (seen_only): an explorer that explores also when it
+        (forage2d's camera_walls; experiment 78); 'map' as 'sonar', but its walls and posts are the reflex brain's own
+        map (an occupied cell a post), built by the brain's code (spider/fast_reflex.py's step, as a pupil obeying
+        this oracle's commands) from the same senses, one decision late (experiment 87); it needs the body's model.
+        explore_above (seen_only): an explorer that explores also when it
         knows a plate, while its battery is above that share of full (see EXPLORE_ABOVE); with roam False, its
         control: the same but exploring only when it knows no plate it can reach."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
@@ -101,6 +104,9 @@ class Oracle:
         self.reach = {}
         self.above, self.roaming, self.times, self.misses = explore_above, None, {}, None
         self.roam = roam
+        self.model, self.brain = model, None
+        if knows == "map" and model is None:
+            raise ValueError("knowing the brain's map needs the body's model (the brain's map uses it)")
         if explore_above is not None and not self.seen_only:
             raise ValueError("the explorer goes only to the tags it has seen (seen_only)")
 
@@ -108,14 +114,20 @@ class Oracle:
         """Robot k's walls and posts as it knows them: a post it has not felt has radius 0."""
         if self.knows == "all":
             return truth["centres"][k], truth["radii"][k]
+        if self.knows == "map":
+            from spider import fast_reflex
+            i, j = np.divmod(np.flatnonzero(self.mapped[k]), fast_reflex.GRID)
+            centres = np.stack([-fast_reflex.EXTENT + (i + 0.5) * fast_reflex.CELL,
+                                -fast_reflex.EXTENT + (j + 0.5) * fast_reflex.CELL], axis=1)
+            return centres, np.full(len(centres), fast_reflex.CELL / 2)
         return truth["centres"][k], np.where(self.mapped[k], truth["radii"][k], 0.0)
 
     def feel(self, s):
-        """Takes in the posts its sensors hit now and the cells they swept (knows 'camera' or 'sonar')."""
+        """Takes in the posts its sensors hit now and the cells they swept (knows 'camera', 'sonar' or 'map')."""
         truth, pos, heading = s["truth"], s["pos"], s["heading"]
         n = len(pos)
         if self.felt is None:
-            self.felt = np.zeros(truth["radii"].shape, bool)
+            self.felt = np.zeros((n, self.brain.grid.shape[1]) if self.knows == "map" else truth["radii"].shape, bool)
             self.mapped, self.since_map, self.version = self.felt.copy(), np.zeros(n, int), np.zeros(n, int)
             self.since_swept = np.zeros(n, int)
         walls = s.get("walls") if self.knows == "camera" else None
@@ -145,11 +157,15 @@ class Oracle:
                     if d < forage2d.WALL_REACH - 0.01:
                         ends.append((e + d * np.array([math.cos(h + a), math.sin(h + a)]), FELT + FELT_SHARE * d))
                     self.sweep(k, half, e, h + a, d)
-            surface = np.hypot(*(centres - pos[k]).T) - radii
-            if s["bumped"][k]:
-                self.felt[k] |= (radii > 0) & (surface < BUMP)
-            for end, tolerance in ends:
-                self.felt[k] |= (radii > 0) & (np.abs(np.hypot(*(centres - end).T) - radii) < tolerance)
+            if self.knows == "map":
+                from spider.planner2d import OBSTACLE
+                self.felt[k] = self.brain.grid[k] > OBSTACLE
+            else:
+                surface = np.hypot(*(centres - pos[k]).T) - radii
+                if s["bumped"][k]:
+                    self.felt[k] |= (radii > 0) & (surface < BUMP)
+                for end, tolerance in ends:
+                    self.felt[k] |= (radii > 0) & (np.abs(np.hypot(*(centres - end).T) - radii) < tolerance)
             self.since_map[k] += 1
             self.since_swept[k] += 1
             if (self.since_map[k] >= UPDATE or s["bumped"][k]) and (self.felt[k] != self.mapped[k]).any() \
@@ -250,6 +266,19 @@ class Oracle:
         return points[np.argmax(gap)], False
 
     def __call__(self, s):
+        if self.knows == "map" and self.brain is None:
+            from spider import planner2d
+            from spider.fast_reflex import FastReflex
+            n = len(s["pos"])
+            self.brain = FastReflex(self.model, np.zeros((n, planner2d.reflex_size())), 1, 0.0, rules=np.zeros((n, 0)))
+        command = self.decide(s)
+        if self.brain is not None:
+            # The brain's map takes in what it senses now, and expects this command to do what the body's model says.
+            self.brain.taught[:, :3] = command[:, :3]
+            self.brain(s)
+        return command
+
+    def decide(self, s):
         command = self.walk(s)
         if not self.sleep:
             return command

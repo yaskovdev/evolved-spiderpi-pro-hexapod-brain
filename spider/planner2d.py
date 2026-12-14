@@ -699,7 +699,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
                                 sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
                                 explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None,
-                                roam=not args.agent.endswith("-settled"))
+                                roam=not args.agent.endswith("-settled"), model=model)
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
@@ -900,7 +900,8 @@ def brain_params(args):
     'oracle': the teacher that knows the world (spider/oracle.py); 'oracle-seen': it goes only to tags it has seen;
     'oracle-camera', 'oracle-sonar': it also knows only the walls and posts it has felt (experiment 78); with
     '-explorer' after these three, it explores also while it has charge to spare (--explore-above, issue 40); with
-    '-settled', the explorer's control: all the explorer's habits but that one (spider/oracle.py, EXPLORE_ABOVE)."""
+    '-settled', the explorer's control: all the explorer's habits but that one (spider/oracle.py, EXPLORE_ABOVE);
+    'oracle-sonar-map': oracle-sonar whose walls and posts are the reflex brain's own map (experiment 87)."""
     if args.brain in ORACLES:
         args.agent = args.brain
         return np.zeros(1)
@@ -913,7 +914,8 @@ def brain_params(args):
 # The classical teachers (spider/oracle.py) by name, and what each knows of the walls and posts (Oracle's knows).
 ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar",
            "oracle-seen-explorer": "all", "oracle-camera-explorer": "camera", "oracle-sonar-explorer": "sonar",
-           "oracle-seen-settled": "all", "oracle-camera-settled": "camera", "oracle-sonar-settled": "sonar"}
+           "oracle-seen-settled": "all", "oracle-camera-settled": "camera", "oracle-sonar-settled": "sonar",
+           "oracle-sonar-map": "map"}
 # score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.
