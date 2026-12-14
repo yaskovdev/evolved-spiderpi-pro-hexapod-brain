@@ -13,6 +13,7 @@ for _name in sorted(glob.glob(os.path.join(_here, "*.py"))):
 _extent = os.environ.get("SPIDER_EXTENT") or ("flat" if os.environ.get("SPIDER_FLAT") else "2.8")
 _dir = os.path.join(_here, "__pycache__", f"numba-{_extent}-{_key.hexdigest()[:12]}")
 # A cache dir set by hand is kept; one inherited from a process that imported spider (a test starting runs in other
-# map sizes) is not: it may be another size's.
-if os.environ.get("NUMBA_CACHE_DIR", _dir) == os.environ.get("SPIDER_NUMBA_CACHE_DIR", _dir):
-    os.environ["NUMBA_CACHE_DIR"] = os.environ["SPIDER_NUMBA_CACHE_DIR"] = _dir
+# map sizes) is not: it may be another size's. The mark is not named SPIDER_...: those are the world's settings, which
+# spider/provenance.py writes into launches.txt.
+if os.environ.get("NUMBA_CACHE_DIR", _dir) == os.environ.get("NUMBA_CACHE_DIR_SET_BY_SPIDER", _dir):
+    os.environ["NUMBA_CACHE_DIR"] = os.environ["NUMBA_CACHE_DIR_SET_BY_SPIDER"] = _dir

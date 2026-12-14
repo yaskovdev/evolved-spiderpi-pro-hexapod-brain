@@ -78,7 +78,7 @@ def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
             "subprocess.run([sys.executable, '-c', 'import os, spider; print(os.environ[\"NUMBA_CACHE_DIR\"])'], "
             "env=dict(os.environ, SPIDER_FLAT='worlds/flat.json'))")
     env = {key: value for key, value in os.environ.items()
-           if key not in ("SPIDER_FLAT", "SPIDER_EXTENT", "NUMBA_CACHE_DIR", "SPIDER_NUMBA_CACHE_DIR")}
+           if key not in ("SPIDER_FLAT", "SPIDER_EXTENT", "NUMBA_CACHE_DIR", "NUMBA_CACHE_DIR_SET_BY_SPIDER")}
     env.update(PYTHONPATH=str(ROOT), **({"NUMBA_CACHE_DIR": by_hand} if by_hand else {}))
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-3000:]
@@ -87,6 +87,15 @@ def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
         assert square == flat == by_hand
     else:
         assert "numba-2.8-" in square and "numba-flat-" in flat
+
+
+def test_a_launch_records_no_numba_cache_dir(tmp_path):
+    # launches.txt took spider's mark of its cache dir for a world setting. A command copied from it set the mark by
+    # hand, so a run of another version fell back to numba's default cache, which every map size shares.
+    import spider  # noqa: F401 (marks its cache dir in the environment)
+    from spider import provenance
+    provenance.record(tmp_path)
+    assert "NUMBA" not in (tmp_path / "launches.txt").read_text()
 
 
 @pytest.mark.parametrize("brain", [FLAT, "oracle-seen"])
