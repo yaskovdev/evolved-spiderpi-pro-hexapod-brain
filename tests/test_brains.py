@@ -70,6 +70,25 @@ def test_map_follows_path():
     assert run("worlds/flat.json", what="map", brain=FLAT, seconds=60, seeds=[2000003]) < 2.0
 
 
+@pytest.mark.parametrize("by_hand", [None, "/tmp/numba-by-hand"])
+def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
+    # A process that has imported spider (pytest, for tests/test_forage2d.py) passed its cache dir on to the runs it
+    # started, in the flats too: they read the square arenas' cache and crashed. A dir set by hand is kept.
+    code = ("import os, subprocess, sys, spider; print(os.environ['NUMBA_CACHE_DIR']); sys.stdout.flush(); "
+            "subprocess.run([sys.executable, '-c', 'import os, spider; print(os.environ[\"NUMBA_CACHE_DIR\"])'], "
+            "env=dict(os.environ, SPIDER_FLAT='worlds/flat.json'))")
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("SPIDER_FLAT", "SPIDER_EXTENT", "NUMBA_CACHE_DIR", "SPIDER_NUMBA_CACHE_DIR")}
+    env.update(PYTHONPATH=str(ROOT), **({"NUMBA_CACHE_DIR": by_hand} if by_hand else {}))
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    square, flat = done.stdout.split()
+    if by_hand:
+        assert square == flat == by_hand
+    else:
+        assert "numba-2.8-" in square and "numba-flat-" in flat
+
+
 @pytest.mark.parametrize("brain", [FLAT, "oracle-seen"])
 def test_knows_every_charger_from_the_start(brain):
     # --know-chargers 1 (experiment 90): from its first decision, every plate where it is.
