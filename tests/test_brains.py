@@ -70,5 +70,13 @@ def test_map_follows_path():
     assert run("worlds/flat.json", what="map", brain=FLAT, seconds=60, seeds=[2000003]) < 2.0
 
 
+@pytest.mark.parametrize("brain", [FLAT, "oracle-seen"])
+def test_knows_every_charger_from_the_start(brain):
+    # --know-chargers 1 (experiment 90): from its first decision, every plate where it is.
+    known, off = run("worlds/flat.json", what="remembers", brain=brain, world=FLAT, seconds=5, seeds=[2000001],
+                     set={"know_chargers": 1.0})
+    assert known == 4 and off < 1e-9
+
+
 FLAT_PIN = [12.650000000001734, 10.481754268590462]
 ORACLE_PIN = [9.016666666667573]

@@ -1,7 +1,7 @@
 """Runs a brain for the tests in a process of its own (the map's size is fixed when spider is imported: SPIDER_FLAT),
 printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'parity',
-'knows' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs in), seconds, seeds and
-set (args to override)."""
+'knows', 'remembers' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs in), seconds,
+seeds and set (args to override)."""
 import argparse
 import json
 import sys
@@ -42,6 +42,29 @@ def main():
         planner2d.run(model, params, seeds[:1], args, agent=agent)
         result = [int(agent.felt.sum()), int(sum((~u).sum() for u in agent.unseen.values()))] if oracle else \
             [int((agent.grid[0] > planner2d.OBSTACLE).sum()), int((agent.grid[0] < 0).sum())]
+    elif job["what"] == "remembers":
+        # What it knows of the plates after its first decision: how many, and (the reflex) how far (m) its memory
+        # puts those not in sight then from where they are.
+        params = np.atleast_2d(params)
+        oracle = getattr(args, "agent", None) in planner2d.ORACLES
+        agent = planner2d.make_oracle(model, params, args) if oracle else planner2d.make_reflex(
+            model, params, 1, args.life, "cpu", getattr(args, "hidden", None), bool(getattr(args, "occlude", False)))
+        first = []
+
+        class First:
+            copies = agent.copies
+
+            def __call__(self, o):
+                command = agent(o)
+                if not first:
+                    dock = o["truth"]["dock"][0]
+                    off = np.linalg.norm(agent.food[0, :len(dock), :2] - dock, axis=1) if not oracle else np.zeros(1)
+                    first.append([int(agent.known[0].sum()),
+                                  float(np.max(off * (np.arange(len(off)) != o["which"][0])))])
+                return command
+
+        planner2d.run(model, params, seeds[:1], args, agent=First())
+        result = first[0]
     else:
         # How far (m) the cells the reflex's map holds free lie from its path: the median.
         agent = planner2d.make_reflex(model, np.atleast_2d(params), 1, args.life, "cpu", getattr(args, "hidden", None))

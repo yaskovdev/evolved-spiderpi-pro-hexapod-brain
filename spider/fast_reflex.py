@@ -556,6 +556,14 @@ class FastReflex:
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
+        if not self.flags[1] and "known" in o:
+            # The tags it knows from the start (forage2d.run's known): their plates, as if it had just seen them.
+            truth, known = o["truth"], np.asarray(o["known"], bool)
+            for t in range(known.shape[1]):
+                k, rows = min(t, TAG_LIMIT - 1), known[:, t]
+                self.food[rows, k, :2] = truth["dock"][rows, t]
+                self.food[rows, k, 2] = np.arctan2(-truth["normals"][rows, t, 1], -truth["normals"][rows, t, 0])
+                self.known[rows, k] = True
         self.flags[2] = o.get("vanishes", True)
         self.flags[4] = o.get("walls_near", False)
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),

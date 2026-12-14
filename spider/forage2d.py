@@ -471,7 +471,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False, sight=False, energy=False):
+        camera_near=False, sight=False, energy=False, known=0.0):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
@@ -520,6 +520,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
     battery counting 0), in batteries, less the touching and the blows (see energy_of). stats then gets "taken" (from
     the chargers), "spent" (the drain), "offspring", "start" and "end" (the battery's), all in batteries.
+    known: the agent knows each tag from the start with this chance, drawn for each arena, as a robot that has lived
+    there would (where its plate is, not whether it is lit; experiment 90): it gets "known" (n x foods) every decision.
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -597,6 +599,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
     start = battery.copy()
+    remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1))
     # With energy: what the chargers gave, what the drain took, and what the battery could not hold (the offspring's).
     taken, spent, offspring = np.zeros(n), np.zeros(n), np.zeros(n)
     room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
@@ -733,11 +736,13 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
+                    **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
                     score=energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
                     fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
                                meal, near, explore),
-                    # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it.
+                    # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it,
+                    # but for the plates of the tags it knows from the start (known).
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still))), float)
             bumped[:] = False

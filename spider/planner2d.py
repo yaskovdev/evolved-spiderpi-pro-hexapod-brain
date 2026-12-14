@@ -398,6 +398,9 @@ class Planner:
             self.grid.scatter_add_(1, index, OCCUPIED * (blocked[:, None] & inside).float())
 
     def remember(self, o, pos, heading):
+        if "known" in o:
+            raise NotImplementedError("tags known from the start (--know-chargers) are only the compiled reflex's "
+                                      "(spider/fast_reflex.py) and the oracles'")
         n = len(pos)
         rows = torch.arange(n, device=self.device)
         self.alive = torch.tensor(o["alive"], device=self.device)
@@ -735,6 +738,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         or str(getattr(args, "agent", None)).startswith("oracle-camera"),
                         camera_near=bool(getattr(args, "camera_near", False)), sight=sight,
                         energy=getattr(args, "fitness", None) == "energy",
+                        known=getattr(args, "know_chargers", None) or 0.0,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -777,7 +781,7 @@ def evolve(args):
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                             ("occlude", False), ("fitness", "awake")):
+                             ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -890,7 +894,7 @@ def settings(brain, args):
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                         ("occlude", False), ("fitness", "awake")):
+                         ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1150,6 +1154,10 @@ def main():
     e.add_argument("--fitness", choices=("awake", "energy"), default="awake",
                    help="awake: minutes awake (with --sleep); energy (with --reserve): the energy gained, in batteries "
                         "(forage2d.run's energy, issue 45). Both less the touching and the blows")
+    e.add_argument("--know-chargers", type=float, default=0.0,
+                   help="the chance each charger is known from the start, drawn for each arena: where its plate is, "
+                        "not whether it is lit, as a robot that has lived there would know (forage2d.run's known, "
+                        "experiment 90)")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
@@ -1230,6 +1238,9 @@ def main():
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")
+        s.add_argument("--know-chargers", type=float,
+                       help="the chance each charger is known from the start (evolve's --know-chargers; default: the "
+                            "run's); oracle-seen with 1 is a resident: it knows every wall and plate, not which is lit")
         s.add_argument("--explore-above", type=float,
                        help="an oracle's '-explorer': it explores with the battery above this share of full, and "
                             "below it lies down on a plate at once ('-settled' only that; default: spider/oracle.py's "

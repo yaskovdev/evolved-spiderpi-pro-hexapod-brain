@@ -84,7 +84,8 @@ class Oracle:
     def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True, model=None,
                  harvest=False, camp=False):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
-        camera has seen, forgets one it finds gone when it gets there, and else explores (see explore). sleep: the
+        camera has seen (and those forage2d.run's known gives it from the start: a resident, experiment 90), forgets
+        one it finds gone when it gets there, and else explores (see explore). sleep: the
         world charges only asleep (forage2d.run's sleep, experiment 65): it still goes to a plate and holds there, and
         on it sleeps below LOW of the battery until HIGH, or until its plate goes (a fourth command). knows: 'all' the
         walls and posts; 'sonar' (seen_only) only those it has felt (sonar's echoes, bumps), planning as if the rest were
@@ -321,7 +322,9 @@ class Oracle:
         if self.knows != "all":
             self.feel(s)
         if self.seen_only and self.known is None:
-            self.known, self.spin = np.zeros(truth["gone"].shape, bool), np.zeros(len(pos), int)
+            # The tags it knows: those seen, and those it knew from the start (forage2d.run's known).
+            self.known = np.array(s["known"], bool) if "known" in s else np.zeros(truth["gone"].shape, bool)
+            self.spin = np.zeros(len(pos), int)
         if self.above is not None and self.roaming is None:
             self.roaming, self.misses = np.asarray(s["battery"]) >= self.above, np.zeros(truth["gone"].shape, int)
             self.lying = np.zeros(len(pos), bool)
