@@ -1,12 +1,16 @@
 #!/bin/bash
-# Prints how many runs are going (the line pc/watch.sh reads), the queue's slots and each run in the queue: its pueue
-# id, state, name and last generation (from its fitness.csv). ~/spider-status on the PCs; works on the Mac too.
+# Prints the machine's busy threads (pc/gate.py), the queue's slots and each run in the queue: its pueue id, state
+# (Waiting: started by the queue, waiting for threads at pc/gate.py), name and last generation (from its fitness.csv).
+# ~/spider-status on the PCs; works on the Mac too.
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
-echo "running: $(pgrep -f 'python -u -m spider' | wc -l | tr -d ' ')"
 pueue status --json 2>/dev/null | python3 -c '
 import json, re, sys
 from pathlib import Path
+sys.path.insert(0, "pc")
+import gate
+threads, waiting = gate.status()
+print(threads)
 state = json.load(sys.stdin)
 for name, group in state["groups"].items():
     slots, going = group["parallel_tasks"], group["status"].lower()
@@ -16,7 +20,10 @@ for key, task in sorted(state["tasks"].items(), key=lambda kv: int(kv[0])):
     if status == "Done":
         status = task["status"]["Done"]["result"]
         status = status if isinstance(status, str) else next(iter(status))
-    run = re.search(r"--run (\S+)", task.get("original_command") or task.get("command", ""))
+    command = task.get("original_command") or task.get("command", "")
+    if status == "Running" and any(command.endswith(" " + w["args"]) for w in waiting):
+        status = "Waiting"
+    run = re.search(r"--run (\S+)", command)
     last = ""
     if run and (Path(run.group(1)) / "fitness.csv").exists():
         line = (Path(run.group(1)) / "fitness.csv").read_text().strip().splitlines()[-1].split(",")
