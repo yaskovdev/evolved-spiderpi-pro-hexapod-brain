@@ -465,6 +465,17 @@ def energy_of(offspring, battery, start, contact, hits, collision, hit, life):
     return offspring + np.maximum(battery, 0.0) - start - 60.0 / life * (collision * contact + hit * hits)
 
 
+def chargers_eaten(track):
+    """From run's record: how many different chargers each robot ate from (each meal at the tag nearest to where it
+    began). Above 1 only if it went on to another charger: a charger relighting under it is another meal there."""
+    robot, step = np.nonzero(track["ate"])
+    tags = track["tags"]
+    nearest = np.linalg.norm(tags[robot, step] - track["pos"][robot, step][:, None], axis=-1).argmin(axis=1)
+    used = np.zeros((tags.shape[0], tags.shape[2]), bool)
+    used[robot, nearest] = True
+    return used.sum(axis=1)
+
+
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,

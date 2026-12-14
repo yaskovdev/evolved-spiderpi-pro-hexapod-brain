@@ -974,7 +974,8 @@ def score(args):
             parts.append({"fitness": fitness, "lived": alive.sum(axis=1) * forage2d.DT,
                           "touched": track["touched"].sum(axis=1) * forage2d.DT,
                           "hot": (track["overheated"] & alive).sum(axis=1) * forage2d.DT,
-                          "meals": track["ate"].sum(axis=1), "hottest": track["temperature"].max(axis=1),
+                          "meals": track["ate"].sum(axis=1), "chargers": forage2d.chargers_eaten(track),
+                          "hottest": track["temperature"].max(axis=1),
                           "battery": track["battery"][:, 0], **stats})
             del track
         got = {key: np.concatenate([np.ravel(part[key]) for part in parts]) for key in parts[0]}
@@ -982,7 +983,7 @@ def score(args):
         error = fitness.std() / np.sqrt(fitness.size)
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
               f"{args.seconds:.0f} (the whole time in {np.mean(lived >= args.seconds - 1) * 100:.0f} % of episodes), "
-              f"{got['meals'].mean():.1f} meals, touched {got['touched'].mean():.2f} s ({got['blows'].mean():.1f} blows, weighing {got['hits'].mean():.2f}), overheated {got['hot'].mean():.0f}"
+              f"{got['meals'].mean():.1f} meals at {got['chargers'].mean():.1f} chargers, touched {got['touched'].mean():.2f} s ({got['blows'].mean():.1f} blows, weighing {got['hits'].mean():.2f}), overheated {got['hot'].mean():.0f}"
               f" s, hottest {got['hottest'].mean():.0f} °C" +
               (f"; awake {got['awake'].mean():.0f} s, asleep {got['asleep'].mean():.0f} s in "
                f"{got['sleeps'].mean():.1f} sleeps" if "awake" in got else "") +
