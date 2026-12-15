@@ -188,6 +188,23 @@ def test_sonar_cone_spreads_an_echo_over_its_arc():
     assert np.all(g[(x > 0.0) & (x < 2.0 - 1.5 * CELL) & (np.abs(y) < 1e-9)] == FREE)
 
 
+def test_wall_cost_sends_the_way_round_a_known_wall():
+    # Issue 49: a step into a wall cost as much as a step near one, so a narrow doorway (near a wall all through) cost
+    # almost as much as the wall itself, and the way crossed the wall rather than go round, 4 m along it, through the
+    # doorway. With a wall cost it goes round.
+    from spider.fast_reflex import CELL, EXTENT, GRID, LIMIT, path
+    g = np.zeros(GRID * GRID)
+    c = GRID // 2
+    g[c * GRID:(c + 1) * GRID] = LIMIT
+    g[c * GRID + 43] = 0.0
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    px, py, tx, ty = at(c - 10), at(3), at(c + 10), at(3)
+    length, _, crossed = path(g, px, py, tx, ty, 0.0)
+    assert crossed == 1 and length == pytest.approx(2.0)
+    length, direction, crossed = path(g, px, py, tx, ty, 200.0)
+    assert crossed == 0 and length > 8.0 and direction > 0.5
+
+
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.
