@@ -81,8 +81,9 @@ it. Details and every experiment with its numbers go to the wiki (clone
 `https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain.wiki.git`, one Markdown file per page, `Home.md` lists
 them); a result worth showing also gets a line in the README's highlights. GitHub shows only the first 512,000 bytes of
 a wiki page: when Experiments nears that, move its oldest 50 to a page of their own (as `Experiments-51-to-100`) and
-repoint the links. Anything worth coming back to becomes an issue (labels `experiment`, `hardware`,
-`walking-skeleton`).
+repoint the links. Before pushing the wiki, `python -m spider.wiki_check WIKI --issues` finds a page near that and a
+link that no longer resolves (as when a heading gains its verdict). Anything worth coming back to becomes an issue
+(labels `experiment`, `hardware`, `walking-skeleton`).
 
 ## Time on the robot
 
