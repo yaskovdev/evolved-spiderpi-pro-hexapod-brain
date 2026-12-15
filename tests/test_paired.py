@@ -1,4 +1,4 @@
-from spider import paired
+from spider import paired, score_parts
 
 
 def test_paired_joins_an_arms_parts_and_pairs_its_arenas(tmp_path, capsys):
@@ -29,3 +29,19 @@ def test_paired_does_not_join_flats_runs_that_ran_the_same_arenas_as_parts(tmp_p
         (tmp_path / f"teacher-{flat}.tsv").write_text(head + f"nominal\t1\t{fitness}\t1800\n")
     paired.main([str(tmp_path / f"teacher-{flat}.tsv") for flat in (2, 4)])
     assert capsys.readouterr().out.startswith("nominal teacher-4 - teacher-2 on 1 arenas: -0.300")
+
+
+def test_score_parts_takes_the_error_over_all_the_parts_arenas_from_their_tables(tmp_path, capsys):
+    head = "world\tseed\tfitness\tlived\n"
+    for part, (first, a, b) in enumerate(((1, 1.0, 2.0), (3, 3.0, 6.0))):
+        mean, err = (a + b) / 2, abs(a - b) / 2 / 2 ** 0.5
+        (tmp_path / f"arm-{part}.txt").write_text(f"nominal  test {mean:.3f} ± {err:.3f}: lived 1800 s of 1800, "
+                                                  "2.0 meals at 1.0 chargers; awake 500 s, asleep 1300 s\n")
+        (tmp_path / f"arm-{part}.tsv").write_text(head + f"nominal\t{first}\t{a}\t1800\n"
+                                                         f"nominal\t{first + 1}\t{b}\t1800\n")
+    paths = [str(tmp_path / f"arm-{part}.txt") for part in (0, 1)]
+    score_parts.main(paths)
+    assert "3.00 ± 0.94 (2 parts, 4 arenas)" in capsys.readouterr().out
+    (tmp_path / "arm-1.tsv").unlink()
+    score_parts.main(paths)
+    assert "3.00 ± 0.56 (2 parts; the error within them only)" in capsys.readouterr().out
