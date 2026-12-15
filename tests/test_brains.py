@@ -239,7 +239,7 @@ def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_slee
     # Issue 50: a dock's plate with a reserve runs out under a robot charging on it, but the memory took a dock for food
     # that never runs out and found a plate dark only standing on it, facing its tag: a robot lying askew on the plate
     # it had emptied waited by it till its battery ran out. With dark_when_emptied a charge that stops while it still
-    # asks to sleep holds the plate dark; one that stops as it asked to get up does not.
+    # asks to sleep holds the plate dark, as one found dark (a miss); one that stops as it asked to get up does not.
     from argparse import Namespace
     from spider import planner2d
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
@@ -264,11 +264,11 @@ def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_slee
 
     def held(wish, emptied):
         agent = reflex(wish, emptied)
-        return [lie(agent, t, c) for t, c in enumerate([1, 1, 0, 0])]
+        return [lie(agent, t, c) for t, c in enumerate([1, 1, 0, 0])], agent.misses[0, 0]
 
-    assert held(5.0, True) == [False, False, True, True]
-    assert held(5.0, False) == [False] * 4
-    assert held(-5.0, True) == [False] * 4
+    assert held(5.0, True) == ([False, False, True, True], 1.0)
+    assert held(5.0, False) == ([False] * 4, 0.0)
+    assert held(-5.0, True) == ([False] * 4, 0.0)
 
 
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():

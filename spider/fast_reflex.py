@@ -523,13 +523,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         there = there and unseen[r] >= flags[7]
         # A dock's plate with a reserve runs out under a robot charging on it (forage2d.run's reserve). With flags[8], a
         # charge that stops while it still asks to sleep (the world gets it up only when it asks) means its plate has
-        # run out (issue 50); charged: whether it was charging at the last decision.
+        # run out: found dark, as there (issue 50); charged: whether it was charging at the last decision.
         emptied = flags[8] == 1 and with_sleep and charged[r] > 0 and charging[r] <= 0 and command[r, 3] > 0 \
             and best < 0.25
         charged[r] = charging[r]
-        if there and until[r, nearest] <= now:
+        if (there or emptied) and until[r, nearest] <= now:
             misses[r, nearest] += 1
-        if ate or emptied:
+        if ate:
             misses[r, nearest] = 0.0
         if ate or there or emptied:
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
