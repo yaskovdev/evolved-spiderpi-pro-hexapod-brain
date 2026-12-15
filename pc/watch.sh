@@ -1,9 +1,10 @@
 #!/bin/bash
 # Run on the Mac: exits as soon as a queued run (pueue task) ends on any machine, done or failed, a machine has nothing
-# running or queued (idle, checked from the start too), or a PC has not answered three polls in a row, so whoever waits
-# on it (an agent's background command) learns at once that a machine needs attention: a run to fetch and score, a free
-# machine to fill. Polls every 2 minutes. Hosts are mac and ssh names of the PCs (default mac pc1 pc2); leave out a
-# machine that is meant to stay idle. Work run outside pueue is invisible to it, so queue everything (pc/submit.sh).
+# running or queued (idle, checked from the start too; with the runs that ended since the start), or a PC has not
+# answered three polls in a row, so whoever waits on it (an agent's background command) learns at once that a machine
+# needs attention: a run to fetch and score, a free machine to fill. Polls every 2 minutes. Hosts are mac and ssh names
+# of the PCs (default mac pc1 pc2); leave out a machine that is meant to stay idle. Work run outside pueue is invisible
+# to it, so queue everything (pc/submit.sh).
 # Tasks labelled <job>-<number> are parts of one job (a score split into parts; so never end a run's name in a bare
 # number): they end together, reported as <highest task id>:<job>-* once all have ended, but a failed part at once.
 # So are the tasks whose labels start with a PREFIX given by -b (a batch of runs, such as an experiment's scores),
@@ -50,8 +51,10 @@ while (( first )) || sleep 120; do
     fi
     silent[$i]=0
     [[ ${start[$i]} == - ]] && start[$i]=$now
-    [[ " $now " == *" idle "* ]] && { echo "$(date +%H:%M) $h idle"; exit 0; }
-    new=$(comm -13 <(tr ' ' '\n' <<< "${start[$i]}" | sort) <(tr ' ' '\n' <<< "$now" | sort) | tr '\n' ' ')
-    [[ -n ${new// /} ]] && { echo "$(date +%H:%M) $h ended: $new"; exit 0; }
+    new=$(comm -13 <(tr ' ' '\n' <<< "${start[$i]}" | sort) <(tr ' ' '\n' <<< "$now" | grep -vx idle | sort) |
+      tr '\n' ' ')
+    [[ -z ${new// /} ]] && new=
+    [[ " $now " == *" idle "* ]] && { echo "$(date +%H:%M) $h idle${new:+, ended: $new}"; exit 0; }
+    [[ -n $new ]] && { echo "$(date +%H:%M) $h ended: $new"; exit 0; }
   done
 done
