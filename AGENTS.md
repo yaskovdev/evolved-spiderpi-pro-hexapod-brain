@@ -67,7 +67,9 @@ massively parallel simulation, the state of the art for legged walking) is a ful
 flat reflex and the oracle to the last digit, checks every agent and flag runs, that the compiled reflex matches the
 torch one, that the reflex's map follows its path and that `--camera-near` changes what the camera puts in the maps.
 Run it before committing a change to `spider/` and on each machine before launching runs there (a stale numba cache
-changes the pinned numbers). Add a test when fixing a bug that one would have caught; when a behaviour change is meant,
+changes the pinned numbers). Pair only runs made on machines that match: pc1 and pc2 match to the last bit, but the
+Mac (arm64) differs from them in the last bit of a sine, which a chaotic arena can grow into another episode (the
+wiki's exp98 and exp101). Add a test when fixing a bug that one would have caught; when a behaviour change is meant,
 pin the new numbers in the same commit. A bug found in passing is fixed at once, or, if the fix is big, becomes an
 issue (label `bug`); either way, the wiki notes which results it spoiled.
 
