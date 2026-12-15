@@ -1216,8 +1216,9 @@ def main():
                         "false walls (fast_reflex.on_surfaces; a diagnostic of what they cost, issue 48)")
     e.add_argument("--way-margin", type=int, default=None,
                    help="reflex: its way holds a cell this many cells (0.1 m) round one its map holds as occupied as "
-                        "near it, at PENALTY times the cost (default fast_reflex.INFLATE, 2: less than the body's "
-                        "radius, so the way can rub a mapped wall; 3 keeps the body off it; fast_reflex.path)")
+                        "near it, at 1 + PENALTY times a free one's cost (default fast_reflex.INFLATE, 2: the nearest "
+                        "cell not near is 0.22 m off, less than the body's radius, so the way can rub a mapped wall; "
+                        "3: 0.32 m; fast_reflex.path)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",

@@ -48,7 +48,7 @@ def cell(x, y):
 # farthest of its first AHEAD cells in a straight clear line. With a wall cost (--wall-cost, issue 49) a step into an
 # occupied cell itself costs that many free steps more, scaled by how sure the map is of it (LIMIT: all of it).
 # INFLATE's 0.2 m is less than the body's radius (world2d.RADIUS, 0.28 m), so a way along a mapped wall can rub it (a
-# cell 2 across and 1 along is 0.22 m off); --way-margin grows the cells by that many instead (3: the body clear).
+# cell 2 across and 1 along is 0.22 m off); --way-margin grows the cells by that many instead (3: 0.32 m off).
 INFLATE = 2
 PENALTY = 20.0
 AHEAD = 15
