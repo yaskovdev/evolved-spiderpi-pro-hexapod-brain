@@ -989,6 +989,14 @@ def score(args):
                           "battery": track["battery"][:, 0], **stats})
             del track
         got = {key: np.concatenate([np.ravel(part[key]) for part in parts]) for key in parts[0]}
+        if args.each:
+            world = "robust" if robust else "nominal"
+            columns = columns if robust else [key for key in got if got[key].size == len(seeds)]
+            with open(args.each, "a" if robust else "w") as f:
+                if not robust:
+                    f.write("\t".join(["world", "seed", *columns]) + "\n")
+                f.writelines("\t".join([world, str(seed), *(f"{got[key][i]:.6g}" for key in columns)]) + "\n"
+                             for i, seed in enumerate(seeds))
         fitness, lived = got["fitness"], got["lived"]
         error = fitness.std() / np.sqrt(fitness.size)
         print(f"{'robust' if robust else 'nominal':8} test {fitness.mean():.3f} ± {error:.3f}: lived {lived.mean():.0f} s of "
@@ -1199,6 +1207,8 @@ def main():
                            help=f"arenas from {EPISODE_BASE}; 0: evolution's {len(TEST_SEEDS)} test seeds")
             s.add_argument("--first", type=int, default=0,
                            help="start that many arenas on (to split a slow score, the oracles', into parallel parts)")
+            s.add_argument("--each", metavar="TSV",
+                           help="also write every arena's numbers there, a row an arena and world (for spider.paired)")
         if name == "film":
             s.add_argument("seed", type=int, help=f"the arena (score's are from {EPISODE_BASE})")
             s.add_argument("gif")
