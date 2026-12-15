@@ -41,8 +41,8 @@ def test_oracle_seen_is_pinned():
 
 @pytest.mark.parametrize("brain, settings", [
     ("oracle", {}), ("oracle-sonar", {}), ("oracle-camera", {}), ("oracle-sonar-explorer", {}),
-    ("oracle-sonar-settled", {}),
-    (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True})])
+    ("oracle-sonar-settled", {}), ("oracle-sonar-map", {"sonar_cone": True}),
+    (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True}), (FLAT, {"sonar_cone": True})])
 def test_runs(brain, settings):
     # One arena: the sensors' noise depends on the batch, and alone on this one the oracles start knowing no wall.
     fitness = run("worlds/flat.json", what="fitness", brain=brain, world=FLAT, seconds=120, seeds=[2000001],
@@ -117,6 +117,7 @@ def test_harvester_waits_for_its_dark_charger():
     assert [a + b for a, b in zip(stats["awake"], stats["asleep"])] == pytest.approx([400.0, 400.0])
 
 
+
 FLAT_PIN = [12.650000000001734, 10.481754268590462]
 ORACLE_PIN = [9.016666666667573]
 
@@ -138,6 +139,25 @@ def test_digest_teacher_harvests(case, sleep):
         x[i] = value
     teach(x, 21, 29, np.array([10.0, np.inf, 1.0])[:TUTOR], out)
     assert out[3] == sleep
+
+
+def test_sonar_cone_spreads_an_echo_over_its_arc():
+    # Issue 48: the echo may come from anywhere across the sonar's cone (a door jamb on a side ray), so the map puts
+    # it on the arc at its range, split, not on the centre line, where it closed doorways; the cone's inside is free.
+    from spider.fast_reflex import CELL, CONE, CONE_CELLS, EXTENT, FREE, GRID, OCCUPIED, cone
+    from spider.planner2d import OBSTACLE
+    g = np.zeros(GRID * GRID)
+    touched = np.empty(CONE_CELLS, np.int64)
+    o = CELL / 2
+    count = cone(g, o, o, 1.0, 0.0, 2.0, touched, 0)
+    i, j = np.divmod(np.arange(GRID * GRID), GRID)
+    x, y = -EXTENT + (i + 0.5) * CELL - o, -EXTENT + (j + 0.5) * CELL - o
+    arc = g > 0
+    assert sorted(touched[:count]) == sorted(np.flatnonzero(g))
+    assert g[arc].sum() == pytest.approx(OCCUPIED) and g.max() < OBSTACLE
+    assert np.all(np.abs(np.hypot(x[arc], y[arc]) - 2.0) <= CELL / 2 + 1e-9)
+    assert np.abs(y[arc]).max() > 2.0 * math.tan(CONE) - CELL
+    assert np.all(g[(x > 0.0) & (x < 2.0 - 1.5 * CELL) & (np.abs(y) < 1e-9)] == FREE)
 
 
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():

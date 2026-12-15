@@ -83,7 +83,7 @@ def wrap(a):
 
 class Oracle:
     def __init__(self, copies=1, seen_only=False, sleep=False, knows="all", explore_above=None, roam=True, model=None,
-                 harvest=False, camp=False):
+                 harvest=False, camp=False, cone=False):
         """seen_only: a fairer teacher (experiment 52) that knows the walls and posts but goes only to the tags its
         camera has seen (and those forage2d.run's known gives it from the start: a resident, experiment 90), forgets
         one it finds gone when it gets there (harvesting: see below), and else explores (see explore). sleep: the
@@ -104,7 +104,8 @@ class Oracle:
         have relit (forage2d's relit: so no trip is wasted, and no plate is full yet); with every plate it knows dark,
         it sleeps on the nearest (it charges when that plate lights up) and gets up when another counts lit (issue
         46). camp (with sleep): it lies down on the first plate it gets to and never gets up, charging whenever that
-        plate is lit (issue 45's baseline)."""
+        plate is lit (issue 45's baseline). cone (knows 'map'): the brain's map takes the sonar by its cone
+        (fast_reflex.cone, issue 48)."""
         self.copies, self.seen_only, self.sleep, self.knows = copies, seen_only or knows != "all", sleep, knows
         self.harvest, self.camp = harvest, camp
         self.felt, self.mapped, self.since_map, self.unseen, self.version = None, None, None, {}, None
@@ -117,7 +118,7 @@ class Oracle:
         self.reach = {}
         self.above, self.roaming, self.times, self.misses = explore_above, None, {}, None
         self.roam = roam
-        self.model, self.brain = model, None
+        self.model, self.brain, self.cone = model, None, cone
         if knows == "map" and model is None:
             raise ValueError("knowing the brain's map needs the body's model (the brain's map uses it)")
         if explore_above is not None and not self.seen_only:
@@ -283,7 +284,8 @@ class Oracle:
             from spider import planner2d
             from spider.fast_reflex import FastReflex
             n = len(s["pos"])
-            self.brain = FastReflex(self.model, np.zeros((n, planner2d.reflex_size())), 1, 0.0, rules=np.zeros((n, 0)))
+            self.brain = FastReflex(self.model, np.zeros((n, planner2d.reflex_size())), 1, 0.0, rules=np.zeros((n, 0)),
+                                    cone=self.cone)
         command = self.decide(s)
         if self.brain is not None:
             # The brain's map takes in what it senses now, and expects this command to do what the body's model says.

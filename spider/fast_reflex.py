@@ -23,6 +23,11 @@ SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 CAMERA_STEPS = len(np.arange(0.0, REACH, CELL / 2))
 BLOCKS = GRID // BLOCK
 TOUCHED = 3 + SONAR_STEPS + 1 + 5
+# The sonar's cone (cone): its half-angle, the world's nominal one, and bounds (twice the most measured) on the cells on
+# its arc and in all of it.
+CONE = float(world2d.SONAR_RAYS[-1])
+ARC = int(2 * (2 * CONE * (SONAR_MAX + CELL) / CELL + 3))
+CONE_CELLS = int(2 * (SONAR_MAX + CELL) ** 2 * CONE / CELL ** 2) + ARC
 
 
 @njit(cache=True, inline="always")
@@ -55,6 +60,48 @@ def blocked(g, i, j):
                 if 0 <= a < GRID and 0 <= b < GRID and g[a * GRID + b] > OBSTACLE:
                     return True
     return False
+
+
+@njit(cache=True)
+def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
+    """An echo at range reading from the sonar at (ox, oy) facing (cos_h, sin_h) in one robot's map g, by its cone
+    (Moravec and Elfes, 1985): the echo came from somewhere on the arc at that range across the cone, so the evidence
+    of one echo (OCCUPIED) is split over the arc's cells, and the cone's inside is free. A cell is in the cone if its
+    centre is within CONE of the heading or half a cell of the centre line; on the arc if it is within half a cell of
+    the range, free if a cell nearer. Returns t_count with the cells it marked put in touched."""
+    reach = reading + CELL / 2
+    xs = (ox, ox + reach * (cos_h * math.cos(CONE) + sin_h * math.sin(CONE)),
+          ox + reach * (cos_h * math.cos(CONE) - sin_h * math.sin(CONE)))
+    ys = (oy, oy + reach * (sin_h * math.cos(CONE) - cos_h * math.sin(CONE)),
+          oy + reach * (sin_h * math.cos(CONE) + cos_h * math.sin(CONE)))
+    i0 = max(int(math.floor((min(xs) - CELL + EXTENT) / CELL)), 0)
+    i1 = min(int(math.floor((max(xs) + CELL + EXTENT) / CELL)), GRID - 1)
+    j0 = max(int(math.floor((min(ys) - CELL + EXTENT) / CELL)), 0)
+    j1 = min(int(math.floor((max(ys) + CELL + EXTENT) / CELL)), GRID - 1)
+    spread = math.tan(CONE)
+    arc = np.empty(ARC, np.int64)
+    n = 0
+    for i in range(i0, i1 + 1):
+        x = -EXTENT + (i + 0.5) * CELL - ox
+        for j in range(j0, j1 + 1):
+            y = -EXTENT + (j + 0.5) * CELL - oy
+            along = x * cos_h + y * sin_h
+            across = abs(y * cos_h - x * sin_h)
+            if along <= 0.0 or (across > along * spread and across > CELL / 2):
+                continue
+            d = math.sqrt(along * along + across * across)
+            if d < reading - CELL:
+                g[i * GRID + j] += FREE
+                touched[t_count] = i * GRID + j
+                t_count += 1
+            elif reading - CELL / 2 <= d < reach and n < ARC:
+                arc[n] = i * GRID + j
+                n += 1
+    for q in range(n):
+        g[arc[q]] += OCCUPIED / n
+        touched[t_count] = arc[q]
+        t_count += 1
+    return t_count
 
 
 @njit(cache=True)
@@ -370,7 +417,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     for r in prange(n):
         px, py, hd = pos[r, 0], pos[r, 1], heading[r]
         cos_h, sin_h = math.cos(hd), math.sin(hd)
-        touched = np.empty(TOUCHED + walls.shape[1] * (CAMERA_STEPS + 1), np.int64)
+        touched = np.empty(TOUCHED + CONE_CELLS * flags[5] + walls.shape[1] * (CAMERA_STEPS + 1), np.int64)
         t_count = 0
         # The surprise: the gains learn the body, and a move much shorter than expected marks what was in the way.
         if has_expected:
@@ -394,9 +441,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         grid[r, k] += OCCUPIED
                         touched[t_count] = k
                         t_count += 1
-        # The sonar: free along the ray up to the echo, occupied at it; without an echo nothing.
+        # The sonar: free along the ray up to the echo, occupied at it (with the cone, flags[5], across the cone);
+        # without an echo nothing.
         ox, oy = px + SONAR_X * cos_h, py + SONAR_X * sin_h
-        if reading[r] < SONAR_MAX - 0.1:
+        if reading[r] < SONAR_MAX - 0.1 and flags[5] == 1:
+            t_count = cone(grid[r], ox, oy, cos_h, sin_h, reading[r], touched, t_count)
+        elif reading[r] < SONAR_MAX - 0.1:
             for q in range(SONAR_STEPS):
                 d = q * (CELL / 2)
                 if d < reading[r] - CELL:
@@ -592,7 +642,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False):
+    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
+                 cone=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -600,7 +651,8 @@ class FastReflex:
         known (else read from the params' number, see planner2d.layout). occlude: the camera's look stops at what
         the map holds as an obstacle (see planner2d.Reflex.nearest_frontier). tutor: a pupil of the digest teacher
         (teach, issue 42), which reads the network's own inputs: it needs the frontier, the way, the plate near and
-        the sleep; lead all, as made, it is the teacher itself."""
+        the sleep; lead all, as made, it is the teacher itself. cone: the map takes the sonar's echoes by its cone
+        (see cone), not only along its centre line (issue 48)."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
@@ -633,7 +685,7 @@ class FastReflex:
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
-        self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude), 0], np.int64)
+        self.battery, self.flags = np.zeros(n), np.array([0, 0, 0, int(occlude), 0, int(cone)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))

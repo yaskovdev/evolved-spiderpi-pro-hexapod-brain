@@ -46,7 +46,8 @@ def record(path, change, seed, seconds=SECONDS):
         best = options[np.abs(options - was).argmax()] if len(options) else was
         world["move"] = (world["move"][0], k, best)
     agent = planner2d.make_reflex(planner2d.Model(w.model, "cpu"), np.atleast_2d(params), 1, w.life, hidden=w.hidden,
-                                      occlude=bool(getattr(w, "occlude", False)))
+                                      occlude=bool(getattr(w, "occlude", False)),
+                                      cone=bool(getattr(w, "sonar_cone", False)))
     _, track = forage2d.run(None, 0, [seed], record=True, regrow=regrow, margin=w.margin, foods=w.foods, heat=True,
                             life=w.life, seconds=seconds, agent=agent, **{"standoff": w.standoff, "pad": w.pad, "still": w.rest, "charge": w.charge, **world})
     return track

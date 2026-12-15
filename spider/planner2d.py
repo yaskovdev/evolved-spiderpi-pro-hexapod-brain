@@ -664,24 +664,27 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
-def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False):
+def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
     fast_reflex.teach) acts instead, reading the inputs the network of the params would read (only their memory's
-    params count)."""
+    params count). cone: the map takes the sonar by its cone (fast_reflex.cone, issue 48; only the compiled one)."""
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
-        return FastReflex(model, params, copies, life, hand=True)
+        return FastReflex(model, params, copies, life, hand=True, cone=cone)
     if teach:
         from spider.fast_reflex import FastReflex
-        return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True)
+        return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
-            return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude)
+            return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone)
         except ImportError:
             pass
+    if cone:
+        raise NotImplementedError("the sonar's cone (--sonar-cone) is only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
 
@@ -700,7 +703,8 @@ def make_oracle(model, params, args):
                          sleep=bool(getattr(args, "sleep", False)), knows=ORACLES[args.agent],
                          explore_above=(oracle.EXPLORE_ABOVE if above is None else above) if explorer else None,
                          roam=not args.agent.endswith("-settled"), model=model,
-                         harvest=getattr(args, "fitness", None) == "energy", camp=args.agent == "oracle-camp")
+                         harvest=getattr(args, "fitness", None) == "energy", camp=args.agent == "oracle-camp",
+                         cone=bool(getattr(args, "sonar_cone", False)))
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
@@ -718,7 +722,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
                               getattr(args, "hidden", None),
-                              bool(getattr(args, "occlude", False)), bool(getattr(args, "teach", False)))
+                              bool(getattr(args, "occlude", False)), bool(getattr(args, "teach", False)),
+                              bool(getattr(args, "sonar_cone", False)))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -786,7 +791,7 @@ def evolve(args):
                              ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                             ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0)):
+                             ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -899,7 +904,7 @@ def settings(brain, args):
                          ("plate_clear", None), ("hit", 0.0), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                         ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0)):
+                         ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1131,6 +1136,9 @@ def main():
     e.add_argument("--occlude", action="store_true",
                    help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle (not "
                         "through walls into the next room)")
+    e.add_argument("--sonar-cone", action="store_true",
+                   help="reflex (and oracle-sonar-map): its map takes the sonar's echo across the sonar's cone, not "
+                        "only on its centre line, which closed doorways (fast_reflex.cone, issue 48)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1241,6 +1249,9 @@ def main():
                        help="no tag in sight from another's plate (default: the run's)")
         s.add_argument("--camera-near", action="store_true", default=None,
                        help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
+        s.add_argument("--sonar-cone", action="store_true", default=None,
+                       help="the map takes the sonar's echo across its cone (evolve's --sonar-cone; default: the "
+                            "run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

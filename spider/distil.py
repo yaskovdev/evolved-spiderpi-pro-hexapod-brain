@@ -61,7 +61,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
     digest = args.teacher == "digest"
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                        rules=None if digest else np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
-                       occlude=bool(getattr(args, "occlude", False)), tutor=digest)
+                       occlude=bool(getattr(args, "occlude", False)), tutor=digest,
+                       cone=bool(getattr(args, "sonar_cone", False)))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -172,6 +173,8 @@ def main():
     p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way; more "
                                   "--hidden units than it has start with zero weights); default small random weights")
     p.add_argument("--hidden", type=int, default=planner2d.REFLEX_HIDDEN, help="the pupil's hidden units")
+    p.add_argument("--sonar-cone", action="store_true",
+                   help="the pupil's map (the digest teacher's too) takes the sonar by its cone (planner2d evolve's)")
     p.add_argument("--model", default="gaits/self-model1.npz")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
     p.add_argument("--roam", dest="changing", action="store_const", const="roam",
