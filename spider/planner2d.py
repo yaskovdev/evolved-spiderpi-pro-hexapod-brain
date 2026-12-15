@@ -665,7 +665,7 @@ class Reflex(Planner):
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
-                walls=False, wall=0, dark_after=1):
+                walls=False, wall=0, dark_after=1, emptied=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -673,20 +673,22 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     params count). cone: the map takes the sonar by its cone (fast_reflex.cone, issue 48; only the compiled one).
     walls: the map starts with the true walls (fast_reflex.know_walls; only the compiled one). wall: the way's wall
     cost (fast_reflex.path, issue 49; only the compiled one). dark_after: the decisions in a row its memory needs on a
-    plate without seeing its tag to hold it dark (fast_reflex.step, issue 50; above 1 only the compiled one)."""
+    plate without seeing its tag to hold it dark (fast_reflex.step, issue 50; above 1 only the compiled one). emptied:
+    its memory also holds a plate dark once its charge stops while it still asks to sleep on it (fast_reflex.step,
+    issue 50; only the compiled one)."""
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
-                          dark_after=dark_after)
+                          dark_after=dark_after, emptied=emptied)
     if teach:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
-                          walls=walls, wall=wall, dark_after=dark_after)
+                          walls=walls, wall=wall, dark_after=dark_after, emptied=emptied)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
             return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone, walls=walls,
-                              wall=wall, dark_after=dark_after)
+                              wall=wall, dark_after=dark_after, emptied=emptied)
         except ImportError:
             pass
     if cone:
@@ -700,6 +702,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                                   "(spider/fast_reflex.py)")
     if dark_after > 1:
         raise NotImplementedError("a plate held dark after more than one miss (--dark-after) is only the compiled "
+                                  "reflex's (spider/fast_reflex.py)")
+    if emptied:
+        raise NotImplementedError("a plate held dark once its charge stops (--dark-when-emptied) is only the compiled "
                                   "reflex's (spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
@@ -737,6 +742,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("the way's wall cost (--wall-cost) is only the reflex's")
     if agent is None and (getattr(args, "dark_after", 1) or 1) > 1 and kind not in ("reflex", "hand"):
         raise NotImplementedError("a plate held dark after more than one miss (--dark-after) is only the reflex's")
+    if agent is None and getattr(args, "dark_when_emptied", False) and kind not in ("reflex", "hand"):
+        raise NotImplementedError("a plate held dark once its charge stops (--dark-when-emptied) is only the reflex's")
     if agent is not None:
         planner = agent
     elif getattr(args, "agent", "planner") in ORACLES:
@@ -747,7 +754,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                               getattr(args, "hidden", None),
                               bool(getattr(args, "occlude", False)), bool(getattr(args, "teach", False)),
                               bool(getattr(args, "sonar_cone", False)), bool(getattr(args, "know_walls", False)),
-                              int(getattr(args, "wall_cost", 0) or 0), int(getattr(args, "dark_after", 1) or 1))
+                              int(getattr(args, "wall_cost", 0) or 0), int(getattr(args, "dark_after", 1) or 1),
+                              bool(getattr(args, "dark_when_emptied", False)))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -816,7 +824,8 @@ def evolve(args):
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
-                             ("know_walls", False), ("wall_cost", 0), ("dark_after", 1)):
+                             ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
+                             ("dark_when_emptied", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -930,7 +939,8 @@ def settings(brain, args):
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
                          ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
-                         ("know_walls", False), ("wall_cost", 0), ("dark_after", 1)):
+                         ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
+                         ("dark_when_emptied", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1184,6 +1194,9 @@ def main():
                    help="reflex: its memory holds a plate dark once it has stood on it facing its tag, unseen, at this "
                         "many decisions in a row (default 1; the camera misses a lit tag now and then: "
                         "fast_reflex.step, issue 50)")
+    e.add_argument("--dark-when-emptied", action="store_true",
+                   help="reflex: its memory also holds a plate dark once its charge stops while it still asks to sleep "
+                        "on it (the plate has run out: forage2d's --reserve; fast_reflex.step, issue 50)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1306,6 +1319,9 @@ def main():
         s.add_argument("--dark-after", type=int, default=None,
                        help="reflex: the misses in a row that hold a plate dark (evolve's --dark-after; default: the "
                             "run's)")
+        s.add_argument("--dark-when-emptied", action="store_true", default=None,
+                       help="reflex: its memory also holds a plate dark once its charge stops under it (evolve's "
+                            "--dark-when-emptied; default: the run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

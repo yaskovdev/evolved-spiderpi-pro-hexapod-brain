@@ -235,6 +235,42 @@ def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     assert [dark(four, t, s) for t, s in enumerate(seen)] == [False] * 7 + [True]
 
 
+def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_sleeper():
+    # Issue 50: a dock's plate with a reserve runs out under a robot charging on it, but the memory took a dock for food
+    # that never runs out and found a plate dark only standing on it, facing its tag: a robot lying askew on the plate
+    # it had emptied waited by it till its battery ran out. With dark_when_emptied a charge that stops while it still
+    # asks to sleep holds the plate dark; one that stops as it asked to get up does not.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    size = planner2d.reflex_size(frontier=True, path=True, hidden=hidden, near=True, sleep=True)
+
+    def lie(agent, t, charging):
+        # Asleep on the plate known at (1, 0) (its tag 0.42 m east, facing west), the robot turned 0.5 rad from it.
+        agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.5], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "vanishes": False,
+               "asleep": [1.0], "charging": [float(charging)], "known": [[True]],
+               "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent.until[0, 0] > t
+
+    def reflex(wish, emptied):
+        # A network whose fourth output (sleep) is its bias alone: wish > 0 asks to sleep, < 0 to get up.
+        params = np.zeros((1, size))
+        params[0, hidden * (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+                            + planner2d.NEAR_INPUTS + planner2d.SLEEP_INPUTS + hidden) + 3 * (hidden + 1)] = wish
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, emptied=emptied)
+
+    def held(wish, emptied):
+        agent = reflex(wish, emptied)
+        return [lie(agent, t, c) for t, c in enumerate([1, 1, 0, 0])]
+
+    assert held(5.0, True) == [False, False, True, True]
+    assert held(5.0, False) == [False] * 4
+    assert held(-5.0, True) == [False] * 4
+
+
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.

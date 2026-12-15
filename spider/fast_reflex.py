@@ -403,10 +403,10 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 
 @njit(cache=True, parallel=True)
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
-         alive, grid, looked, counts, food, known, until, misses, unseen, regrow, growth, gain_sums, previous, h,
-         last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2,
-         w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep,
-         asleep, charging, walls, noise, tutor):
+         alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
+         h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
+         b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
+         with_sleep, asleep, charging, walls, noise, tutor):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -521,11 +521,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # has gone unseen there at flags[7] decisions in a row (unseen: how many so far; issue 50).
         unseen[r] = unseen[r] + 1.0 if there else 0.0
         there = there and unseen[r] >= flags[7]
+        # A dock's plate with a reserve runs out under a robot charging on it (forage2d.run's reserve). With flags[8], a
+        # charge that stops while it still asks to sleep (the world gets it up only when it asks) means its plate has
+        # run out (issue 50); charged: whether it was charging at the last decision.
+        emptied = flags[8] == 1 and with_sleep and charged[r] > 0 and charging[r] <= 0 and command[r, 3] > 0 \
+            and best < 0.25
+        charged[r] = charging[r]
         if there and until[r, nearest] <= now:
             misses[r, nearest] += 1
-        if ate:
+        if ate or emptied:
             misses[r, nearest] = 0.0
-        if ate or there:
+        if ate or there or emptied:
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
         battery[r] = battery_now[r]
         # The senses.
@@ -671,7 +677,7 @@ class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
-                 cone=False, walls=False, wall=0, dark_after=1):
+                 cone=False, walls=False, wall=0, dark_after=1, emptied=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -682,7 +688,9 @@ class FastReflex:
         the sleep; lead all, as made, it is the teacher itself. cone: the map takes the sonar's echoes by its cone
         (see cone), not only along its centre line (issue 48). walls: the map starts with the true walls
         (know_walls). wall: the way's wall cost, in free steps (see path; 0: none). dark_after: the decisions in a
-        row on a plate, facing its tag, without seeing it, after which the memory holds the plate dark (see step)."""
+        row on a plate, facing its tag, without seeing it, after which the memory holds the plate dark (see step).
+        emptied: the memory also holds a plate dark once its charge stops while the robot still asks to sleep on it
+        (see step)."""
         params = np.asarray(params, float)
         self.copies, self.life, self.walls = copies, life, walls
         n = len(params)
@@ -712,12 +720,13 @@ class FastReflex:
         self.counts = np.zeros((n, BLOCKS * BLOCKS))
         self.food, self.known = np.zeros((n, TAG_LIMIT, 3)), np.zeros((n, TAG_LIMIT), bool)
         self.until, self.misses = np.zeros((n, TAG_LIMIT)), np.zeros((n, TAG_LIMIT))
-        self.unseen = np.zeros(n)
+        self.unseen, self.charged = np.zeros(n), np.zeros(n)
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery = np.zeros(n)
-        self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1)], np.int64)
+        self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied)],
+                              np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
@@ -743,7 +752,7 @@ class FastReflex:
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
-             self.unseen, self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos,
+             self.unseen, self.charged, self.regrow, self.growth, self.gain_sums, self.previous, self.h, self.last_pos,
              self.last_heading, self.expected, self.battery, self.flags, self.w_in, self.w_out, self.frontier,
              self.path, self.rules, *self.model,
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
