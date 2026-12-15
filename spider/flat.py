@@ -36,6 +36,8 @@ FILL_POST = 0.1
 # Where the map's grid for start and plates is checked (m a cell), and the robot's clearance at its start (m).
 CHECK = 0.05
 START_CLEAR = 0.25
+# How far a tag hangs clear of the posts (m: a hair, against rounding; see hang).
+TAG_CLEAR = 1e-6
 
 
 def closed_doors():
@@ -79,6 +81,23 @@ def clearance(points, centres, radii):
     for c, r in zip(centres, radii):
         best = np.minimum(best, np.linalg.norm(points - c, axis=1) - r)
     return best
+
+
+def hang(points, normals, centres, radii, front=0.15):
+    """The points (tags on the walls' faces) moved out along their normals past every post their way into the room
+    meets within front (m), TAG_CLEAR clear of them: a tag hangs on the first surface seen from the room. The posts
+    bulge over the faces they build, by a hair where a post touches its face and by up to OUTLINE_POST at the outline's
+    outer corners, and a box may stand against a wall's face; a tag there was inside or behind a post, and the camera
+    never saw it."""
+    out = np.zeros(len(points))
+    for c, r in zip(centres, radii):
+        w = points - c
+        along = np.einsum("pk,pk->p", w, normals)
+        across = np.einsum("pk,pk->p", w, w) - along ** 2
+        reach = r + TAG_CLEAR
+        leave = np.sqrt(np.maximum(reach ** 2 - across, 0.0)) - along
+        out = np.where((across < reach ** 2) & (leave > 0) & (leave < front), np.maximum(out, leave), out)
+    return points + out[:, None] * normals
 
 
 def faces(flat, step=0.1):
@@ -125,8 +144,9 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     whole flat; its square's walls stay outside), and the tags' positions and their walls' normals. The robot starts at
     a random place in a room reachable from the living room with START_CLEAR around it; foods tags hang on walls at
     random, each with a wall behind it 0.2 m either way, its first 0.15 m in front clear for 0.25 m either way, and its
-    plate (dock out) where the robot can reach from the start; at least 1.5 m apart, and with apart (a function of the
-    tags and normals saying whether one is in sight of another), out of each other's sight where they can be."""
+    plate (dock out) where the robot can reach from the start; clear of the posts (hang); at least 1.5 m apart, and
+    with apart (a function of the tags and normals saying whether one is in sight of another), out of each other's
+    sight where they can be."""
     centres, radii, cells, points, normals, choices = places(flat, closed, dock)
     rng = np.random.default_rng([seed, 17])
     start = cells[rng.integers(len(cells))]
@@ -173,6 +193,8 @@ def places(flat, closed=None, dock=0.42):
     index = np.floor((plates - low) / CHECK).astype(int)
     inside = (index >= 0).all(axis=1) & (index < seen.shape).all(axis=1)
     ok &= inside & seen[np.clip(index[:, 0], 0, seen.shape[0] - 1), np.clip(index[:, 1], 0, seen.shape[1] - 1)]
+    # Only after choosing the places, so every episode's draw of them stays as it was.
+    points[ok] = hang(points[ok], normals[ok], centres, radii)
     _places[key] = centres, radii, cells, points, normals, np.flatnonzero(ok)
     return _places[key]
 
