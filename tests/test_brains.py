@@ -117,6 +117,14 @@ def test_harvester_waits_for_its_dark_charger():
     assert [a + b for a, b in zip(stats["awake"], stats["asleep"])] == pytest.approx([400.0, 400.0])
 
 
+def test_oracle_holds_its_spot_where_it_counts_as_on_the_plate():
+    # Experiment 94: a post by the plate pushed the oracle's spot out to ON of the pad's radius; held within HOLD of
+    # it, but beyond ON, it stood awake by its lit plate till its battery ran out.
+    from spider.oracle import CLEAR, HOLD, ON, Oracle
+    pad = 0.15
+    spot, clear = Oracle.spot(5.0, np.array([[CLEAR + 0.05, 0.0]]), np.array([0.1]), np.zeros(2), pad)
+    assert clear and np.hypot(*spot) + HOLD * pad <= ON * pad
+
 
 FLAT_PIN = [12.650000000001734, 10.481754268590462]
 ORACLE_PIN = [9.016666666667573]

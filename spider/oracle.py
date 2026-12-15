@@ -19,11 +19,11 @@ PENALTY = 20.0
 BLOCKED = 1000.0
 # How far (cells) it looks for a cell it can stand on when its own counts as inside something.
 SNAP = 3
-# How far along the way it aims (cells), and how near the plate's centre it holds (a share of the pad's radius).
+# How far along the way it aims (cells), and how near its spot on the plate it holds (a share of the pad's radius).
 AHEAD = 6
 HOLD = 0.3
-# How far from the plate's centre it may stand (a share of the pad's radius), and how much further (m) a plate counts
-# where it cannot stand without touching.
+# How far from the plate's centre it counts as on it, lying down (a share of the pad's radius), and how much further (m)
+# a plate counts where it cannot stand without touching.
 ON = 0.8
 UNCLEAR = 10.0
 # A spot with this much more room (m) if the plate has one: holding, the gait's drift moves it a few cm.
@@ -264,9 +264,10 @@ class Oracle:
 
     @staticmethod
     def spot(half, centres, radii, dock, pad):
-        """The point of the plate (within ON of its radius) nearest its centre that keeps CLEAR from everything, and
-        whether there is one (else the clearest)."""
-        rings = [(0.0, 0.0)] + [(r * math.cos(a), r * math.sin(a)) for r in np.linspace(0.02, ON * pad, 6)
+        """The point of the plate (within ON - HOLD of its radius: held within HOLD of it, it is on the plate) nearest
+        its centre that keeps CLEAR from everything, and whether there is one (else the clearest). Searched up to ON, it
+        could hold just beyond ON, awake by a lit plate till its battery ran out (experiment 94)."""
+        rings = [(0.0, 0.0)] + [(r * math.cos(a), r * math.sin(a)) for r in np.linspace(0.02, (ON - HOLD) * pad, 6)
                                  for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
         points = dock + np.array(rings)
         gap = half - np.abs(points).max(axis=1)
