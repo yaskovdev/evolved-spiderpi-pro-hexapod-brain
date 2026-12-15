@@ -149,6 +149,26 @@ def test_digest_teacher_harvests(case, sleep):
     assert out[3] == sleep
 
 
+def test_known_walls_take_every_cell_a_post_overlaps():
+    # --know-walls: a post a little wider than a cell, at a cell's centre, overlaps that cell and its four side
+    # neighbours (0.01 m into each), not the diagonal ones (their corners 0.071 m away); a post of radius 0 is none.
+    from spider.fast_reflex import CELL, EXTENT, GRID, LIMIT, know_walls
+    g = np.zeros((1, GRID * GRID))
+    i, j = GRID // 2, GRID // 3
+    centres = np.array([[[-EXTENT + (i + 0.5) * CELL, -EXTENT + (j + 0.5) * CELL], [0.0, 0.0]]])
+    know_walls(g, centres, np.array([[0.06, 0.0]]))
+    side = ((i, j), (i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1))
+    assert sorted(np.flatnonzero(g)) == sorted(a * GRID + b for a, b in side)
+    assert np.all(g[g > 0] == LIMIT)
+
+
+def test_know_walls_fills_the_map():
+    # A minute's sonar takes a few dozen cells; the home flat's walls take well over a thousand.
+    plain, known = (run("worlds/flat.json", what="knows", brain=FLAT, seconds=60, seeds=[2000001],
+                        set={"know_walls": walls})[0] for walls in (False, True))
+    assert plain < 100 and known > 1000
+
+
 def test_sonar_cone_spreads_an_echo_over_its_arc():
     # Issue 48: the echo may come from anywhere across the sonar's cone (a door jamb on a side ray), so the map puts
     # it on the arc at its range, split, not on the centre line, where it closed doorways; the cone's inside is free.

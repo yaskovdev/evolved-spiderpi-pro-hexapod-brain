@@ -639,11 +639,30 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         last_pos[r, 0], last_pos[r, 1], last_heading[r] = px, py, hd
 
 
+@njit(cache=True)
+def know_walls(g, centres, radii):
+    """The walls known from the start, as a robot that has lived in the flat for days knows them (--know-walls): every
+    cell a post overlaps (centres, radii: each map's n x posts) held as occupied, as sure as the map gets (LIMIT)."""
+    for r in range(g.shape[0]):
+        for p in range(radii.shape[1]):
+            x, y, rad = centres[r, p, 0], centres[r, p, 1], radii[r, p]
+            if rad <= 0.0:
+                continue
+            i0, i1 = max(math.floor((x - rad + EXTENT) / CELL), 0), min(math.floor((x + rad + EXTENT) / CELL), GRID - 1)
+            j0, j1 = max(math.floor((y - rad + EXTENT) / CELL), 0), min(math.floor((y + rad + EXTENT) / CELL), GRID - 1)
+            for i in range(i0, i1 + 1):
+                dx = max(abs(-EXTENT + (i + 0.5) * CELL - x) - CELL / 2, 0.0)
+                for j in range(j0, j1 + 1):
+                    dy = max(abs(-EXTENT + (j + 0.5) * CELL - y) - CELL / 2, 0.0)
+                    if dx * dx + dy * dy < rad * rad:
+                        g[r, i * GRID + j] = LIMIT
+
+
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
-                 cone=False):
+                 cone=False, walls=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -652,9 +671,10 @@ class FastReflex:
         the map holds as an obstacle (see planner2d.Reflex.nearest_frontier). tutor: a pupil of the digest teacher
         (teach, issue 42), which reads the network's own inputs: it needs the frontier, the way, the plate near and
         the sleep; lead all, as made, it is the teacher itself. cone: the map takes the sonar's echoes by its cone
-        (see cone), not only along its centre line (issue 48)."""
+        (see cone), not only along its centre line (issue 48). walls: the map starts with the true walls
+        (know_walls)."""
         params = np.asarray(params, float)
-        self.copies, self.life = copies, life
+        self.copies, self.life, self.walls = copies, life, walls
         n = len(params)
         self.rules = np.ascontiguousarray(params) if hand else np.zeros((n, 0))
         self.pupil = rules is not None or tutor
@@ -695,6 +715,9 @@ class FastReflex:
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
+        if not self.flags[1] and self.walls:
+            know_walls(self.grid, np.ascontiguousarray(o["truth"]["centres"], float),
+                       np.ascontiguousarray(o["truth"]["radii"], float))
         if not self.flags[1] and "known" in o:
             # The tags it knows from the start (forage2d.run's known): their plates, as if it had just seen them.
             truth, known = o["truth"], np.asarray(o["known"], bool)

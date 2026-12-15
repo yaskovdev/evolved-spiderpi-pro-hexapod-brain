@@ -43,7 +43,8 @@ def main():
         params = np.atleast_2d(params)
         oracle = getattr(args, "agent", None) in planner2d.ORACLES
         agent = planner2d.make_oracle(model, params, args) if oracle else planner2d.make_reflex(
-            model, params, 1, args.life, "cpu", getattr(args, "hidden", None), bool(getattr(args, "occlude", False)))
+            model, params, 1, args.life, "cpu", getattr(args, "hidden", None), bool(getattr(args, "occlude", False)),
+            walls=bool(getattr(args, "know_walls", False)))
         planner2d.run(model, params, seeds[:1], args, agent=agent)
         result = [int(agent.felt.sum()), int(sum((~u).sum() for u in agent.unseen.values()))] if oracle else \
             [int((agent.grid[0] > planner2d.OBSTACLE).sum()), int((agent.grid[0] < 0).sum())]
