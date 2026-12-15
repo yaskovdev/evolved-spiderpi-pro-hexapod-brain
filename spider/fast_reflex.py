@@ -406,7 +406,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor):
+         with_sleep, asleep, charging, walls, noise, tutor, surface):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -415,7 +415,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS). with_sleep: it
     also senses whether it is asleep and charging, and its fourth output asks to sleep (planner2d.SLEEP_INPUTS); while
     asleep its walking commands are not obeyed, so it expects them to do nothing. noise (n x outputs) is added to the
-    network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise)."""
+    network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise). surface (n x
+    GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -498,6 +499,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         for q in range(t_count):
             k = touched[q]
             grid[r, k] = min(max(grid[r, k], -LIMIT), LIMIT)
+            # Cleaned (--clean-map, surface n x GRID * GRID, else n x 0), a cell off every true surface is never held
+            # as more than unknown.
+            if surface.shape[1] > 0 and grid[r, k] > 0.0 and not surface[r, k]:
+                grid[r, k] = 0.0
         # The food: a tag seen is remembered with its pose; one eaten or found missing is gone for a while.
         if which[r] >= 0:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
@@ -673,11 +678,39 @@ def know_walls(g, centres, radii):
                         g[r, i * GRID + j] = LIMIT
 
 
+# The map cleaned of its false walls (--clean-map, issue 48; a diagnostic of what they cost, as --know-walls): a cell is
+# on a true surface if its centre is within SURFACE of a post's edge or inside it (spider.map_diag's measure).
+SURFACE = 0.1
+
+
+@njit(cache=True)
+def on_surfaces(centres, radii):
+    """Which cells of each map lie on a true surface (n x GRID * GRID; centres, radii: each map's n x posts)."""
+    on = np.zeros((radii.shape[0], GRID * GRID), np.bool_)
+    for r in range(radii.shape[0]):
+        for p in range(radii.shape[1]):
+            x, y, rad = centres[r, p, 0], centres[r, p, 1], radii[r, p]
+            if rad <= 0.0:
+                continue
+            reach = rad + SURFACE
+            i0 = max(math.floor((x - reach + EXTENT) / CELL), 0)
+            i1 = min(math.floor((x + reach + EXTENT) / CELL), GRID - 1)
+            j0 = max(math.floor((y - reach + EXTENT) / CELL), 0)
+            j1 = min(math.floor((y + reach + EXTENT) / CELL), GRID - 1)
+            for i in range(i0, i1 + 1):
+                dx = -EXTENT + (i + 0.5) * CELL - x
+                for j in range(j0, j1 + 1):
+                    dy = -EXTENT + (j + 0.5) * CELL - y
+                    if dx * dx + dy * dy < reach * reach:
+                        on[r, i * GRID + j] = True
+    return on
+
+
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
-                 cone=False, walls=False, wall=0, dark_after=1, emptied=False):
+                 cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -690,9 +723,10 @@ class FastReflex:
         (know_walls). wall: the way's wall cost, in free steps (see path; 0: none). dark_after: the decisions in a
         row on a plate, facing its tag, without seeing it, after which the memory holds the plate dark (see step).
         emptied: the memory also holds a plate dark once its charge stops while the robot still asks to sleep on it
-        (see step)."""
+        (see step). clean: the map never holds a cell off every true surface as more than unknown (on_surfaces; a
+        diagnostic of what its false walls cost, issue 48)."""
         params = np.asarray(params, float)
-        self.copies, self.life, self.walls = copies, life, walls
+        self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
         self.rules = np.ascontiguousarray(params) if hand else np.zeros((n, 0))
         self.pupil = rules is not None or tutor
@@ -731,6 +765,7 @@ class FastReflex:
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
         self.tutor = np.zeros((n, TUTOR if tutor else 0))
+        self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
@@ -739,6 +774,9 @@ class FastReflex:
         if not self.flags[1] and self.walls:
             know_walls(self.grid, np.ascontiguousarray(o["truth"]["centres"], float),
                        np.ascontiguousarray(o["truth"]["radii"], float))
+        if not self.flags[1] and self.clean:
+            self.surface = on_surfaces(np.ascontiguousarray(o["truth"]["centres"], float),
+                                       np.ascontiguousarray(o["truth"]["radii"], float))
         if not self.flags[1] and "known" in o:
             # The tags it knows from the start (forage2d.run's known): their plates, as if it had just seen them.
             truth, known = o["truth"], np.asarray(o["known"], bool)
@@ -758,6 +796,6 @@ class FastReflex:
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
-             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor)
+             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface)
         self.flags[:2] = 1
         return self.command.copy()

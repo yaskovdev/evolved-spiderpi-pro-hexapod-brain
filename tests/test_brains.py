@@ -169,6 +169,14 @@ def test_know_walls_fills_the_map():
     assert plain < 100 and known > 1000
 
 
+def test_clean_map_holds_no_false_wall():
+    # Issue 48: the map puts walls 0.1-0.3 m out into the floor (the sonar's side rays, the surprise), which can close
+    # a doorway. --clean-map, a diagnostic of what they cost, holds no cell off a true surface as a wall.
+    plain, clean = (run("worlds/flat.json", what="knows", brain=FLAT, seconds=120, seeds=[2000002],
+                        set={"clean_map": c}) for c in (False, True))
+    assert plain[2] > 5 and clean[2] == 0 and clean[0] > 0
+
+
 def test_sonar_cone_spreads_an_echo_over_its_arc():
     # Issue 48: the echo may come from anywhere across the sonar's cone (a door jamb on a side ray), so the map puts
     # it on the arc at its range, split, not on the centre line, where it closed doorways; the cone's inside is free.

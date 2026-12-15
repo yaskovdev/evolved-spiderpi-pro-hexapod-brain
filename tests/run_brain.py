@@ -39,15 +39,32 @@ def main():
         result = [np.asarray(planner2d.run(model, params, seeds, args, agent=agent)[0]).ravel().tolist()
                   for agent in (fast, torch)]
     elif job["what"] == "knows":
-        # What its map holds at the end: the oracle's posts felt and cells looked at; the reflex's cells taken and free.
+        # What its map holds at the end: the oracle's posts felt and cells looked at; the reflex's cells taken, free,
+        # and taken off every true surface (false walls, issue 48: fast_reflex.on_surfaces).
         params = np.atleast_2d(params)
         oracle = getattr(args, "agent", None) in planner2d.ORACLES
         agent = planner2d.make_oracle(model, params, args) if oracle else planner2d.make_reflex(
             model, params, 1, args.life, "cpu", getattr(args, "hidden", None), bool(getattr(args, "occlude", False)),
-            walls=bool(getattr(args, "know_walls", False)))
-        planner2d.run(model, params, seeds[:1], args, agent=agent)
-        result = [int(agent.felt.sum()), int(sum((~u).sum() for u in agent.unseen.values()))] if oracle else \
-            [int((agent.grid[0] > planner2d.OBSTACLE).sum()), int((agent.grid[0] < 0).sum())]
+            walls=bool(getattr(args, "know_walls", False)), clean=bool(getattr(args, "clean_map", False)))
+        truth = []
+
+        class Spy:
+            copies = agent.copies
+
+            def __call__(self, o):
+                if not truth:
+                    truth.append(o["truth"])
+                return agent(o)
+
+        planner2d.run(model, params, seeds[:1], args, agent=Spy())
+        if oracle:
+            result = [int(agent.felt.sum()), int(sum((~u).sum() for u in agent.unseen.values()))]
+        else:
+            from spider.fast_reflex import on_surfaces
+            taken = agent.grid[0] > planner2d.OBSTACLE
+            on = on_surfaces(np.ascontiguousarray(truth[0]["centres"], float),
+                             np.ascontiguousarray(truth[0]["radii"], float))[0]
+            result = [int(taken.sum()), int((agent.grid[0] < 0).sum()), int((taken & ~on).sum())]
     elif job["what"] == "remembers":
         # What it knows of the plates after its first decision: how many, and (the reflex) how far (m) its memory
         # puts those not in sight then from where they are.
