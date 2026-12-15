@@ -205,6 +205,36 @@ def test_wall_cost_sends_the_way_round_a_known_wall():
     assert crossed == 0 and length > 8.0 and direction > 0.5
 
 
+def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
+    # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
+    # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such
+    # decisions in a row; a sighting between them starts the count again.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import CAMERA_X
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+    out = 0.42
+
+    def dark(agent, t, seen):
+        # On the plate known at (1, 0), its tag facing west, the robot facing it.
+        agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.9], "seen": [seen], "bearing": [0.0],
+               "distance": [out - CAMERA_X if seen else 0.0], "which": [0 if seen else -1], "normal": [[-1.0, 0.0]],
+               "alive": [True], "dock_out": out, "known": [[True]],
+               "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent.until[0, 0] > t
+
+    def reflex(dark_after):
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                     dark_after=dark_after)
+
+    assert dark(reflex(1), 0, False)
+    four = reflex(4)
+    seen = [False] * 3 + [True] + [False] * 4
+    assert [dark(four, t, s) for t, s in enumerate(seen)] == [False] * 7 + [True]
+
+
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.
