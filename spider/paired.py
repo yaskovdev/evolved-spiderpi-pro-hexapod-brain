@@ -3,28 +3,64 @@ arenas both ran, the mean difference with its paired error, and the arenas it di
 
     python -m spider.paired runs/exp94/teacher-home.tsv runs/exp94/teacher-cone-home.tsv
 
-A file NAME-K.tsv is part K of arm NAME (as in spider.score_parts), so an arm's parts are joined. Pairing takes out
+Files NAME-K.tsv of one directory are parts K of arm NAME (see group), so an arm's parts are joined. Pairing takes out
 how hard each arena is, most of a score's spread. Compare runs split alike (score's --episodes and --first): the
 noise comes from one generator per batch of arenas, so only then is it the same.
 """
 import re
 import sys
-from collections import defaultdict
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
+PART = re.compile(r"-\d+$")
+
+
+def arenas(path):
+    """The (world, seed)s a score's --each table ran: the file itself, or the .tsv beside it; None without one."""
+    table = path.with_suffix(".tsv")
+    if not table.exists():
+        return None
+    return {tuple(line.split("\t")[:2]) for line in table.read_text().splitlines()[1:]}
+
+
+def group(paths):
+    """{arm: [path, ...]}, the arms in the order given. Files NAME-K of one directory are parts K of arm NAME when their
+    tables ran different arenas, as parts split with --first do (without tables, going by the names alone). Otherwise
+    each keeps its whole name: exp95's teacher-2 and teacher-4 ran the same seeds in flats 2 and 4, and a file alone is
+    no part. Arms named alike in different directories are named with their directory (exp95/teacher-4)."""
+    paths = [Path(p) for p in dict.fromkeys(paths)]
+    stems = [(p.parent, PART.sub("", p.stem)) for p in paths]
+    parts = {}
+    for stem in dict.fromkeys(stems):
+        files = [p for p, s in zip(paths, stems) if s == stem]
+        ran = [arenas(p) for p in files]
+        parts[stem] = len(files) > 1 and (None in ran or sum(map(len, ran)) == len(set().union(*ran)))
+    keys = [stem if parts[stem] else (p.parent, p.stem) for p, stem in zip(paths, stems)]
+    unique = list(dict.fromkeys(keys))
+    names = Counter(name for _, name in unique)
+    labels = [name if names[name] == 1 else f"{parent.name}/{name}" for parent, name in unique]
+    if len(set(labels)) < len(labels):
+        labels = [str(parent / name) for parent, name in unique]
+    label = dict(zip(unique, labels))
+    arms = {}
+    for p, key in zip(paths, keys):
+        arms.setdefault(label[key], []).append(p)
+    return arms
+
 
 def load(paths):
-    """{arm: {(world, seed): {column: value}}}, the arms in the order given."""
-    arms = defaultdict(dict)
-    for path in paths:
-        lines = Path(path).read_text().splitlines()
-        header = lines[0].split("\t")
-        rows = arms[re.sub(r"-\d+$", "", Path(path).stem)]
-        for line in lines[1:]:
-            cells = line.split("\t")
-            rows[cells[0], int(cells[1])] = dict(zip(header[2:], map(float, cells[2:])))
+    """{arm: {(world, seed): {column: value}}}, the arms in the order given (see group)."""
+    arms = {}
+    for arm, files in group(paths).items():
+        rows = arms[arm] = {}
+        for path in files:
+            lines = path.read_text().splitlines()
+            header = lines[0].split("\t")
+            for line in lines[1:]:
+                cells = line.split("\t")
+                rows[cells[0], int(cells[1])] = dict(zip(header[2:], map(float, cells[2:])))
     return arms
 
 
