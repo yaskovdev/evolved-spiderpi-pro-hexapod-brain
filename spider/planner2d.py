@@ -994,6 +994,20 @@ EPISODE_BASE = 2_000_000
 SCORE_BATCH = 128
 
 
+def score_batch(seed, episodes, first=0):
+    """The arenas score runs in one batch with seed (score's --episodes from --first, SCORE_BATCH a batch) and seed's
+    index among them: the episodes' noise comes from one generator a batch, so an arena run alone is another episode.
+    Without episodes, seed alone."""
+    if not episodes:
+        return [seed], 0
+    seeds = list(range(EPISODE_BASE + first, EPISODE_BASE + first + episodes))
+    if seed not in seeds:
+        raise ValueError(f"arena {seed} is not among score's {episodes} from {EPISODE_BASE + first}")
+    k = seeds.index(seed)
+    start = k - k % SCORE_BATCH
+    return seeds[start:start + SCORE_BATCH], k - start
+
+
 def limit_threads(threads):
     """At most that many threads for torch and numba (else each takes every core: several runs on one machine choke)."""
     torch.set_num_threads(threads)
@@ -1087,23 +1101,26 @@ def show(args):
 
 
 def film(args):
-    """One arena (score's robust world unless --nominal) as a top-down GIF (spider.film2d), with the docks and blows."""
+    """One arena (score's robust world unless --nominal) as a top-down GIF (spider.film2d), with the docks and blows;
+    with score's --episodes (and --first), the arena as score ran it (score_batch)."""
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
     params = brain_params(args)
+    seeds, k = score_batch(args.seed, args.episodes, args.first)
     stats = {}
-    fitness, track = run(model, params, [args.seed], args, record=True, robust=not args.nominal, device=args.device,
-                         stats=stats)
-    track = {k: v[0] for k, v in track.items()}
+    fitness, track = run(model, params, seeds, args, record=True, robust=not args.nominal, device=args.device,
+                         stats=stats, sight=True)
+    track = {key: v[k] for key, v in track.items()}
     half = forage2d.world([args.seed], args.foods)[0][0][0]
     title = args.title or f"{Path(args.brain).parent.name}, arena {args.seed}"
     from spider import film2d
     from spider.show import save_gif
     images = film2d.frames(track, half, title, args.every, pad=args.pad, dock_out=args.dock_out or forage2d.DOCK)
     save_gif(images, args.gif, args.fps)
-    print(f"{args.gif}: {len(images)} frames, score {fitness.mean():.2f}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
+    print(f"{args.gif}: {len(images)} frames, score {np.ravel(fitness)[k]:.6g}, "
+          f"lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
           f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
-          f"{stats['blows'].sum():.0f} blows weighing {stats['hits'].sum():.2f}")
+          f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
 
 
 def main():
@@ -1288,6 +1305,10 @@ def main():
             s.add_argument("--every", type=float, default=3.0, help="simulated seconds per frame")
             s.add_argument("--fps", type=float, default=15.0)
             s.add_argument("--title")
+            s.add_argument("--episodes", type=int, default=0,
+                           help="score's --episodes: run the arena in the batch score ran it in, as alone it draws "
+                                "other noise (score_batch); 0: alone")
+            s.add_argument("--first", type=int, default=0, help="score's --first")
         if name == "show":
             s.add_argument("svg")
             s.add_argument("--seeds", type=int, nargs="+", default=TEST_SEEDS[:4])

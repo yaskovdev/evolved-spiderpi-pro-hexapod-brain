@@ -71,6 +71,21 @@ def test_map_follows_path():
     assert run("worlds/flat.json", what="map", brain=FLAT, seconds=60, seeds=[2000003]) < 2.0
 
 
+def test_film_shows_the_arena_as_score_ran_it(tmp_path):
+    # Alone an arena draws other noise than in score's batch: film ran it alone and showed another episode than the
+    # one scored (exp101's death in flat 5's 2000004 lived 77 s longer in the film).
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
+    args = ["--seconds", "120", "--fitness", "energy", "--episodes", "3"]
+    each = tmp_path / "each.tsv"
+    for command in (["score", FLAT, *args, "--threads", "1", "--each", str(each)],
+                    ["film", FLAT, "2000001", str(tmp_path / "film.gif"), *args, "--every", "30"]):
+        done = subprocess.run([sys.executable, "-m", "spider.planner2d", *command], cwd=ROOT, env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-3000:]
+    scored = next(line.split("\t")[2] for line in each.read_text().splitlines() if line.startswith("robust\t2000001\t"))
+    assert f"score {scored}," in done.stdout
+
+
 @pytest.mark.parametrize("by_hand", [None, "/tmp/numba-by-hand"])
 def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
     # A process that has imported spider (pytest, for tests/test_forage2d.py) passed its cache dir on to the runs it

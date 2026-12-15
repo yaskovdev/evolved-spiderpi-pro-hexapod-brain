@@ -18,7 +18,6 @@ from PIL import Image, ImageDraw
 from spider import fast_reflex, forage2d, planner2d
 
 seen = {}
-batch = {}
 
 
 class Spy:
@@ -61,13 +60,7 @@ def diagnose(args):
     model = planner2d.Model(args.model, args.device)
     params = planner2d.brain_params(args)
     planner2d.make_oracle, planner2d.make_reflex = spied(planner2d.make_oracle), spied(planner2d.make_reflex)
-    seeds, k = [args.seed], 0
-    if batch:
-        first = planner2d.EPISODE_BASE + batch.get("first", 0)
-        seeds = list(range(first, first + batch["episodes"]))
-        k = seeds.index(args.seed)
-        start = k - k % planner2d.SCORE_BATCH
-        seeds, k = seeds[start:start + planner2d.SCORE_BATCH], k - start
+    seeds, k = planner2d.score_batch(args.seed, args.episodes, args.first)
     stats = {}
     fitness, track = planner2d.run(model, params, seeds, args, record="light", robust=not args.nominal,
                                    device=args.device, stats=stats, sight=True)
@@ -130,13 +123,6 @@ def draw(path, way, touched, centres, radii, cells, docks, pad, dark):
 
 
 if __name__ == "__main__":
-    for flag in ("--episodes", "--first"):
-        if flag in sys.argv:
-            i = sys.argv.index(flag)
-            batch[flag[2:]] = int(sys.argv[i + 1])
-            del sys.argv[i:i + 2]
-    if batch and "episodes" not in batch:
-        sys.exit("--first goes with --episodes (score's)")
     planner2d.film = diagnose
     sys.argv[1:1] = ["film"]
     planner2d.main()
