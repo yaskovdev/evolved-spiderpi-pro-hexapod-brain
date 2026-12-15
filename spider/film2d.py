@@ -45,11 +45,25 @@ def contact(track, k, half):
     return pos + RADIUS * min(gaps, key=lambda g: g[0])[1]
 
 
+def blows(track):
+    """The blows as forage2d.run's stats count them: the steps of those at HIT_SPEED or faster and their weights, and
+    by each step the weight of all so far (score's "hits", with the slower ones: drift weighs next to nothing)."""
+    impact = np.asarray(track["impact"], float)
+    stopped = impact >= 0
+    awake = np.concatenate([[True], np.asarray(track["battery"])[:-1] > 0])
+    if "asleep" in track:
+        awake &= ~np.asarray(track["asleep"], bool)
+    blow = stopped & ~np.concatenate([[False], stopped[:-1]]) & awake
+    weights = np.where(blow, (impact / FORWARD) ** 2, 0.0)
+    steps = np.flatnonzero(blow & (impact >= forage2d.HIT_SPEED))
+    return steps, weights[steps], np.cumsum(weights)
+
+
 def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
-    """With pad, the docks' plates (pad m in radius, dock_out m out from their tags) and the blows (track's "impact":
-    the speed into an obstacle the step it stopped the robot) are drawn, a blow as a cross sized by its weight
-    ((speed / full speed)^2, see forage2d.HIT_SPEED). A plate wider than LARGE (where a sleep charges, experiment 64)
-    is drawn as its outline only, an infinite one not at all; a robot asleep (track's "asleep") is filled teal."""
+    """With pad, the docks' plates (pad m in radius, dock_out m out from their tags) and the blows (blows: those score
+    counts) are drawn, a blow as a cross sized by its weight ((speed / full speed)^2). A plate wider than LARGE (where a
+    sleep charges, experiment 64) is drawn as its outline only, an infinite one not at all; a robot asleep (track's
+    "asleep") is filled teal."""
     hud = HUD + (18 if pad is not None else 0)
     scale = (size / 2 - 10) / half
     centre = size / 2
@@ -59,13 +73,14 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
 
     eaten = np.flatnonzero(track["ate"])
     font = ImageFont.load_default(13)
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    # A title too long for the frame in smaller type, else it is cut off.
+    title_font = next((f for f in map(ImageFont.load_default, range(13, 8, -1))
+                       if probe.textlength(title, font=f) <= size - 16), ImageFont.load_default(9))
     step = round(every / DT)
-    blows, weights = np.zeros(0, int), np.zeros(0)
+    blows_at, weights, weighing = np.zeros(0, int), np.zeros(0), np.zeros(len(track["pos"]))
     if pad is not None and "impact" in track:
-        impact = np.asarray(track["impact"], float)
-        before = np.concatenate([[-1.0], impact[:-1]])
-        blows = np.flatnonzero((impact >= 0) & (before < 0) & (track["battery"] > 0))
-        weights = (impact[blows] / FORWARD) ** 2
+        blows_at, weights, weighing = blows(track)
     out = []
     for k in range(0, len(track["pos"]), step):
         image = Image.new("RGB", (size, size + hud + LEGEND), "white")
@@ -98,7 +113,7 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
         for e in eaten[eaten <= k]:
             ex, ey = xy(track["pos"][e])
             d.ellipse((ex - 4, ey - 4, ex + 4, ey + 4), fill="orange")
-        for b, w in zip(blows[blows <= k], weights[blows <= k]):
+        for b, w in zip(blows_at[blows_at <= k], weights[blows_at <= k]):
             bx, by = xy(contact(track, b, half))
             r = 3 + 9 * min(1.0, math.sqrt(w))
             d.line((bx - r, by - r, bx + r, by + r), fill="#b71c1c", width=2)
@@ -123,13 +138,13 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
         d.ellipse((px - r, py - r, px + r, py + r), outline=colour, width=3, fill=SLEEP_COLOUR if sleeping and alive else None)
         d.line((px, py, px + r * math.cos(heading), py - r * math.sin(heading)), fill=colour, width=3)
         touching = track["touched"][:k + 1].sum() * DT
-        d.text((8, 4), title, fill="black", font=font)
+        d.text((8, 4), title, fill="black", font=title_font)
         d.text((8, 22), f"{k * DT:4.0f} s   battery {max(0.0, track['battery'][k]) * 100:3.0f}%   "
                         f"{track['temperature'][k]:3.0f} °C   {'dockings' if pad is not None else 'meals'} {track['ate'][:k + 1].sum()}   "
                         f"touching {touching:.0f} s", fill="black", font=font)
         if pad is not None:
             asleep = f"   asleep {np.sum(track['asleep'][:k + 1]) * DT:.0f} s" if np.any(track.get("asleep", False)) else ""
-            d.text((8, 40), f"blows {(blows <= k).sum()} weighing {weights[blows <= k].sum():.2f}{asleep}",
+            d.text((8, 40), f"blows {(blows_at <= k).sum()} weighing {weighing[k]:.2f}{asleep}",
                    fill="black", font=font)
         x = 8
         legend = DOCK_COLOURS + ((("asleep", SLEEP_COLOUR),) if np.any(track.get("asleep", False)) else ())

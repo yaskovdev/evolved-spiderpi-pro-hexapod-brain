@@ -1,7 +1,7 @@
 """Runs a brain for the tests in a process of its own (the map's size is fixed when spider is imported: SPIDER_FLAT),
 printing its result as JSON on the last line. python tests/run_brain.py JOB, JOB a JSON dict: what ('fitness', 'stats',
-'parity', 'knows', 'remembers' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json it runs
-in), seconds, seeds and set (args to override)."""
+'blows', 'parity', 'knows', 'remembers' or 'map'), brain (an npz or a teacher's name), world (the npz whose args.json
+it runs in), seconds, seeds and set (args to override)."""
 import argparse
 import json
 import sys
@@ -88,6 +88,20 @@ def main():
 
         planner2d.run(model, params, seeds[:1], args, agent=First())
         result = first[0]
+    elif job["what"] == "blows":
+        # Each episode's blows and their weight as the film counts them (film2d.blows) and as score does (stats), and
+        # its touches slower than forage2d.HIT_SPEED, which score does not count as blows.
+        from spider import film2d, forage2d
+        stats = {}
+        _, track = planner2d.run(model, params, seeds, args, record=True, robust=job.get("robust", False), stats=stats)
+        result = []
+        for k in range(len(seeds)):
+            one = {key: value[k] for key, value in track.items()}
+            steps, _, weighing = film2d.blows(one)
+            impact = np.asarray(one["impact"])
+            first = (impact >= 0) & (np.concatenate([[-1.0], impact[:-1]]) < 0)
+            result.append([int(len(steps)), int(np.ravel(stats["blows"])[k]), float(weighing[-1]),
+                           float(np.ravel(stats["hits"])[k]), int((first & (impact < forage2d.HIT_SPEED)).sum())])
     else:
         # How far (m) the cells the reflex's map holds free lie from its path: the median.
         agent = planner2d.make_reflex(model, np.atleast_2d(params), 1, args.life, "cpu", getattr(args, "hidden", None))

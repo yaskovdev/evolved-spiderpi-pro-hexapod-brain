@@ -86,6 +86,16 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert f"score {scored}," in done.stdout
 
 
+def test_film_counts_the_blows_as_score_does():
+    # The film counted every touch as a blow, also those slower than forage2d.HIT_SPEED (drift), which score does not:
+    # exp102's film showed a blow where score had none.
+    episodes = run("worlds/train/5.json", what="blows", brain=FLAT, seconds=600, robust=True, seeds=[2000000, 2000001])
+    assert sum(slow for *_, slow in episodes) > 0
+    for film, score, film_weight, score_weight, _ in episodes:
+        assert film == score
+        assert film_weight == pytest.approx(score_weight, abs=1e-12)
+
+
 @pytest.mark.parametrize("by_hand", [None, "/tmp/numba-by-hand"])
 def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
     # A process that has imported spider (pytest, for tests/test_forage2d.py) passed its cache dir on to the runs it
