@@ -665,7 +665,7 @@ class Reflex(Planner):
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
-                walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None):
+                walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -677,8 +677,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     its memory also holds a plate dark once its charge stops while it still asks to sleep on it (fast_reflex.step,
     issue 50; only the compiled one). clean: its map never holds a cell off every true surface as more than unknown
     (fast_reflex.on_surfaces, issue 48; a diagnostic; only the compiled one). margin: how many cells round an obstacle
-    its way holds as near it (fast_reflex.path; None: fast_reflex.INFLATE; only the compiled one)."""
-    way = {} if margin is None else {"margin": margin}
+    its way holds as near it (fast_reflex.path; None: fast_reflex.INFLATE; only the compiled one). unknown: what a step
+    of its way into a cell its map holds no evidence of costs, in free steps (fast_reflex.path, issue 49; above 1 only
+    the compiled one)."""
+    way = {"unknown": unknown} if margin is None else {"margin": margin, "unknown": unknown}
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
@@ -714,6 +716,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                                   "(spider/fast_reflex.py)")
     if margin is not None:
         raise NotImplementedError("the way's margin (--way-margin) is only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
+    if unknown != 1:
+        raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
@@ -757,6 +762,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("the map cleaned of its false walls (--clean-map) is only the reflex's")
     if agent is None and getattr(args, "way_margin", None) is not None and kind not in ("reflex", "hand"):
         raise NotImplementedError("the way's margin (--way-margin) is only the reflex's")
+    if agent is None and (getattr(args, "unknown_cost", 1) or 1) != 1 and kind not in ("reflex", "hand"):
+        raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the reflex's")
     if agent is not None:
         planner = agent
     elif getattr(args, "agent", "planner") in ORACLES:
@@ -769,7 +776,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                               bool(getattr(args, "sonar_cone", False)), bool(getattr(args, "know_walls", False)),
                               int(getattr(args, "wall_cost", 0) or 0), int(getattr(args, "dark_after", 1) or 1),
                               bool(getattr(args, "dark_when_emptied", False)), bool(getattr(args, "clean_map", False)),
-                              getattr(args, "way_margin", None))
+                              getattr(args, "way_margin", None), int(getattr(args, "unknown_cost", 1) or 1))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -839,7 +846,8 @@ def evolve(args):
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                              ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
-                             ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None)):
+                             ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
+                             ("unknown_cost", 1)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -954,7 +962,8 @@ def settings(brain, args):
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
                          ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
-                         ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None)):
+                         ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
+                         ("unknown_cost", 1)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1236,6 +1245,10 @@ def main():
                         "near it, at 1 + PENALTY times a free one's cost (default fast_reflex.INFLATE, 2: the nearest "
                         "cell not near is 0.22 m off, less than the body's radius, so the way can rub a mapped wall; "
                         "3: 0.32 m; fast_reflex.path)")
+    e.add_argument("--unknown-cost", type=int, default=1,
+                   help="reflex: a step of its way into a cell its map holds no evidence of costs this many free steps "
+                        "(default 1: as a free one, so the way cuts through the unseen, where walls not yet mapped "
+                        "may stand; fast_reflex.path, issue 49)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1370,6 +1383,9 @@ def main():
         s.add_argument("--way-margin", type=int, default=None,
                        help="reflex: the way's margin round an obstacle, in cells (evolve's --way-margin; default: the "
                             "run's)")
+        s.add_argument("--unknown-cost", type=int, default=None,
+                       help="reflex: what a step of the way into an unseen cell costs, in free steps (evolve's "
+                            "--unknown-cost; default: the run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

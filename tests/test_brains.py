@@ -254,6 +254,24 @@ def test_way_margin_keeps_the_way_off_a_mapped_wall():
     assert length > 2.0 and direction > math.pi / 2 + 0.3
 
 
+def test_unknown_cost_keeps_the_way_on_the_known_floor():
+    # Exp103: the way priced an unseen cell as known floor, so with a doorway's cells near a stray echo it went round
+    # through the unseen, where walls not yet mapped stood. A wall across the straight line, known floor round its
+    # longer end, unseen round its shorter: as a free step the unseen gives the shorter way; at 3 the known floor.
+    from spider.fast_reflex import CELL, EXTENT, GRID, INFLATE, LIMIT, path
+    c = GRID // 2
+    g = np.zeros((GRID, GRID))
+    g[c:, :] = -1.0
+    g[c - 2:c + 7, c] = LIMIT
+    g = g.ravel()
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    px, py, tx, ty = at(c), at(c - 10), at(c), at(c + 10)
+    short, direction, _ = path(g, px, py, tx, ty, 0.0, INFLATE)
+    assert math.cos(direction) < 0
+    long, direction, _ = path(g, px, py, tx, ty, 0.0, INFLATE, 3.0)
+    assert math.cos(direction) > 0 and long > short
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such
