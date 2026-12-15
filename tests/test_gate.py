@@ -89,3 +89,12 @@ def test_spider_processes_run_past_the_gate_count(machine):
     assert not (gate_dir / f"{big.pid}.run").exists()
     stop(other)
     until(lambda: (gate_dir / f"{big.pid}.run").exists())
+
+
+def test_idle_spider_processes_take_no_threads(machine):
+    start, gate_dir = machine
+    # population_mean --at waits hours for a generation: once it held a thread and kept a score out.
+    other = start(f'"{sys.executable}" -c "import time; time.sleep(600)" -m spider.population_mean run out --at 9; true')
+    until(lambda: any(parent == other.pid and gate.spider(args) for parent, _, args in gate.processes().values()))
+    big = run(start, 3)
+    until(lambda: (gate_dir / f"{big.pid}.run").exists())

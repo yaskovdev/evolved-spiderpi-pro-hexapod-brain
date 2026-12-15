@@ -31,6 +31,8 @@ UNDER = int(os.environ.get("SPIDER_GATE_UNDER", 0))
 DEFAULT = {"spider.planner2d evolve": 4, "spider.planner2d": 0, "spider.distil": 4, "spider.ppo": 4, "spider.evolve": 0,
            "spider.map_elites": 0, "spider.baseline": 0, "spider.forage_mj": 8, "spider.heldout": 8,
            "spider.body3d": 4, "spider.senses_used": 4}
+# Modules that take no thread to speak of, not counted: population_mean --at waits hours for a generation.
+IDLE = {"spider.population_mean"}
 
 
 def budget():
@@ -112,7 +114,7 @@ def outside(table, known, whole):
     threads = 0
     for pid, (_, _, args) in table.items():
         command = spider(args)
-        if command is None:
+        if command is None or command[0] in IDLE:
             continue
         above = ancestors(table, pid)
         if known.intersection(above) or any(spider(table[p][2]) for p in above if p in table):
