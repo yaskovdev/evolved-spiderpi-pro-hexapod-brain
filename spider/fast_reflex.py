@@ -47,16 +47,18 @@ def cell(x, y):
 # cross (not forbidden: the map is often wrong, and a robot inside one must still get out). The way's first steps: the
 # farthest of its first AHEAD cells in a straight clear line. With a wall cost (--wall-cost, issue 49) a step into an
 # occupied cell itself costs that many free steps more, scaled by how sure the map is of it (LIMIT: all of it).
+# INFLATE's 0.2 m is less than the body's radius (world2d.RADIUS, 0.28 m), so a way along a mapped wall can rub it (a
+# cell 2 across and 1 along is 0.22 m off); --way-margin grows the cells by that many instead (3: the body clear).
 INFLATE = 2
 PENALTY = 20.0
 AHEAD = 15
 
 
 @njit(cache=True)
-def blocked(g, i, j):
-    for di in range(-INFLATE, INFLATE + 1):
-        for dj in range(-INFLATE, INFLATE + 1):
-            if di * di + dj * dj <= INFLATE * INFLATE:
+def blocked(g, i, j, r):
+    for di in range(-r, r + 1):
+        for dj in range(-r, r + 1):
+            if di * di + dj * dj <= r * r:
                 a, b = i + di, j + dj
                 if 0 <= a < GRID and 0 <= b < GRID and g[a * GRID + b] > OBSTACLE:
                     return True
@@ -106,23 +108,24 @@ def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
 
 
 @njit(cache=True)
-def clear(g, x0, y0, x1, y1):
-    """Whether the straight line between two points crosses no grown obstacle."""
+def clear(g, x0, y0, x1, y1, r):
+    """Whether the straight line between two points crosses no obstacle grown by r cells."""
     steps = int(math.ceil(math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / (CELL / 2))) + 1
     for q in range(steps + 1):
         t = q / steps
         k, inside = cell(x0 + t * (x1 - x0), y0 + t * (y1 - y0))
-        if inside and blocked(g, k // GRID, k % GRID):
+        if inside and blocked(g, k // GRID, k % GRID, r):
             return False
     return True
 
 
 @njit(cache=True)
-def path(g, px, py, tx, ty, wall):
+def path(g, px, py, tx, ty, wall, r):
     """A shortest way over the map g (one robot's grid) from (px, py) to (tx, ty) by A*: its length (m), the
     direction (world radians) of its first steps and how many of its cells are obstacles themselves, not only near
-    one (more than zero: the map holds the target as cut off). wall: the wall cost (0: none, as a near cell)."""
-    if clear(g, px, py, tx, ty):
+    one (more than zero: the map holds the target as cut off). wall: the wall cost (0: none, as a near cell). r: how
+    many cells round an obstacle are near it (INFLATE)."""
+    if clear(g, px, py, tx, ty, r):
         return math.sqrt((tx - px) ** 2 + (ty - py) ** 2), math.atan2(ty - py, tx - px), 0
     start, _ = cell(px, py)
     goal, _ = cell(tx, ty)
@@ -150,7 +153,7 @@ def path(g, px, py, tx, ty, wall):
                 if done[v]:
                     continue
                 if known[v] < 0:
-                    known[v] = 1 if blocked(g, vi, vj) else 0
+                    known[v] = 1 if blocked(g, vi, vj, r) else 0
                 price = 1 + PENALTY * known[v]
                 if wall > 0.0 and g[v] > OBSTACLE:
                     price += wall * (min(g[v], LIMIT) - OBSTACLE) / (LIMIT - OBSTACLE)
@@ -180,7 +183,7 @@ def path(g, px, py, tx, ty, wall):
     for q in range(max(m - AHEAD, 0), m):
         v = way[q]
         x, y = (v // GRID + 0.5) * CELL - EXTENT, (v % GRID + 0.5) * CELL - EXTENT
-        if clear(g, px, py, x, y):
+        if clear(g, px, py, x, y, r):
             at = v
             break
     x, y = (at // GRID + 0.5) * CELL - EXTENT, (at % GRID + 0.5) * CELL - EXTENT
@@ -188,10 +191,10 @@ def path(g, px, py, tx, ty, wall):
 
 
 @njit(cache=True, inline="always")
-def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall):
+def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r):
     """The reflex's PATH_INPUTS into x from at: which way its way's first steps go (sin, cos) and how long it is."""
     if has:
-        length, direction, _ = path(g, px, py, tx, ty, wall)
+        length, direction, _ = path(g, px, py, tx, ty, wall, r)
         x[at], x[at + 1] = math.sin(direction - heading), math.cos(direction - heading)
         x[at + 2] = min(length, 4.0) / 4
     else:
@@ -203,7 +206,8 @@ def paths(grid, pos, heading, goal, has):
     """path_inputs for every robot (for planner2d.Reflex)."""
     out = np.zeros((len(pos), PATH_INPUTS))
     for r in prange(len(pos)):
-        path_inputs(grid[r], pos[r, 0], pos[r, 1], heading[r], goal[r, 0], goal[r, 1], has[r], out[r], 0, 0.0)
+        path_inputs(grid[r], pos[r, 0], pos[r, 1], heading[r], goal[r, 0], goal[r, 1], has[r], out[r], 0, 0.0,
+                    INFLATE)
     return out
 
 
@@ -235,13 +239,13 @@ def rules(rule):
 
 @njit(cache=True)
 def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x, frontier_y, has_frontier, rule, out,
-         wall):
+         wall, margin):
     """The baseline's command (turn, forward, sideways) into out: eat what is in reach; rest when hot; when hungry go
     the way to the nearest food not gone; otherwise (or knowing of none) go the way to the nearest frontier; when hungry
     with nowhere to go, turn and look at home (where it started: free, and away from the walls); otherwise rest there
     (going back when the gait's drift has taken it off). Returns whether it gives up on the frontier it went for: the
     map holds it as cut off (as the blocks behind the arena's walls, which the camera never looks at), it is there,
-    or an echo is too near (a block in a corner). wall: the way's wall cost (see path)."""
+    or an echo is too near (a block in a corner). wall, margin: the way's wall cost and margin (see path's wall, r)."""
     hungry, gain, speed, align, arrive, stop, near, push, hot, scan, explore, critical = rules(rule)
     out[0], out[1], out[2] = 0.0, 0.0, 0.0
     battery, heat, seen = x[2], x[3], x[5]
@@ -271,7 +275,7 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
         return False
     else:
         tx, ty = 0.0, 0.0
-    length, direction, crossed = path(g, px, py, tx, ty, wall)
+    length, direction, crossed = path(g, px, py, tx, ty, wall, margin)
     if exploring and (crossed > 0 or length < 2 * RADIUS or x[1] * SONAR_MAX < near):
         if x[1] * SONAR_MAX < near:
             out[1] = -0.5 * speed
@@ -593,7 +597,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             fx = blocks[near // BLOCKS] if far < np.inf else 0.0
             fy = blocks[near % BLOCKS] if far < np.inf else 0.0
             if hand(grid[r], px, py, hd, x, food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2], best,
-                    any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6])):
+                    any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6]), flags[9]):
                 counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
             for a in range(3):
                 command[r, a] = out[a] * stopped
@@ -602,7 +606,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
             if not has and frontier and far < np.inf:
                 tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
-            path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]))
+            path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]), flags[9])
         if with_near and any_food > 0:
             at = 17 + 4 * frontier + 3 * with_path
             # The plate's frame: out from the tag's wall (the way the robot docked faces back), and along the wall.
@@ -710,7 +714,7 @@ class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
-                 cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False):
+                 cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -724,7 +728,8 @@ class FastReflex:
         row on a plate, facing its tag, without seeing it, after which the memory holds the plate dark (see step).
         emptied: the memory also holds a plate dark once its charge stops while the robot still asks to sleep on it
         (see step). clean: the map never holds a cell off every true surface as more than unknown (on_surfaces; a
-        diagnostic of what its false walls cost, issue 48)."""
+        diagnostic of what its false walls cost, issue 48). margin: how many cells round an obstacle the way holds as
+        near it (see path's r; INFLATE)."""
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -759,8 +764,8 @@ class FastReflex:
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
         self.battery = np.zeros(n)
-        self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied)],
-                              np.int64)
+        self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
+                               int(margin)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))

@@ -200,17 +200,33 @@ def test_wall_cost_sends_the_way_round_a_known_wall():
     # Issue 49: a step into a wall cost as much as a step near one, so a narrow doorway (near a wall all through) cost
     # almost as much as the wall itself, and the way crossed the wall rather than go round, 4 m along it, through the
     # doorway. With a wall cost it goes round.
-    from spider.fast_reflex import CELL, EXTENT, GRID, LIMIT, path
+    from spider.fast_reflex import CELL, EXTENT, GRID, INFLATE, LIMIT, path
     g = np.zeros(GRID * GRID)
     c = GRID // 2
     g[c * GRID:(c + 1) * GRID] = LIMIT
     g[c * GRID + 43] = 0.0
     at = lambda i: -EXTENT + (i + 0.5) * CELL
     px, py, tx, ty = at(c - 10), at(3), at(c + 10), at(3)
-    length, _, crossed = path(g, px, py, tx, ty, 0.0)
+    length, _, crossed = path(g, px, py, tx, ty, 0.0, INFLATE)
     assert crossed == 1 and length == pytest.approx(2.0)
-    length, direction, crossed = path(g, px, py, tx, ty, 200.0)
+    length, direction, crossed = path(g, px, py, tx, ty, 200.0, INFLATE)
     assert crossed == 0 and length > 8.0 and direction > 0.5
+
+
+def test_way_margin_keeps_the_way_off_a_mapped_wall():
+    # Exp100: the way held only the cells within 0.2 m of a mapped wall's as near it, less than the body's radius
+    # (0.28 m), and led the robot along walls close enough to rub them. Along a wall 0.3 m off its cells the way runs
+    # straight; with --way-margin 3 it first steps away from the wall.
+    from spider.fast_reflex import CELL, EXTENT, GRID, INFLATE, LIMIT, path
+    g = np.zeros(GRID * GRID)
+    c = GRID // 2
+    g[c * GRID:(c + 1) * GRID] = LIMIT
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    px, py, tx, ty = at(c - 3), at(c - 10), at(c - 3), at(c + 10)
+    length, direction, _ = path(g, px, py, tx, ty, 0.0, INFLATE)
+    assert length == pytest.approx(2.0) and direction == pytest.approx(math.pi / 2)
+    length, direction, _ = path(g, px, py, tx, ty, 0.0, 3)
+    assert length > 2.0 and direction > math.pi / 2 + 0.3
 
 
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
