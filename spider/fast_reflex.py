@@ -243,16 +243,12 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 TUTOR = 3
 FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
 # It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
-# plate gone when it goes dark under it); nearer than NEAR_DOCK (m) it slides straight on (oracle.NEAR); within
-# PREDOCK_RANGE (m), on the open side and off the plate's normal by more than ALIGN (m) it first makes for the point
-# PREDOCK out along it.
+# plate gone when it goes dark under it); nearer than NEAR_DOCK (m) it slides straight on (oracle.NEAR) turning to face
+# the tag. It makes for no point out along the plate's normal first (as the oracle's predock): in experiment 93 that
+# point, sometimes at an obstacle, trapped it there and lowered the score.
 ON_PLATE = 0.1
 FACE_OK = 0.25
 NEAR_DOCK = 0.4
-PREDOCK_RANGE = 1.3
-ALIGN = 0.1
-# The way to the plate at most STRAIGHT (m) longer than the straight line: nothing in between.
-STRAIGHT = 0.3
 # Turning more than TURN_FIRST (rad) it turns on the spot first (oracle.TURN_FIRST); an echo nearer than TOO_NEAR (m)
 # ahead, it backs off; the map's danger at its sides pushes it sideways by PUSH.
 TURN_FIRST = 0.6
@@ -281,8 +277,8 @@ def teach(x, at_path, at_sleep, state, out):
     """The digest teacher's command (turn, forward, sideways, sleep) into out, from the network's inputs x and its own
     state (TUTOR numbers, kept from decision to decision). It harvests as the oracles do under the energy score: asleep,
     it sleeps on while charging, and when not (its plate dark, or none under it) gets up only for a plate its memory
-    holds lit elsewhere. Awake, it goes to the plate its memory holds lit (along the way, then squarely on by the
-    plate's pose) and lies down on it; that plate gone from the memory as it got there (found dark), or every plate it
+    holds lit elsewhere. Awake, it goes to the plate its memory holds lit (along the way, then straight on, turning to
+    face its tag) and lies down on it; that plate gone from the memory as it got there (found dark), or every plate it
     knows gone, it lies down and waits; knowing none, it explores (the way then leads to the frontier)."""
     out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
     food = x[8] > 0
@@ -302,19 +298,13 @@ def teach(x, at_path, at_sleep, state, out):
         if dist < ON_PLATE and abs(face) < FACE_OK:
             out[3] = 1.0
             return
-        # The plate's centre ahead and to the left (m), and the way into its wall (the robot's frame).
-        f, l = dist * x[11], dist * x[10]
         if dist < NEAR_DOCK:
+            # The plate's centre ahead and to the left (m), in the robot's frame.
+            f, l = dist * x[11], dist * x[10]
             ahead, side = f / (FORWARD * DECIDE), l / (SIDE * DECIDE)
             scale = max(1.0, abs(ahead), abs(side))
             out[0] = max(-1.0, min(1.0, face / (TURN * DECIDE)))
             out[1], out[2] = ahead / scale, side / scale
-            return
-        uc, us = math.cos(face), math.sin(face)
-        # Squaring on only from the plate's open side with nothing in between: the way about as long as the line.
-        if (dist < PREDOCK_RANGE and abs(f * us - l * uc) > ALIGN and f * uc + l * us > 0
-                and 4.0 * x[at_path + 2] < dist + STRAIGHT):
-            head(math.atan2(l - PREDOCK * us, f - PREDOCK * uc), x, out)
         else:
             head(math.atan2(x[at_path], x[at_path + 1]), x, out)
         return
