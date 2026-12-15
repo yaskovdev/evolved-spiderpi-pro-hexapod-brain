@@ -12,7 +12,8 @@ round) would never show it. The rules' share halves every round.
 
 With --like RUN the world (and the pupil's senses, hidden units and forgetting) are those RUN (planner2d evolve's) was
 evolved in, from its args.json, so the pupil learns in exactly the world it will then be evolved in; the flags given
-override them. The world comes from planner2d.run, as evolve's and score's.
+override them. The world comes from planner2d.run, as evolve's and score's. With --teacher digest the teacher reads
+only the pupil's own inputs and memory (fast_reflex.teach, issue 42): its forgetting params are the pupil's (--init).
 """
 import argparse
 import json
@@ -57,9 +58,10 @@ class Recorder:
 
 
 def episodes(model, params, rules, seeds, share, args, rng):
+    digest = args.teacher == "digest"
     pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
-                       rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
-                       occlude=bool(getattr(args, "occlude", False)))
+                       rules=None if digest else np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
+                       occlude=bool(getattr(args, "occlude", False)), tutor=digest)
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -163,8 +165,10 @@ def fit(params, data, inputs, args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--teacher", default="hand", help="the rules: 'hand' (untuned), a hand agent's champion.npz, 'oracle' (spider.oracle, "
-                                                     "which knows the world; experiment 50) or 'oracle-seen' (it "
-                                                     "goes only to tags it has seen; 52)")
+                                                     "which knows the world; experiment 50), 'oracle-seen' (it "
+                                                     "goes only to tags it has seen; 52) or 'digest' "
+                                                     "(fast_reflex.teach, which reads the pupil's own inputs and "
+                                                     "memory: issue 42, experiment 93; with --near-plate and --sleep)")
     p.add_argument("--init", help="the pupil's starting params (a reflex champion.npz with frontier and way; more "
                                   "--hidden units than it has start with zero weights); default small random weights")
     p.add_argument("--hidden", type=int, default=planner2d.REFLEX_HIDDEN, help="the pupil's hidden units")
@@ -190,8 +194,9 @@ def main():
     p.add_argument("--near-plate", action="store_true",
                    help="the pupil also senses its plate at the centimetres docking needs (planner2d.NEAR_INPUTS)")
     p.add_argument("--sleep", action="store_true",
-                   help="with --pad and an oracle teacher: charging only asleep (planner2d evolve's --sleep); the "
-                        "pupil also senses asleep and charging and learns the teacher's fourth output, the sleep")
+                   help="with --pad and an oracle or digest teacher: charging only asleep (planner2d evolve's "
+                        "--sleep); the pupil also senses asleep and charging and learns the teacher's fourth output, "
+                        "the sleep")
     p.add_argument("--delay", type=float, help="with --sleep: charging starts that long after lying down (s)")
     p.add_argument("--heat", choices=("guess", "measured"), default="guess",
                    help="the servos' heat (the pupils before experiment 65: guess)")
@@ -229,10 +234,13 @@ def main():
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     model = planner2d.Model(args.model)
-    rules = (np.zeros(planner2d.RULES) if args.teacher == "hand" else np.zeros(0) if args.teacher in ("oracle", "oracle-seen")
+    rules = (np.zeros(planner2d.RULES) if args.teacher == "hand"
+             else np.zeros(0) if args.teacher in ("oracle", "oracle-seen", "digest")
              else np.load(args.teacher)["params"])
-    if args.sleep and args.teacher not in ("oracle", "oracle-seen"):
-        p.error("--sleep needs an oracle teacher")
+    if args.sleep and args.teacher not in ("oracle", "oracle-seen", "digest"):
+        p.error("--sleep needs an oracle or digest teacher")
+    if args.teacher == "digest" and not (args.near_plate and args.sleep):
+        p.error("the digest teacher reads the plate near and the sleep: --near-plate and --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
                                  near=args.near_plate, sleep=args.sleep)
     inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
