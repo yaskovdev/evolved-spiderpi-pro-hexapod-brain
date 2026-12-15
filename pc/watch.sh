@@ -6,6 +6,12 @@
 # machine that is meant to stay idle. Work run outside pueue is invisible to it, so queue everything (pc/submit.sh).
 # Tasks labelled <job>-<number> are parts of one job (a score split into parts; so never end a run's name in a bare
 # number): they end together, reported as <highest task id>:<job>-* once all have ended, but a failed part at once.
+# So are the tasks whose labels start with a PREFIX given by -b (a batch of runs, such as an experiment's scores),
+# reported as <highest task id>:PREFIX*.
+#
+#     pc/watch.sh [-b PREFIX]... [HOST...]
+batches=()
+while [[ "$1" == -b ]]; do batches+=("$2"); shift 2; done
 hosts=${@:-mac pc1 pc2}
 ended() {
   if [[ $1 == mac ]]; then pueue status --json 2>/dev/null
@@ -19,12 +25,13 @@ for k, t in tasks.items():
     label, status = t.get("label") or k, t["status"]
     done = "Done" in status
     part = re.fullmatch(r"(.+)-[0-9]+", label)
-    if part:
-        jobs.setdefault(part[1], []).append((int(k), done))
-    if done and (not part or (status["Done"] if isinstance(status, dict) else t).get("result") != "Success"):
+    job = next((b + "*" for b in sys.argv[1:] if label.startswith(b)), part and part[1] + "-*")
+    if job:
+        jobs.setdefault(job, []).append((int(k), done))
+    if done and (not job or (status["Done"] if isinstance(status, dict) else t).get("result") != "Success"):
         ended.append(k + ":" + label)
-ended += [f"{max(parts)[0]}:{job}-*" for job, parts in jobs.items() if all(done for _, done in parts)]
-print(" ".join(ended + ([] if busy else ["idle"])))' 2>/dev/null || echo "-"
+ended += [f"{max(parts)[0]}:{job}" for job, parts in jobs.items() if all(done for _, done in parts)]
+print(" ".join(ended + ([] if busy else ["idle"])))' "${batches[@]}" 2>/dev/null || echo "-"
 }
 hosts=($hosts)
 start=(); silent=()
