@@ -1363,6 +1363,9 @@ def main():
                        help="the real robot's measured walk, sonar and camera (default: the run's)")
         s.add_argument("--apart", action="store_true", default=None,
                        help="no tag in sight from another's plate (default: the run's)")
+        s.add_argument("--camera-walls", action="store_true", default=None,
+                       help="reflex: its camera also gives how far the walls are across its field, put in its map "
+                            "(evolve's --camera-walls; default: the run's)")
         s.add_argument("--camera-near", action="store_true", default=None,
                        help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
         s.add_argument("--sonar-cone", action="store_true", default=None,
