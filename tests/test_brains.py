@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,3 +119,33 @@ def test_harvester_waits_for_its_dark_charger():
 
 FLAT_PIN = [12.650000000001734, 10.481754268590462]
 ORACLE_PIN = [9.016666666667573]
+
+
+@pytest.mark.parametrize("case, sleep", [
+    # Awake on its plate, facing the tag: it lies down.
+    ({8: 1.0, 9: 0.05 / 4, 11: 1.0}, 1.0),
+    # Asleep on its plate and charging: it sleeps on.
+    ({8: 1.0, 9: 0.02 / 4, 11: 1.0, 29: 1.0, 30: 1.0}, 1.0),
+    # Asleep, not charging, no plate held lit (all found dark): it waits.
+    ({29: 1.0}, 1.0),
+    # Asleep, not charging, a plate held lit 2 m away: it gets up.
+    ({8: 1.0, 9: 2.0 / 4, 11: 1.0, 29: 1.0}, -1.0)])
+def test_digest_teacher_harvests(case, sleep):
+    # Issue 42: the teacher reads only the network's inputs (exp90's layout: the way at 21, the sleep at 29).
+    from spider.fast_reflex import TUTOR, teach
+    x, out = np.zeros(31), np.zeros(4)
+    for i, value in case.items():
+        x[i] = value
+    teach(x, 21, 29, np.array([10.0, np.inf, 1.0])[:TUTOR], out)
+    assert out[3] == sleep
+
+
+def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
+    # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
+    # follows the way rather than squaring on to the plate through the wall.
+    from spider.fast_reflex import teach
+    x, out = np.zeros(31), np.zeros(4)
+    x[8], x[9], x[10], x[11], x[12] = 1.0, 1.0 / 4, np.sin(0.2), np.cos(0.2), 0.9
+    x[1], x[21], x[22], x[23] = 1.0, 1.0, 0.0, 2.5 / 4
+    teach(x, 21, 29, np.zeros(3), out)
+    assert out[0] > 0.5 and out[1] == 0.0 and out[3] < 0

@@ -12,7 +12,7 @@ import math
 import numpy as np
 from numba import njit, prange
 
-from spider import forage2d, planner2d
+from spider import forage2d, planner2d, world2d
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
                               NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
                               TAG_LIMIT, UNLOOKED)
@@ -236,6 +236,94 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
     return False
 
 
+# The digest teacher (issue 42): rules that read only the network's inputs (the senses and the map's digests: danger,
+# frontier, way, the plate's pose and the sleep) and a little state of their own, so that a pupil can copy them
+# decision by decision. Its state (TUTOR numbers a robot): decisions lying down, the remembered plate's distance at the
+# last decision, and whether it has ever known a plate.
+TUTOR = 3
+FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
+# It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
+# plate gone when it goes dark under it); nearer than NEAR_DOCK (m) it slides straight on (oracle.NEAR); within
+# PREDOCK_RANGE (m), on the open side and off the plate's normal by more than ALIGN (m) it first makes for the point
+# PREDOCK out along it.
+ON_PLATE = 0.1
+FACE_OK = 0.25
+NEAR_DOCK = 0.4
+PREDOCK_RANGE = 1.3
+ALIGN = 0.1
+# The way to the plate at most STRAIGHT (m) longer than the straight line: nothing in between.
+STRAIGHT = 0.3
+# Turning more than TURN_FIRST (rad) it turns on the spot first (oracle.TURN_FIRST); an echo nearer than TOO_NEAR (m)
+# ahead, it backs off; the map's danger at its sides pushes it sideways by PUSH.
+TURN_FIRST = 0.6
+TOO_NEAR = 0.3
+PUSH = 0.5
+# Its plate gone from the memory within FOUND_DARK (m): it has found that plate dark.
+FOUND_DARK = 0.5
+# Lain down, it judges by charging only after SETTLE decisions (charging starts forage2d.SIT after it lies down).
+SETTLE = 4
+
+
+@njit(cache=True)
+def head(err, x, out):
+    """Walks towards err (rad off the heading): turning on the spot first if far off, backing off an echo too near,
+    pushed sideways by the map's danger at its sides."""
+    out[0] = max(-1.0, min(1.0, err / (TURN * DECIDE)))
+    out[1] = max(0.0, math.cos(err)) if abs(err) < TURN_FIRST else 0.0
+    out[2] = max(-1.0, min(1.0, math.sin(err) * FORWARD / SIDE)) if abs(err) < 1.0 else 0.0
+    if x[1] * SONAR_MAX < TOO_NEAR:
+        out[1] = -0.5
+    out[2] = max(-1.0, min(1.0, out[2] + PUSH * (x[16] - x[14])))
+
+
+@njit(cache=True)
+def teach(x, at_path, at_sleep, state, out):
+    """The digest teacher's command (turn, forward, sideways, sleep) into out, from the network's inputs x and its own
+    state (TUTOR numbers, kept from decision to decision). It harvests as the oracles do under the energy score: asleep,
+    it sleeps on while charging, and when not (its plate dark, or none under it) gets up only for a plate its memory
+    holds lit elsewhere. Awake, it goes to the plate its memory holds lit (along the way, then squarely on by the
+    plate's pose) and lies down on it; that plate gone from the memory as it got there (found dark), or every plate it
+    knows gone, it lies down and waits; knowing none, it explores (the way then leads to the frontier)."""
+    out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
+    food = x[8] > 0
+    dist = 4.0 * x[9]
+    last = state[1]
+    state[1] = dist if food else np.inf
+    if food:
+        state[2] = 1.0
+    if x[at_sleep] > 0:
+        state[0] += 1
+        if x[at_sleep + 1] > 0 or state[0] < SETTLE or not food or dist < ON_PLATE:
+            out[3] = 1.0
+        return
+    state[0] = 0.0
+    if food:
+        face = math.pi * x[12]
+        if dist < ON_PLATE and abs(face) < FACE_OK:
+            out[3] = 1.0
+            return
+        # The plate's centre ahead and to the left (m), and the way into its wall (the robot's frame).
+        f, l = dist * x[11], dist * x[10]
+        if dist < NEAR_DOCK:
+            ahead, side = f / (FORWARD * DECIDE), l / (SIDE * DECIDE)
+            scale = max(1.0, abs(ahead), abs(side))
+            out[0] = max(-1.0, min(1.0, face / (TURN * DECIDE)))
+            out[1], out[2] = ahead / scale, side / scale
+            return
+        uc, us = math.cos(face), math.sin(face)
+        # Squaring on only from the plate's open side with nothing in between: the way about as long as the line.
+        if (dist < PREDOCK_RANGE and abs(f * us - l * uc) > ALIGN and f * uc + l * us > 0
+                and 4.0 * x[at_path + 2] < dist + STRAIGHT):
+            head(math.atan2(l - PREDOCK * us, f - PREDOCK * uc), x, out)
+        else:
+            head(math.atan2(x[at_path], x[at_path + 1]), x, out)
+        return
+    if last < FOUND_DARK or state[2] > 0 or x[17] <= 0:
+        out[3] = 1.0
+        return
+    head(math.atan2(x[at_path], x[at_path + 1]), x, out)
+
+
 @njit(cache=True, inline="always")
 def heat_level(temperature):
     return (temperature - AMBIENT) / (HOT - AMBIENT)
@@ -275,11 +363,13 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, regrow, growth, gain_sums, previous, h, last_pos,
          last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean,
-         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging, walls, noise):
+         y_std, command, pupil, lead, taught, sensed, approach, with_near, with_sleep, asleep, charging, walls, noise,
+         tutor):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
-    teacher's commands put in taught before the call, and obeys them where lead. approach: how far (m) out from a tag
+    teacher's commands put in taught before the call, and obeys them where lead; or, with tutor (n x TUTOR, else n x
+    0: the digest teacher's state, see teach), the digest teacher's. approach: how far (m) out from a tag
     its food (the dock's plate) is. with_near: it also senses the plate near it (planner2d.NEAR_INPUTS). with_sleep: it
     also senses whether it is asleep and charging, and its fourth output asks to sleep (planner2d.SLEEP_INPUTS); while
     asleep its walking commands are not obeyed, so it expects them to do nothing. noise (n x outputs) is added to the
@@ -466,6 +556,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_sleep:
             at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
             x[at], x[at + 1] = asleep[r], charging[r]
+        if tutor.shape[1] > 0:
+            teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
@@ -510,19 +602,21 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
 class FastReflex:
     """planner2d.Reflex's interface (an agent for forage2d.run) on the compiled step."""
 
-    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False):
+    def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
         whose commands the caller puts in taught before every call). hidden: the network's units, if
         known (else read from the params' number, see planner2d.layout). occlude: the camera's look stops at what
-        the map holds as an obstacle (see planner2d.Reflex.nearest_frontier)."""
+        the map holds as an obstacle (see planner2d.Reflex.nearest_frontier). tutor: a pupil of the digest teacher
+        (teach, issue 42), which reads the network's own inputs: it needs the frontier, the way, the plate near and
+        the sleep; lead all, as made, it is the teacher itself."""
         params = np.asarray(params, float)
         self.copies, self.life = copies, life
         n = len(params)
         self.rules = np.ascontiguousarray(params) if hand else np.zeros((n, 0))
-        self.pupil = rules is not None
-        if self.pupil:
+        self.pupil = rules is not None or tutor
+        if rules is not None:
             self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
@@ -553,6 +647,9 @@ class FastReflex:
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
+        self.tutor = np.zeros((n, TUTOR if tutor else 0))
+        if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
+            raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
     def __call__(self, o):
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
@@ -574,6 +671,6 @@ class FastReflex:
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
-             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise)
+             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor)
         self.flags[:2] = 1
         return self.command.copy()

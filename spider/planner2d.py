@@ -664,13 +664,18 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
-def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False):
+def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
-    only the compiled one has. occlude: see Reflex.nearest_frontier."""
+    only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
+    fast_reflex.teach) acts instead, reading the inputs the network of the params would read (only their memory's
+    params count)."""
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True)
+    if teach:
+        from spider.fast_reflex import FastReflex
+        return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -713,7 +718,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         params = np.atleast_2d(params)
         planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
                               getattr(args, "hidden", None),
-                              bool(getattr(args, "occlude", False)))
+                              bool(getattr(args, "occlude", False)), bool(getattr(args, "teach", False)))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -1252,6 +1257,9 @@ def main():
                             "rounding sends them apart (experiment 44)")
         s.add_argument("--horizon", type=int, default=HORIZON, help="decisions imagined ahead (ablation)")
         s.add_argument("--forget", action="store_true", help="no memory of the world (ablation)")
+        s.add_argument("--teach", action="store_true",
+                       help="a reflex's digest teacher (issue 42, fast_reflex.teach) acts instead, on the inputs and "
+                            "memory of the brain's network")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 
