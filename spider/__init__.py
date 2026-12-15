@@ -1,6 +1,7 @@
 import glob
 import hashlib
 import os
+import sys
 
 # numba checks a cached function against its own file only, not the constants it reads from other modules (planner2d's
 # EXTENT, set by SPIDER_EXTENT and SPIDER_FLAT, forage2d's REACH, ...): the cache is kept apart for every map size and
@@ -17,3 +18,7 @@ _dir = os.path.join(_here, "__pycache__", f"numba-{_extent}-{_key.hexdigest()[:1
 # spider/provenance.py writes into launches.txt.
 if os.environ.get("NUMBA_CACHE_DIR", _dir) == os.environ.get("NUMBA_CACHE_DIR_SET_BY_SPIDER", _dir):
     os.environ["NUMBA_CACHE_DIR"] = os.environ["NUMBA_CACHE_DIR_SET_BY_SPIDER"] = _dir
+    # numba reads the variable once, when it is first imported: a script that imported it before spider would
+    # otherwise cache spider's functions beside their sources, for every map size alike.
+    if "numba" in sys.modules:
+        sys.modules["numba"].core.config.CACHE_DIR = _dir

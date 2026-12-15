@@ -115,6 +115,20 @@ def test_a_run_started_from_spider_keeps_its_own_numba_cache(by_hand):
         assert "numba-2.8-" in square and "numba-flat-" in flat
 
 
+
+def test_numba_imported_before_spider_still_caches_apart():
+    # A script that imported numba before spider cached spider's functions in numba's default dir, shared by every map
+    # size: a run in a flat then read the square arenas' compiled map and went through walls.
+    code = ("import numba, os, spider; from spider import fast_reflex; "
+            "print(os.environ['NUMBA_CACHE_DIR']); print(fast_reflex.blocked._cache._cache_path)")
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("SPIDER_FLAT", "SPIDER_EXTENT", "NUMBA_CACHE_DIR", "NUMBA_CACHE_DIR_SET_BY_SPIDER")}
+    env.update(PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    own, used = done.stdout.split()
+    assert "numba-flat-" in own and used.startswith(own)
+
 def test_a_launch_records_no_numba_cache_dir(tmp_path):
     # launches.txt took spider's mark of its cache dir for a world setting. A command copied from it set the mark by
     # hand, so a run of another version fell back to numba's default cache, which every map size shares.
