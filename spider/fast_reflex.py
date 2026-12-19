@@ -303,8 +303,11 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # last decision, whether it has ever known a plate, the battery above which it explores rather than waits (above 1:
 # never; --teach-explore), the plates its memory knows (lit or dark; written by step before each decision: the
 # network's input if it has planner2d.KNOWN_INPUTS, else read from the memory) and how many it must know to stop
-# exploring (--teach-explore-until; inf: never stops).
-TUTOR = 6
+# exploring (--teach-explore-until; inf: never stops); a second such battery and number, to explore fed too
+# (--teach-explore-fed; experiment 120); the battery above which it waits on a plate for it to relight (above 1: never;
+# --teach-wait), whether its plate has charged it since it lay down and whether it was charging at the last decision.
+TUTOR = 11
+NEVER = 2.0
 FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
 # It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
 # plate gone when it goes dark under it); nearer than NEAR_DOCK (m) it slides straight on (oracle.NEAR) turning to face
@@ -346,10 +349,15 @@ def teach(x, at_path, at_sleep, state, out):
     knows gone, it lies down and waits; knowing none, it explores (the way then leads to the frontier). With its
     battery above state[3] (an explorer, --teach-explore) it explores rather than waits whenever no plate it knows is
     lit and a frontier is left and it knows fewer than state[5] plates, and gets up from a plate that has stopped
-    charging it to do so."""
+    charging it to do so; so too with its battery above state[6] while it knows fewer than state[7]
+    (--teach-explore-fed: exploring fed once the first rule has stopped). With its battery above state[8]
+    (--teach-wait), asleep on a plate that has charged it since it lay down, it gets up (to eat elsewhere or explore)
+    only as a charge stops; else it waits there for the plate to relight, as the pupil of experiment 113 learnt to
+    (experiment 117's traces)."""
     out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
     food = x[8] > 0
-    roam = not food and x[17] > 0 and x[2] > state[3] and state[4] < state[5]
+    roam = not food and x[17] > 0 and ((x[2] > state[3] and state[4] < state[5]) or
+                                       (x[2] > state[6] and state[4] < state[7]))
     dist = 4.0 * x[9]
     last = state[1]
     state[1] = dist if food else np.inf
@@ -357,10 +365,16 @@ def teach(x, at_path, at_sleep, state, out):
         state[2] = 1.0
     if x[at_sleep] > 0:
         state[0] += 1
-        if x[at_sleep + 1] > 0 or state[0] < SETTLE or (not food and not roam) or (food and dist < ON_PLATE):
+        charging = x[at_sleep + 1] > 0
+        stopped = state[10] > 0 and not charging
+        state[10] = 1.0 if charging else 0.0
+        if charging:
+            state[9] = 1.0
+        wait = state[9] > 0 and not stopped and x[2] > state[8]
+        if charging or state[0] < SETTLE or (not food and not roam) or (food and dist < ON_PLATE) or wait:
             out[3] = 1.0
         return
-    state[0] = 0.0
+    state[0], state[9], state[10] = 0.0, 0.0, 0.0
     if food:
         face = math.pi * x[12]
         if dist < ON_PLATE and abs(face) < FACE_OK:
@@ -380,6 +394,19 @@ def teach(x, at_path, at_sleep, state, out):
         out[3] = 1.0
         return
     head(math.atan2(x[at_path], x[at_path + 1]), x, out)
+
+
+def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None):
+    """The digest teachers' state (n x TUTOR, see teach) as an episode starts; None: never, or never stops."""
+    state = np.zeros((n, TUTOR))
+    # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
+    state[:, 1] = np.inf
+    state[:, 3] = NEVER if explore is None else explore
+    state[:, 5] = np.inf if until is None else until
+    state[:, 6] = NEVER if fed is None else fed
+    state[:, 7] = np.inf if fed_until is None else fed_until
+    state[:, 8] = NEVER if wait is None else wait
+    return state
 
 
 @njit(cache=True, inline="always")
@@ -751,7 +778,7 @@ class FastReflex:
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
-                 explore=None, turn=0.0, until=None):
+                 explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -772,7 +799,9 @@ class FastReflex:
         memory holds dark too (see step); without tutor, only the senses (a pupil of the explorer teacher sensing as it
         learnt; planner2d's --dark-below). turn: the metres a radian off the heading adds to a frontier block's
         distance when choosing the nearest (see step; 0: none). until: with tutor, how many plates the teacher must
-        know (lit or dark) to stop exploring (see teach; None: it never stops)."""
+        know (lit or dark) to stop exploring (see teach; None: it never stops). fed, fed_until: with tutor, a second
+        explore battery and number of plates (see teach; None: never, never stops). wait: with tutor, the battery above
+        which the teacher waits on a plate that has charged it for that plate to relight (see teach; None: never)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -815,12 +844,7 @@ class FastReflex:
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
-        self.tutor = np.zeros((n, TUTOR if tutor else 0))
-        if tutor:
-            # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
-            self.tutor[:, 1] = np.inf
-            self.tutor[:, 3] = 2.0 if explore is None else explore
-            self.tutor[:, 5] = np.inf if until is None else until
+        self.tutor = tutor_state(n, explore, until, fed, fed_until, wait) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")

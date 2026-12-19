@@ -191,6 +191,12 @@ def main():
                                                        "(planner2d score's; default: it never does)")
     p.add_argument("--teach-explore-until", type=float, help="the plates the digest teacher must know to stop "
                                                              "exploring (planner2d score's; default: never)")
+    p.add_argument("--teach-explore-fed", type=float, help="the digest teacher's second explore battery (planner2d "
+                                                           "score's; default: none)")
+    p.add_argument("--teach-explore-fed-until", type=float, help="the plates that stop the digest teacher's second "
+                                                                 "exploring (planner2d score's; default: never)")
+    p.add_argument("--teach-wait", type=float, help="the battery above which the digest teacher waits on a plate for "
+                                                    "it to relight (planner2d score's; default: never)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)

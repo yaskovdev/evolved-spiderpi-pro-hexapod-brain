@@ -693,12 +693,13 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        bool(getattr(args, "clean_map", False)), getattr(args, "way_margin", None),
                        int(getattr(args, "unknown_cost", 1) or 1), getattr(args, "teach_explore", None),
                        float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None),
-                       dark=getattr(args, "dark_below", None))
+                       dark=getattr(args, "dark_below", None), fed=getattr(args, "teach_explore_fed", None),
+                       fed_until=getattr(args, "teach_explore_fed_until", None), wait=getattr(args, "teach_wait", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
-                turn=0.0, until=None, dark=None):
+                turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -717,7 +718,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     (fast_reflex.step; only the compiled one). until: with teach, the plates known that stop the teacher's exploring
     (fast_reflex.teach; None: never). dark: with its battery below this and no plate its memory holds lit, its senses
     show the plates the memory holds dark (as the explorer teacher's, whose explore sets them: a pupil of that teacher
-    learnt with them; experiment 116; None: never; only the compiled one)."""
+    learnt with them; experiment 116; None: never; only the compiled one). fed, fed_until: with teach, a second battery
+    above which the teacher explores and the plates known that stop it (fast_reflex.teach; experiment 120). wait: with
+    teach, the battery above which the teacher waits on a plate that charged it for that plate to relight
+    (fast_reflex.teach; None: never)."""
     way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
     if teach and dark is not None and dark != explore:
         raise ValueError(f"the teacher's senses show dark plates below its explore battery ({explore}), not {dark}")
@@ -729,7 +733,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
-                          until=until, **way)
+                          until=until, fed=fed, fed_until=fed_until, wait=wait, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -1523,6 +1527,16 @@ def main():
         s.add_argument("--teach-explore-until", type=float, default=None,
                        help="with --teach-explore: the plates the teacher must know (lit or dark) to stop exploring "
                             "(default: it never stops; fast_reflex.teach)")
+        s.add_argument("--teach-explore-fed", type=float, default=None,
+                       help="with --teach: a second battery above which the teacher explores, as --teach-explore, "
+                            "while it knows fewer plates than --teach-explore-fed-until (default: never; "
+                            "experiment 120)")
+        s.add_argument("--teach-explore-fed-until", type=float, default=None,
+                       help="with --teach-explore-fed: the plates that stop that exploring (default: it never stops)")
+        s.add_argument("--teach-wait", type=float, default=None,
+                       help="with --teach: the battery above which the teacher, asleep on a plate that charged it, "
+                            "waits for it to relight, getting up only as a charge stops (default: never; "
+                            "fast_reflex.teach)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 

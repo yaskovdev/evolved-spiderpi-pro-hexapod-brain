@@ -205,12 +205,67 @@ ORACLE_PIN = [9.016666666667573]
     ({8: 1.0, 9: 2.0 / 4, 11: 1.0, 29: 1.0}, -1.0)])
 def test_digest_teacher_harvests(case, sleep):
     # Issue 42: the teacher reads only the network's inputs (exp90's layout: the way at 21, the sleep at 29).
-    from spider.fast_reflex import TUTOR, teach
-    x, out = np.zeros(31), np.zeros(4)
+    from spider.fast_reflex import teach, tutor_state
+    x, out, state = np.zeros(31), np.zeros(4), tutor_state(1)[0]
     for i, value in case.items():
         x[i] = value
-    teach(x, 21, 29, np.array([10.0, np.inf, 1.0])[:TUTOR], out)
+    state[0], state[2] = 10.0, 1.0
+    teach(x, 21, 29, state, out)
     assert out[3] == sleep
+
+
+def test_digest_teacher_waits_on_its_plate_for_it_to_relight():
+    # Experiment 120: with --teach-wait, asleep on a plate that has charged it, the teacher gets up for a plate lit
+    # elsewhere only as the charge stops; after that it waits there for its own plate to relight, unless hungry.
+    from spider.fast_reflex import teach, tutor_state
+
+    def sleeps(wait, battery, lit):
+        # Lying on its plate, charging, then not; lit: whether a plate 2 m away is held lit as the charge stops (else
+        # only at the next decision).
+        state, out = tutor_state(1, wait=wait)[0], np.zeros(4)
+        state[0] = 10.0
+        for food, charging in ((lit, 1.0), (lit, 0.0), (1.0, 0.0)):
+            x = np.zeros(31)
+            x[2], x[8], x[9], x[11], x[29], x[30] = battery, food, food * 2.0 / 4, food, 1.0, charging
+            teach(x, 21, 29, state, out)
+            if out[3] < 0:
+                break
+        return out[3] > 0
+
+    assert not sleeps(None, 0.9, 0.0)
+    assert sleeps(0.3, 0.9, 0.0)
+    assert not sleeps(0.3, 0.2, 0.0)
+    assert not sleeps(0.3, 0.9, 1.0)
+
+
+def test_digest_teacher_explores_fed_until_it_knows_more_plates():
+    # Experiment 120: X0U3 explores at any battery till it knows three plates; with --teach-explore-fed 0.8 and
+    # --teach-explore-fed-until 4 it also explores while its battery is above 0.8 and it knows fewer than four.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import teach
+
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.teach_explore, args.teach_explore_until = hidden, 0.0, 3.0
+    args.teach_explore_fed, args.teach_explore_fed_until, args.teach_wait = 0.8, 4.0, 0.3
+    teacher = planner2d.reflex_of(model, params, 1, args, teach=True)
+    assert teacher.tutor[0, 3:9].tolist() == [0.0, 0.0, 3.0, 0.8, 4.0, 0.3]
+
+    def walks(fed, battery, known):
+        # Awake, no plate held lit, a frontier straight ahead (the way at 21), having known a plate.
+        state, out = teacher.tutor[0].copy(), np.zeros(4)
+        if fed is None:
+            state[6] = 2.0
+        state[2], state[4] = 1.0, known
+        x = np.zeros(31)
+        x[1], x[2], x[17], x[21], x[22] = 1.0, battery, 1.0, 0.0, 1.0
+        teach(x, 21, 29, state, out)
+        return out[3] < 0 and out[1] > 0
+
+    assert walks(None, 0.1, 2) and not walks(None, 0.9, 3)
+    assert walks(0.8, 0.9, 3) and not walks(0.8, 0.7, 3) and not walks(0.8, 0.9, 4)
 
 
 def test_known_walls_take_every_cell_a_post_overlaps():
@@ -428,9 +483,9 @@ def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.
-    from spider.fast_reflex import teach
+    from spider.fast_reflex import teach, tutor_state
     x, out = np.zeros(31), np.zeros(4)
     x[8], x[9], x[10], x[11], x[12] = 1.0, 1.0 / 4, np.sin(0.2), np.cos(0.2), 0.9
     x[1], x[21], x[22], x[23] = 1.0, 1.0, 0.0, 2.5 / 4
-    teach(x, 21, 29, np.zeros(3), out)
+    teach(x, 21, 29, tutor_state(1)[0], out)
     assert out[0] > 0.5 and out[1] == 0.0 and out[3] < 0
