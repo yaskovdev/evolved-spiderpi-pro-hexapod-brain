@@ -694,12 +694,13 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        int(getattr(args, "unknown_cost", 1) or 1), getattr(args, "teach_explore", None),
                        float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None),
                        dark=getattr(args, "dark_below", None), fed=getattr(args, "teach_explore_fed", None),
-                       fed_until=getattr(args, "teach_explore_fed_until", None), wait=getattr(args, "teach_wait", None))
+                       fed_until=getattr(args, "teach_explore_fed_until", None), wait=getattr(args, "teach_wait", None),
+                       dark_fed=getattr(args, "dark_fed", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
-                turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None):
+                turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -721,7 +722,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     learnt with them; experiment 116; None: never; only the compiled one). fed, fed_until: with teach, a second battery
     above which the teacher explores and the plates known that stop it (fast_reflex.teach; experiment 120). wait: with
     teach, the battery above which the teacher waits on a plate that charged it for that plate to relight
-    (fast_reflex.teach; None: never)."""
+    (fast_reflex.teach; None: never). dark_fed: (battery, plates): below that battery, once its memory knows that many
+    plates, its senses show the plates the memory holds dark too (the teacher exploring fed goes back to a plate as it
+    gets hungry, and its pupil learns with them; experiment 121; None: never; only the compiled one)."""
     way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
     if teach and dark is not None and dark != explore:
         raise ValueError(f"the teacher's senses show dark plates below its explore battery ({explore}), not {dark}")
@@ -733,17 +736,18 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
-                          until=until, fed=fed, fed_until=fed_until, wait=wait, **way)
+                          until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
             return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone, walls=walls,
-                              wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=dark, **way)
+                              wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=dark,
+                              dark_fed=dark_fed, **way)
         except ImportError:
             pass
-    if dark is not None:
-        raise NotImplementedError("the dark plates sensed when hungry (--dark-below) are only the compiled reflex's "
-                                  "(spider/fast_reflex.py)")
+    if dark is not None or dark_fed is not None:
+        raise NotImplementedError("the dark plates sensed when hungry (--dark-below, --dark-fed) are only the compiled "
+                                  "reflex's (spider/fast_reflex.py)")
     if cone:
         raise NotImplementedError("the sonar's cone (--sonar-cone) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -893,7 +897,8 @@ def evolve(args):
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("know_ramp", None),
                              ("sonar_cone", False), ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                             ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None)):
+                             ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
+                             ("dark_fed", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -999,13 +1004,17 @@ def settings(brain, args):
     """The world a brain was evolved in (its run's args.json), unless given, and a reflex's hidden units (None if its
     run predates --hidden: layout reads them from the params' number). A brain's npz carries no "hidden": that marks
     forage2d's brains (see spider/forage.py)."""
-    saved = Path(brain).parent / "args.json"
-    saved = json.loads(saved.read_text()) if saved.exists() else {}
+    saved_path = Path(brain).parent / "args.json"
+    saved = json.loads(saved_path.read_text()) if saved_path.exists() else {}
     if brain.endswith(".npz"):
         with np.load(brain) as z:
             # A brain saved to gaits/ carries its world with it.
             if "world" in z:
                 saved = json.loads(str(z["world"]))
+            elif not saved:
+                # Else it would run in the defaults' world, unlike the one it was evolved in.
+                raise FileNotFoundError(f"{brain} carries no world and has no args.json beside it: copy its run's "
+                                        f"args.json with it")
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
@@ -1016,7 +1025,8 @@ def settings(brain, args):
                          ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                         ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None)):
+                         ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
+                         ("dark_fed", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1350,6 +1360,9 @@ def main():
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
                         "teacher's pupils learnt (spider.distil records it; default: never; experiment 116)")
+    e.add_argument("--dark-fed", type=float, nargs=2, metavar=("BATTERY", "PLATES"), default=None,
+                   help="reflex: so too below BATTERY once its memory knows PLATES plates, as the teacher's with "
+                        "--dark-fed (spider.distil records it; default: never; experiment 121)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1502,6 +1515,10 @@ def main():
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")
+        s.add_argument("--dark-fed", type=float, nargs=2, metavar=("BATTERY", "PLATES"), default=None,
+                       help="reflex: so too below BATTERY once its memory knows PLATES plates; with --teach, the "
+                            "teacher's senses, so that, exploring fed, it goes back to a plate as it gets hungry "
+                            "(evolve's --dark-fed; default: the run's; experiment 121)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

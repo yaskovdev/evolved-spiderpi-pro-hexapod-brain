@@ -471,9 +471,10 @@ def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
     model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
 
-    def food_sensed(dark, battery):
+    def food_sensed(dark, battery, fed=None):
         # The one plate it knows, at (1, 0), held dark; the robot 2 m from it.
-        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None), dark=dark)
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None), dark=dark,
+                                      dark_fed=fed)
         agent.until[0, 0] = 1e9
         agent({"time": 0.0, "pos": [[-1.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
                "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
@@ -484,6 +485,20 @@ def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
     assert food_sensed(0.8, 0.5) == 1.0
     assert food_sensed(None, 0.5) == 0.0
     assert food_sensed(0.8, 0.9) == 0.0
+    # Experiment 121: with dark_fed (--dark-fed BATTERY PLATES), so too below BATTERY once it knows PLATES plates.
+    assert food_sensed(None, 0.5, (0.6, 1)) == 1.0
+    assert food_sensed(None, 0.7, (0.6, 1)) == 0.0
+    assert food_sensed(None, 0.5, (0.6, 2)) == 0.0
+
+
+def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
+    # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
+    from argparse import Namespace
+    from spider import planner2d
+    brain = tmp_path / "champion.npz"
+    brain.write_bytes(Path(ROOT, FLAT).read_bytes())
+    with pytest.raises(FileNotFoundError, match="args.json"):
+        planner2d.settings(str(brain), Namespace(brain=str(brain), device="cpu"))
 
 
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():

@@ -197,6 +197,10 @@ def main():
                                                                  "exploring (planner2d score's; default: never)")
     p.add_argument("--teach-wait", type=float, help="the battery above which the digest teacher waits on a plate for "
                                                     "it to relight (planner2d score's; default: never)")
+    p.add_argument("--dark-fed", type=float, nargs=2, metavar=("BATTERY", "PLATES"),
+                   help="below BATTERY, once its memory knows PLATES plates, the senses (the digest teacher's and the "
+                        "pupil's, recorded for its scores) show the plates the memory holds dark (planner2d's; "
+                        "default: never)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
