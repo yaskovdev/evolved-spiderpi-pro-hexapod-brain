@@ -482,9 +482,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False, sight=False, energy=False, known=0.0):
+        camera_near=False, sight=False, energy=False, known=0.0, keep=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
-    episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
+    episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
+    only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
     as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
@@ -818,7 +819,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
                 if record != "light" or key not in ("centres", "radii"):
-                    track[key].append(np.array(value).copy())
+                    track[key].append(np.array(value if keep is None else value[keep]).copy())
     fitness = (energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
                fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
                           explore)).reshape(b, s)

@@ -782,11 +782,11 @@ def make_oracle(model, params, args):
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None, body=None, agent=None, sight=False):
+        standoff=None, dock=None, body=None, agent=None, sight=False, keep=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
     agent (one made by the caller, e.g. spider.distil's recorder; params are then unused);
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
-    forage2d.run; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
+    forage2d.run; keep: forage2d.run's; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge)."""
     kind = getattr(args, "agent", "planner")
     if agent is None and getattr(args, "know_walls", False) and kind not in ("reflex", "hand"):
@@ -814,7 +814,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
-    return forage2d.run(None, 0, seeds, record=record, robust=robust, regrow=args.regrow, margin=args.margin,
+    return forage2d.run(None, 0, seeds, record=record, keep=keep, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=getattr(args, "heat", None) or "guess", life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
                         explore=hints * getattr(args, "explore", 0.0), changing=getattr(args, "changing", False),
@@ -1159,8 +1159,8 @@ def film(args):
     seeds, k = score_batch(args.seed, args.episodes, args.first)
     stats = {}
     fitness, track = run(model, params, seeds, args, record=True, robust=not args.nominal, device=args.device,
-                         stats=stats, sight=True)
-    track = {key: v[k] for key, v in track.items()}
+                         stats=stats, sight=True, keep=slice(k, k + 1))
+    track = {key: v[0] for key, v in track.items()}
     half = forage2d.world([args.seed], args.foods)[0][0][0]
     title = args.title or f"{Path(args.brain).parent.name}, arena {args.seed}"
     from spider import film2d
