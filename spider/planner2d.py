@@ -665,7 +665,8 @@ class Reflex(Planner):
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
-                walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1):
+                walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
+                turn=0.0):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -679,8 +680,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     (fast_reflex.on_surfaces, issue 48; a diagnostic; only the compiled one). margin: how many cells round an obstacle
     its way holds as near it (fast_reflex.path; None: fast_reflex.INFLATE; only the compiled one). unknown: what a step
     of its way into a cell its map holds no evidence of costs, in free steps (fast_reflex.path, issue 49; above 1 only
-    the compiled one)."""
-    way = {"unknown": unknown} if margin is None else {"margin": margin, "unknown": unknown}
+    the compiled one). explore: with teach, the battery above which the teacher explores rather than waits
+    (fast_reflex.teach; None: never). turn: the metres a radian off the heading adds to a frontier block's distance
+    (fast_reflex.step; only the compiled one)."""
+    way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
@@ -688,7 +691,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if teach:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
-                          walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, **way)
+                          walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
+                          **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -719,6 +723,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                                   "(spider/fast_reflex.py)")
     if unknown != 1:
         raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
+    if turn:
+        raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
@@ -776,7 +783,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                               bool(getattr(args, "sonar_cone", False)), bool(getattr(args, "know_walls", False)),
                               int(getattr(args, "wall_cost", 0) or 0), int(getattr(args, "dark_after", 1) or 1),
                               bool(getattr(args, "dark_when_emptied", False)), bool(getattr(args, "clean_map", False)),
-                              getattr(args, "way_margin", None), int(getattr(args, "unknown_cost", 1) or 1))
+                              getattr(args, "way_margin", None), int(getattr(args, "unknown_cost", 1) or 1),
+                              getattr(args, "teach_explore", None), float(getattr(args, "frontier_turn", 0.0) or 0.0))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
@@ -847,7 +855,7 @@ def evolve(args):
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                              ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                             ("unknown_cost", 1)):
+                             ("unknown_cost", 1), ("frontier_turn", 0.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -963,7 +971,7 @@ def settings(brain, args):
                          ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                         ("unknown_cost", 1)):
+                         ("unknown_cost", 1), ("frontier_turn", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1249,6 +1257,10 @@ def main():
                    help="reflex: a step of its way into a cell its map holds no evidence of costs this many free steps "
                         "(default 1: as a free one, so the way cuts through the unseen, where walls not yet mapped "
                         "may stand; fast_reflex.path, issue 49)")
+    e.add_argument("--frontier-turn", type=float, default=0.0,
+                   help="reflex: choosing the nearest frontier block, a radian off its heading counts as this many "
+                        "metres more (default 0: the nearest, which flips behind it as it turns to look; "
+                        "fast_reflex.step)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1389,6 +1401,9 @@ def main():
         s.add_argument("--unknown-cost", type=int, default=None,
                        help="reflex: what a step of the way into an unseen cell costs, in free steps (evolve's "
                             "--unknown-cost; default: the run's)")
+        s.add_argument("--frontier-turn", type=float, default=None,
+                       help="reflex: metres a radian off the heading adds to a frontier block's distance (evolve's "
+                            "--frontier-turn; default: the run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")
@@ -1408,6 +1423,9 @@ def main():
         s.add_argument("--teach", action="store_true",
                        help="a reflex's digest teacher (issue 42, fast_reflex.teach) acts instead, on the inputs and "
                             "memory of the brain's network")
+        s.add_argument("--teach-explore", type=float, default=None,
+                       help="with --teach: the battery (0-1) above which the teacher explores rather than waits while "
+                            "no plate it knows is lit (default: never; fast_reflex.teach)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 
