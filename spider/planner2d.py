@@ -1150,6 +1150,8 @@ def score(args):
 
 
 def show(args):
+    if args.threads:
+        limit_threads(args.threads)
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
     params = brain_params(args)
@@ -1158,9 +1160,40 @@ def show(args):
     print(f"fitness {fitness.mean():.3f}: {np.round(fitness, 2).tolist()}")
 
 
+def write_trace(track, path):
+    """The filmed robot decision by decision as a CSV: the time (s), its place, heading and battery, what has gone to
+    its offspring (batteries; with --fitness energy), whether it lies down and whether it charges (also with a full
+    battery; a meal is the start of a charge), the seconds it touched and its blows (as score counts them, film2d.blows)
+    since the last decision, every plate's state (1 dark, 0 lit) in plate order and, with --reserve, what each plate
+    holds (stock0, stock1, ...; batteries)."""
+    from spider import film2d
+    every = round(DECIDE / forage2d.DT)
+    battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
+    dark = np.isinf(track["gone"])
+    stock = track.get("stock")
+    hit = np.zeros(len(battery), int)
+    hit[film2d.blows(track)[0]] = 1
+    with open(path, "w") as out:
+        out.write("t,x,y,heading,battery,offspring,asleep,charging,meals,touched,blows,dark" +
+                  ("".join(f",stock{i}" for i in range(stock.shape[1])) if stock is not None else "") + "\n")
+        for k in range(every - 1, len(battery), every):
+            if battery[k] <= 0:
+                break
+            span = slice(k + 1 - every, k + 1)
+            out.write(f"{(k + 1) * forage2d.DT:.1f},{track['pos'][k][0]:.3f},{track['pos'][k][1]:.3f},"
+                      f"{track['heading'][k]:.3f},{battery[k]:.4f},{track['offspring'][k]:.4f},{int(asleep[k])},"
+                      f"{int(track['charging'][k])},{int(ate[span].sum())},"
+                      f"{track['touched'][span].sum() * forage2d.DT:.1f},{hit[span].sum()},"
+                      f"{''.join('1' if d else '0' for d in dark[k])}" +
+                      ("".join(f",{v:.4f}" for v in stock[k]) if stock is not None else "") + "\n")
+
+
 def film(args):
     """One arena (score's robust world unless --nominal) as a top-down GIF (spider.film2d), with the docks and blows;
-    with score's --episodes (and --first), the arena as score ran it (score_batch)."""
+    with score's --episodes (and --first), the arena as score ran it (score_batch). With --trace, also its decisions as
+    a CSV (write_trace); gif "-": the trace alone."""
+    if args.threads:
+        limit_threads(args.threads)
     args = settings(args.brain, args)
     model = Model(args.model, args.device)
     params = brain_params(args)
@@ -1169,16 +1202,21 @@ def film(args):
     fitness, track = run(model, params, seeds, args, record=True, robust=not args.nominal, device=args.device,
                          stats=stats, sight=True, keep=slice(k, k + 1))
     track = {key: v[0] for key, v in track.items()}
+    if args.trace:
+        write_trace(track, args.trace)
+    summary = (f"score {np.ravel(fitness)[k]:.6g}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
+               f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
+               f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
+    if args.gif == "-":
+        print(f"{args.trace}: {summary}")
+        return
     half = forage2d.world([args.seed], args.foods)[0][0][0]
     title = args.title or f"{Path(args.brain).parent.name}, arena {args.seed}"
     from spider import film2d
     from spider.show import save_gif
     images = film2d.frames(track, half, title, args.every, pad=args.pad, dock_out=args.dock_out or forage2d.DOCK)
     save_gif(images, args.gif, args.fps)
-    print(f"{args.gif}: {len(images)} frames, score {np.ravel(fitness)[k]:.6g}, "
-          f"lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
-          f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
-          f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
+    print(f"{args.gif}: {len(images)} frames, {summary}")
 
 
 def main():
@@ -1375,7 +1413,8 @@ def main():
                            help="also write every arena's numbers there, a row an arena and world (for spider.paired)")
         if name == "film":
             s.add_argument("seed", type=int, help=f"the arena (score's are from {EPISODE_BASE})")
-            s.add_argument("gif")
+            s.add_argument("gif", help='"-": none (with --trace)')
+            s.add_argument("--trace", metavar="CSV", help="also write its decisions there (write_trace)")
             s.add_argument("--nominal", action="store_true", help="the nominal world, not the robust one")
             s.add_argument("--every", type=float, default=3.0, help="simulated seconds per frame")
             s.add_argument("--fps", type=float, default=15.0)

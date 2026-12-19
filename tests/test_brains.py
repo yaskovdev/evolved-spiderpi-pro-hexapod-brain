@@ -2,6 +2,7 @@
 process of its own (tests/run_brain.py): the map's size is fixed when spider is imported. A pinned number that changes
 means the behaviour changed: if that was meant, pin the new number in the same commit; if not (a bug, a stale numba
 cache on one machine), find why before running experiments."""
+import csv
 import json
 import math
 import os
@@ -73,17 +74,25 @@ def test_map_follows_path():
 
 def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     # Alone an arena draws other noise than in score's batch: film ran it alone and showed another episode than the
-    # one scored (exp101's death in flat 5's 2000004 lived 77 s longer in the film).
+    # one scored (exp101's death in flat 5's 2000004 lived 77 s longer in the film). Its trace is that episode too.
     env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
     args = ["--seconds", "120", "--fitness", "energy", "--episodes", "3"]
-    each = tmp_path / "each.tsv"
+    each, trace = tmp_path / "each.tsv", tmp_path / "trace.csv"
     for command in (["score", FLAT, *args, "--threads", "1", "--each", str(each)],
-                    ["film", FLAT, "2000001", str(tmp_path / "film.gif"), *args, "--every", "30"]):
+                    ["film", FLAT, "2000001", str(tmp_path / "film.gif"), *args, "--every", "30", "--trace",
+                     str(trace)]):
         done = subprocess.run([sys.executable, "-m", "spider.planner2d", *command], cwd=ROOT, env=env,
                               capture_output=True, text=True)
         assert done.returncode == 0, done.stderr[-3000:]
-    scored = next(line.split("\t")[2] for line in each.read_text().splitlines() if line.startswith("robust\t2000001\t"))
-    assert f"score {scored}," in done.stdout
+    lines = [line.split("\t") for line in each.read_text().splitlines()]
+    row = dict(zip(lines[0], next(line for line in lines if line[:2] == ["robust", "2000001"])))
+    assert f"score {row['fitness']}," in done.stdout
+    steps = list(csv.DictReader(trace.open()))
+    assert len(steps) == 120
+    assert sum(int(step["meals"]) for step in steps) == float(row["meals"])
+    assert sum(int(step["blows"]) for step in steps) == float(row["blows"])
+    assert float(steps[-1]["battery"]) == pytest.approx(float(row["end"]), abs=1e-4)
+    assert float(steps[-1]["offspring"]) == pytest.approx(float(row["offspring"]), abs=1e-4)
 
 
 def test_film_counts_the_blows_as_score_does():

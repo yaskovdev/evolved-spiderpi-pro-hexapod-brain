@@ -652,7 +652,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
     track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact", "asleep")}
+                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact", "asleep",
+                                 "charging", "offspring", "stock")}
     every = round(DECIDE / DT)
     sight = Sight(discs) if sight and stats is not None else None
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
@@ -817,8 +818,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
-                                          np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0))):
-                if record != "light" or key not in ("centres", "radii"):
+                                          np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0), charging,
+                                          offspring, stock if reserve is not None else None)):
+                # Score's light record leaves out what only a film or its trace uses.
+                if value is not None and (record != "light" or key not in ("centres", "radii", "charging", "offspring",
+                                                                           "stock")):
                     track[key].append(np.array(value if keep is None else value[keep]).copy())
     fitness = (energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
                fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
