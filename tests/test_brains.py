@@ -377,6 +377,29 @@ def test_plates_known_sense_shows_the_plates_its_memory_knows_and_grows_in_silen
     assert np.array_equal(commands[0], commands[1])
 
 
+def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
+    # Experiment 116: below its explore battery, holding no plate lit, the explorer teacher's senses show the plates its
+    # memory holds dark, and its pupils learnt with them; with dark (--dark-below) a pupil senses so when scored too.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def food_sensed(dark, battery):
+        # The one plate it knows, at (1, 0), held dark; the robot 2 m from it.
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None), dark=dark)
+        agent.until[0, 0] = 1e9
+        agent({"time": 0.0, "pos": [[-1.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True]],
+               "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent.sensed[0, 8]
+
+    assert food_sensed(0.8, 0.5) == 1.0
+    assert food_sensed(None, 0.5) == 0.0
+    assert food_sensed(0.8, 0.9) == 0.0
+
+
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.

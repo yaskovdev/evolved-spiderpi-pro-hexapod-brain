@@ -769,7 +769,8 @@ class FastReflex:
         near it (see path's r; INFLATE). unknown: what a step of the way into a cell the map holds no evidence of
         costs, in free steps (see path; 1: as a free one; issue 49). explore: with tutor, the battery above which the
         teacher explores rather than waits (see teach; None: never), and below which the senses show the plates the
-        memory holds dark too (see step). turn: the metres a radian off the heading adds to a frontier block's
+        memory holds dark too (see step); without tutor, only the senses (a pupil of the explorer teacher sensing as it
+        learnt; planner2d's --dark-below). turn: the metres a radian off the heading adds to a frontier block's
         distance when choosing the nearest (see step; 0: none). until: with tutor, how many plates the teacher must
         know (lit or dark) to stop exploring (see teach; None: it never stops)."""
         if unknown < 1:

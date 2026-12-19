@@ -692,12 +692,13 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        int(getattr(args, "dark_after", 1) or 1), bool(getattr(args, "dark_when_emptied", False)),
                        bool(getattr(args, "clean_map", False)), getattr(args, "way_margin", None),
                        int(getattr(args, "unknown_cost", 1) or 1), getattr(args, "teach_explore", None),
-                       float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None))
+                       float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None),
+                       dark=getattr(args, "dark_below", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
-                turn=0.0, until=None):
+                turn=0.0, until=None, dark=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -714,8 +715,12 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     the compiled one). explore: with teach, the battery above which the teacher explores rather than waits
     (fast_reflex.teach; None: never). turn: the metres a radian off the heading adds to a frontier block's distance
     (fast_reflex.step; only the compiled one). until: with teach, the plates known that stop the teacher's exploring
-    (fast_reflex.teach; None: never)."""
+    (fast_reflex.teach; None: never). dark: with its battery below this and no plate its memory holds lit, its senses
+    show the plates the memory holds dark (as the explorer teacher's, whose explore sets them: a pupil of that teacher
+    learnt with them; experiment 116; None: never; only the compiled one)."""
     way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
+    if teach and dark is not None and dark != explore:
+        raise ValueError(f"the teacher's senses show dark plates below its explore battery ({explore}), not {dark}")
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
@@ -729,9 +734,12 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         try:
             from spider.fast_reflex import FastReflex
             return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone, walls=walls,
-                              wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, **way)
+                              wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=dark, **way)
         except ImportError:
             pass
+    if dark is not None:
+        raise NotImplementedError("the dark plates sensed when hungry (--dark-below) are only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
     if cone:
         raise NotImplementedError("the sonar's cone (--sonar-cone) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -881,7 +889,7 @@ def evolve(args):
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("know_ramp", None),
                              ("sonar_cone", False), ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                             ("unknown_cost", 1), ("frontier_turn", 0.0)):
+                             ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1004,7 +1012,7 @@ def settings(brain, args):
                          ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
-                         ("unknown_cost", 1), ("frontier_turn", 0.0)):
+                         ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1294,6 +1302,10 @@ def main():
                    help="reflex: choosing the nearest frontier block, a radian off its heading counts as this many "
                         "metres more (default 0: the nearest, which flips behind it as it turns to look; "
                         "fast_reflex.step)")
+    e.add_argument("--dark-below", type=float, default=None,
+                   help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
+                        "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
+                        "teacher's pupils learnt (spider.distil records it; default: never; experiment 116)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1442,6 +1454,9 @@ def main():
         s.add_argument("--frontier-turn", type=float, default=None,
                        help="reflex: metres a radian off the heading adds to a frontier block's distance (evolve's "
                             "--frontier-turn; default: the run's)")
+        s.add_argument("--dark-below", type=float, default=None,
+                       help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
+                            "(evolve's --dark-below; default: the run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

@@ -250,6 +250,9 @@ def main():
     provenance.record(out)
     args.agent, args.frontier, args.path = "reflex", True, True
     args.forgetting = bool(getattr(args, "forgetting", False))
+    # The digest teacher's explore also sets the senses the pupil learns with (dark plates shown when hungry): the
+    # pupil is tested, scored and evolved with them too (planner2d's --dark-below; experiment 116).
+    args.dark_below = args.teach_explore if args.teacher == "digest" else None
     (out / "args.json").write_text(json.dumps(vars(args), indent=2))
     torch.set_num_threads(args.threads)
     import numba
