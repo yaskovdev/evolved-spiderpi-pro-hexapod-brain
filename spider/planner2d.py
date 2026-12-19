@@ -878,8 +878,8 @@ def evolve(args):
                              ("sleep", False), ("plates_known", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
-                             ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
-                             ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
+                             ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("know_ramp", None),
+                             ("sonar_cone", False), ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                              ("unknown_cost", 1), ("frontier_turn", 0.0)):
             setattr(args, key, saved.get(key, default))
@@ -941,6 +941,10 @@ def evolve(args):
             final = args.dock_out or forage2d.DOCK
             out_now = args.dock_out_from + (final - args.dock_out_from) * min(1.0, generation / args.dock_out_ramp)
             world = argparse.Namespace(**{**vars(world), "dock_out": out_now})
+        # The chargers known from the start fading, if asked: linearly from args.know_chargers to none.
+        if args.know_ramp:
+            known = args.know_chargers * (1.0 - min(1.0, generation / args.know_ramp))
+            world = argparse.Namespace(**{**vars(world), "know_chargers": known})
         fitness = run(model, np.array(candidates), seeds, world, robust=args.robust, device=args.device,
                       hints=True, stats=stats, share=share, standoff=standoff, dock=dock).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())
@@ -960,6 +964,8 @@ def evolve(args):
         if generation % 10 == 0 or es.countiter == args.generations:
             # With a budget the price moves, so the champion is chosen at the usual price.
             judged = argparse.Namespace(**{**vars(args), "collision": None}) if args.budget is not None else args
+            if args.know_ramp:
+                judged = argparse.Namespace(**{**vars(judged), "know_chargers": 0.0})
             value = float(run(model, np.asarray(es.mean), TEST_SEEDS, judged, robust=args.robust,
                               device=args.device).mean())
             test = f"{value:.4f}"
@@ -1323,6 +1329,9 @@ def main():
                    help="the chance each charger is known from the start, drawn for each arena: where its plate is, "
                         "not whether it is lit, as a robot that has lived there would know (forage2d.run's known, "
                         "experiment 90)")
+    e.add_argument("--know-ramp", type=int,
+                   help="the chance of --know-chargers fading linearly to none over this many generations, as a robot "
+                        "forgetting its flat; the test judges with none")
     e.add_argument("--pad-ramp", type=int,
                    help="the plate's radius narrowing over this many generations, geometrically from --pad-from")
     e.add_argument("--pad-from", type=float, default=6.0, help="with --pad-ramp, the radius at first (m)")
