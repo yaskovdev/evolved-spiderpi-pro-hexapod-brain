@@ -672,12 +672,12 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        int(getattr(args, "dark_after", 1) or 1), bool(getattr(args, "dark_when_emptied", False)),
                        bool(getattr(args, "clean_map", False)), getattr(args, "way_margin", None),
                        int(getattr(args, "unknown_cost", 1) or 1), getattr(args, "teach_explore", None),
-                       float(getattr(args, "frontier_turn", 0.0) or 0.0))
+                       float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
-                turn=0.0):
+                turn=0.0, until=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -693,7 +693,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     of its way into a cell its map holds no evidence of costs, in free steps (fast_reflex.path, issue 49; above 1 only
     the compiled one). explore: with teach, the battery above which the teacher explores rather than waits
     (fast_reflex.teach; None: never). turn: the metres a radian off the heading adds to a frontier block's distance
-    (fast_reflex.step; only the compiled one)."""
+    (fast_reflex.step; only the compiled one). until: with teach, the plates known that stop the teacher's exploring
+    (fast_reflex.teach; None: never)."""
     way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
@@ -703,7 +704,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
-                          **way)
+                          until=until, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -1431,6 +1432,9 @@ def main():
         s.add_argument("--teach-explore", type=float, default=None,
                        help="with --teach: the battery (0-1) above which the teacher explores rather than waits while "
                             "no plate it knows is lit (default: never; fast_reflex.teach)")
+        s.add_argument("--teach-explore-until", type=float, default=None,
+                       help="with --teach-explore: the plates the teacher must know (lit or dark) to stop exploring "
+                            "(default: it never stops; fast_reflex.teach)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 

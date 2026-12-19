@@ -300,9 +300,10 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # The digest teacher (issue 42): rules that read only the network's inputs (the senses and the map's digests: danger,
 # frontier, way, the plate's pose and the sleep) and a little state of their own, so that a pupil can copy them
 # decision by decision. Its state (TUTOR numbers a robot): decisions lying down, the remembered plate's distance at the
-# last decision, whether it has ever known a plate, and the battery above which it explores rather than waits (above 1:
-# never; --teach-explore).
-TUTOR = 4
+# last decision, whether it has ever known a plate, the battery above which it explores rather than waits (above 1:
+# never; --teach-explore), the plates its memory knows (lit or dark; written by step before each decision: no input
+# shows it yet) and how many it must know to stop exploring (--teach-explore-until; inf: never stops).
+TUTOR = 6
 FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
 # It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
 # plate gone when it goes dark under it); nearer than NEAR_DOCK (m) it slides straight on (oracle.NEAR) turning to face
@@ -343,10 +344,11 @@ def teach(x, at_path, at_sleep, state, out):
     face its tag) and lies down on it; that plate gone from the memory as it got there (found dark), or every plate it
     knows gone, it lies down and waits; knowing none, it explores (the way then leads to the frontier). With its
     battery above state[3] (an explorer, --teach-explore) it explores rather than waits whenever no plate it knows is
-    lit and a frontier is left, and gets up from a plate that has stopped charging it to do so."""
+    lit and a frontier is left and it knows fewer than state[5] plates, and gets up from a plate that has stopped
+    charging it to do so."""
     out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
     food = x[8] > 0
-    roam = not food and x[17] > 0 and x[2] > state[3]
+    roam = not food and x[17] > 0 and x[2] > state[3] and state[4] < state[5]
     dist = 4.0 * x[9]
     last = state[1]
     state[1] = dist if food else np.inf
@@ -643,6 +645,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
             x[at], x[at + 1] = asleep[r], charging[r]
         if tutor.shape[1] > 0:
+            tutor[r, 4] = 0.0
+            for k in range(TAG_LIMIT):
+                if known[r, k]:
+                    tutor[r, 4] += 1.0
             teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
         if pupil or not teacher:
             for i in range(inputs):
@@ -737,7 +743,7 @@ class FastReflex:
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
-                 explore=None, turn=0.0):
+                 explore=None, turn=0.0, until=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -756,7 +762,8 @@ class FastReflex:
         costs, in free steps (see path; 1: as a free one; issue 49). explore: with tutor, the battery above which the
         teacher explores rather than waits (see teach; None: never), and below which the senses show the plates the
         memory holds dark too (see step). turn: the metres a radian off the heading adds to a frontier block's
-        distance when choosing the nearest (see step; 0: none)."""
+        distance when choosing the nearest (see step; 0: none). until: with tutor, how many plates the teacher must
+        know (lit or dark) to stop exploring (see teach; None: it never stops)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -804,6 +811,7 @@ class FastReflex:
             # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
             self.tutor[:, 1] = np.inf
             self.tutor[:, 3] = 2.0 if explore is None else explore
+            self.tutor[:, 5] = np.inf if until is None else until
         self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
