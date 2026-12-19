@@ -1128,6 +1128,8 @@ def score(args):
               (f"; awake {got['awake'].mean():.0f} s, asleep {got['asleep'].mean():.0f} s in "
                f"{got['sleeps'].mean():.1f} sleeps" if "awake" in got else "") +
               (f"; chargers went dark {got['darks'].mean():.1f} times" if "darks" in got else "") +
+              (f", their refill lost while full {got['wasted'].mean():.3f} ({got['wasted_before'].mean():.3f} before "
+               f"it first charged there), {got['left'].mean():.3f} left in them at the end" if "wasted" in got else "") +
               (f"; looked at {got['seen'].mean() * 100:.0f} % of the floor, {got['fresh'].mean() * 100:.0f} % within "
                f"{forage2d.FRESH / 60:.0f} min" if "seen" in got else "") +
               (f"; energy: took {got['taken'].mean():.3f} from chargers, spent {got['spent'].mean():.3f}, "

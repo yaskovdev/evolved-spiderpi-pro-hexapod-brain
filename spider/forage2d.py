@@ -520,7 +520,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     reserve (with sleep): every charger holds that many full batteries at most (issue 35, patch foraging); charging
     takes from the nearest one, which refills from empty to full in its own time, drawn for the episode from refill
     (s, from and to). Emptied, it goes dark until it has refilled to REAPPEAR of its reserve (stats gets "darks", how
-    many times one went dark): one charger alone cannot keep a robot awake for long, several can.
+    many times one went dark): one charger alone cannot keep a robot awake for long, several can. stats also gets
+    "wasted", the refill lost while chargers were full, "wasted_before", the part of it lost at chargers the robot had
+    not charged at yet, and "left", what they hold at the end (batteries): what they held at the start and their refill
+    is what was taken, wasted and left, so with energy, fitness + left counts a charge alike whether the robot has
+    taken it by the end or it still waits in its charger.
     body: makes the robot's body instead of world2d.Discs, called as Discs is (spider/body3d.py: the six-legged
     robot in MuJoCo); the world around it stays this one.
     apart: no tag in sight from another's plate (see world).
@@ -627,6 +631,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     if reserve is not None:
         stock = reserve * np.tile([np.random.default_rng([seed, 53]).uniform(*STOCKED, foods) for seed in seeds], (b, 1))
         fill = reserve / np.tile([np.random.default_rng([seed, 59]).uniform(*refill, foods) for seed in seeds], (b, 1))
+        # The refill lost while a plate was full (all of it, and the part before the robot first charged there).
+        wasted, wasted_before, eaten = np.zeros(n), np.zeros(n), np.zeros((n, foods), bool)
     darks = np.zeros(n)
     eating = np.zeros(n)
     docked = np.zeros(n, bool)
@@ -693,6 +699,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 else:
                     rows = np.nonzero(charging)[0]
                     k = d[rows].argmin(axis=1)
+                    eaten[rows, k] = True
                     if energy:
                         take = np.minimum(DECIDE / charge, stock[rows, k])
                         kept = np.minimum(take, 1.0 - battery[rows])
@@ -793,6 +800,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         if reserve is not None:
+            lost = np.maximum(stock + fill * DT - reserve, 0.0)
+            wasted += lost.sum(axis=1)
+            wasted_before += (lost * ~eaten).sum(axis=1)
             stock = np.minimum(reserve, stock + fill * DT)
             dark &= stock < REAPPEAR * reserve
         effort = np.abs(command).max(axis=1)
@@ -841,6 +851,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             stats["sleeps"] = sleeps.reshape(b, s)
         if reserve is not None:
             stats["darks"] = darks.reshape(b, s)
+            stats["wasted"] = wasted.reshape(b, s)
+            stats["wasted_before"] = wasted_before.reshape(b, s)
+            stats["left"] = stock.sum(axis=1).reshape(b, s)
         if sight is not None:
             seen_share, fresh_share = sight.stats()
             stats["seen"], stats["fresh"] = seen_share.reshape(b, s), fresh_share.reshape(b, s)

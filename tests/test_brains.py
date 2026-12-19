@@ -165,6 +165,22 @@ def test_harvester_waits_for_its_dark_charger():
     assert [a + b for a, b in zip(stats["awake"], stats["asleep"])] == pytest.approx([400.0, 400.0])
 
 
+def test_chargers_energy_adds_up():
+    # What a charger held at the start and its refill went to the robot (taken), was lost while it was full (wasted)
+    # or is still in it (left). Refilling in 10 s, the one charger here is full nearly all the time, also before the
+    # robot first gets to it.
+    from spider.forage2d import STOCKED
+    seconds, refill, reserve = 400, 10, 0.5
+    stats = run("worlds/flat.json", what="stats", brain="oracle-seen", world=FLAT, seconds=seconds,
+                seeds=[2000001, 2000002],
+                set={"fitness": "energy", "reserve": reserve, "refill": [refill, refill], "know_chargers": 1.0,
+                     "foods": 1, "life": 300})
+    for taken, wasted, before, left in zip(stats["taken"], stats["wasted"], stats["wasted_before"], stats["left"]):
+        start = taken + wasted + left - reserve / refill * seconds
+        assert reserve * STOCKED[0] - 1e-6 <= start <= reserve * STOCKED[1] + 1e-6
+        assert 0 < before < wasted and taken > 0
+
+
 def test_oracle_holds_its_spot_where_it_counts_as_on_the_plate():
     # Experiment 94: a post by the plate pushed the oracle's spot out to ON of the pad's radius; held within HOLD of
     # it, but beyond ON, it stood awake by its lit plate till its battery ran out.
