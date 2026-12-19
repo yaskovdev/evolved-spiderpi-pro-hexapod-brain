@@ -93,6 +93,12 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert sum(int(step["blows"]) for step in steps) == float(row["blows"])
     assert float(steps[-1]["battery"]) == pytest.approx(float(row["end"]), abs=1e-4)
     assert float(steps[-1]["offspring"]) == pytest.approx(float(row["offspring"]), abs=1e-4)
+    # Its figures (spider.trace_plot), the map with the meals at the arena's plates.
+    for command in (["panels", str(tmp_path / "panels.png"), str(trace), "--seconds", "120"],
+                    ["map", str(tmp_path / "map.png"), "worlds/flat.json", "2000001", str(trace)]):
+        done = subprocess.run([sys.executable, "-m", "spider.trace_plot", *command], cwd=ROOT, env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
 
 
 def test_film_counts_the_blows_as_score_does():

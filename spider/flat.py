@@ -199,20 +199,30 @@ def places(flat, closed=None, dock=0.42):
     return _places[key]
 
 
-def worlds(paths, seeds, foods, apart=None):
-    """Each seed's arena (arena) in one of the flats (paths: comma-separated files, globs or folders of them) at random,
-    mirrored at random if there are several (with one, the flat is the test: as it is), as forage2d.world gives them:
-    ((half, centres, radii), tags, normals), the posts padded with absent ones (radius 0) to the most. Turning a flat
-    is not needed: the robot starts facing any way."""
-    files = sorted({f for p in paths.split(",") for f in (glob.glob(os.path.join(p, "*.json")) if os.path.isdir(p) else
+def files(paths):
+    """The flats' files paths names (SPIDER_FLAT): comma-separated files, globs or folders of them."""
+    return sorted({f for p in paths.split(",") for f in (glob.glob(os.path.join(p, "*.json")) if os.path.isdir(p) else
                                                          glob.glob(p) if any(c in p for c in "*?[") else [p])})
-    flats = [load(f) for f in files]
+
+
+def chosen(seed, count):
+    """Which of count flats seed's arena is in (worlds) and whether it is mirrored."""
+    rng = np.random.default_rng([seed, 43])
+    k = rng.integers(count)
+    return k, bool(count > 1 and rng.random() < 0.5)
+
+
+def worlds(paths, seeds, foods, apart=None):
+    """Each seed's arena (arena) in one of the flats (paths, see files) at random, mirrored at random if there are
+    several (with one, the flat is the test: as it is), as forage2d.world gives them: ((half, centres, radii), tags,
+    normals), the posts padded with absent ones (radius 0) to the most. Turning a flat is not needed: the robot starts
+    facing any way."""
+    flats = [load(f) for f in files(paths)]
     each = []
     for seed in seeds:
-        rng = np.random.default_rng([seed, 43])
-        k = rng.integers(len(flats))
+        k, mirrored = chosen(seed, len(flats))
         (half, centres, radii), tags, normals, _ = arena(flats[k], seed, foods, apart=apart)
-        if len(flats) > 1 and rng.random() < 0.5:
+        if mirrored:
             flip = np.array([-1.0, 1.0])
             centres, tags, normals = centres * flip, tags * flip, normals * flip
         each.append(((half, centres, radii), tags, normals))

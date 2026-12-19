@@ -2,6 +2,7 @@ mujoco>=4.1
 numpy
 numba
 pillow
+matplotlib
 cma
 torch
 opencv-contrib-python-headless

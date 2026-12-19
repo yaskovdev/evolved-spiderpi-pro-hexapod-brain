@@ -1,0 +1,185 @@
+"""Figures of decision traces (`planner2d film ... --trace T.csv`, one row a decision):
+
+    python -m spider.trace_plot panels OUT.png A.csv B.csv ...   battery, offspring and each plate's stock over time,
+                                                                 two panels a row, and a summary of each trace printed
+    python -m spider.trace_plot map OUT.png FLATS SEED A.csv ... the traces' tracks on the flat's map, with the plates
+                                                                 (numbered as in the trace) and the start
+
+A panel's title and the summary say where the time and the energy went: meals, the battery and offspring at the end,
+what the plates wasted while full (and after the robot first charged at each) and what they hold at the end. map takes
+the arena the traces were filmed in as film did (SPIDER_FLAT and the seed; --foods and --apart as the film's) and warns
+if their meals are not at its plates. panels needs matplotlib."""
+import argparse
+import csv
+import sys
+from pathlib import Path
+
+import numpy as np
+
+
+def load(path):
+    """A trace as arrays: t, battery, offspring, asleep, charging, meals, stock (decisions x plates), dark, x, y."""
+    rows = list(csv.DictReader(open(path)))
+    col = lambda k: np.array([float(r[k]) for r in rows])
+    plates = sorted((k for k in rows[0] if k.startswith("stock")), key=lambda k: int(k[5:]))
+    stock = np.stack([col(k) for k in plates], 1) if plates else np.zeros((len(rows), 0))
+    dark = np.array([[c == "1" for c in r["dark"]] for r in rows])
+    return dict(t=col("t"), battery=col("battery"), offspring=col("offspring"), asleep=col("asleep") > 0,
+                charging=col("charging") > 0, meals=col("meals"), stock=stock, dark=dark, x=col("x"), y=col("y"))
+
+
+def summary(d, reserve):
+    """Where a trace's time and energy went. Each plate refills at its own constant rate (forage2d: reserve /
+    U(refill)): its slope over its longest stretch neither eaten from nor full (the trace's 4 decimals are too coarse
+    for one second's step); a full plate wastes that rate every second (waste; after: only after the robot first
+    charged there). Without stocks (a film without reserve) the plates' figures are empty."""
+    t, stock = d["t"], d["stock"]
+    diff = np.diff(stock, axis=0, prepend=stock[:1])
+    fill = np.full(stock.shape[1], np.nan)
+    for p in range(stock.shape[1]):
+        ok = (diff[:, p] >= 0) & (stock[:, p] < reserve - 1e-4)
+        ok[0] = False
+        best, start = (0, 0, 0), None
+        for k, good in enumerate(np.append(ok, False)):
+            if good and start is None:
+                start = k - 1
+            elif not good and start is not None:
+                best = max(best, (k - 1 - start, start, k - 1))
+                start = None
+        if best[0] >= 60:
+            fill[p] = (stock[best[2], p] - stock[best[1], p]) / (t[best[2]] - t[best[1]])
+    full = stock >= reserve - 1e-6
+    at = d["charging"][:, None] & (diff < 0)
+    if stock.shape[1]:
+        at &= diff == diff.min(axis=1, keepdims=True)
+    first = np.array([t[np.argmax(a)] if a.any() else np.inf for a in at.T])
+    waste = np.nan_to_num(fill) * full.sum(axis=0)
+    after = np.array([np.nan_to_num(f) * (full[:, p] & (t > first[p])).sum() for p, f in enumerate(fill)])
+    charging = d["charging"].sum()
+    return dict(lived=t[-1], meals=int(d["meals"].sum()), end=d["battery"][-1], offspring=d["offspring"][-1],
+                awake=(~d["asleep"]).sum(), charging=charging, lying=d["asleep"].sum() - charging, used=at.any(axis=0),
+                first=first, fill=fill, waste=waste, after=after, left=stock[-1].sum())
+
+
+def panels(out, paths, reserve, seconds):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    rows = (len(paths) + 1) // 2
+    fig, axes = plt.subplots(rows, 2, figsize=(16, 3.2 * rows), squeeze=False, sharex=True)
+    for i, path in enumerate(paths):
+        d, ax, name = load(path), axes[i // 2][i % 2], Path(path).stem
+        t = d["t"] / 60
+        colours = [f"C{p}" for p in range(d["stock"].shape[1])]
+        for p, c in enumerate(colours):
+            s = d["stock"][:, p] / reserve
+            ax.plot(t, np.where(d["dark"][:, p], np.nan, s), color=c, lw=0.9, alpha=0.8, label=f"plate {p}")
+            ax.plot(t, np.where(d["dark"][:, p], s, np.nan), color=c, lw=0.9, alpha=0.8, ls=":")
+        ax.plot(t, d["battery"], color="k", lw=1.6, label="battery")
+        ax.plot(t, d["battery"] + d["offspring"], color="darkgreen", lw=1.2, ls="--", label="battery + offspring")
+        # Lying: a strip at the bottom, in the colour of the plate it charges at, grey while it does not charge.
+        which = np.diff(d["stock"], axis=0, prepend=d["stock"][:1]).argmin(axis=1) if colours else None
+        for k in np.nonzero(d["asleep"])[0]:
+            colour = colours[which[k]] if d["charging"][k] and colours else "0.6"
+            ax.axvspan(t[k] - 1 / 60, t[k], ymin=0, ymax=0.06, color=colour, lw=0)
+        s = summary(d, reserve)
+        died = "" if s["lived"] >= seconds - 1 else f"died at {s['lived'] / 60:.0f} min, "
+        ax.set_title(f"{name}: {died}{s['meals']} meals, end {s['end']:.2f}, offspring {s['offspring']:.2f}; plates "
+                     f"wasted {s['waste'].sum():.2f} ({s['after'].sum():.2f} after first meal), {s['left']:.2f} left",
+                     fontsize=8)
+        ax.set_ylim(-0.02, max(1.05, (d["battery"] + d["offspring"]).max() + 0.05))
+        ax.set_xlim(0, seconds / 60)
+        ax.grid(alpha=0.3)
+        print(f"{name}: lived {s['lived']:.0f} s, meals {s['meals']}, end {s['end']:.3f}, offspring "
+              f"{s['offspring']:.3f}, awake {s['awake']:.0f} s, charging {s['charging']:.0f} s, lying uncharged "
+              f"{s['lying']:.0f} s")
+        for p in range(len(s["fill"])):
+            print(f"  plate {p}: fill {s['fill'][p] * 3600:.3f}/h, used {s['used'][p]}, first meal "
+                  f"{s['first'][p] / 60:.0f} min, wasted {s['waste'][p]:.3f} ({s['after'][p]:.3f} after it)")
+    for ax in axes.flat[len(paths):]:
+        ax.set_visible(False)
+    axes[0][0].legend(fontsize=7, loc="upper right", ncol=2)
+    for k, ax in enumerate(axes.flat):
+        if k >= len(paths) - 2:
+            ax.set_xlabel("minutes")
+            ax.tick_params(labelbottom=True)
+    fig.tight_layout()
+    fig.savefig(out, dpi=110)
+    print(out)
+
+
+COLOURS = [(200, 30, 30), (20, 150, 40), (30, 90, 220), (160, 60, 200), (230, 130, 0), (0, 160, 170)]
+
+
+def track_map(out, flats, seed, paths, foods, apart):
+    from PIL import Image, ImageDraw
+
+    from spider import flat, forage2d
+
+    names = flat.files(flats)
+    k, mirrored = flat.chosen(seed, len(names))
+    f = flat.load(names[k])
+    _, tags, normals, start = flat.arena(f, seed, foods, apart=forage2d.in_sight if apart else None)
+    plates = tags + forage2d.DOCK * normals + start
+    # A mirrored arena (flat.worlds) is the flat mirrored about the start: the trace's places mirror back onto it.
+    flip = np.array([-1.0 if mirrored else 1.0, 1.0])
+    flat.draw(f, out, scale=100, closed=flat.closed_doors())
+    image = Image.open(out)
+    pen = ImageDraw.Draw(image)
+    xs, ys = zip(*f["outline"])
+    left, bottom, margin = min(xs), min(ys), 0.3
+    height = max(ys) - bottom + 2 * margin
+    at = lambda x, y: ((x - left + margin) * 100, (height - (y - bottom + margin)) * 100)
+    for colour, path in zip(COLOURS, paths):
+        d = load(path)
+        places = start + flip * np.stack([d["x"], d["y"]], 1)
+        pen.line([at(*q) for q in places], fill=colour, width=1)
+        # Every meal is at a plate: one far from them all means another arena than the film's.
+        meals = places[d["charging"] & ~np.append(False, d["charging"][:-1])]
+        far = np.linalg.norm(meals[:, None] - plates[None], axis=2).min(axis=1, initial=np.inf) > 0.3
+        if far.any():
+            print(f"warning: {Path(path).stem} starts {far.sum()} of its {len(meals)} charges more than 0.3 m from "
+                  f"every plate: not the film's flat, seed, foods or apart?", file=sys.stderr)
+    for k, q in enumerate(plates):
+        x, y = at(*q)
+        pen.ellipse((x - 9, y - 9, x + 9, y + 9), outline=(0, 0, 0), width=3)
+        pen.text((x + 11, y - 6), str(k), fill=(0, 0, 0))
+    x, y = at(*start)
+    pen.line((x - 8, y, x + 8, y), fill=(0, 0, 0), width=2)
+    pen.line((x, y - 8, x, y + 8), fill=(0, 0, 0), width=2)
+    # The legend, at the bottom right (outside the floor in the home flat).
+    for i, (colour, path) in enumerate(zip(COLOURS, paths)):
+        x0, y0 = image.size[0] - 230, image.size[1] - 22 * (len(paths) - i) - 32
+        pen.rectangle((x0 - 6, y0 - 4, image.size[0] - 4, y0 + 18), fill=(60, 60, 60))
+        pen.line((x0, y0 + 7, x0 + 30, y0 + 7), fill=colour, width=4)
+        pen.text((x0 + 38, y0), Path(path).stem, fill=(255, 255, 255))
+    image.save(out)
+    print(out, "start", np.round(start, 2).tolist(), "plates", np.round(plates, 2).tolist())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("panels", help="battery, offspring and plates over time")
+    p.add_argument("out")
+    p.add_argument("traces", nargs="+")
+    p.add_argument("--reserve", type=float, default=0.5, help="a full plate's stock (the film's --reserve)")
+    p.add_argument("--seconds", type=float, default=7200, help="the film's length (its --seconds)")
+    m = commands.add_parser("map", help="the tracks on the flat's map")
+    m.add_argument("out")
+    m.add_argument("flats", help="the film's SPIDER_FLAT (with several, the seed's flat, mirrored if it was)")
+    m.add_argument("seed", type=int, help="the arena (film's seed)")
+    m.add_argument("traces", nargs="+")
+    m.add_argument("--foods", type=int, default=4, help="the film's --foods")
+    m.add_argument("--apart", action=argparse.BooleanOptionalAction, default=True,
+                   help="the film's apart (its brain's args.json; every brain since issue 35 has it)")
+    args = parser.parse_args()
+    if args.command == "panels":
+        panels(args.out, args.traces, args.reserve, args.seconds)
+    else:
+        track_map(args.out, args.flats, args.seed, args.traces, args.foods, args.apart)
+
+
+if __name__ == "__main__":
+    main()
