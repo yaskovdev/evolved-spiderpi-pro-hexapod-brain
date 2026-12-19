@@ -1,0 +1,10 @@
+2026-12-19, evening, room lights on. Run by hand over ssh (camera_probe.py film, arm 550:91:450), not session.py.
+box-0.93: two stacked cardboard boxes straight ahead, sonar 0.93 m; the floor is light wood.
+wall-2.7: the wall under a desk (dark, in the desk's shadow), 2.70 m by tape (sonar 2.67).
+walk-to-2.0, walk-to-1.5: walked forward by the sonar towards that wall; it turned left on the way.
+stop-2-turned, stop-1.5-turned: still after those walks, turned (about 10 and 20 degrees by eye), so no truth.
+wall-1.5, wall-1, wall-0.75, wall-0.5: placed squarely by hand, distances by tape from the sonar's front.
+wall-1-at-30: turned about 30 degrees left by eye, sonar 0.99 m along the heading (so about 0.86 m across).
+open: the middle of the room facing the kitchen, nearest thing ahead 3.40 m (tape); chairs and a table on the left.
+turn-room: turning left in place 12 s.
+lit-1: a plain wall, lit floor, no shadow; a radiator 15 cm above the floor along it (the sonar hits it: 0.93 m); 1 m by tape from the sonar's front to the wall.
