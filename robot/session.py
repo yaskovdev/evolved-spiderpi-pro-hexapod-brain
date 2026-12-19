@@ -5,11 +5,14 @@ the robot up, waits for Enter, runs and saves its data into sessions/<date-time>
 sonar_probe.json, each walk in <step>.json, everything printed in session.log, notes in notes.txt). Before each step
 that moves the servos it reads the battery.
 
-    python3 session.py [--forage | --heat] [--from STEP] [--only STEP,STEP] [--list] [--sim]
+    python3 session.py [--forage | --heat | --ranges] [--from STEP] [--only STEP,STEP] [--list] [--sim]
 
 With --forage the steps are the foraging session's instead (the camera and the forager, issue #8): two AprilTags
 (tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor. With --heat,
-the servos' heating and cooling (heat_test.py), for the fatigue drive: about 16 minutes on its own.
+the servos' heating and cooling (heat_test.py), for the fatigue drive: about 16 minutes on its own. With --ranges, the
+claw camera as a range finder as the brain would get it (forage2d's camera walls, issue #48): it films 4 s treading in
+place at measured distances from walls and things, and walking; robot/camera_ranges.py compares the rays with the
+truth on the Mac.
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the
@@ -111,14 +114,51 @@ HEAT_STEPS = [
              "lies 5 minutes cooling.",
      ["heat_test.py", OMNI, "walk=10", "rest=5"], True),
 ]
-MINUTES = {"heat_test.py": 16, "sonar_probe.py": 0.5, "wander_robot.py": 1.5, "walk_brain.py": 0.7, "tag_camera.py": 0.7,
-           "forage_robot.py": 2.5,
-           "servo_temps.py": 0.2}
+# The arm where the camera sees the floor ahead (the simulation's WALL_NEAR and eyes_video's h and pitch were measured
+# with it, robot session of 2026-12-13).
+CAMERA_POSE = "550:91:450"
+
+
+def film(name, setup, seconds=4, turn=0, ahead=0):
+    return name, setup, ["camera_probe.py", "film", OMNI, str(seconds), CAMERA_POSE, f"turn={turn}", f"ahead={ahead}",
+                         f"out={name}.npz"], True
+
+
+SONAR_FRONT = "the sonar's front (the two round eyes on the head)"
+RANGES_STEPS = [
+    temps("temps-start", LYING + "Before anything: the servos' temperatures at rest."),
+    *[film(f"wall-{d}", LYING + f"Facing a flat plain wall squarely, {SONAR_FRONT} {d} m from it, plain floor between. "
+                                f"It stands up, raises the claw and treads in place for 4 s.")
+      for d in (0.5, 0.75, 1, 1.5, 2, 2.5)],
+    *[film(f"wall-1-at-{a}", LYING + f"{SONAR_FRONT.capitalize()} 1 m from a flat wall (straight across to it), turned "
+                                     f"{a}° to the left from facing it squarely (the wall nearer on the right).")
+      for a in (30,)],
+    film("box-1", LYING + f"A cardboard box (or another thing coloured like the floor) on the floor straight ahead, "
+                          f"its front 1 m from {SONAR_FRONT}, nothing else within 2.5 m. Note (n) its width and "
+                          f"colour."),
+    film("door-1", LYING + f"A closed wooden door straight ahead, {SONAR_FRONT} 1 m from it."),
+    film("sofa-1", LYING + f"A sofa or a cupboard on legs (floor seen under it) straight ahead, {SONAR_FRONT} 1 m from "
+                           f"its front. Note (n) how high its bottom is above the floor."),
+    film("chair-1", LYING + f"A chair straight ahead, {SONAR_FRONT} 1 m from its nearest legs."),
+    film("open", LYING + "Facing the longest open direction of the room (nothing within 2.5 m if possible). Note (n) "
+                         "how far the nearest thing ahead is."),
+    film("dim-1", LYING + f"As wall-1 (a flat wall, {SONAR_FRONT} 1 m from it) with the room's light dimmed: one lamp "
+                          f"off, or the farthest one on only."),
+    film("walk-to-wall", LYING + f"Lights back on. Facing a wall squarely, {SONAR_FRONT} 2.5 m from it, plain floor "
+                                 f"between. It walks forward 15 s and stops by the sonar at 0.4 m.", 15, 0, 1),
+    film("turn-room", LYING + "In the middle of the room. It turns left in place for 12 s, about one full turn: every "
+                              "kind of wall and thing the room has.", 12, 1, 0),
+    temps("temps-end", LYING + "Right after the last film: how much they heated the servos."),
+]
+
+
+MINUTES = {"camera_probe.py": 0.7, "heat_test.py": 16, "sonar_probe.py": 0.5, "wander_robot.py": 1.5,
+           "walk_brain.py": 0.7, "tag_camera.py": 0.7, "forage_robot.py": 2.5, "servo_temps.py": 0.2}
 
 
 def run(args, out, log, sim):
     script = os.path.join(HERE, args[0])
-    if sim and args[0] == "tag_camera.py":
+    if sim and args[0] in ("tag_camera.py", "camera_probe.py"):
         print("(no camera in the simulation)")
         return 0
     forage = ["--forage"] if args[0] == "forage_robot.py" else []
@@ -165,8 +205,9 @@ def main():
     parser.add_argument("--sim", action="store_true")
     parser.add_argument("--forage", action="store_true")
     parser.add_argument("--heat", action="store_true")
+    parser.add_argument("--ranges", action="store_true")
     args = parser.parse_args()
-    steps = FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else STEPS
+    steps = FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else RANGES_STEPS if args.ranges else STEPS
     if args.start:
         steps = steps[[s[0] for s in steps].index(args.start):]
     if args.only:
