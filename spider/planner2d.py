@@ -664,6 +664,17 @@ class Reflex(Planner):
         return command.cpu().numpy()
 
 
+def reflex_of(model, params, copies, args, device="cpu", teach=False):
+    """make_reflex with the reflex's settings in args (evolve's and score's flags; distil's too)."""
+    return make_reflex(model, params, copies, args.life, device, getattr(args, "hidden", None),
+                       bool(getattr(args, "occlude", False)), teach, bool(getattr(args, "sonar_cone", False)),
+                       bool(getattr(args, "know_walls", False)), int(getattr(args, "wall_cost", 0) or 0),
+                       int(getattr(args, "dark_after", 1) or 1), bool(getattr(args, "dark_when_emptied", False)),
+                       bool(getattr(args, "clean_map", False)), getattr(args, "way_margin", None),
+                       int(getattr(args, "unknown_cost", 1) or 1), getattr(args, "teach_explore", None),
+                       float(getattr(args, "frontier_turn", 0.0) or 0.0))
+
+
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0):
@@ -777,14 +788,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = make_oracle(model, params, args)
     elif getattr(args, "agent", "planner") in ("reflex", "hand"):
         params = np.atleast_2d(params)
-        planner = make_reflex(model, np.repeat(params, len(seeds), axis=0), len(params), args.life, device,
-                              getattr(args, "hidden", None),
-                              bool(getattr(args, "occlude", False)), bool(getattr(args, "teach", False)),
-                              bool(getattr(args, "sonar_cone", False)), bool(getattr(args, "know_walls", False)),
-                              int(getattr(args, "wall_cost", 0) or 0), int(getattr(args, "dark_after", 1) or 1),
-                              bool(getattr(args, "dark_when_emptied", False)), bool(getattr(args, "clean_map", False)),
-                              getattr(args, "way_margin", None), int(getattr(args, "unknown_cost", 1) or 1),
-                              getattr(args, "teach_explore", None), float(getattr(args, "frontier_turn", 0.0) or 0.0))
+        planner = reflex_of(model, np.repeat(params, len(seeds), axis=0), len(params), args, device,
+                            bool(getattr(args, "teach", False)))
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))

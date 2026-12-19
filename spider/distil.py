@@ -59,10 +59,12 @@ class Recorder:
 
 def episodes(model, params, rules, seeds, share, args, rng):
     digest = args.teacher == "digest"
-    pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
-                       rules=None if digest else np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
-                       occlude=bool(getattr(args, "occlude", False)), tutor=digest,
-                       cone=bool(getattr(args, "sonar_cone", False)))
+    if digest:
+        pupil = planner2d.reflex_of(model, np.repeat(params[None], len(seeds), 0), 1, args, teach=True)
+    else:
+        pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
+                           rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
+                           occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -176,6 +178,19 @@ def main():
     p.add_argument("--sonar-cone", action="store_true",
                    help="the pupil's map (the digest teacher's too) takes the sonar by its cone (planner2d evolve's)")
     p.add_argument("--model", default="gaits/self-model1.npz")
+    p.add_argument("--know-chargers", type=float, help="with --like: the chance each charger is known from the start "
+                                                       "(planner2d evolve's; default: the run's)")
+    p.add_argument("--wall-cost", type=int, help="the way's wall cost (planner2d evolve's; the digest teacher and pupil)")
+    p.add_argument("--dark-after", type=int, help="the misses in a row that hold a plate dark (planner2d evolve's)")
+    p.add_argument("--dark-when-emptied", action="store_true", default=None,
+                   help="the memory holds a plate dark once its charge stops (planner2d evolve's)")
+    p.add_argument("--way-margin", type=int, help="the way's margin round an obstacle, in cells (planner2d evolve's)")
+    p.add_argument("--unknown-cost", type=int, help="a step of the way into an unseen cell, in free steps (planner2d "
+                                                    "evolve's)")
+    p.add_argument("--teach-explore", type=float, help="the digest teacher explores above this battery "
+                                                       "(planner2d score's; default: it never does)")
+    p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
+                                                       "(planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
     p.add_argument("--roam", dest="changing", action="store_const", const="roam",
                    help="one tag at a time, moving to another wall every few minutes")
