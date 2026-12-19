@@ -31,6 +31,16 @@ def test_paired_does_not_join_flats_runs_that_ran_the_same_arenas_as_parts(tmp_p
     assert capsys.readouterr().out.startswith("nominal teacher-4 - teacher-2 on 1 arenas: -0.300")
 
 
+def test_paired_takes_files_joined_with_plus_as_one_arm_their_mean_on_the_arenas_all_ran(tmp_path, capsys):
+    head = "world\tseed\tfitness\tlived\n"
+    (tmp_path / "teacher.tsv").write_text(head + "nominal\t1\t0.0\t1800\nnominal\t2\t0.0\t1800\n")
+    (tmp_path / "pupil-s1.tsv").write_text(head + "nominal\t1\t0.2\t1800\nnominal\t2\t0.4\t600\n")
+    (tmp_path / "pupil-s2.tsv").write_text(head + "nominal\t1\t0.6\t1800\nnominal\t2\t0.0\t1200\nnominal\t3\t9\t1800\n")
+    paired.main([str(tmp_path / "teacher.tsv"), "+".join(str(tmp_path / f"pupil-s{s}.tsv") for s in (1, 2))])
+    assert capsys.readouterr().out.startswith("nominal pupil-s1 (mean of 2) - teacher on 2 arenas: +0.300 ± 0.100 "
+                                              "(0.300 against 0.000), better on 2, worse on 0; lived -450 s")
+
+
 def test_score_parts_takes_the_error_over_all_the_parts_arenas_from_their_tables(tmp_path, capsys):
     head = "world\tseed\tfitness\tlived\n"
     for part, (first, a, b) in enumerate(((1, 1.0, 2.0), (3, 3.0, 6.0))):

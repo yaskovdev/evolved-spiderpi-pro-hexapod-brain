@@ -2,10 +2,12 @@
 arenas both ran, the mean difference with its paired error, and the arenas it did better and worse on.
 
     python -m spider.paired runs/exp94/teacher-home.tsv runs/exp94/teacher-cone-home.tsv
+    python -m spider.paired runs/exp111/U3.tsv runs/exp113/PU-s1.tsv+runs/exp113/PU-s2.tsv+runs/exp113/PU-s3.tsv
 
-Files NAME-K.tsv of one directory are parts K of arm NAME (see group), so an arm's parts are joined. Pairing takes out
-how hard each arena is, most of a score's spread. Compare runs split alike (score's --episodes and --first): the
-noise comes from one generator per batch of arenas, so only then is it the same.
+Files NAME-K.tsv of one directory are parts K of arm NAME (see group), so an arm's parts are joined. Files joined with
++ are one arm, their mean arena by arena (the seeds of one brain, say). Pairing takes out how hard each arena is, most
+of a score's spread. Compare runs split alike (score's --episodes and --first): the noise comes from one generator per
+batch of arenas, so only then is it the same.
 """
 import re
 import sys
@@ -50,17 +52,31 @@ def group(paths):
     return arms
 
 
+def read(path):
+    """{(world, seed): {column: value}} of one --each table."""
+    lines = Path(path).read_text().splitlines()
+    header = lines[0].split("\t")
+    return {(cells[0], int(cells[1])): dict(zip(header[2:], map(float, cells[2:])))
+            for cells in (line.split("\t") for line in lines[1:])}
+
+
 def load(paths):
-    """{arm: {(world, seed): {column: value}}}, the arms in the order given (see group)."""
+    """{arm: {(world, seed): {column: value}}}, the arms in the order given (see group). Files joined with + are one
+    arm, their mean arena by arena on the arenas all of them ran (the seeds of one brain, say)."""
+    paths = [str(p) for p in paths]
+    groups = group([p for p in paths if "+" not in p])
+    arm_of = {path: arm for arm, files in groups.items() for path in files}
     arms = {}
-    for arm, files in group(paths).items():
-        rows = arms[arm] = {}
-        for path in files:
-            lines = path.read_text().splitlines()
-            header = lines[0].split("\t")
-            for line in lines[1:]:
-                cells = line.split("\t")
-                rows[cells[0], int(cells[1])] = dict(zip(header[2:], map(float, cells[2:])))
+    for given in paths:
+        if "+" in given:
+            files = [Path(p) for p in given.split("+")]
+            tables = [read(p) for p in files]
+            keys = sorted(set.intersection(*map(set, tables)))
+            arms[f"{files[0].stem} (mean of {len(files)})"] = {
+                k: {column: float(np.mean([t[k][column] for t in tables])) for column in tables[0][k]} for k in keys}
+        elif arm_of[Path(given)] not in arms:
+            arm = arm_of[Path(given)]
+            arms[arm] = {k: row for path in groups[arm] for k, row in read(path).items()}
     return arms
 
 
