@@ -217,6 +217,9 @@ def main():
                    help="with --pad and an oracle or digest teacher: charging only asleep (planner2d evolve's "
                         "--sleep); the pupil also senses asleep and charging and learns the teacher's fourth output, "
                         "the sleep")
+    p.add_argument("--plates-known", action="store_true",
+                   help="with --sleep: the pupil also senses how many plates its memory knows (planner2d.KNOWN_INPUTS; "
+                        "the explorer teacher's --teach-explore-until reads it)")
     p.add_argument("--delay", type=float, help="with --sleep: charging starts that long after lying down (s)")
     p.add_argument("--heat", choices=("guess", "measured"), default="guess",
                    help="the servos' heat (the pupils before experiment 65: guess)")
@@ -261,13 +264,17 @@ def main():
         p.error("--sleep needs an oracle or digest teacher")
     if args.teacher == "digest" and not (args.near_plate and args.sleep):
         p.error("the digest teacher reads the plate near and the sleep: --near-plate and --sleep")
+    args.plates_known = bool(getattr(args, "plates_known", False))
+    if args.plates_known and not args.sleep:
+        p.error("--plates-known comes after the sleep senses: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
-                                 near=args.near_plate, sleep=args.sleep)
+                                 near=args.near_plate, sleep=args.sleep, known=args.plates_known)
     inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
-              planner2d.NEAR_INPUTS * args.near_plate + planner2d.SLEEP_INPUTS * args.sleep)
+              planner2d.NEAR_INPUTS * args.near_plate + planner2d.SLEEP_INPUTS * args.sleep +
+              planner2d.KNOWN_INPUTS * args.plates_known)
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
                              has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate,
-                             sleep=args.sleep, forgetting=args.forgetting)
+                             sleep=args.sleep, known=args.plates_known, forgetting=args.forgetting)
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")

@@ -13,9 +13,9 @@ import numpy as np
 from numba import njit, prange
 
 from spider import forage2d, planner2d, world2d
-from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, LIMIT, MEMBERS,
-                              NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX, SONAR_X,
-                              TAG_LIMIT, UNLOOKED)
+from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, KNOWN_SCALE, LIMIT,
+                              MEMBERS, NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX,
+                              SONAR_X, TAG_LIMIT, UNLOOKED)
 
 CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
@@ -301,8 +301,9 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # frontier, way, the plate's pose and the sleep) and a little state of their own, so that a pupil can copy them
 # decision by decision. Its state (TUTOR numbers a robot): decisions lying down, the remembered plate's distance at the
 # last decision, whether it has ever known a plate, the battery above which it explores rather than waits (above 1:
-# never; --teach-explore), the plates its memory knows (lit or dark; written by step before each decision: no input
-# shows it yet) and how many it must know to stop exploring (--teach-explore-until; inf: never stops).
+# never; --teach-explore), the plates its memory knows (lit or dark; written by step before each decision: the
+# network's input if it has planner2d.KNOWN_INPUTS, else read from the memory) and how many it must know to stop
+# exploring (--teach-explore-until; inf: never stops).
 TUTOR = 6
 FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
 # It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
@@ -644,11 +645,18 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_sleep:
             at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
             x[at], x[at + 1] = asleep[r], charging[r]
+        # The plates its memory knows, lit or dark (planner2d.KNOWN_INPUTS): the network has the input if it has more
+        # than the senses above.
+        plates = 0.0
+        for k in range(TAG_LIMIT):
+            if known[r, k]:
+                plates += 1.0
+        with_plates = inputs > 17 + 4 * frontier + 3 * with_path + 5 * with_near + 2 * with_sleep
+        if with_plates:
+            plates = min(plates, KNOWN_SCALE)
+            x[inputs - 1] = plates / KNOWN_SCALE
         if tutor.shape[1] > 0:
-            tutor[r, 4] = 0.0
-            for k in range(TAG_LIMIT):
-                if known[r, k]:
-                    tutor[r, 4] += 1.0
+            tutor[r, 4] = plates
             teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
         if pupil or not teacher:
             for i in range(inputs):
@@ -775,8 +783,8 @@ class FastReflex:
             self.rules = np.ascontiguousarray(rules, float)
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
-        self.frontier, self.path, self.forgetting, hidden, self.near, self.sleep = planner2d.layout(params.shape[1],
-                                                                                                    hidden)
+        self.frontier, self.path, self.forgetting, hidden, self.near, self.sleep, self.plates = planner2d.layout(
+            params.shape[1], hidden)
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -785,7 +793,7 @@ class FastReflex:
             params = params[:, :-planner2d.FORGET_PARAMETERS]
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
                   planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near +
-                  planner2d.SLEEP_INPUTS * self.sleep)
+                  planner2d.SLEEP_INPUTS * self.sleep + planner2d.KNOWN_INPUTS * self.plates)
         k = hidden * (inputs + hidden)
         self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, hidden, inputs + hidden))
         self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3 + self.sleep, hidden + 1))

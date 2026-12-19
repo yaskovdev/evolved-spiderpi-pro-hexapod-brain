@@ -130,24 +130,36 @@ NEAR_SCALE = 0.5
 # Sleep (experiment 64): with SLEEP_INPUTS more inputs (after the near ones) the reflex also senses whether it is asleep
 # and whether it is charging, and has a fourth output: above 0 it asks to sleep (forage2d.run's sleep).
 SLEEP_INPUTS = 2
+# Plates known (experiment 113): with KNOWN_INPUTS more inputs (after the sleep ones) the reflex also senses how many
+# plates its memory knows, lit or dark, over KNOWN_SCALE (at most 1): the explorer teacher stops exploring once it knows
+# enough (--teach-explore-until), which the pupil must sense to copy.
+KNOWN_INPUTS = 1
+KNOWN_SCALE = 4
 # The hand-written baseline's settings (spider/fast_reflex.py rules).
 RULES = 12
 
 
-def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN, near=False, sleep=False):
+def reflex_size(frontier=False, path=False, forgetting=False, hidden=REFLEX_HIDDEN, near=False, sleep=False,
+                known=False):
     """How many params a reflex with these senses and hidden units has."""
-    inputs = REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path + NEAR_INPUTS * near + SLEEP_INPUTS * sleep
+    inputs = (REFLEX_INPUTS + FRONTIER_INPUTS * frontier + PATH_INPUTS * path + NEAR_INPUTS * near +
+              SLEEP_INPUTS * sleep + KNOWN_INPUTS * known)
     return hidden * (inputs + hidden) + (3 + sleep) * (hidden + 1) + FORGET_PARAMETERS * forgetting
 
 
 def layout(size, hidden=None):
-    """(frontier, path, forgetting, hidden, near, sleep) of a reflex with size params (and hidden units, if known). A few
-    sizes fit two networks (16 units and no senses beyond the forager's have as many params as 14 with them all):
-    unless hidden says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
-    fits = [(*map(bool, kind[:3]), h, bool(kind[3]), bool(kind[4]))
+    """(frontier, path, forgetting, hidden, near, sleep, known) of a reflex with size params (and hidden units, if
+    known). A few sizes fit two networks (16 units and no senses beyond the forager's have as many params as 14 with
+    them all): unless hidden says which, the one with REFLEX_HIDDEN units is taken, else one with a power of two."""
+    fits = [(*map(bool, kind[:3]), h, bool(kind[3]), bool(kind[4]), bool(kind[5]))
             for h in ([hidden] if hidden else range(1, int(math.isqrt(size)) + 1))
-            for kind in np.ndindex(2, 2, 2, 2, 2)
-            if reflex_size(*map(bool, kind[:3]), hidden=h, near=bool(kind[3]), sleep=bool(kind[4])) == size]
+            for kind in np.ndindex(2, 2, 2, 2, 2, 2)
+            if not kind[5] or kind[4]
+            if reflex_size(*map(bool, kind[:3]), hidden=h, near=bool(kind[3]), sleep=bool(kind[4]),
+                           known=bool(kind[5])) == size]
+    if len(fits) > 1:
+        # Brains from before the plates known (experiment 113) lack it.
+        fits = [f for f in fits if not f[6]] or fits
     if len(fits) > 1:
         # Brains from before the sleep (experiment 64) and the near senses (59) lack them: a size that also fits one
         # with them is theirs.
@@ -162,17 +174,21 @@ def layout(size, hidden=None):
     return fits[0]
 
 
-def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None, near=False, sleep=False):
+def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_hidden=None, near=False, sleep=False,
+         known=False):
     """A reflex's params with zero weights from the senses it lacks of these (and zero forgetting params) and, if hidden
     is more units than it has (has_hidden, else read from its size), the new units with zero weights in and out: it
-    behaves exactly as before until they evolve. sleep: also the sleep senses and output (zero: it never asks to)."""
-    *has, units, has_near, has_sleep = layout(len(params), has_hidden)
+    behaves exactly as before until they evolve. sleep: also the sleep senses and output (zero: it never asks to).
+    known: also the plates known (only after the sleep senses)."""
+    *has, units, has_near, has_sleep, has_known = layout(len(params), has_hidden)
+    if known and not (sleep or has_sleep):
+        raise ValueError("the plates known come after the sleep senses: grow with sleep too")
     hidden = hidden or units
     if hidden < units:
         raise ValueError(f"a reflex of {units} hidden units cannot shrink to {hidden}")
     want = [a or b for a, b in zip(has, (frontier, path, forgetting))]
     inputs = (REFLEX_INPUTS + FRONTIER_INPUTS * has[0] + PATH_INPUTS * has[1] + NEAR_INPUTS * has_near +
-              SLEEP_INPUTS * has_sleep)
+              SLEEP_INPUTS * has_sleep + KNOWN_INPUTS * has_known)
     k = units * (inputs + units)
     w_in = params[:k].reshape(units, inputs + units)
     w_out = params[k:k + (3 + has_sleep) * (units + 1)].reshape(3 + has_sleep, units + 1)
@@ -188,6 +204,10 @@ def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_
         at = REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1] + NEAR_INPUTS * (near or has_near)
         w_in = np.insert(w_in, [at] * SLEEP_INPUTS, 0.0, axis=1)
         w_out = np.vstack([w_out, np.zeros(units + 1)])
+    if known and not has_known:
+        at = (REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1] + NEAR_INPUTS * (near or has_near) +
+              SLEEP_INPUTS)
+        w_in = np.insert(w_in, [at] * KNOWN_INPUTS, 0.0, axis=1)
     # New units: no weights in (so they stay at tanh(0) = 0), none from them to the others or to the commands.
     w_in = np.pad(w_in, ((0, hidden - units), (0, hidden - units)))
     w_out = np.pad(w_out, ((0, 0), (0, hidden - units)))
@@ -559,8 +579,8 @@ class Reflex(Planner):
         params = np.asarray(params)
         self.occlude = occlude
         super().__init__(model, np.zeros((len(params), PARAMETERS)), copies, life, device)
-        self.frontier, self.path, self.forgetting, hidden, near, sleep = layout(params.shape[1], hidden)
-        if near or sleep:
+        self.frontier, self.path, self.forgetting, hidden, near, sleep, known = layout(params.shape[1], hidden)
+        if near or sleep or known:
             raise NotImplementedError("the near-plate senses (NEAR_INPUTS) are only the compiled reflex's "
                                       "(spider/fast_reflex.py)")
         inputs = REFLEX_INPUTS + FRONTIER_INPUTS * self.frontier + PATH_INPUTS * self.path
@@ -855,7 +875,7 @@ def evolve(args):
                              ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
                              ("collision_ramp", None), ("collision_from", 0.1),
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
-                             ("sleep", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
+                             ("sleep", False), ("plates_known", False), ("delay", None), ("reliability", None), ("pad_ramp", None),
                              ("pad_from", 6.0), ("heat", "guess"), ("real", False), ("reserve", None),
                              ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
                              ("occlude", False), ("fitness", "awake"), ("know_chargers", 0.0), ("sonar_cone", False),
@@ -890,7 +910,8 @@ def evolve(args):
         if args.agent == "reflex":
             start = grow(start, args.frontier, args.path, args.forgetting, args.hidden,
                          settings(args.init, argparse.Namespace()).hidden if args.init else None,
-                         near=bool(getattr(args, "near_plate", False)), sleep=bool(getattr(args, "sleep", False)))
+                         near=bool(getattr(args, "near_plate", False)), sleep=bool(getattr(args, "sleep", False)),
+                         known=bool(getattr(args, "plates_known", False)))
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -1277,6 +1298,8 @@ def main():
                    help="reflex with --pad: charges only asleep (a fourth output, senses asleep and charging; "
                         "forage2d.run's sleep); only the time awake counts. --pad is then where (m from a plate; inf: "
                         "anywhere)")
+    e.add_argument("--plates-known", action="store_true",
+                   help="reflex with --sleep: also senses how many plates its memory knows, lit or dark (KNOWN_INPUTS)")
     e.add_argument("--delay", type=float, help=f"with --sleep: charging starts that long after lying down (s; default "
                                                f"forage2d.SIT {forage2d.SIT:g})")
     e.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works (default 1)")

@@ -377,7 +377,9 @@ def check(args):
     world_args = planner2d.settings(args.init, argparse.Namespace(device="cpu"))
     world_args.seconds, world_args.robust = args.seconds, False
     params = np.load(args.init)["params"]
-    frontier, path, _, hidden, near, sleep = planner2d.layout(len(params), world_args.hidden)
+    frontier, path, _, hidden, near, sleep, known = planner2d.layout(len(params), world_args.hidden)
+    if known:
+        raise NotImplementedError("PPO's policy has no plates-known sense (planner2d.KNOWN_INPUTS)")
     world_args.hidden = hidden
     model = planner2d.Model(world_args.model)
     policy = Policy(*sizes(argparse.Namespace(frontier=frontier, path=path, hidden=hidden, near_plate=near,

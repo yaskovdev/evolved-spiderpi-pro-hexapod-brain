@@ -352,6 +352,31 @@ def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_slee
     assert held(-5.0, True) == ([False] * 4, 0.0)
 
 
+def test_plates_known_sense_shows_the_plates_its_memory_knows_and_grows_in_silently():
+    # Experiment 113: the explorer teacher stops exploring once it knows enough plates, so the pupil senses how many
+    # its memory knows (KNOWN_INPUTS, after the sleep senses). A brain grown to it behaves as before.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    old = np.random.default_rng(0).normal(0, 0.5, planner2d.reflex_size(True, True, hidden=hidden, near=True,
+                                                                         sleep=True))
+    new = planner2d.grow(old, True, True, hidden=hidden, has_hidden=hidden, near=True, sleep=True, known=True)
+    assert planner2d.layout(len(new), hidden)[-1] and not planner2d.layout(len(old), hidden)[-1]
+    seen = {"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+            "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0], "distance": [0.0], "which": [-1],
+            "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "vanishes": False, "asleep": [0.0],
+            "charging": [0.0], "known": [[True, False, True]],
+            "truth": {"dock": np.array([[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]]),
+                      "normals": np.array([[[-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]]])}}
+    commands = []
+    for params in (old, new):
+        agent = planner2d.make_reflex(model, params[None], 1, args.life, hidden=hidden)
+        commands.append(agent(seen))
+    assert agent.sensed[0, -1] == 2 / planner2d.KNOWN_SCALE
+    assert np.array_equal(commands[0], commands[1])
+
+
 def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     # Its plate 1 m ahead on the other side of a wall (its tag faces the robot's way back), the way leading left: it
     # follows the way rather than squaring on to the plate through the wall.
