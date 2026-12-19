@@ -552,15 +552,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if ate or there or emptied:
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
         battery[r] = battery_now[r]
-        # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) they show the plates
-        # it holds dark too: hungry, it goes to the nearest plate it knows and waits there.
+        # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) and no plate it
+        # holds lit, they show the plates it holds dark: hungry, it goes to the nearest plate it knows and waits there.
         nearest, best = 0, np.inf
-        home = battery[r] * 1000 < flags[11]
-        for k in range(TAG_LIMIT):
-            if known[r, k] and (until[r, k] <= now or home):
-                d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
-                if d < best:
-                    nearest, best = k, d
+        for dark in range(2 if battery[r] * 1000 < flags[11] else 1):
+            if best < np.inf:
+                break
+            for k in range(TAG_LIMIT):
+                if known[r, k] and (until[r, k] <= now or dark == 1):
+                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                    if d < best:
+                        nearest, best = k, d
         any_food = 1.0 if best < np.inf else 0.0
         towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
         face = wrap(food[r, nearest, 2] - hd)
