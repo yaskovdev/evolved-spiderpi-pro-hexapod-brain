@@ -2,7 +2,11 @@
 Checks the wiki's clone (one Markdown file per page) for what GitHub would show wrong: a page longer than the first
 512,000 bytes, which is all it shows of one, and a link to a page or a heading (Page#anchor) that is not there, as
 when an experiment's heading gains its verdict. With --issues, also the links to the wiki in the repository's issues,
-pull requests and their comments (gh). `python -m spider.wiki_check WIKI [--issues]` exits 1 on a problem.
+pull requests and their comments (gh). The lines not pushed yet (git diff against --since, the working tree included)
+are checked for how they lie too: none longer than 120 characters but an image's or a table's row (neither wraps), and
+no wrapped line that GitHub would show as a list item, a quote or a heading (a paragraph's line starting with "- " or
+"1. ", or any starting with "+ ", "> " or "# "). `python -m spider.wiki_check WIKI [--issues] [--since COMMIT]` exits 1
+on a problem.
 """
 import argparse
 import json
@@ -18,6 +22,9 @@ REPO = "yaskovdev/evolved-spiderpi-pro-hexapod-brain"
 HEAD = re.compile(r"^(#{1,6}) +(.*?) *#* *$")
 RELATIVE = re.compile(r"\]\(([A-Za-z0-9_-]*)(?:#([^)\s]+))?\)")
 WIKI_URL = re.compile(r"https://github\.com/" + re.escape(REPO) + r"/wiki/([A-Za-z0-9_-]*)(?:#([^)\s>\"'\]]+))?")
+WIDTH = 120
+ITEM = re.compile(r"(?:[-*+]|[0-9]+\.)(?: |$)")
+INTERRUPT = re.compile(r" {0,3}(?:\+ |>|#{1,6}(?: |$))")
 
 
 def plain(text):
@@ -89,6 +96,45 @@ def issue_links():
                 yield item["url"], page, anchor
 
 
+def new_lines(wiki, since):
+    """{page name: the numbers of its lines new since the commit (None: all, a page git does not track yet)}, the
+    working tree included; None if git cannot tell (not a clone, or no such commit)."""
+    def git(*args):
+        return subprocess.run(["git", "-C", wiki, *args, "--", "*.md"], capture_output=True, text=True)
+    diff = git("diff", "-U0", "--no-color", since)
+    if diff.returncode:
+        return None
+    lines, page = {}, None
+    for line in diff.stdout.splitlines():
+        if line.startswith("+++ "):
+            page = line[6:-3] if line.startswith("+++ b/") else None
+        hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+        if hunk and page:
+            first = int(hunk[1])
+            lines.setdefault(page, set()).update(range(first, first + int(hunk[2] or 1)))
+    for f in git("ls-files", "--others", "--exclude-standard").stdout.split():
+        lines[f[:-3]] = None
+    return lines
+
+
+def layout(md, numbers=None):
+    """(line number, problem) of the page's lines (numbers: only those; None: all) that GitHub would not show as lines
+    of the paragraph or list item they wrap: longer than WIDTH characters (an image's or a table's row may be: neither
+    wraps), or a wrapped line that starts a list item (in a paragraph), a quote or a heading."""
+    previous, in_list = (0, ""), False
+    for n, line in outside_fences(md):
+        text = line.lstrip()
+        follows = previous[0] == n - 1 and previous[1].strip() and not previous[1].lstrip().startswith("|")
+        if not follows:
+            in_list = bool(ITEM.match(text))
+        if text and (numbers is None or n in numbers):
+            if len(line) > WIDTH and not text.startswith(("![", "|")):
+                yield n, f"{len(line)} characters, more than {WIDTH}"
+            if follows and (INTERRUPT.match(line) or (ITEM.match(text) and not in_list)):
+                yield n, f"a wrapped line starting with {text.split()[0]!r} shows as a list item, a quote or a heading"
+        previous = (n, line)
+
+
 def broken(links, known):
     """The links to a page or an anchor not known (page name in lower case: its anchors)."""
     for where, page, anchor in links:
@@ -101,6 +147,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Checks the wiki's page sizes and links (see the module's doc).")
     parser.add_argument("wiki", help="the wiki's clone")
     parser.add_argument("--issues", action="store_true", help="also the links in the issues and their comments (gh)")
+    parser.add_argument("--since", default="@{upstream}",
+                        help="check how the lines new since this commit lie (default: those not pushed yet)")
     args = parser.parse_args(argv)
     texts = {f[:-3]: open(os.path.join(args.wiki, f), encoding="utf-8").read()
              for f in sorted(os.listdir(args.wiki)) if f.endswith(".md")}
@@ -115,7 +163,18 @@ def main(argv=None):
     for where, page, anchor in broken(links, known):
         print(f"{where}: no {page}#{anchor}" if anchor else f"{where}: no page {page}")
         problems += 1
-    print(f"{len(texts)} pages, {len(links)} links to them, {problems} problems")
+    new = new_lines(args.wiki, args.since)
+    if new is None:
+        print(f"git cannot tell the lines new since {args.since}: how lines lie is not checked", file=sys.stderr)
+    checked = 0
+    for name, numbers in sorted((new or {}).items()):
+        md = texts.get(name, "")
+        checked += len(md.splitlines()) if numbers is None else len(numbers)
+        for n, problem in layout(md, numbers):
+            print(f"{name}:{n}: {problem}")
+            problems += 1
+    lines = "" if new is None else f", {checked} new lines"
+    print(f"{len(texts)} pages, {len(links)} links to them{lines}, {problems} problems")
     sys.exit(1 if problems else 0)
 
 
