@@ -125,8 +125,9 @@ def layout(md, numbers=None):
     for n, line in outside_fences(md):
         text = line.lstrip()
         follows = previous[0] == n - 1 and previous[1].strip() and not previous[1].lstrip().startswith("|")
-        if not follows:
-            in_list = bool(ITEM.match(text))
+        if not follows and text:
+            # A block indented under a list's item (a table, a paragraph after a blank line) is still in its list.
+            in_list = bool(ITEM.match(text)) or in_list and line.startswith("  ")
         if text and (numbers is None or n in numbers):
             if len(line) > WIDTH and not text.startswith(("![", "|")):
                 yield n, f"{len(line)} characters, more than {WIDTH}"

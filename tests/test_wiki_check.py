@@ -40,7 +40,8 @@ def test_checks_how_the_lines_not_pushed_lie(tmp_path, capsys):
                                    "  + 0.46 wrapped in an item.\n\n![" + "i" * 130 + "](images/a.png)\n"
                                    + "y" * 121 + "\n")
     (tmp_path / "B.md").write_text("A page git does not track yet: all its lines are new\n> as this one.\n\n"
-                                   "| " + "t" * 130 + " |\n")
+                                   "| " + "t" * 130 + " |\n\n- An item with a table:\n\n  | a |\n  |---|\n\n"
+                                   "  and a paragraph after it,\n- then the next item, as meant.\n")
     with pytest.raises(SystemExit) as end:
         wiki_check.main([str(tmp_path), "--since", "HEAD"])
     assert end.value.code == 1
@@ -48,4 +49,4 @@ def test_checks_how_the_lines_not_pushed_lie(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == [
         f"A:4: a wrapped line starting with '-' {wrapped}", f"A:8: a wrapped line starting with '+' {wrapped}",
         "A:11: 121 characters, more than 120", f"B:2: a wrapped line starting with '>' {wrapped}",
-        "2 pages, 0 links to them, 14 new lines, 4 problems"]
+        "2 pages, 0 links to them, 22 new lines, 4 problems"]
