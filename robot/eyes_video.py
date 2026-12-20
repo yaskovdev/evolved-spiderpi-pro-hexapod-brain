@@ -7,11 +7,12 @@ and the map the reflex brain makes of them (BrainMap): what it holds as free and
 looked at yet (the nearest such block is where it would explore) and its four senses of danger around the body. The
 robot's pose there is its odometry: the gyro's turning and the commands forward at SPEED.
 
-    python robot/eyes_video.py film.npz eyes.mp4 [h=0.39] [pitch=16.9] [tilt=1]
+    python robot/eyes_video.py film.npz eyes.mp4 [h=0.39] [pitch=16.9] [tilt=1] [detector=seg]
 
 Each ray's distance is where the floor ends in the frame's column for that ray: the floor is told by its colour, as
-beside the claws (Lab, Mahalanobis distance), the tape strips on it counted as floor; the row where it ends gives the
-distance on a flat floor seen from the camera's height h (m) and pitch (degrees down), as calibrated on the taped floor
+beside the claws (Lab, Mahalanobis distance), the tape strips on it counted as floor (detector=seg: SegFormer's floor,
+the colour's only nearer than 0.8 m, robot/floor_seg.py); the row where it ends gives the distance on a flat floor seen
+from the camera's height h (m) and pitch (degrees down), as calibrated on the taped floor
 (captures/camera-20261213/tape_geometry.py; 0.39 m and 16.9° for the arm at 550:91:450). With tilt=1 the pitch follows
 the body's, from the accelerometer (smoothed). A ray whose floor ends beyond WALL_REACH, or at the horizon, sees
 nothing; one with no floor in sight says only that the wall is nearer than the frame's lowest floor.
@@ -84,8 +85,10 @@ def floor_distance(row, h, pitch):
 
 def rays(frame, h, pitch, model):
     """Per ray (left first, as in the simulation: angles from FIELD to -FIELD... reversed below): the row where the
-    floor ends, the distance and whether it is only an upper bound (no floor in sight)."""
-    m = floor_mask(frame, model)
+    floor ends, the distance and whether it is only an upper bound (no floor in sight). The floor is the film's colour
+    model's (floor_model), or a detector's (mask(frame, pitch); floor_seg.Learned), going on over gaps up to its gap
+    px."""
+    m, gap = (model.mask(frame, pitch), model.gap) if hasattr(model, "mask") else (floor_mask(frame, model), 0)
     out = []
     horizon = CY - F * math.tan(pitch)
     for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
@@ -96,9 +99,11 @@ def rays(frame, h, pitch, model):
         bottom = CLAWS[0] if CLAWS[1] <= x <= CLAWS[2] else frame.shape[0] - 1
         row, bound = bottom, True
         if column[bottom]:
-            bound = False
-            while row > max(horizon, 0) and column[row - 1]:
-                row -= 1
+            bound, r = False, bottom
+            while r > max(horizon, 0) and row - r <= gap:
+                r -= 1
+                if column[r]:
+                    row = r
         d = floor_distance(row, h, pitch) / math.cos(a)
         out.append((a, x, row, min(d, WALL_REACH), bound, d >= WALL_REACH or row <= horizon + 1))
     return out
@@ -285,7 +290,7 @@ def draw(frame, found, sonar, h, pitch):
     return np.hstack([view, panel])
 
 
-def main(film, out, h=0.39, pitch=16.9, tilt=True):
+def main(film, out, h=0.39, pitch=16.9, tilt=True, detector="colour"):
     data = np.load(film, allow_pickle=True)
     meta = json.loads(str(data["meta"]))
     times, frames = data["times"], data["frames"]
@@ -296,7 +301,12 @@ def main(film, out, h=0.39, pitch=16.9, tilt=True):
     rate = (len(times) - 1) / (times[-1] - times[0])
     writer = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), rate, (640 + 2 * PANEL, 480))
     centre = []
-    model = floor_model(frames)
+    if detector == "seg":
+        import floor_seg
+
+        model = floor_seg.Learned(frames, h=h)
+    else:
+        model = floor_model(frames)
     odo_t, odo = odometry(log, start)
     brain_map, decided, trail = BrainMap(), -math.inf, []
     for t, jpeg in zip(times, frames):
@@ -319,4 +329,4 @@ def main(film, out, h=0.39, pitch=16.9, tilt=True):
 if __name__ == "__main__":
     given = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in sys.argv[3:] if "=" in a}
     main(sys.argv[1], sys.argv[2], float(given.get("h", 0.39)), float(given.get("pitch", 16.9)),
-         given.get("tilt", "1") == "1")
+         given.get("tilt", "1") == "1", given.get("detector", "colour"))

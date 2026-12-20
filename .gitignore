@@ -4,3 +4,4 @@ __pycache__/
 spiderpi_pro.xml
 runs/
 robot/sessions/
+robot/models/

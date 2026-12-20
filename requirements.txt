@@ -6,5 +6,6 @@ matplotlib
 cma
 torch
 opencv-contrib-python-headless
+onnxruntime
 scipy
 pytest
