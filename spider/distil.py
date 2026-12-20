@@ -201,6 +201,9 @@ def main():
                    help="below BATTERY, once its memory knows PLATES plates, the senses (the digest teacher's and the "
                         "pupil's, recorded for its scores) show the plates the memory holds dark (planner2d's; "
                         "default: never)")
+    p.add_argument("--keep-relight", action="store_true", default=None,
+                   help="a plate the memory finds dark again keeps the relight expected (the digest teacher's and "
+                        "the pupil's, recorded for its scores; planner2d's)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)

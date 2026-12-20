@@ -402,6 +402,39 @@ def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     assert [dark(four, t, s) for t, s in enumerate(seen)] == [False] * 7 + [True]
 
 
+def test_keep_relight_keeps_the_relight_expected_of_a_plate_found_dark_again():
+    # Experiment 121's check: lying on a dark plate, facing its tag, the memory found it dark at every decision and
+    # started its wait again, so a robot that left a plate it had waited on held it dark for a whole wait more. With
+    # keep_relight a plate found dark while held dark keeps the relight expected; still dark after it, a miss again.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def lie(keep, times):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      keep_relight=keep)
+        until = []
+        for t in times:
+            # On the plate known at (1, 0), its tag facing west, the robot facing it and seeing no tag.
+            agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+                   "overheated": [0.0], "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0],
+                   "distance": [0.0], "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42,
+                   "known": [[True]], "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+            until.append(agent.until[0, 0])
+        return np.array(until), agent.misses[0, 0], agent
+
+    times = list(range(10))
+    restarted, misses, agent = lie(False, times)
+    wait = agent.regrow[0] * np.exp(agent.growth[0])
+    assert misses == 1 and wait > 10
+    assert np.allclose(restarted, np.array(times) + wait)
+    kept, misses, _ = lie(True, times)
+    assert misses == 1 and np.allclose(kept, wait)
+    kept, misses, _ = lie(True, times + [int(wait) + 1])
+    assert misses == 2 and np.isclose(kept[-1], int(wait) + 1 + agent.regrow[0] * np.exp(2 * agent.growth[0]))
+
+
 def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_sleeper():
     # Issue 50: a dock's plate with a reserve runs out under a robot charging on it, but the memory took a dock for food
     # that never runs out and found a plate dark only standing on it, facing its tag: a robot lying askew on the plate

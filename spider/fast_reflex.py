@@ -579,7 +579,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             misses[r, nearest] += 1
         if ate:
             misses[r, nearest] = 0.0
-        if ate or there or emptied:
+        # With flags[15] (--keep-relight), a plate found dark while the memory already holds it dark keeps the relight
+        # it expects: else every decision lying on it, facing its tag, starts that wait again, and a robot that leaves
+        # a plate it waited on holds it dark for a whole wait more (experiment 121's check).
+        if ate or ((there or emptied) and (flags[15] == 0 or until[r, nearest] <= now)):
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
         battery[r] = battery_now[r]
         # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) and no plate it
@@ -785,7 +788,8 @@ class FastReflex:
 
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
-                 explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None):
+                 explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
+                 keep_relight=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -810,7 +814,9 @@ class FastReflex:
         explore battery and number of plates (see teach; None: never, never stops). wait: with tutor, the battery above
         which the teacher waits on a plate that has charged it for that plate to relight (see teach; None: never).
         dark_fed: (battery, plates): below that battery, once the memory knows that many plates, the senses show the
-        plates it holds dark too (see step; None: never; planner2d's --dark-fed)."""
+        plates it holds dark too (see step; None: never; planner2d's --dark-fed). keep_relight: a plate found dark
+        while the memory already holds it dark keeps the relight the memory expects, rather than starting the wait
+        again (see step; planner2d's --keep-relight)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -850,7 +856,8 @@ class FastReflex:
         fed_below, fed_known = (0.0, 0) if dark_fed is None else dark_fed
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
-                               round(1000 * turn), round(1000 * fed_below), round(fed_known)], np.int64)
+                               round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight)],
+                              np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))

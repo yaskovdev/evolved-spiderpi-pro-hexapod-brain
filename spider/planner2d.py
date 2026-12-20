@@ -695,12 +695,14 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        float(getattr(args, "frontier_turn", 0.0) or 0.0), getattr(args, "teach_explore_until", None),
                        dark=getattr(args, "dark_below", None), fed=getattr(args, "teach_explore_fed", None),
                        fed_until=getattr(args, "teach_explore_fed_until", None), wait=getattr(args, "teach_wait", None),
-                       dark_fed=getattr(args, "dark_fed", None))
+                       dark_fed=getattr(args, "dark_fed", None),
+                       keep_relight=bool(getattr(args, "keep_relight", False)))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
-                turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None):
+                turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
+                keep_relight=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -724,30 +726,36 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     teach, the battery above which the teacher waits on a plate that charged it for that plate to relight
     (fast_reflex.teach; None: never). dark_fed: (battery, plates): below that battery, once its memory knows that many
     plates, its senses show the plates the memory holds dark too (the teacher exploring fed goes back to a plate as it
-    gets hungry, and its pupil learns with them; experiment 121; None: never; only the compiled one)."""
+    gets hungry, and its pupil learns with them; experiment 121; None: never; only the compiled one). keep_relight: a
+    plate its memory finds dark while it already holds it dark keeps the relight expected, rather than starting the
+    wait again (fast_reflex.step; experiment 121's check; only the compiled one)."""
     way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
     if teach and dark is not None and dark != explore:
         raise ValueError(f"the teacher's senses show dark plates below its explore battery ({explore}), not {dark}")
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
-                          dark_after=dark_after, emptied=emptied, clean=clean, **way)
+                          dark_after=dark_after, emptied=emptied, clean=clean, keep_relight=keep_relight, **way)
     if teach:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
-                          until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed, **way)
+                          until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed,
+                          keep_relight=keep_relight, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
             return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone, walls=walls,
                               wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=dark,
-                              dark_fed=dark_fed, **way)
+                              dark_fed=dark_fed, keep_relight=keep_relight, **way)
         except ImportError:
             pass
     if dark is not None or dark_fed is not None:
         raise NotImplementedError("the dark plates sensed when hungry (--dark-below, --dark-fed) are only the compiled "
                                   "reflex's (spider/fast_reflex.py)")
+    if keep_relight:
+        raise NotImplementedError("the relight kept when a plate is found dark again (--keep-relight) is only the "
+                                  "compiled reflex's (spider/fast_reflex.py)")
     if cone:
         raise NotImplementedError("the sonar's cone (--sonar-cone) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -813,6 +821,9 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("a plate held dark after more than one miss (--dark-after) is only the reflex's")
     if agent is None and getattr(args, "dark_when_emptied", False) and kind not in ("reflex", "hand"):
         raise NotImplementedError("a plate held dark once its charge stops (--dark-when-emptied) is only the reflex's")
+    if agent is None and getattr(args, "keep_relight", False) and kind not in ("reflex", "hand"):
+        raise NotImplementedError("the relight kept when a plate is found dark again (--keep-relight) is only the "
+                                  "reflex's")
     if agent is None and getattr(args, "clean_map", False) and kind not in ("reflex", "hand"):
         raise NotImplementedError("the map cleaned of its false walls (--clean-map) is only the reflex's")
     if agent is None and getattr(args, "way_margin", None) is not None and kind not in ("reflex", "hand"):
@@ -898,7 +909,7 @@ def evolve(args):
                              ("sonar_cone", False), ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
-                             ("dark_fed", None)):
+                             ("dark_fed", None), ("keep_relight", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1026,7 +1037,7 @@ def settings(brain, args):
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
-                         ("dark_fed", None)):
+                         ("dark_fed", None), ("keep_relight", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1363,6 +1374,10 @@ def main():
     e.add_argument("--dark-fed", type=float, nargs=2, metavar=("BATTERY", "PLATES"), default=None,
                    help="reflex: so too below BATTERY once its memory knows PLATES plates, as the teacher's with "
                         "--dark-fed (spider.distil records it; default: never; experiment 121)")
+    e.add_argument("--keep-relight", action="store_true",
+                   help="reflex: a plate its memory finds dark while it already holds it dark keeps the relight "
+                        "expected, rather than starting the wait again: else a robot that leaves a plate it waited "
+                        "on holds it dark for a whole wait more (fast_reflex.step; experiment 121)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
@@ -1519,6 +1534,9 @@ def main():
                        help="reflex: so too below BATTERY once its memory knows PLATES plates; with --teach, the "
                             "teacher's senses, so that, exploring fed, it goes back to a plate as it gets hungry "
                             "(evolve's --dark-fed; default: the run's; experiment 121)")
+        s.add_argument("--keep-relight", action="store_true", default=None,
+                       help="reflex: a plate its memory finds dark again keeps the relight expected (evolve's "
+                            "--keep-relight; default: the run's)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")
