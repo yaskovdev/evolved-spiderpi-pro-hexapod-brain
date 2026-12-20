@@ -532,6 +532,31 @@ def test_occlude_known_looks_past_the_wall_only_over_what_the_map_knows():
     assert free[c + 6:c + 11, c].all() and not free[c + 11:].any()
 
 
+def test_occlude_wall_looks_through_the_wall_before_it_looks_only_over_what_the_map_knows():
+    # Experiment 141: the look past a wall only over what the map knows stopped at the first unknown cell in the outer
+    # wall or just past it, so the blocks on the wall stayed frontier. A wall two cells thick 0.6 m ahead, nothing
+    # known behind it: with through 0.3 m (6 steps) the look first goes on over any cells that far past the wall's
+    # first cell, then on over what the map knows (the floor held free) to the first it knows nothing of, looked at.
+    from spider.fast_reflex import BLOCKS, CELL, EXTENT, GRID, LIMIT, look
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+
+    def looked(through, free_at=None):
+        g = np.zeros((GRID, GRID))
+        g[c + 6:c + 8, :] = LIMIT
+        if free_at is not None:
+            g[free_at, :] = -1.0
+        seen = np.zeros(GRID * GRID)
+        look(g.ravel(), seen, np.zeros(BLOCKS * BLOCKS), at(c) + 0.02, at(c), 0.0, True, 10, True, through)
+        return seen.reshape(GRID, GRID)
+
+    assert not looked(0)[c + 9:].any()
+    thick = looked(6)
+    assert thick[c + 6:c + 10, c].all() and not thick[c + 10:].any()
+    free = looked(6, free_at=c + 9)
+    assert free[c + 6:c + 11, c].all() and not free[c + 11:].any()
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

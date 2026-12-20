@@ -5,9 +5,10 @@ oracle-sonar-map's) over the true walls and posts with its way, its touches (bla
 the end, grey: dark) and where it ended (a cross); for a reflex brain also what it sensed at its last decision: the
 plate its memory held lit, the frontier it went for, its way's target (a blue square) and the way's first steps (a
 green line; issue 55), and, in a single flat (SPIDER_FLAT one file), where the frontier it went for lay while it was
-awake: outside the flat (and how far past its outline), in a fixture, a wall or a closed door, or on the floor. With
---targets the PNG also marks each frontier cell it went for while awake. Its other arguments are planner2d film's,
-the PNG for the GIF:
+awake: outside the flat (and how far past its outline), in a fixture, a wall or a closed door, or on the floor, and
+how many of the map's free cells, unknown cells looked at and frontier cells lie past the outline (the camera reading
+a wall too far, forage2d.MEASURED_PLACE, maps floor behind it). With --targets the PNG also marks each frontier cell
+it went for while awake. Its other arguments are planner2d film's, the PNG for the GIF:
 
     SPIDER_FLAT=worlds/train/4.json python -m spider.map_diag runs/exp93-memory/champion.npz 2000003 x.png --teach
         --nominal --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -114,6 +115,16 @@ def past_outline(points, f, start):
     along = np.einsum("pkd,kd->pk", p[:, None] - a[None], ab) / np.maximum(np.einsum("kd,kd->k", ab, ab), 1e-12)
     d = np.linalg.norm(p[:, None] - (a[None] + np.clip(along, 0, 1)[..., None] * ab[None]), axis=2).min(axis=1)
     return np.where(Outline(o).contains_points(p), -d, d)
+
+
+def past_bands(past, weights=None):
+    """How much lies past the outline (past: past_outline's metres; weights: each one's, else 1 each) in the outer
+    wall (out to 2 * flat.OUTLINE_POST), from there to 0.5 m and beyond 0.5 m."""
+    from spider import flat
+    past = np.asarray(past, float).reshape(-1)
+    w = np.ones(len(past)) if weights is None else np.asarray(weights, float).reshape(-1)
+    wall = 2 * flat.OUTLINE_POST
+    return w[(past > 0) & (past <= wall)].sum(), w[(past > wall) & (past <= 0.5)].sum(), w[past > 0.5].sum()
 
 
 def timed(goals):
@@ -246,6 +257,14 @@ def diagnose(args):
               f"{len(floor['maybe'])} that may hold an obstacle; {len(floor['blind'])} unknown cells looked at; "
               f"{len(floor['frontier'])} frontier cells"
               + (": from the nearest true surface " + bands(floor["frontier"]) if len(floor["frontier"]) else ""))
+        flat_of = single_flat(centres)
+        if flat_of is not None:
+            from spider import flat
+            counted = lambda c: ", ".join(f"{v:.0f}" for v in past_bands(past_outline(c, *flat_of)))
+            print(f"the map past the outline (in the outer wall 0-{2 * flat.OUTLINE_POST:g} m, "
+                  f"{2 * flat.OUTLINE_POST:g}-0.5 m, beyond 0.5 m): free cells "
+                  + counted(np.concatenate([floor["looked"], floor["unlooked"]])) + "; unknown cells looked at "
+                  + counted(floor["blind"]) + "; frontier cells " + counted(floor["frontier"]))
     last = decision(brain, k) if brain is not None and hasattr(brain, "sensed") else None
     if last is not None:
         where = lambda p: "none" if p is None else f"({p[0]:.2f}, {p[1]:.2f})"
@@ -263,10 +282,9 @@ def diagnose(args):
         if len(outside):
             from spider import flat
             wall = 2 * flat.OUTLINE_POST
-            print(f"of it outside the flat, past the outline: in the outer wall (0-{wall:g} m) "
-                  f"{outside[outside[:, 0] <= wall, 1].sum():.0f} s, {wall:g}-0.5 m "
-                  f"{outside[(outside[:, 0] > wall) & (outside[:, 0] <= 0.5), 1].sum():.0f} s, beyond 0.5 m "
-                  f"{outside[outside[:, 0] > 0.5, 1].sum():.0f} s; where the map held it "
+            in_wall, mid, beyond = past_bands(outside[:, 0], outside[:, 1])
+            print(f"of it outside the flat, past the outline: in the outer wall (0-{wall:g} m) {in_wall:.0f} s, "
+                  f"{wall:g}-0.5 m {mid:.0f} s, beyond 0.5 m {beyond:.0f} s; where the map held it "
                   + ", ".join(f"{kind} {v:.0f} s" for kind, v in by_held(outside[:, [2, 1]]).items()))
         g, dt = timed(seen["goals"])
         mine = (g[:, 1] > 0) & ~np.isnan(g[:, 2])

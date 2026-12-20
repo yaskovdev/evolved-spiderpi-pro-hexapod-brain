@@ -67,7 +67,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
                            occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)),
                            charged=bool(getattr(args, "sense_charged", False)),
                            depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
-                           known=bool(getattr(args, "occlude_known", False)))
+                           known=bool(getattr(args, "occlude_known", False)),
+                           through=float(getattr(args, "occlude_wall", 0.0) or 0.0))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -229,6 +230,10 @@ def main():
     p.add_argument("--occlude-known", action="store_true", default=None,
                    help="with --occlude-depth: past the first obstacle the look goes on only over cells the map knows "
                         "(the digest teacher's and the pupil's, recorded for its scores; planner2d evolve's)")
+    p.add_argument("--occlude-wall", type=float,
+                   help="with --occlude-known: past the first obstacle the look first goes on over any cells for this "
+                        "many metres (the digest teacher's and the pupil's, recorded for its scores; planner2d "
+                        "evolve's)")
     p.add_argument("--camera-walls", action="store_true", default=None,
                    help="the camera also gives how far the walls are across its field, put in the map (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")
