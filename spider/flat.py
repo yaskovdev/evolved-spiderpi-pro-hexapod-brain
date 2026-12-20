@@ -13,6 +13,7 @@ import glob
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -160,6 +161,12 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
         best = pick
         if apart is None or not apart(points[pick], normals[pick]):
             break
+    else:
+        if best is not None and apart is not None:
+            # Never in experiment 125's 640 arenas (4 tags) nor with experiment 129's 6 to 10, but silent it would
+            # hide a world that breaks issue 35's rule (the world audit).
+            print(f"note: arena {seed}: no draw of {foods} tags had them out of each other's sight, kept the last one "
+                  f"1.5 m apart", file=sys.stderr)
     if best is None:
         raise ValueError(f"no {foods} places for tags in the flat")
     centres = centres - start

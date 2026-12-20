@@ -89,7 +89,10 @@ START[1, 1] = 4.0
 START[2, 2] = 2.0
 START[4, 3] = -1.0
 PARAMETERS = START.size + 1
-TAG_LIMIT = 4
+# The memory's slots for tags (the plates it remembers): tags past the last share it. 12: room for a flat with a charger
+# per 12 m² of rooms (10 in flat 5; the world audit, experiment 129). The network senses only the nearest plate and how
+# many it knows (KNOWN_SCALE), so with 4 chargers it acts as with 4 slots.
+TAG_LIMIT = 12
 # The reflex's network: REFLEX_HIDDEN recurrent units unless its run says otherwise (evolve's --hidden, saved in the
 # run's args.json); a brain from before that has its number read from how many params it has (see layout).
 REFLEX_HIDDEN = 8

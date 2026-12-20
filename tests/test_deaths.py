@@ -25,7 +25,7 @@ def test_aim_takes_the_nearest_plate_held_lit_and_counts_the_mapped_walls_its_ow
     for y in np.arange(-fast_reflex.EXTENT + 0.05, fast_reflex.EXTENT, fast_reflex.CELL):
         grid[fast_reflex.cell(0.5, y)[0]] = fast_reflex.LIMIT
     docks = np.array([[1.0, 0.0], [-1.0, 0.8], [-2.0, -2.0], [2.0, 2.0]])
-    food = np.zeros((fast_reflex.TAG_LIMIT, 3))
+    food = np.zeros((len(docks), 3))
     food[:, :2] = docks
     # Plate 1, the nearest, is held dark till 50 s; plate 3 is unknown.
     snap = {"time": 10.0, "pos": np.array([-1.0, 0.0]), "grid": grid, "food": food,

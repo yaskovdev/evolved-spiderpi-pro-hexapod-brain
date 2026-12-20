@@ -556,6 +556,29 @@ def test_plates_known_sense_shows_the_plates_its_memory_knows_and_grows_in_silen
     assert np.array_equal(commands[0], commands[1])
 
 
+def test_memory_keeps_each_of_ten_plates_apart():
+    # Experiment 129: a flat may have a charger per 12 m² of rooms, up to 10, and the memory a slot for each
+    # (planner2d.TAG_LIMIT; tags past the last share it), the compiled step reading them from its arrays.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.random.default_rng(0).normal(0, 0.5, planner2d.reflex_size(True, True, hidden=hidden, near=True,
+                                                                            sleep=True))
+    agent = planner2d.make_reflex(model, params[None], 1, args.life, hidden=hidden)
+    angle = np.linspace(0, 2 * np.pi, 10, endpoint=False)
+    out = np.stack([np.cos(angle), np.sin(angle)], -1)
+    # It knows plates 0 to 5 from the start, and sees tag 9 straight ahead, 1 m off.
+    agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+           "reading": [2.0], "battery": [0.9], "seen": [True], "bearing": [0.0], "distance": [1.0], "which": [9],
+           "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "vanishes": False, "asleep": [0.0],
+           "charging": [0.0], "known": [[True] * 6 + [False] * 4],
+           "truth": {"dock": 2 * out[None], "normals": -out[None]}})
+    assert agent.known[0].tolist() == [True] * 6 + [False] * 3 + [True] + [False] * (planner2d.TAG_LIMIT - 10)
+    assert np.allclose(agent.food[0, 3, :2], 2 * out[3]) and np.allclose(agent.food[0, 5, :2], 2 * out[5])
+    assert agent.food[0, 9, 0] < 1.0
+
+
 def test_charged_sense_holds_a_charge_since_lying_down_and_grows_in_silently():
     # Experiment 126: the waiting teacher stays on a plate that has charged it since it lay down (fast_reflex.teach's
     # state[9]), so the pupil senses that (CHARGED_INPUTS, its last input, after the plates known) from the first

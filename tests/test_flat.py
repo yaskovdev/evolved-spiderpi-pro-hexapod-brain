@@ -26,3 +26,12 @@ def test_every_tag_is_seen_from_its_plate():
         seen, _, _, which = forage2d.camera(discs, np.repeat(tags, foods, 0), np.repeat(normals, foods, 0),
                                             np.zeros((n * foods, foods), bool), never_missed)
         assert seen.all() and (which == np.tile(np.arange(foods), n)).all(), path
+
+
+def test_a_flat_that_cannot_keep_its_tags_out_of_sight_says_so(capsys):
+    # The world audit (experiment 129): with apart, a flat whose every draw has a tag in another's sight keeps the
+    # last one; it used to say nothing.
+    from spider import flat
+    _, tags, _, _ = flat.arena(flat.load("worlds/flat.json"), 2000000, 4, apart=lambda tags, normals: True)
+    assert len(tags) == 4
+    assert "note: arena 2000000: no draw of 4 tags had them out of each other's sight" in capsys.readouterr().err

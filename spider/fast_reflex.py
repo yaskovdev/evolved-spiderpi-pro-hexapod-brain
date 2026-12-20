@@ -515,8 +515,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise). surface (n x
     GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces). goal (n x 2) takes
     the frontier each robot went for (NaN: none; spider.map_diag). since (n): whether its plate has charged it since
-    it lay down, kept from decision to decision (with flags[17] its last input)."""
+    it lay down, kept from decision to decision (with flags[17] its last input). The memory's tag slots are food's
+    (planner2d.TAG_LIMIT): read from its shape, as numba's cache keeps a constant imported from another file as it was
+    when compiled (a change there does not renew this file's cache)."""
     n = len(pos)
+    tags = food.shape[1]
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
     for r in prange(n):
@@ -606,7 +609,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if which[r] >= 0:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             angle = hd + bearing[r]
-            k = min(which[r], TAG_LIMIT - 1)
+            k = min(which[r], tags - 1)
             food[r, k, 0] = ex + distance[r] * math.cos(angle) + approach * normal[r, 0]
             food[r, k, 1] = ey + distance[r] * math.sin(angle) + approach * normal[r, 1]
             food[r, k, 2] = math.atan2(-normal[r, 1], -normal[r, 0])
@@ -614,7 +617,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             until[r, k] = 0.0
             misses[r, k] = 0.0
         nearest, best = 0, np.inf
-        for k in range(TAG_LIMIT):
+        for k in range(tags):
             d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2) if known[r, k] else 1e3
             if d < best:
                 nearest, best = k, d
@@ -647,7 +650,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # So too below flags[13] thousandths once its memory knows flags[14] plates (--dark-fed: the teacher exploring
         # fed goes back to a plate as it gets hungry, rather than lying down where it is; experiment 121).
         count = 0
-        for k in range(TAG_LIMIT):
+        for k in range(tags):
             if known[r, k]:
                 count += 1
         hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
@@ -655,7 +658,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         for dark in range(2 if hungry else 1):
             if best < np.inf:
                 break
-            for k in range(TAG_LIMIT):
+            for k in range(tags):
                 if known[r, k] and (until[r, k] <= now or dark == 1):
                     d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
                     if d < best:
@@ -757,7 +760,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # The plates its memory knows, lit or dark (planner2d.KNOWN_INPUTS): the network has the input if it has more
         # than the senses above.
         plates = 0.0
-        for k in range(TAG_LIMIT):
+        for k in range(tags):
             if known[r, k]:
                 plates += 1.0
         with_plates = inputs > 17 + 4 * frontier + 3 * with_path + 5 * with_near + 2 * with_sleep + flags[17]

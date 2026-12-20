@@ -539,7 +539,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
-    as touching it; foods: how many tags (on different walls, at most 4); heat: the servos warm up and can overheat
+    as touching it; foods: how many tags (in the square arena on different walls, at most 4; in a flat any, a slot each
+    in the planners' memory up to planner2d.TAG_LIMIT); heat: the servos warm up and can overheat
     (True or "guess": the guessed heat, "measured": the robot's; the episodes then last HEAT_SECONDS unless seconds
     says otherwise); life: how long the battery lasts standing (s); remove: (time, tags): those tags are taken
     away for good at that time (s); block: (time, tags), a barrier (see barrier) goes up at that time between
@@ -551,7 +552,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
     larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching; stats, a
-    dict if given, gets each episode's seconds touching ("contact", brains x seeds); standoff: the food out in the
+    dict if given, gets each episode's seconds touching ("contact", brains x seeds; asleep too) and those of them up and
+    awake ("contact_awake": lying, its servos released, it rubs nothing; the world audit); standoff: the food out in the
     room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
     can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
@@ -695,6 +697,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     alive = np.ones(n, bool)
     lived = np.zeros(n)
     contact = np.zeros(n)
+    contact_awake = np.zeros(n)
     hits = np.zeros(n)
     blows = np.zeros(n)
     stopped = np.zeros(n, bool)
@@ -850,6 +853,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             discs.heading = np.where(dead, heading, discs.heading)
         bumped |= touched
         contact += touched * DT
+        contact_awake += (touched & ~dead) * DT
         blow = ~dead & ~stopped & (discs.impact >= 0)
         hits += np.where(blow, (discs.impact / world2d.FORWARD) ** 2, 0.0)
         blows += blow & (discs.impact >= HIT_SPEED)
@@ -895,6 +899,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                           explore)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
+        stats["contact_awake"] = contact_awake.reshape(b, s)
         stats["hits"] = hits.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
         if energy:
@@ -1075,7 +1080,7 @@ def main():
                    help="every episode (or this share of them) with its own sonar, speeds and lag")
     e.add_argument("--regrow", type=float, default=REGROW, help="how long a tag eaten is gone (s)")
     e.add_argument("--margin", type=float, default=0.0, help="closer than that to anything (m) counts as touching")
-    e.add_argument("--foods", type=int, default=FOODS, help="how many tags (at most 4)")
+    e.add_argument("--foods", type=int, default=FOODS, help="how many tags (at most 4 in the square arena)")
     e.add_argument("--init", help="start from this brain: a forager, or a wanderer (spider/world2d.py)")
     e.add_argument("--heat", nargs="?", const="guess", default=False, choices=("guess", "measured"),
                    help="the servos warm up and can overheat; the brain feels it (guessed or measured on the robot)")
