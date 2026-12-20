@@ -508,6 +508,30 @@ def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
     assert deep[c + 7:c + 10, c].all() and not deep[c + 11:].any()
 
 
+def test_occlude_known_looks_past_the_wall_only_over_what_the_map_knows():
+    # Experiment 140: the look 0.5 m past a wall looked at the next room's floor too, whose unlooked rest then no
+    # longer bordered the floor held free, so a room behind a doorway went unexplored. A wall two cells thick 0.6 m
+    # ahead: with known, past its first cell the look goes on over the cells the map knows (the wall's, then the floor
+    # held free behind it) and stops at the first it knows nothing of, looked at.
+    from spider.fast_reflex import BLOCKS, CELL, EXTENT, GRID, LIMIT, look
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+
+    def looked(free_behind, known):
+        g = np.zeros((GRID, GRID))
+        g[c + 6:c + 8, :] = LIMIT
+        g[c + 8:c + 8 + free_behind, :] = -1.0
+        seen = np.zeros(GRID * GRID)
+        look(g.ravel(), seen, np.zeros(BLOCKS * BLOCKS), at(c) + 0.02, at(c), 0.0, True, 10, known)
+        return seen.reshape(GRID, GRID)
+
+    assert looked(0, False)[c + 9:c + 11, c].all()
+    blind = looked(0, True)
+    assert blind[c + 6:c + 9, c].all() and not blind[c + 9:].any()
+    free = looked(2, True)
+    assert free[c + 6:c + 11, c].all() and not free[c + 11:].any()
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

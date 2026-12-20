@@ -119,9 +119,10 @@ def centres_of(mask):
 
 def floor_of(brain, k):
     """The reflex brain k's map by kind (each the centres, m, of its cells): free and looked at, free and not, the
-    cells it holds an obstacle may be in (above 0, not above OBSTACLE), and the frontier as fast_reflex.reach with free
-    (--frontier-free) may find it: not looked at, in a block less than UNLOOKED looked at (or given up), no obstacle,
-    and free or beside a free cell (reach's way goes on only from those)."""
+    cells it holds an obstacle may be in (above 0, not above OBSTACLE), those looked at that it knows nothing of
+    (blind: the look passed a wall, which --occlude-depth makes it do, experiment 140), and the frontier as
+    fast_reflex.reach with free (--frontier-free) may find it: not looked at, in a block less than UNLOOKED looked at
+    (or given up), no obstacle, and free or beside a free cell (reach's way goes on only from those)."""
     n, block = fast_reflex.GRID, planner2d.BLOCK
     g, looked = np.asarray(brain.grid[k], float).reshape(n, n), np.asarray(brain.looked[k], float).reshape(n, n)
     if hasattr(brain, "counts"):
@@ -137,7 +138,8 @@ def floor_of(brain, k):
     open_block = np.repeat(np.repeat(counts < planner2d.UNLOOKED * block * block, block, 0), block, 1)
     frontier = (looked == 0) & open_block & (g <= planner2d.OBSTACLE) & beside
     return {"looked": centres_of((free & (looked > 0)).ravel()), "unlooked": centres_of((free & (looked == 0)).ravel()),
-            "maybe": centres_of(((g > 0) & (g <= planner2d.OBSTACLE)).ravel()), "frontier": centres_of(frontier.ravel())}
+            "maybe": centres_of(((g > 0) & (g <= planner2d.OBSTACLE)).ravel()),
+            "blind": centres_of(((g == 0) & (looked > 0)).ravel()), "frontier": centres_of(frontier.ravel())}
 
 
 def diagnose(args):
@@ -178,7 +180,8 @@ def diagnose(args):
         print(f"the map: {len(cells)} occupied cells; from the nearest true surface: " + bands(cells))
     if floor is not None:
         print(f"the map's free cells: {len(floor['looked'])} looked at, {len(floor['unlooked'])} not; "
-              f"{len(floor['maybe'])} that may hold an obstacle; {len(floor['frontier'])} frontier cells"
+              f"{len(floor['maybe'])} that may hold an obstacle; {len(floor['blind'])} unknown cells looked at; "
+              f"{len(floor['frontier'])} frontier cells"
               + (": from the nearest true surface " + bands(floor["frontier"]) if len(floor["frontier"]) else ""))
     last = decision(brain, k) if brain is not None and hasattr(brain, "sensed") else None
     if last is not None:
@@ -200,7 +203,8 @@ def diagnose(args):
 
 def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None, floor=None):
     """The PNG: the true posts (grey), the map's occupied cells (red) and, with floor (floor_of), its free cells looked
-    at (pale blue) and not (yellow), those that may hold an obstacle (pink) and the frontier (orange squares)."""
+    at (pale blue) and not (yellow), those that may hold an obstacle (pink), the unknown ones looked at (lavender) and
+    the frontier (orange squares)."""
     lo, hi = np.min(centres - radii[:, None], axis=0) - 0.2, np.max(centres + radii[:, None], axis=0) + 0.2
     if last is not None and last["target"] is not None:
         lo, hi = np.minimum(lo, np.array(last["target"]) - 0.3), np.maximum(hi, np.array(last["target"]) + 0.3)
@@ -213,7 +217,7 @@ def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None,
         (x, y), rr = xy(c), r * scale
         d.ellipse([x - rr, y - rr, x + rr, y + rr], fill="#bbbbbb")
     h = fast_reflex.CELL * scale / 2
-    for kind, colour in (("looked", "#bbdefb"), ("unlooked", "#fff176"), ("maybe", "#f8bbd0")):
+    for kind, colour in (("looked", "#bbdefb"), ("unlooked", "#fff176"), ("maybe", "#f8bbd0"), ("blind", "#d1c4e9")):
         for c in floor[kind] if floor is not None else ():
             x, y = xy(c)
             d.rectangle([x - h, y - h, x + h, y + h], fill=colour)

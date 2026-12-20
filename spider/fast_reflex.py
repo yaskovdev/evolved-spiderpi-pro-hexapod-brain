@@ -266,13 +266,16 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
 
 
 @njit(cache=True)
-def look(g, looked, counts, ex, ey, hd, occlude, depth):
+def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False):
     """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to REACH, mark the
     cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
     map g holds as an obstacle, else it passes walls into the next room; with depth too, it goes on depth steps
     (CELL / 2 each) past that cell first (--occlude-depth, experiment 139): the far half of a block on a wall, which
     the ray stopping at the wall's first cell never looks at, kept it frontier until the explorer walked up to it, one
-    such walk per 0.4 m of wall (experiment 138)."""
+    such walk per 0.4 m of wall (experiment 138). With known too (--occlude-known), past that cell it goes on only
+    over cells the map knows (an obstacle's, one that may hold one, or free) and stops at the first it knows nothing
+    of, looked at: depth alone looked at the next room's floor behind the wall too, whose unlooked rest then no longer
+    bordered the floor held free, and a room behind a doorway, with its plates, went unexplored (experiment 140)."""
     for ray in range(7):
         a = hd - FIELD + ray * (2 * FIELD / 6)
         stop = -1
@@ -282,6 +285,8 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth):
             if inside and looked[k] == 0:
                 looked[k] = 1.0
                 counts[(k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
+            if known and stop >= 0 and (not inside or g[k] == 0.0):
+                break
             if occlude and stop < 0 and inside and g[k] > OBSTACLE:
                 stop = q + depth
             if 0 <= stop <= q:
@@ -729,8 +734,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         near, far, gx, gy = 0, np.inf, 0.0, 0.0
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
-            # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2.
-            look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18])
+            # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2; flags[19]: --occlude-known.
+            look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1)
             # With flags[12] (--frontier-turn) a block's distance counts flags[12] thousandths of a metre more a
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
@@ -910,7 +915,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0):
+                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -945,7 +950,8 @@ class FastReflex:
         get up made then (see teach; --teach-hold-rise; 0: none). free: with reach, the way to the frontier goes on
         only from cells the map holds free (see reach; planner2d's --frontier-free; experiment 137). depth: with
         occlude, how far (m) the look goes on past the first cell the map holds as an obstacle (see look; planner2d's
-        --occlude-depth; experiment 139; 0: it stops there)."""
+        --occlude-depth; experiment 139; 0: it stops there). known: with depth, past that cell the look goes on only
+        over cells the map knows, to the first it knows nothing of (see look; planner2d's --occlude-known)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -954,6 +960,9 @@ class FastReflex:
         if depth < 0 or (depth > 0 and not occlude):
             raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
                              f"least 0, not {depth}")
+        if known and depth <= 0:
+            raise ValueError("the look past a wall over the cells the map knows (--occlude-known) is the look that "
+                             "goes on past the wall's (--occlude-depth above 0)")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -995,7 +1004,7 @@ class FastReflex:
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
-                               int(reach) + int(free), int(charged), round(depth / (CELL / 2))], np.int64)
+                               int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
