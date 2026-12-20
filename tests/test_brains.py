@@ -131,6 +131,10 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
         assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
     awake = sum(step["aim"] == "frontier" and step["asleep"] == "0" for step in steps)
     assert f"trace: {awake} decisions awake went for the frontier" in done.stdout
+    done = subprocess.run([sys.executable, "-m", "spider.trace_plot", "aims", "worlds/flat.json", "2000001",
+                           str(trace)], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert f", frontier {awake}, " in done.stdout and f"each: [{awake}]" in done.stdout
 
 
 def test_film_counts_the_blows_as_score_does():
