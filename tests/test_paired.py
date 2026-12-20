@@ -41,6 +41,18 @@ def test_paired_takes_files_joined_with_plus_as_one_arm_their_mean_on_the_arenas
                                               "(0.300 against 0.000), better on 2, worse on 0; lived -450 s")
 
 
+def test_paired_cells_pairs_each_cell_both_arms_ran_then_averages_over_the_cells(tmp_path, capsys):
+    head = "world\tseed\tfitness\tlived\n"
+    for cell, fitness, lived in (("home", (0.2, 0.4), (1800, 600)), ("2", (-0.1, 0.1), (1800, 1800))):
+        (tmp_path / f"a-{cell}.tsv").write_text(head + "nominal\t1\t0\t1800\nnominal\t2\t0\t1800\n")
+        (tmp_path / f"b-{cell}.tsv").write_text(head + "".join(f"nominal\t{s}\t{f}\t{t}\n"
+                                                                for s, f, t in zip((1, 2), fitness, lived)))
+    (tmp_path / "a-4.tsv").write_text(head + "nominal\t1\t9\t1800\nnominal\t2\t9\t1800\n")
+    paired.main(["--cells", str(tmp_path / "a-{}.tsv"), str(tmp_path / "b-{}.tsv")])
+    # Cells home +0.3 ± 0.1 and 2 +0.0 ± 0.1: their mean, the error sqrt(0.1² + 0.1²) / 2; flat 4 has no b.
+    assert capsys.readouterr().out.splitlines() == [
+        "nominal b-{} - a-{} over 2 cells, 4 arenas: fitness +0.150 ± 0.071, cells won 1, lost 0; lived -300 ± 300 s",
+        "    2 +0.000 ± 0.100, home +0.300 ± 0.100*"]
 def test_score_parts_takes_the_error_over_all_the_parts_arenas_from_their_tables(tmp_path, capsys):
     head = "world\tseed\tfitness\tlived\n"
     for part, (first, a, b) in enumerate(((1, 1.0, 2.0), (3, 3.0, 6.0))):

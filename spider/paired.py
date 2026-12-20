@@ -3,12 +3,19 @@ arenas both ran, the mean difference with its paired error, and the arenas it di
 
     python -m spider.paired runs/exp94/teacher-home.tsv runs/exp94/teacher-cone-home.tsv
     python -m spider.paired runs/exp111/U3.tsv runs/exp113/PU-s1.tsv+runs/exp113/PU-s2.tsv+runs/exp113/PU-s3.tsv
+    python -m spider.paired --cells runs/exp120/exp120-X0U3W-{}-s7200.tsv runs/exp122/exp122-X0U3WK-{}-s7200.tsv
 
 Files NAME-K.tsv of one directory are parts K of arm NAME (see group), so an arm's parts are joined. Files joined with
 + are one arm, their mean arena by arena (the seeds of one brain, say). Pairing takes out how hard each arena is, most
 of a score's spread. Compare runs split alike (score's --episodes and --first): the noise comes from one generator per
 batch of arenas, so only then is it the same.
+
+With --cells each file names a cell's table with {} (flat and k: home-k0, 1-k05, ...): the arms are paired per arena in
+each cell all of them ran, then averaged over the cells, the error the cells' errors combined (their arenas are apart),
+with the cells each arm won and lost by twice their error.
 """
+import argparse
+import glob
 import re
 import sys
 from collections import Counter
@@ -60,6 +67,14 @@ def read(path):
             for cells in (line.split("\t") for line in lines[1:])}
 
 
+def table(given):
+    """One arm's {(world, seed): {column: value}}: a file, or files joined with + (their mean arena by arena on the
+    arenas all of them ran)."""
+    tables = [read(p) for p in given.split("+")]
+    keys = sorted(set.intersection(*map(set, tables)))
+    return {k: {column: float(np.mean([t[k][column] for t in tables])) for column in tables[0][k]} for k in keys}
+
+
 def load(paths):
     """{arm: {(world, seed): {column: value}}}, the arms in the order given (see group). Files joined with + are one
     arm, their mean arena by arena on the arenas all of them ran (the seeds of one brain, say)."""
@@ -69,19 +84,76 @@ def load(paths):
     arms = {}
     for given in paths:
         if "+" in given:
-            files = [Path(p) for p in given.split("+")]
-            tables = [read(p) for p in files]
-            keys = sorted(set.intersection(*map(set, tables)))
-            arms[f"{files[0].stem} (mean of {len(files)})"] = {
-                k: {column: float(np.mean([t[k][column] for t in tables])) for column in tables[0][k]} for k in keys}
+            files = given.split("+")
+            arms[f"{Path(files[0]).stem} (mean of {len(files)})"] = table(given)
         elif arm_of[Path(given)] not in arms:
             arm = arm_of[Path(given)]
             arms[arm] = {k: row for path in groups[arm] for k, row in read(path).items()}
     return arms
 
 
-def main(paths=None):
-    arms = load(paths or sys.argv[1:])
+def cells(patterns):
+    """{cell: [each arm's path]} for paths with {} where the cell goes: the cells whose files all arms have."""
+    first = patterns[0].split("+")[0]
+    if any(part.count("{}") != 1 for pattern in patterns for part in pattern.split("+")):
+        sys.exit("--cells: every file needs one {} where the cell goes")
+    head, tail = first.split("{}")
+    found = sorted(p[len(head):len(p) - len(tail)] for p in glob.glob(glob.escape(head) + "*" + glob.escape(tail)))
+    return {c: [p.replace("{}", c) for p in patterns] for c in found
+            if all(Path(f.replace("{}", c)).exists() for p in patterns for f in p.split("+"))}
+
+
+SECONDS = ("lived", "touched", "awake", "asleep")
+
+
+def by_cells(patterns, columns):
+    """Per world, each arm against the first, paired per arena in each cell, then over the cells."""
+    found = cells(patterns)
+    if not found:
+        sys.exit("--cells: no cell has every arm's files")
+    names = [Path(p.split("+")[0]).stem + (f" (mean of {p.count('+') + 1})" if "+" in p else "") for p in patterns]
+    tables = {c: [table(p) for p in paths] for c, paths in found.items()}
+    for world in ("nominal", "robust"):
+        for i in range(1, len(patterns)):
+            per, arenas = {}, 0
+            for c, (base, arm) in ((c, (t[0], t[i])) for c, t in tables.items()):
+                keys = [k for k in base if k[0] == world and k in arm]
+                if len(keys) < 2:
+                    continue
+                arenas += len(keys)
+                d = {col: np.array([arm[k][col] - base[k][col] for k in keys]) for col in columns}
+                per[c] = {col: (v.mean(), v.std(ddof=1) / np.sqrt(v.size)) for col, v in d.items()}
+            if not per:
+                continue
+            parts = []
+            for col in columns:
+                m = np.mean([v[col][0] for v in per.values()])
+                e = np.sqrt(np.sum([v[col][1] ** 2 for v in per.values()])) / len(per)
+                if col in SECONDS:
+                    parts.append(f"{col} {m:+.0f} ± {e:.0f} s")
+                else:
+                    parts.append(f"{col} {m:+.3f} ± {e:.3f}")
+                if col == columns[0]:
+                    won = sum(v[col][0] > 2 * v[col][1] for v in per.values())
+                    lost = sum(v[col][0] < -2 * v[col][1] for v in per.values())
+                    parts[-1] += f", cells won {won}, lost {lost}"
+            print(f"{world:7s} {names[i]} - {names[0]} over {len(per)} cells, {arenas} arenas: " + "; ".join(parts))
+            print("    " + ", ".join(f"{c} {v[columns[0]][0]:+.3f} ± {v[columns[0]][1]:.3f}"
+                                     + ("*" if abs(v[columns[0]][0]) > 2 * v[columns[0]][1] else "")
+                                     for c, v in per.items()))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("tables", nargs="+", help="the arms' tables, the first the one the others are paired against")
+    p.add_argument("--cells", action="store_true", help="the tables name a cell with {}: pair per cell, then over them")
+    p.add_argument("--columns", default="fitness,lived",
+                   help="with --cells, the columns to pair, comma-separated: the first counts the cells won and lost")
+    args = p.parse_args(argv)
+    if args.cells:
+        by_cells(args.tables, args.columns.split(","))
+        return
+    arms = load(args.tables)
     names = list(arms)
     base = arms[names[0]]
     for world in ("nominal", "robust"):
