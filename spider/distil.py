@@ -65,7 +65,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
         pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                            rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
                            occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)),
-                           charged=bool(getattr(args, "sense_charged", False)))
+                           charged=bool(getattr(args, "sense_charged", False)),
+                           depth=float(getattr(args, "occlude_depth", 0.0) or 0.0))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -221,6 +222,9 @@ def main():
     p.add_argument("--occlude", action="store_true", default=None,
                    help="the camera's look stops at what the map holds as an obstacle (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's)")
+    p.add_argument("--occlude-depth", type=float,
+                   help="with --occlude: the look goes on this many metres past the first obstacle (the digest "
+                        "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")
     p.add_argument("--camera-walls", action="store_true", default=None,
                    help="the camera also gives how far the walls are across its field, put in the map (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")

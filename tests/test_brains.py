@@ -487,6 +487,27 @@ def test_frontier_free_goes_through_no_gap_the_map_has_no_evidence_of():
     assert frontier(door=True, free=True) > at(c + 6)
 
 
+def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
+    # Experiment 138: the occluded look stopped at a wall's first cell, so the far half of a block on the wall stayed
+    # unlooked, frontier until the explorer walked up to it. A wall across the map 0.6 m ahead: the look passes it
+    # without occlude, stops at it with occlude, and with a depth of 0.3 m (6 steps) goes on that far past it.
+    from spider.fast_reflex import BLOCKS, CELL, EXTENT, GRID, LIMIT, look
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+
+    def looked(occlude, depth):
+        g = np.zeros((GRID, GRID))
+        g[c + 6, :] = LIMIT
+        seen = np.zeros(GRID * GRID)
+        look(g.ravel(), seen, np.zeros(BLOCKS * BLOCKS), at(c) + 0.02, at(c), 0.0, occlude, depth)
+        return seen.reshape(GRID, GRID)
+
+    assert looked(False, 0)[c + 15, c] == 1
+    assert looked(True, 0)[c + 6, c] == 1 and not looked(True, 0)[c + 7:].any()
+    deep = looked(True, 6)
+    assert deep[c + 7:c + 10, c].all() and not deep[c + 11:].any()
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

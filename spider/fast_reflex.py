@@ -265,6 +265,29 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
     return found
 
 
+@njit(cache=True)
+def look(g, looked, counts, ex, ey, hd, occlude, depth):
+    """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to REACH, mark the
+    cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
+    map g holds as an obstacle, else it passes walls into the next room; with depth too, it goes on depth steps
+    (CELL / 2 each) past that cell first (--occlude-depth, experiment 139): the far half of a block on a wall, which
+    the ray stopping at the wall's first cell never looks at, kept it frontier until the explorer walked up to it, one
+    such walk per 0.4 m of wall (experiment 138)."""
+    for ray in range(7):
+        a = hd - FIELD + ray * (2 * FIELD / 6)
+        stop = -1
+        for q in range(CAMERA_STEPS):
+            d = q * (CELL / 2)
+            k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
+            if inside and looked[k] == 0:
+                looked[k] = 1.0
+                counts[(k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
+            if occlude and stop < 0 and inside and g[k] > OBSTACLE:
+                stop = q + depth
+            if 0 <= stop <= q:
+                break
+
+
 @njit(cache=True, parallel=True)
 def paths(grid, pos, heading, goal, has):
     """path_inputs for every robot (for planner2d.Reflex)."""
@@ -706,16 +729,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         near, far, gx, gy = 0, np.inf, 0.0, 0.0
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
-            for ray in range(7):
-                a = hd - FIELD + ray * (2 * FIELD / 6)
-                for q in range(CAMERA_STEPS):
-                    d = q * (CELL / 2)
-                    k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
-                    if inside and looked[r, k] == 0:
-                        looked[r, k] = 1.0
-                        counts[r, (k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
-                    if flags[3] == 1 and inside and grid[r, k] > OBSTACLE:
-                        break
+            # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2.
+            look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18])
             # With flags[12] (--frontier-turn) a block's distance counts flags[12] thousandths of a metre more a
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
@@ -895,7 +910,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False, reach=False, charged=False, hold=0, free=False):
+                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -928,12 +943,17 @@ class FastReflex:
         down, its last input (planner2d.CHARGED_INPUTS: its params' number does not say so; planner2d's
         --sense-charged). hold: with tutor, for how many decisions after a charge stops the teacher holds its call to
         get up made then (see teach; --teach-hold-rise; 0: none). free: with reach, the way to the frontier goes on
-        only from cells the map holds free (see reach; planner2d's --frontier-free; experiment 137)."""
+        only from cells the map holds free (see reach; planner2d's --frontier-free; experiment 137). depth: with
+        occlude, how far (m) the look goes on past the first cell the map holds as an obstacle (see look; planner2d's
+        --occlude-depth; experiment 139; 0: it stops there)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
             raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
                              "(--frontier-reach)")
+        if depth < 0 or (depth > 0 and not occlude):
+            raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
+                             f"least 0, not {depth}")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -975,7 +995,7 @@ class FastReflex:
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
-                               int(reach) + int(free), int(charged)], np.int64)
+                               int(reach) + int(free), int(charged), round(depth / (CELL / 2))], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
