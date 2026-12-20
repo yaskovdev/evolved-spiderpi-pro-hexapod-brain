@@ -28,3 +28,18 @@ def test_graft_memory_refuses_a_brain_whose_memory_does_not_forget(tmp_path):
     with pytest.raises(SystemExit):
         graft_memory.main([str(brain(tmp_path / "pupil", 1.0, forgetting=False)),
                            str(brain(tmp_path / "teacher", 2.0)), str(tmp_path / "out")])
+
+
+def test_graft_memory_sets_the_first_wait_and_its_factor(tmp_path):
+    pupil, teacher = brain(tmp_path / "pupil", 1.0), brain(tmp_path / "teacher", 2.0)
+    graft_memory.main([str(pupil), str(tmp_path / "set"), "--hold", "900", "--factor", "1.2"])
+    graft_memory.main([str(pupil), str(teacher), str(tmp_path / "factor"), "--factor", "1.5"])
+    with np.load(tmp_path / "set" / "champion.npz") as got:
+        regrow, growth = graft_memory.memory(got["params"])
+        assert (got["params"][:-2] == 1.0).all()
+        assert regrow * np.exp(growth) == pytest.approx(900) and np.exp(growth) == pytest.approx(1.2)
+    regrow, growth = graft_memory.memory(np.load(tmp_path / "factor" / "champion.npz")["params"])
+    first = 60 * np.logaddexp(0.0, 2.0) * np.exp(2.0)
+    assert regrow * np.exp(growth) == pytest.approx(first) and np.exp(growth) == pytest.approx(1.5)
+    with pytest.raises(SystemExit):
+        graft_memory.main([str(pupil), str(tmp_path / "nothing")])
