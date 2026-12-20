@@ -41,10 +41,15 @@ def chosen(patterns, skip):
     return list(dict.fromkeys(take)), list(dict.fromkeys(left))
 
 
+def windows_home():
+    """The Windows home, seen from WSL: where scp from the Mac puts files and takes them from."""
+    home = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], capture_output=True, text=True).stdout.strip()
+    return Path(subprocess.run(["wslpath", home], capture_output=True, text=True).stdout.strip())
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent.parent)
-    home = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], capture_output=True, text=True).stdout.strip()
-    out = Path(subprocess.run(["wslpath", home], capture_output=True, text=True).stdout.strip()) / "spider-fetch.tgz"
+    out = windows_home() / "spider-fetch.tgz"
     out.unlink(missing_ok=True)
     status = subprocess.run([str(Path.home() / ".local/bin/pueue"), "status", "--json"], capture_output=True, text=True)
     take, left = chosen(sys.argv[1:], being_written(json.loads(status.stdout)["tasks"]))
