@@ -118,12 +118,19 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert sum(int(step["blows"]) for step in steps) == float(row["blows"])
     assert float(steps[-1]["battery"]) == pytest.approx(float(row["end"]), abs=1e-4)
     assert float(steps[-1]["offspring"]) == pytest.approx(float(row["offspring"]), abs=1e-4)
+    # What its way went for (issue 55): the frontier, then the plate it found, where it ends.
+    aims = [step["aim"] for step in steps]
+    assert aims[0] == "frontier" and aims[-1] == "plate" and set(aims) <= {"none", "plate", "dark", "frontier"}
+    end = steps[-1]
+    assert math.dist((float(end["x"]), float(end["y"])), (float(end["aim_x"]), float(end["aim_y"]))) < 0.2
     # Its figures (spider.trace_plot), the map with the meals at the arena's plates.
     for command in (["panels", str(tmp_path / "panels.png"), str(trace), "--seconds", "120"],
                     ["map", str(tmp_path / "map.png"), "worlds/flat.json", "2000001", str(trace)]):
         done = subprocess.run([sys.executable, "-m", "spider.trace_plot", *command], cwd=ROOT, env=env,
                               capture_output=True, text=True)
         assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
+    awake = sum(step["aim"] == "frontier" and step["asleep"] == "0" for step in steps)
+    assert f"trace: {awake} decisions awake went for the frontier" in done.stdout
 
 
 def test_film_counts_the_blows_as_score_does():

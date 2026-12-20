@@ -3,12 +3,14 @@
     python -m spider.trace_plot panels OUT.png A.csv B.csv ...   battery, offspring and each plate's stock over time,
                                                                  two panels a row, and a summary of each trace printed
     python -m spider.trace_plot map OUT.png FLATS SEED A.csv ... the traces' tracks on the flat's map, with the plates
-                                                                 (numbered as in the trace) and the start
+                                                                 (numbered as in the trace), the start and the
+                                                                 frontier places they went for awake (crosses)
 
 A panel's title and the summary say where the time and the energy went: meals, the battery and offspring at the end,
 what the plates wasted while full (and after the robot first charged at each) and what they hold at the end. map takes
 the arena the traces were filmed in as film did (SPIDER_FLAT and the seed; --foods and --apart as the film's) and warns
-if their meals are not at its plates. panels needs matplotlib."""
+if their meals are not at its plates, and prints how many of a trace's decisions awake went for a frontier place
+outside the flat or in a wall or fixture (with a trace's aims, film --trace since issue 55). Both need matplotlib."""
 import argparse
 import csv
 import sys
@@ -18,14 +20,19 @@ import numpy as np
 
 
 def load(path):
-    """A trace as arrays: t, battery, offspring, asleep, charging, meals, stock (decisions x plates), dark, x, y."""
+    """A trace as arrays: t, battery, offspring, asleep, charging, meals, stock (decisions x plates), dark, x, y and,
+    if it has them, aim (what the way went for: plate, dark, frontier, none) and aim_xy (decisions x 2; NaN: none)."""
     rows = list(csv.DictReader(open(path)))
     col = lambda k: np.array([float(r[k]) for r in rows])
     plates = sorted((k for k in rows[0] if k.startswith("stock")), key=lambda k: int(k[5:]))
     stock = np.stack([col(k) for k in plates], 1) if plates else np.zeros((len(rows), 0))
     dark = np.array([[c == "1" for c in r["dark"]] for r in rows])
-    return dict(t=col("t"), battery=col("battery"), offspring=col("offspring"), asleep=col("asleep") > 0,
-                charging=col("charging") > 0, meals=col("meals"), stock=stock, dark=dark, x=col("x"), y=col("y"))
+    d = dict(t=col("t"), battery=col("battery"), offspring=col("offspring"), asleep=col("asleep") > 0,
+             charging=col("charging") > 0, meals=col("meals"), stock=stock, dark=dark, x=col("x"), y=col("y"))
+    if "aim" in rows[0]:
+        d["aim"] = np.array([r["aim"] for r in rows])
+        d["aim_xy"] = np.array([[float(r["aim_x"] or "nan"), float(r["aim_y"] or "nan")] for r in rows])
+    return d
 
 
 def summary(d, reserve):
@@ -141,6 +148,17 @@ def track_map(out, flats, seed, paths, foods, apart):
         if far.any():
             print(f"warning: {Path(path).stem} starts {far.sum()} of its {len(meals)} charges more than 0.3 m from "
                   f"every plate: not the film's flat, seed, foods or apart?", file=sys.stderr)
+        if "aim" in d:
+            frontier = (d["aim"] == "frontier") & ~d["asleep"]
+            aims = start + flip * d["aim_xy"][frontier]
+            spots = np.unique(np.round(aims, 2), axis=0)
+            for q in spots:
+                x, y = at(*q)
+                pen.line((x - 4, y - 4, x + 4, y + 4), fill=colour, width=2)
+                pen.line((x - 4, y + 4, x + 4, y - 4), fill=colour, width=2)
+            outside, solid = places_in(f, aims)
+            print(f"{Path(path).stem}: {frontier.sum()} decisions awake went for the frontier, at {len(spots)} "
+                  f"places; {outside.sum()} of them outside the flat, {solid.sum()} in a wall or fixture")
     for k, q in enumerate(plates):
         x, y = at(*q)
         pen.ellipse((x - 9, y - 9, x + 9, y + 9), outline=(0, 0, 0), width=3)
@@ -156,6 +174,18 @@ def track_map(out, flats, seed, paths, foods, apart):
         pen.text((x0 + 38, y0), Path(path).stem, fill=(255, 255, 255))
     image.save(out)
     print(out, "start", np.round(start, 2).tolist(), "plates", np.round(plates, 2).tolist())
+
+
+def places_in(f, points):
+    """Which points (n x 2, the flat's frame) lie outside the flat's outline, and which in its walls or fixtures."""
+    from matplotlib.path import Path as Polygon
+
+    outside = ~Polygon(f["outline"]).contains_points(points)
+    boxes = np.array(f["walls"] + [x["box"] for x in f["fixtures"]], float).reshape(-1, 4)
+    p = points[:, None]
+    solid = ((p[..., 0] >= boxes[:, 0]) & (p[..., 0] <= boxes[:, 2]) & (p[..., 1] >= boxes[:, 1])
+             & (p[..., 1] <= boxes[:, 3])).any(axis=1) & ~outside
+    return outside, solid
 
 
 def main():

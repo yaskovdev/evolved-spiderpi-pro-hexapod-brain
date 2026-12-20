@@ -508,12 +508,18 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
     return move
 
 
+# What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry)
+# or the frontier.
+AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER = 0, 1, 2, 3
+AIMS = ("none", "plate", "dark", "frontier")  # their names (planner2d.write_trace)
+
+
 @njit(cache=True, parallel=True)
 def step(now, pos, heading, temperature, overheated, reading, battery_now, seen, bearing, distance, which, normal,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -525,7 +531,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise). surface (n x
     GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces). goal (n x 2) takes
     the frontier each robot went for (NaN: none; spider.map_diag). since (n): whether its plate has charged it since
-    it lay down, kept from decision to decision (with flags[17] its last input)."""
+    it lay down, kept from decision to decision (with flags[17] its last input). aim (n x 3) takes where each robot's
+    way goes and why (AIM_*; NaN: nowhere): the way input's target, which the digest teacher follows (planner2d film's
+    --trace)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -730,6 +738,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
         goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
+        if any_food > 0:
+            aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
+            aim[r, 2] = AIM_PLATE if until[r, nearest] <= now else AIM_DARK
+        elif far < np.inf:
+            aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_FRONTIER
+        else:
+            aim[r, 0], aim[r, 1], aim[r, 2] = np.nan, np.nan, AIM_NONE
         stopped = 1.0 - overheated[r]
         teacher = rule_set.shape[1] > 0
         if teacher:
@@ -954,6 +969,7 @@ class FastReflex:
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
         self.goal = np.full((n, 2), np.nan)
+        self.aim = np.tile([np.nan, np.nan, AIM_NONE], (n, 1))
         self.tutor = tutor_state(n, explore, until, fed, fed_until, wait, hold) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
@@ -987,6 +1003,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since)
+             self.goal, self.since, self.aim)
         self.flags[:2] = 1
         return self.command.copy()
