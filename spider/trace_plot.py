@@ -166,9 +166,10 @@ def track_map(out, flats, seed, paths, foods, apart):
     x, y = at(*start)
     pen.line((x - 8, y, x + 8, y), fill=(0, 0, 0), width=2)
     pen.line((x, y - 8, x, y + 8), fill=(0, 0, 0), width=2)
-    # The legend, at the bottom right (outside the floor in the home flat).
+    # The legend, at the bottom right (outside the floor in the home flat), as wide as its longest name.
+    wide = 48 + max(pen.textlength(Path(path).stem) for path in paths)
     for i, (colour, path) in enumerate(zip(COLOURS, paths)):
-        x0, y0 = image.size[0] - 230, image.size[1] - 22 * (len(paths) - i) - 32
+        x0, y0 = image.size[0] - wide, image.size[1] - 22 * (len(paths) - i) - 32
         pen.rectangle((x0 - 6, y0 - 4, image.size[0] - 4, y0 + 18), fill=(60, 60, 60))
         pen.line((x0, y0 + 7, x0 + 30, y0 + 7), fill=colour, width=4)
         pen.text((x0 + 38, y0), Path(path).stem, fill=(255, 255, 255))
