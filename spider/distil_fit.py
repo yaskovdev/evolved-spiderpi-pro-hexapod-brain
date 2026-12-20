@@ -17,7 +17,8 @@ the teacher's calls to get up while the robot lies (by kind: as a charge stops, 
 most --teach-wait's or above it, before any charge) and how often the driver got up within each, how long it lay on
 after the ones it missed; the teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the
 driver lay down; the driver's lie-downs where the teacher stays up and its rises where the teacher lies on; its
-lie-downs with no charge before it got up again; its deaths.
+lie-downs with no charge before it got up again; its time lying and getting up (it senses itself asleep then too, but
+its commands are not obeyed: it lies only till it first asks to get up); its deaths.
 
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
@@ -88,6 +89,18 @@ RISES = ("as a charge stops", "after a charge, battery at most the wait", "after
 LIES = ("on its plate", "elsewhere")
 
 
+def lying(asleep, lies):
+    """Whether the robot lies, each decision (robots x decisions): it senses itself asleep also while it gets up
+    (forage2d's wake s after it asks to, its commands then not obeyed), so in each spell asleep it lies till the first
+    decision it asks to get up (lies False), and gets up after it."""
+    out = asleep.copy()
+    for r, s, e in spells(asleep):
+        up = np.flatnonzero(~lies[r, s:e])
+        if len(up):
+            out[r, s + up[0] + 1:e] = False
+    return out
+
+
 def events(x, y, m, out, at_sleep, teacher_drives, wait):
     """The driver's (the teacher's, else the pupil's) lying down and getting up as events, each an episode's mean over
     the robots (see the module's --events). wait: the battery above which the teacher waits on a plate that has
@@ -100,25 +113,27 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
     food, dist, battery = x[..., 8] > 0, 4.0 * x[..., 9], x[..., 2]
     told = y[..., 3] > 0
     lies = told if teacher_drives else out[..., 3] > 0
+    down = lying(asleep, lies)
     was = np.concatenate([np.zeros((n, 1), bool), charging[:, :-1]], 1)
-    stops = asleep & was & ~charging
-    got = {"lie-downs": (awake & lies).sum() / n, "rises": (asleep & ~lies).sum() / n,
+    stops = down & was & ~charging
+    got = {"lie-downs": (awake & lies).sum() / n, "rises": (down & ~lies).sum() / n,
            "meals": (charging & ~was).sum() / n, "stops": stops.sum() / n,
-           "dry": sum(not charging[r, s:e].any() for r, s, e in spells(asleep)) / n,
+           "dry": sum(not charging[r, s:e].any() for r, s, e in spells(down)) / n,
            "awake": awake.sum() * world2d.DECIDE / n, "charging": charging.sum() * world2d.DECIDE / n,
-           "after": (asleep & ~charging & charged).sum() * world2d.DECIDE / n,
-           "before": (asleep & ~charging & ~charged).sum() * world2d.DECIDE / n,
+           "after": (down & ~charging & charged).sum() * world2d.DECIDE / n,
+           "before": (down & ~charging & ~charged).sum() * world2d.DECIDE / n,
+           "getting up": (asleep & ~down).sum() * world2d.DECIDE / n,
            "lie-downs where it stays up": (awake & lies & ~told).sum() / n,
            "  near its plate": (awake & lies & ~told & food & (dist < fast_reflex.NEAR_DOCK)).sum() / n,
-           "rises where it lies on": (asleep & ~lies & told).sum() / n,
+           "rises where it lies on": (down & ~lies & told).sum() / n,
            "died": (~m[:, -1]).sum(), "died asleep": sum(asleep[r, np.flatnonzero(m[r])[-1]]
                                                          for r in np.flatnonzero(~m[:, -1] & m.any(1)))}
     calls = {kind: [] for kind in RISES}
-    for r, s, e in spells(asleep & ~told):
+    for r, s, e in spells(down & ~told):
         kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait)]
         rose = (~lies[r, s:e]).any()
-        # Missed: it lay on after the call ended, till it got up (or died, or the episode ended).
-        calls[kind].append((rose, 0 if rose else np.argmax(np.append(~asleep[r, e:], True)) * world2d.DECIDE))
+        # Missed: it lay on after the call ended, till it asked to get up (or died, or the episode ended).
+        calls[kind].append((rose, 0 if rose else np.argmax(np.append(~down[r, e:], True)) * world2d.DECIDE))
     got["rise"] = calls
     calls = {kind: [] for kind in LIES}
     for r, s, e in spells(awake & told):
@@ -131,8 +146,9 @@ def show(name, got, n):
     """Prints events' counts."""
     print(f"  {name:<14} an episode: {got['lie-downs']:.2f} lie-downs ({got['dry']:.2f} with no charge before it got "
           f"up), {got['rises']:.2f} rises, {got['meals']:.2f} meals, {got['stops']:.2f} charges stopped; awake "
-          f"{got['awake']:.0f} s, asleep charging {got['charging']:.0f} s, after a charge {got['after']:.0f} s, before "
-          f"any {got['before']:.0f} s; died {got['died']} of {n} ({got['died asleep']} asleep)", flush=True)
+          f"{got['awake']:.0f} s, lying charging {got['charging']:.0f} s, after a charge {got['after']:.0f} s, before "
+          f"any {got['before']:.0f} s, getting up {got['getting up']:.0f} s; died {got['died']} of {n} "
+          f"({got['died asleep']} asleep)", flush=True)
     for kind, calls in got["rise"].items():
         a = np.array(calls, float).reshape(-1, 2)
         missed = a[a[:, 0] == 0]
