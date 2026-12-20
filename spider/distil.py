@@ -215,6 +215,9 @@ def main():
     p.add_argument("--frontier-reach", action="store_true", default=None,
                    help="the frontier is the unlooked cell cheapest to walk to (the digest teacher's and the pupil's, "
                         "recorded for its scores; planner2d evolve's)")
+    p.add_argument("--frontier-free", action="store_true", default=None,
+                   help="walked to over the floor the map holds free (the digest teacher's and the pupil's, recorded "
+                        "for its scores; planner2d evolve's)")
     p.add_argument("--camera-walls", action="store_true", default=None,
                    help="the camera also gives how far the walls are across its field, put in the map (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")

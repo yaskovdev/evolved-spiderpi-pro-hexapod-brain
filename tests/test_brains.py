@@ -455,6 +455,34 @@ def test_frontier_reach_finds_the_unlooked_floor_it_can_walk_to():
     assert frontier(door=False, pocket=False) is None
 
 
+def test_frontier_free_goes_through_no_gap_the_map_has_no_evidence_of():
+    # Experiment 136: the frontier along the way led out of the flat through gaps in walls not yet mapped, which the
+    # camera's look passes. Everything looked on the robot's side of a wall across the map, nothing beyond, a gap in
+    # the wall 1 m ahead: held unknown, the way through it finds the far side, but with free (--frontier-free) it goes
+    # on only from the floor the map holds free, so finds nothing; a door the camera saw the free floor through leads
+    # through.
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, INFLATE, LIMIT, reach
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+
+    def frontier(door, free):
+        g = np.zeros((GRID, GRID))
+        g[:c + 6, :] = -1.0
+        g[c + 6, :] = LIMIT
+        g[c + 6, c - 5:c + 6] = -1.0 if door else 0.0
+        if door:
+            g[c + 7:c + 20, c - 5:c + 6] = -1.0
+        looked = np.zeros((GRID, GRID))
+        looked[:c + 7, :] = 1.0
+        counts = looked.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        found = reach(g.ravel(), looked.ravel(), counts, at(c), at(c), 0.0, 1.0, INFLATE, 1.0, free)
+        return at(found // GRID) if found >= 0 else None
+
+    assert frontier(door=False, free=False) > at(c + 6)
+    assert frontier(door=False, free=True) is None
+    assert frontier(door=True, free=True) > at(c + 6)
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

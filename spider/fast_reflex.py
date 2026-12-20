@@ -206,14 +206,18 @@ def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown):
 
 
 @njit(cache=True)
-def reach(g, looked, counts, px, py, hd, turn, r, unknown):
+def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
     """The frontier along the way (--frontier-reach, issue 55): of the cells not looked at in blocks less than UNLOOKED
     looked at, the one cheapest to walk to from (px, py) over the map g (one robot's grid), as an index into g (-1:
     none can be reached). Its cost: the way's (path's, in metres: unknown and near cells as there) plus turn metres a
     radian off the heading hd. The way never enters a cell the map holds as an obstacle, nor cuts a corner between
     two, except within the body's radius of where it stands (it stands there, so that is free); so blocks behind a
     mapped wall or inside a mapped fixture are not frontier, whereas the nearest as the crow flies may lie there. A
-    cell nearer than the body's radius is no frontier: the camera, ahead of the body, cannot look at it."""
+    cell nearer than the body's radius is no frontier: the camera, ahead of the body, cannot look at it. With free
+    (--frontier-free, experiment 137) the way goes on only from cells the map holds free (below 0), but within the
+    body's radius: the frontier cell, which may be unknown, borders the free floor seen, as Yamauchi's (1997), and a
+    gap the map has no evidence of in a wall not yet mapped (which the camera's look, unlike its range, passes)
+    leads nowhere, as outside the flat."""
     start, _ = cell(px, py)
     si, sj = start // GRID, start % GRID
     body = int(math.ceil(RADIUS / CELL))
@@ -237,6 +241,8 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown):
             total = c * CELL + turn * abs(wrap(math.atan2(y - py, x - px) - hd))
             if total < best:
                 best, found = total, u
+        if free and g[u] >= 0.0 and (ui - si) ** 2 + (uj - sj) ** 2 > body * body:
+            continue
         for di in range(-1, 2):
             for dj in range(-1, 2):
                 vi, vj = ui + di, uj + dj
@@ -714,10 +720,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
             # cheapest to walk to (reach), not the nearest block as the crow flies, which may lie behind a wall or
-            # outside the flat; the target (gx, gy) is then that cell, else the block's centre.
-            if flags[16] == 1:
+            # outside the flat; the target (gx, gy) is then that cell, else the block's centre. flags[16] 2
+            # (--frontier-free): walked to over the floor the map holds free.
+            if flags[16] >= 1:
                 found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                              float(flags[10]))
+                              float(flags[10]), flags[16] == 2)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -888,7 +895,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False, reach=False, charged=False, hold=0):
+                 keep_relight=False, reach=False, charged=False, hold=0, free=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -920,9 +927,13 @@ class FastReflex:
         --frontier-reach; issue 55). charged: the network also senses whether its plate has charged it since it lay
         down, its last input (planner2d.CHARGED_INPUTS: its params' number does not say so; planner2d's
         --sense-charged). hold: with tutor, for how many decisions after a charge stops the teacher holds its call to
-        get up made then (see teach; --teach-hold-rise; 0: none)."""
+        get up made then (see teach; --teach-hold-rise; 0: none). free: with reach, the way to the frontier goes on
+        only from cells the map holds free (see reach; planner2d's --frontier-free; experiment 137)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
+        if free and not reach:
+            raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
+                             "(--frontier-reach)")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -964,7 +975,7 @@ class FastReflex:
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
-                               int(reach), int(charged)], np.int64)
+                               int(reach) + int(free), int(charged)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))

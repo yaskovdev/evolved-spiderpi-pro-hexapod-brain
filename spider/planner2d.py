@@ -717,13 +717,14 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        keep_relight=bool(getattr(args, "keep_relight", False)),
                        reach=bool(getattr(args, "frontier_reach", False)),
                        charged=bool(getattr(args, "sense_charged", False)),
-                       hold=int(getattr(args, "teach_hold_rise", 0) or 0))
+                       hold=int(getattr(args, "teach_hold_rise", 0) or 0),
+                       free=bool(getattr(args, "frontier_free", False)))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                keep_relight=False, reach=False, charged=False, hold=0):
+                keep_relight=False, reach=False, charged=False, hold=0, free=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -753,8 +754,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     cell cheapest to walk to over the map, not the nearest block as the crow flies (fast_reflex.reach, issue 55; only
     the compiled one). charged: its params sense the charge since it lay down (CHARGED_INPUTS; only the compiled
     one). hold: with teach, for how many decisions after a charge stops the teacher holds its call to get up made
-    then (fast_reflex.teach; experiment 131; 0: none)."""
-    way = {"unknown": unknown, "turn": turn, "reach": reach}
+    then (fast_reflex.teach; experiment 131; 0: none). free: with reach, the way to the frontier goes on only from
+    cells the map holds free (fast_reflex.reach; experiment 137; only the compiled one)."""
+    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -810,7 +812,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
-    if reach:
+    if reach or free:
         raise NotImplementedError("the frontier along the way (--frontier-reach) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
     if charged:
@@ -875,7 +877,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("the way's margin (--way-margin) is only the reflex's")
     if agent is None and (getattr(args, "unknown_cost", 1) or 1) != 1 and kind not in ("reflex", "hand"):
         raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the reflex's")
-    if agent is None and getattr(args, "frontier_reach", False) and kind not in ("reflex", "hand"):
+    if agent is None and (getattr(args, "frontier_reach", False) or getattr(args, "frontier_free", False)) \
+            and kind not in ("reflex", "hand"):
         raise NotImplementedError("the frontier along the way (--frontier-reach) is only the reflex's")
     if agent is not None:
         planner = agent
@@ -963,7 +966,7 @@ def evolve(args):
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                              ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                              ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
-                             ("touch_awake", False)):
+                             ("touch_awake", False), ("frontier_free", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1097,7 +1100,7 @@ def settings(brain, args):
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                          ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                          ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
-                         ("touch_awake", False)):
+                         ("touch_awake", False), ("frontier_free", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1451,6 +1454,10 @@ def main():
                         "prices (--unknown-cost, --way-margin), rather than the nearest block as the crow flies, which "
                         "may lie behind a mapped wall, inside a fixture or outside the flat (fast_reflex.reach; "
                         "issue 55)")
+    e.add_argument("--frontier-free", action="store_true",
+                   help="reflex, with --frontier-reach: the way to the frontier goes on only from cells its map holds "
+                        "free, so the frontier borders the free floor seen (Yamauchi's) and no gap in a wall not yet "
+                        "mapped leads to it, as outside the flat (fast_reflex.reach; experiment 137)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1629,6 +1636,9 @@ def main():
         s.add_argument("--frontier-reach", action="store_true", default=None,
                        help="reflex: the frontier is the unlooked cell cheapest to walk to (evolve's --frontier-reach; "
                             "default: the run's)")
+        s.add_argument("--frontier-free", action="store_true", default=None,
+                       help="reflex: walked to over the floor its map holds free (evolve's --frontier-free; default: "
+                            "the run's)")
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")
