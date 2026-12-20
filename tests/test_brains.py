@@ -455,12 +455,12 @@ def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_slee
                "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
         return agent.until[0, 0] > t
 
-    def reflex(wish, emptied):
+    def reflex(wish, emptied, keep=False):
         # A network whose fourth output (sleep) is its bias alone: wish > 0 asks to sleep, < 0 to get up.
         params = np.zeros((1, size))
         params[0, hidden * (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
                             + planner2d.NEAR_INPUTS + planner2d.SLEEP_INPUTS + hidden) + 3 * (hidden + 1)] = wish
-        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, emptied=emptied)
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, emptied=emptied, keep_relight=keep)
 
     def held(wish, emptied):
         agent = reflex(wish, emptied)
@@ -469,6 +469,13 @@ def test_dark_when_emptied_holds_a_plate_dark_once_its_charge_stops_under_a_slee
     assert held(5.0, True) == ([False, False, True, True], 1.0)
     assert held(5.0, False) == ([False] * 4, 0.0)
     assert held(-5.0, True) == ([False] * 4, 0.0)
+    # With keep_relight (experiment 121) too, a charge that stops on a plate held dark (it relit under the robot, its
+    # tag unseen) starts the wait again from its end: the charge shows the plate was lit.
+    agent = reflex(5.0, True, keep=True)
+    for t, c in enumerate([1, 1, 0, 1, 1, 0]):
+        lie(agent, t, c)
+    wait = agent.regrow[0] * np.exp(agent.growth[0])
+    assert wait > 3 and agent.misses[0, 0] == 1 and np.isclose(agent.until[0, 0], 5 + wait)
 
 
 def test_plates_known_sense_shows_the_plates_its_memory_knows_and_grows_in_silently():

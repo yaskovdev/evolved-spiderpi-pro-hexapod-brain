@@ -581,8 +581,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             misses[r, nearest] = 0.0
         # With flags[15] (--keep-relight), a plate found dark while the memory already holds it dark keeps the relight
         # it expects: else every decision lying on it, facing its tag, starts that wait again, and a robot that leaves
-        # a plate it waited on holds it dark for a whole wait more (experiment 121's check).
-        if ate or ((there or emptied) and (flags[15] == 0 or until[r, nearest] <= now)):
+        # a plate it waited on holds it dark for a whole wait more (experiment 121's check). A charge that stops still
+        # starts the wait from its end: the plate was lit.
+        if ate or emptied or (there and (flags[15] == 0 or until[r, nearest] <= now)):
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
         battery[r] = battery_now[r]
         # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) and no plate it
@@ -816,7 +817,7 @@ class FastReflex:
         dark_fed: (battery, plates): below that battery, once the memory knows that many plates, the senses show the
         plates it holds dark too (see step; None: never; planner2d's --dark-fed). keep_relight: a plate found dark
         while the memory already holds it dark keeps the relight the memory expects, rather than starting the wait
-        again (see step; planner2d's --keep-relight)."""
+        again; a charge that stops still starts it (see step; planner2d's --keep-relight)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
