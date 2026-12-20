@@ -1639,6 +1639,9 @@ def main():
         s.add_argument("--frontier-free", action="store_true", default=None,
                        help="reflex: walked to over the floor its map holds free (evolve's --frontier-free; default: "
                             "the run's)")
+        s.add_argument("--occlude", action="store_true", default=None,
+                       help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
+                            "(evolve's --occlude; default: the run's)")
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")
