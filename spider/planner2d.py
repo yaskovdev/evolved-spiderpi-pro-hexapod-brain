@@ -716,13 +716,14 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        dark_fed=getattr(args, "dark_fed", None),
                        keep_relight=bool(getattr(args, "keep_relight", False)),
                        reach=bool(getattr(args, "frontier_reach", False)),
-                       charged=bool(getattr(args, "sense_charged", False)))
+                       charged=bool(getattr(args, "sense_charged", False)),
+                       hold=int(getattr(args, "teach_hold_rise", 0) or 0))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                keep_relight=False, reach=False, charged=False):
+                keep_relight=False, reach=False, charged=False, hold=0):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -751,7 +752,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     wait again (fast_reflex.step; experiment 121's check; only the compiled one). reach: the frontier is the unlooked
     cell cheapest to walk to over the map, not the nearest block as the crow flies (fast_reflex.reach, issue 55; only
     the compiled one). charged: its params sense the charge since it lay down (CHARGED_INPUTS; only the compiled
-    one)."""
+    one). hold: with teach, for how many decisions after a charge stops the teacher holds its call to get up made
+    then (fast_reflex.teach; experiment 131; 0: none)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach}
     if margin is not None:
         way["margin"] = margin
@@ -766,7 +768,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
                           until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed,
-                          keep_relight=keep_relight, charged=charged, **way)
+                          keep_relight=keep_relight, charged=charged, hold=hold, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -1646,6 +1648,10 @@ def main():
                        help="with --teach: the battery above which the teacher, asleep on a plate that charged it, "
                             "waits for it to relight, getting up only as a charge stops (default: never; "
                             "fast_reflex.teach)")
+        s.add_argument("--teach-hold-rise", type=int, default=None, metavar="DECISIONS",
+                       help="with --teach-wait: the teacher holds its call to get up, made as a charge stops, for that "
+                            "many decisions more while the robot lies; it acts the same (the robot gets up meanwhile), "
+                            "but teaches a pupil those decisions as the stop (fast_reflex.teach; experiment 131)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 

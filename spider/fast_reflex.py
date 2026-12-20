@@ -359,8 +359,10 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # network's input if it has planner2d.KNOWN_INPUTS, else read from the memory) and how many it must know to stop
 # exploring (--teach-explore-until; inf: never stops); a second such battery and number, to explore fed too
 # (--teach-explore-fed; experiment 120); the battery above which it waits on a plate for it to relight (above 1: never;
-# --teach-wait), whether its plate has charged it since it lay down and whether it was charging at the last decision.
-TUTOR = 11
+# --teach-wait), whether its plate has charged it since it lay down and whether it was charging at the last decision;
+# for how many decisions after a charge stops it holds its call to get up made then (--teach-hold-rise; experiment 131)
+# and how many of those are left.
+TUTOR = 13
 NEVER = 2.0
 FORWARD, SIDE, TURN, DECIDE = world2d.FORWARD, world2d.SIDE, world2d.TURN, world2d.DECIDE
 # It lies down within ON_PLATE (m) of a plate's centre facing its tag within FACE_OK (rad; the memory then counts the
@@ -407,7 +409,10 @@ def teach(x, at_path, at_sleep, state, out):
     (--teach-explore-fed: exploring fed once the first rule has stopped). With its battery above state[8]
     (--teach-wait), asleep on a plate that has charged it since it lay down, it gets up (to eat elsewhere or explore)
     only as a charge stops; else it waits there for the plate to relight, as the pupil of experiment 113 learnt to
-    (experiment 117's traces)."""
+    (experiment 117's traces). With state[11] (--teach-hold-rise) it holds that call to get up, made as a charge stops,
+    for that many decisions more while the robot lies: driving, it acts the same (the robot gets up for two decisions,
+    its commands not obeyed), but those decisions are taught as the stop is, not as a wait, and a pupil that lay on a
+    little past the stop is told to get up (experiment 131)."""
     out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
     food = x[8] > 0
     roam = not food and x[17] > 0 and ((x[2] > state[3] and state[4] < state[5]) or
@@ -423,12 +428,16 @@ def teach(x, at_path, at_sleep, state, out):
         stopped = state[10] > 0 and not charging
         state[10] = 1.0 if charging else 0.0
         if charging:
-            state[9] = 1.0
-        wait = state[9] > 0 and not stopped and x[2] > state[8]
+            state[9], state[12] = 1.0, 0.0
+        held = state[12] > 0
+        state[12] = max(state[12] - 1.0, 0.0)
+        wait = state[9] > 0 and not stopped and not held and x[2] > state[8]
         if charging or state[0] < SETTLE or (not food and not roam) or (food and dist < ON_PLATE) or wait:
             out[3] = 1.0
+        elif stopped:
+            state[12] = state[11]
         return
-    state[0], state[9], state[10] = 0.0, 0.0, 0.0
+    state[0], state[9], state[10], state[12] = 0.0, 0.0, 0.0, 0.0
     if food:
         face = math.pi * x[12]
         if dist < ON_PLATE and abs(face) < FACE_OK:
@@ -450,7 +459,7 @@ def teach(x, at_path, at_sleep, state, out):
     head(math.atan2(x[at_path], x[at_path + 1]), x, out)
 
 
-def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None):
+def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0):
     """The digest teachers' state (n x TUTOR, see teach) as an episode starts; None: never, or never stops."""
     state = np.zeros((n, TUTOR))
     # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
@@ -460,6 +469,7 @@ def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None
     state[:, 6] = NEVER if fed is None else fed
     state[:, 7] = np.inf if fed_until is None else fed_until
     state[:, 8] = NEVER if wait is None else wait
+    state[:, 11] = hold
     return state
 
 
@@ -863,7 +873,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False, reach=False, charged=False):
+                 keep_relight=False, reach=False, charged=False, hold=0):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -894,7 +904,8 @@ class FastReflex:
         unlooked cell cheapest to walk to over the map, not the nearest block as the crow flies (see reach; planner2d's
         --frontier-reach; issue 55). charged: the network also senses whether its plate has charged it since it lay
         down, its last input (planner2d.CHARGED_INPUTS: its params' number does not say so; planner2d's
-        --sense-charged)."""
+        --sense-charged). hold: with tutor, for how many decisions after a charge stops the teacher holds its call to
+        get up made then (see teach; --teach-hold-rise; 0: none)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -943,7 +954,7 @@ class FastReflex:
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
         self.goal = np.full((n, 2), np.nan)
-        self.tutor = tutor_state(n, explore, until, fed, fed_until, wait) if tutor else np.zeros((n, 0))
+        self.tutor = tutor_state(n, explore, until, fed, fed_until, wait, hold) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")

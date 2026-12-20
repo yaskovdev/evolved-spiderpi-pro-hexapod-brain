@@ -269,6 +269,29 @@ def test_digest_teacher_waits_on_its_plate_for_it_to_relight():
     assert not sleeps(0.3, 0.9, 1.0)
 
 
+def test_digest_teacher_holds_its_call_to_get_up_as_a_charge_stops():
+    # Experiment 131: with --teach-hold-rise K the waiting teacher's call to get up for a plate lit elsewhere, made as a
+    # charge stops, holds for K decisions more while the robot still lies (getting up, or a pupil that lay on past the
+    # stop); without it, it waits from the next decision. A call to lie on as the charge stops is not held.
+    from spider.fast_reflex import teach, tutor_state
+
+    def calls(hold, lit, charging):
+        # Lying on its plate; lit: whether a plate 2 m away is held lit, each decision.
+        state, out, said = tutor_state(1, wait=0.3, hold=hold)[0], np.zeros(4), []
+        state[0] = 10.0
+        for food, charge in zip(lit, charging):
+            x = np.zeros(31)
+            x[2], x[8], x[9], x[11], x[29], x[30] = 0.9, food, food * 2.0 / 4, food, 1.0, charge
+            teach(x, 21, 29, state, out)
+            said.append(int(out[3]))
+        return said
+
+    charging = [1, 0, 0, 0, 0, 1, 1, 0, 0]
+    assert calls(0, [1] * 9, charging) == [1, -1, 1, 1, 1, 1, 1, -1, 1]
+    assert calls(2, [1] * 9, charging) == [1, -1, -1, -1, 1, 1, 1, -1, -1]
+    assert calls(2, [1, 0, 1], [1, 0, 0]) == calls(0, [1, 0, 1], [1, 0, 0]) == [1, 1, 1]
+
+
 def test_digest_teacher_explores_fed_until_it_knows_more_plates():
     # Experiment 120: X0U3 explores at any battery till it knows three plates; with --teach-explore-fed 0.8 and
     # --teach-explore-fed-until 4 it also explores while its battery is above 0.8 and it knows fewer than four.

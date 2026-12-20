@@ -14,11 +14,13 @@ charging inputs, as the teacher keeps it): a pupil with --sense-charged senses i
 
 With --events it also counts, for each driver, the lying down and getting up as events in an episode (experiment 131):
 the teacher's calls to get up while the robot lies (by kind: as a charge stops, after a charge with the battery at
-most --teach-wait's or above it, before any charge) and how often the driver got up within each, how long it lay on
-after the ones it missed; the teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the
-driver lay down; the driver's lie-downs where the teacher stays up and its rises where the teacher lies on; its
-lie-downs with no charge before it got up again; its time lying and getting up (it senses itself asleep then too, but
-its commands are not obeyed: it lies only till it first asks to get up); its deaths.
+most --teach-wait's or above it, before any charge) and how often the driver got up at the call's first decision,
+how long it lay on from it after the ones it got up late from (till it asked to get up, died or the episode ended:
+alike whether the call holds, --teach-hold-rise, or not); the teacher's calls to lie down while it is up (on its
+plate, elsewhere) and how often the driver lay down; the driver's lie-downs where the teacher stays up and its rises
+where the teacher lies on; its lie-downs with no charge before it got up again; its time lying and getting up (it
+senses itself asleep then too, but its commands are not obeyed: it lies only till it first asks to get up); its
+deaths.
 
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
@@ -131,9 +133,9 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
     calls = {kind: [] for kind in RISES}
     for r, s, e in spells(down & ~told):
         kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait)]
-        rose = (~lies[r, s:e]).any()
-        # Missed: it lay on after the call ended, till it asked to get up (or died, or the episode ended).
-        calls[kind].append((rose, 0 if rose else np.argmax(np.append(~down[r, e:], True)) * world2d.DECIDE))
+        # How long it lay on from the call's first decision, till it asked to get up (or died, or the episode ended).
+        late = np.argmax(np.append(~down[r, s:] | ~lies[r, s:], True))
+        calls[kind].append((late == 0, late * world2d.DECIDE))
     got["rise"] = calls
     calls = {kind: [] for kind in LIES}
     for r, s, e in spells(awake & told):
@@ -151,10 +153,10 @@ def show(name, got, n):
           f"({got['died asleep']} asleep)", flush=True)
     for kind, calls in got["rise"].items():
         a = np.array(calls, float).reshape(-1, 2)
-        missed = a[a[:, 0] == 0]
-        print(f"  {name:<14} the teacher gets up {kind:<41} {len(a) / n:6.2f} an episode: the driver too in "
-              f"{a[:, 0].mean() if len(a) else float('nan'):.3f}, missed {len(missed) / n:.2f} an episode, lying on "
-              f"{missed[:, 1].mean() if len(missed) else 0:.0f} s after each", flush=True)
+        late = a[a[:, 0] == 0]
+        print(f"  {name:<14} the teacher gets up {kind:<41} {len(a) / n:6.2f} an episode: the driver too at once in "
+              f"{a[:, 0].mean() if len(a) else float('nan'):.3f}, late {len(late) / n:.2f} an episode, lying on "
+              f"{late[:, 1].mean() if len(late) else 0:.0f} s after each", flush=True)
     for kind, calls in got["lie"].items():
         print(f"  {name:<14} the teacher lies down {kind:<14} {len(calls) / n:6.2f} an episode: the driver too in "
               f"{np.mean(calls) if calls else float('nan'):.3f}", flush=True)
