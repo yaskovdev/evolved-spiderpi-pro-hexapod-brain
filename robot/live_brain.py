@@ -10,9 +10,10 @@ places it (its normal from the tag's two upright edges, tag_camera.posed).
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
         [--seconds 900] [--battery 0.5] [--still] [--out live.jsonl]
 
-The brain's args.json (next to it) gives its world (life, pad, charge, heat). --still: the brain thinks but the robot
-stands (to check the camera and the map). Every decision goes as a JSON line into --out: the senses, the pose, the
-map's tags, the commands and the virtual state. Ctrl-C lays the robot down.
+The brain's args.json (next to it) gives its world (life, pad, charge, heat) and its reflex's settings
+(planner2d.reflex_of). --still: the brain thinks but the robot stands (to check the camera and the map). Every decision
+goes as a JSON line into --out: the senses, the pose, the map's tags, the commands and the virtual state. Ctrl-C lays
+the robot down.
 """
 import argparse
 import json
@@ -36,6 +37,11 @@ TRUST = 0.5
 # brain's own mixed commands of the first run (run1.jsonl; full commands alone, plan.jsonl, give forward 0.173 and
 # back 0.19), well below the flat world's (world2d: 0.235, 0.19, 0.088).
 FORWARD, BACK, SIDE = 0.150, 0.128, 0.070
+# A brain whose map learnt with the flat world's true walls cannot run here; nor does the robot give it these yet
+# (issue 56), so it runs without them.
+TRUTH = ("know_walls", "clean_map")
+MISSING = {"camera_walls": "the camera's wall ranges, which the robot does not send: its map takes the sonar alone",
+           "reserve": "chargers that run dry and go dark: here every plate charges without end"}
 
 
 class Body:
@@ -115,10 +121,16 @@ def main():
     heat = world.get("heat") or "guess"
     delay = forage2d.SIT if world.get("delay") is None else world["delay"]
     dock_out = world.get("dock_out") or forage2d.DOCK
+    truth = [key for key in TRUTH if world.get(key)]
+    if truth:
+        parser.error(f"the brain's map learnt with the flat world's true walls ({', '.join(truth)}), "
+                     "which the robot does not know")
+    for key, what in MISSING.items():
+        if world.get(key):
+            print(f"warning: the brain learnt with {what}", file=sys.stderr)
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
-    brain = planner2d.make_reflex(model, params, 1, life, hidden=world.get("hidden"),
-                                 occlude=bool(world.get("occlude")), charged=bool(world.get("sense_charged")))
+    brain = planner2d.reflex_of(model, params, 1, argparse.Namespace(**world))
 
     body = Body(args.robot, args.port)
     pose = Pose()
