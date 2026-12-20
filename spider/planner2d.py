@@ -897,6 +897,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         camera_measured=bool(getattr(args, "camera_measured", False)),
                         energy=getattr(args, "fitness", None) == "energy",
                         known=getattr(args, "know_chargers", None) or 0.0,
+                        area=getattr(args, "charger_area", None),
+                        touch_awake=bool(getattr(args, "touch_awake", False)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -944,7 +946,8 @@ def evolve(args):
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                              ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
-                             ("sense_charged", False), ("camera_measured", False)):
+                             ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
+                             ("touch_awake", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1018,7 +1021,7 @@ def evolve(args):
         if args.budget is not None:
             # A budget, not a fixed price: the price of touching rises while the population touches more than the
             # budget (s per episode) and falls while it touches less (a Lagrange multiplier, updated every generation).
-            touching = float(stats["contact"].mean())
+            touching = float(stats["contact_awake" if getattr(args, "touch_awake", False) else "contact"].mean())
             if args.price_control:
                 control, args.collision = control_price(control, touching, args.budget)
                 extra = f",{control[0]:.2f},{control[1]:.6f}"
@@ -1077,7 +1080,8 @@ def settings(brain, args):
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                          ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
-                         ("sense_charged", False), ("camera_measured", False)):
+                         ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
+                         ("touch_awake", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1152,12 +1156,13 @@ def score(args):
     seeds = list(range(first, first + args.episodes)) if args.episodes else TEST_SEEDS
     collision = forage2d.COLLISION if args.collision is None else args.collision
     energy = args.fitness == "energy"
+    touching = "a second touching up and awake" if getattr(args, "touch_awake", False) else "a second touching"
     if energy:
         rate = 60.0 / args.life
-        print(f"score: net energy (batteries) - {collision * rate:g} a second touching - {(args.hit or 0) * rate:g} a "
+        print(f"score: net energy (batteries) - {collision * rate:g} {touching} - {(args.hit or 0) * rate:g} a "
               f"blow at full speed (speed²)")
     else:
-        print(f"score: lived min - {collision:g} a second touching - {args.hit or 0:g} a blow at full speed (speed²)")
+        print(f"score: lived min - {collision:g} {touching} - {args.hit or 0:g} a blow at full speed (speed²)")
     for robust in (False, True):
         # In batches of arenas: a whole recorded track of 1024 arenas took 12 GB (900 s) to 27 GB (1800 s), and
         # several scores at once ran the Mac out of memory (a watchdog panic, 2026-12-12). The episodes' noise comes from
@@ -1357,6 +1362,9 @@ def main():
                         "instead of --price-step: meta-experiment 47")
     e.add_argument("--collision", type=float,
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life)")
+    e.add_argument("--touch-awake", action="store_true",
+                   help="only the touching while up and awake costs, not that lying or getting up: its servos "
+                        "released, the robot rubs nothing (experiment 129)")
     e.add_argument("--hit", type=float, default=0.0,
                    help="the score lost for a blow at full speed, less for a slower one as its energy (see forage2d.HIT_SPEED): experiment 62")
     e.add_argument("--collision-ramp", type=int,
@@ -1479,6 +1487,9 @@ def main():
     e.add_argument("--seed", type=int, default=1)
     e.add_argument("--life", type=float, default=300.0)
     e.add_argument("--foods", type=int, default=4)
+    e.add_argument("--charger-area", type=float,
+                   help="in a flat (SPIDER_FLAT): a charger per this many m² of its rooms, at least --foods "
+                        "(flat.chargers; 12: about the home's density in every flat, experiment 129)")
     e.add_argument("--regrow", type=float, default=30.0)
     e.add_argument("--margin", type=float, default=0.06)
     e.add_argument("--robust", type=float, default=0.5)
@@ -1515,6 +1526,9 @@ def main():
         s.add_argument("--model")
         s.add_argument("--life", type=float)
         s.add_argument("--foods", type=int)
+        s.add_argument("--charger-area", type=float,
+                       help="in a flat: a charger per this many m² of its rooms, at least --foods (flat.chargers; "
+                            "default: the run's)")
         s.add_argument("--regrow", type=float)
         s.add_argument("--margin", type=float)
         s.add_argument("--seconds", type=float)
@@ -1538,6 +1552,9 @@ def main():
         s.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
         s.add_argument("--collision", type=float, help="the score lost for every second touching (default: the run's, "
                                                                      "or forage2d.COLLISION with a budget)")
+        s.add_argument("--touch-awake", action="store_true", default=None,
+                       help="only the touching while up and awake costs, not that lying or getting up (default: the "
+                            "run's)")
         s.add_argument("--hit", type=float, help="the score lost for every blow (default: the run's)")
         s.add_argument("--sleep", action="store_true", default=None, help="charging only asleep (default: the run's)")
         s.add_argument("--delay", type=float, help="with --sleep: charging that long after lying down (s)")

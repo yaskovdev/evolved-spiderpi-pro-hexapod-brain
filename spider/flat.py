@@ -6,7 +6,8 @@ against the floor plan:
 With SPIDER_FLAT set to a flat's file (or several, see worlds), forage2d.world gives the flat instead of its square arenas (see arena): its
 walls, built-in fixtures and closed doors (the doors named in SPIDER_FLAT_CLOSED, comma-separated; the balcony's if
 unset) as rows of overlapping posts, which the sonar, the camera and the touching already know; the chargers on its
-walls, and the robot's start in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT).
+walls (as many as forage2d's foods, or with an area one per that many m² of its rooms: chargers), and the robot's start
+in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT).
 """
 import argparse
 import glob
@@ -219,16 +220,38 @@ def chosen(seed, count):
     return k, bool(count > 1 and rng.random() < 0.5)
 
 
-def worlds(paths, seeds, foods, apart=None):
+def chargers(flat, foods, area=None):
+    """How many chargers the flat has: foods, or with area one per area m² of its rooms (the balconies left out), at
+    least foods: with area 12 every flat about as dense as the home (11.7 m² a charger; the world audit, experiment
+    129)."""
+    if area is None:
+        return foods
+    rooms = sum(r["area"] for r in flat["rooms"] if not r["name"].startswith("balcony"))
+    return max(foods, int(np.floor(rooms / area + 0.5)))
+
+
+# Where worlds puts the tags a flat lacks when another in the batch has more (m along both axes): far beyond the
+# camera's reach and the plates, so none is ever seen, charged at, or the nearest to a meal (see present).
+ABSENT = 1000.0
+
+
+def present(tags):
+    """Which of worlds' tags (..., 2) are in their flat: the rest stand at ABSENT, padding."""
+    return np.abs(tags).max(axis=-1) < ABSENT / 2
+
+
+def worlds(paths, seeds, foods, apart=None, area=None):
     """Each seed's arena (arena) in one of the flats (paths, see files) at random, mirrored at random if there are
     several (with one, the flat is the test: as it is), as forage2d.world gives them: ((half, centres, radii), tags,
     normals), the posts padded with absent ones (radius 0) to the most. Turning a flat is not needed: the robot starts
-    facing any way."""
+    facing any way. Each flat has foods chargers, or with area its own count (chargers): the tags are then padded to
+    the most with absent ones at ABSENT (present tells them apart), and an arena's tags are those it would have alone."""
     flats = [load(f) for f in files(paths)]
+    counts = [chargers(f, foods, area) for f in flats]
     each = []
     for seed in seeds:
         k, mirrored = chosen(seed, len(flats))
-        (half, centres, radii), tags, normals, _ = arena(flats[k], seed, foods, apart=apart)
+        (half, centres, radii), tags, normals, _ = arena(flats[k], seed, counts[k], apart=apart)
         if mirrored:
             flip = np.array([-1.0, 1.0])
             centres, tags, normals = centres * flip, tags * flip, normals * flip
@@ -237,7 +260,10 @@ def worlds(paths, seeds, foods, apart=None):
     half = np.array([a[0][0] for a in each])
     centres = np.stack([np.pad(a[0][1], ((0, width - len(a[0][1])), (0, 0))) for a in each])
     radii = np.stack([np.pad(a[0][2], (0, width - len(a[0][2]))) for a in each])
-    return (half, centres, radii), np.stack([a[1] for a in each]), np.stack([a[2] for a in each])
+    most = max(len(a[1]) for a in each)
+    tags = np.stack([np.concatenate([a[1], np.full((most - len(a[1]), 2), ABSENT)]) for a in each])
+    normals = np.stack([np.concatenate([a[2], np.tile([1.0, 0.0], (most - len(a[2]), 1))]) for a in each])
+    return (half, centres, radii), tags, normals
 
 
 def boxes(flat, closed=None, wall=0.1):

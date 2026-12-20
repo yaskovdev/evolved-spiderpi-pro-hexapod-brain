@@ -138,16 +138,19 @@ def heat_level(temperature, heat=True):
     return (temperature - AMBIENT) / (hot_and_cooled(heat)[0] - AMBIENT)
 
 
-def world(seeds, foods=FOODS, apart=False):
+def world(seeds, foods=FOODS, apart=False, area=None):
     """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
     positions and the normals of their walls. With apart, no tag is in the camera's sight (REACH, SLANT) from another's
     plate (DOCK out), so that turning round at a dark charger finds no other (issue 35): the tags are drawn again until
     so, on different walls if that comes within APART_TRIES draws (not in about a tenth of the arenas, the smallest),
     else on any walls (two or more on one, far enough apart along it). With SPIDER_FLAT set, a flat's instead (see
-    spider/flat.py)."""
+    spider/flat.py), with area a charger per area m² of its rooms (at least foods; flat.chargers), the tags padded with
+    absent ones where flats differ (flat.present)."""
     if os.environ.get("SPIDER_FLAT"):
         from spider import flat
-        return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None)
+        return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None, area)
+    if area is not None:
+        raise ValueError("a charger per area of rooms (area) is a flat's: set SPIDER_FLAT")
     half, centres, radii = arenas(seeds)
     tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
     walls = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)], float)
@@ -535,7 +538,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False):
+        camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False, area=None,
+        touch_awake=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -595,6 +599,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     the chargers), "spent" (the drain), "offspring", "start" and "end" (the battery's), all in batteries.
     known: the agent knows each tag from the start with this chance, drawn for each arena, as a robot that has lived
     there would (where its plate is, not whether it is lit; experiment 90): it gets "known" (n x foods) every decision.
+    area (in a flat): a charger per area m² of the flat's rooms, at least foods (see world); where the batch's flats
+    have fewer than the most, the tags they lack are absent: never there, known, nor holding any charge (foods is then
+    the most). touch_awake: only the touching while up and awake costs (contact_awake), not that lying or getting up:
+    its servos released, the robot rubs nothing then (the world audit, experiment 129).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -614,7 +622,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     seconds = seconds or (HEAT_SECONDS if heat else SECONDS)
     if agent is None:
         w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
-    arena, tags, normals = world(seeds, foods, apart)
+    arena, tags, normals = world(seeds, foods, apart, area)
+    foods = tags.shape[1]
+    if area is not None:
+        if changing or any(x is not None for x in (remove, restore, move)):
+            raise ValueError("area pads the tags with absent ones, which changing, remove, restore and move would "
+                             "bring back")
+        from spider import flat
+        absent = ~flat.present(tags)
+    else:
+        absent = np.zeros(tags.shape[:2], bool)
     if grow != 1.0:
         arena, tags = (arena[0] * grow, arena[1] * grow, arena[2]), tags * grow
     if standoff:
@@ -670,10 +687,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     discs = (body or Discs)(seeds, b, robust, arena, margin, real)
     measured = CameraErrors(seeds, discs.half) if camera_walls and camera_measured else None
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
+    absent = np.tile(absent, (b, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
     start = battery.copy()
-    remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1))
+    remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1)) & ~absent
     # With energy: what the chargers gave, what the drain took, and what the battery could not hold (the offspring's).
     taken, spent, offspring = np.zeros(n), np.zeros(n), np.zeros(n)
     room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
@@ -683,12 +701,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     fast, slow = np.zeros(n), temperature - room
     lying = np.zeros(n, bool)
     overheated = np.zeros(n, bool)
-    gone = np.zeros((n, foods))
+    # An absent tag (area) is gone for good from the start.
+    gone = np.where(absent, np.inf, 0.0)
     # The chargers' reserves (with reserve): what each holds, how fast it refills and whether it has gone dark.
     dark = np.zeros((n, foods), bool)
     if reserve is not None:
-        stock = reserve * np.tile([np.random.default_rng([seed, 53]).uniform(*STOCKED, foods) for seed in seeds], (b, 1))
-        fill = reserve / np.tile([np.random.default_rng([seed, 59]).uniform(*refill, foods) for seed in seeds], (b, 1))
+        stock = reserve * np.tile([np.random.default_rng([seed, 53]).uniform(*STOCKED, foods) for seed in seeds],
+                                  (b, 1)) * ~absent
+        fill = reserve / np.tile([np.random.default_rng([seed, 59]).uniform(*refill, foods) for seed in seeds],
+                                 (b, 1)) * ~absent
         # The refill lost while a plate was full (all of it, and the part before the robot first charged there).
         wasted, wasted_before, eaten = np.zeros(n), np.zeros(n), np.zeros((n, foods), bool)
     darks = np.zeros(n)
@@ -817,9 +838,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
-                    score=energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
-                    fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit,
-                               meal, near, explore),
+                    score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, hits,
+                                    collision, hit, life) if energy else
+                    fitness_of(awake if sleep else lived, contact_awake if touch_awake else contact, hits, meals, close,
+                               visited, collision, hit, meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it,
                     # but for the plates of the tags it knows from the start (known). relit: the longest (s) a charger
                     # emptied stays dark (the slowest refill's REAPPEAR).
@@ -894,8 +916,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 if value is not None and (record != "light" or key not in ("centres", "radii", "charging", "offspring",
                                                                            "stock")):
                     track[key].append(np.array(value if keep is None else value[keep]).copy())
-    fitness = (energy_of(offspring, battery, start, contact, hits, collision, hit, life) if energy else
-               fitness_of(awake if sleep else lived, contact, hits, meals, close, visited, collision, hit, meal, near,
+    priced = contact_awake if touch_awake else contact
+    fitness = (energy_of(offspring, battery, start, priced, hits, collision, hit, life) if energy else
+               fitness_of(awake if sleep else lived, priced, hits, meals, close, visited, collision, hit, meal, near,
                           explore)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)

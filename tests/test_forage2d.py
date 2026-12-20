@@ -44,3 +44,49 @@ def test_touching_while_up_and_awake_is_counted_apart():
     assert (contact > 60).all() and (awake < 2).all()
     contact, awake = counted[False]
     assert (contact > 60).all() and (awake == contact).all()
+
+
+def test_touch_awake_charges_only_the_touching_up_and_awake():
+    # Lying at a wall costs nothing with touch_awake (experiment 129): the fitness gains just the price of the touching
+    # while lying or getting up, at energy's rate (60 / life of a battery a minute).
+    fitness, stats = {}, {}
+    for touch_awake in (False, True):
+        stats[touch_awake] = {}
+        fitness[touch_awake] = forage2d.run(
+            None, 0, [2000001, 2000002], agent=WalkThenStop(True), sleep=True, pad=0.15, seconds=120.0, life=600.0,
+            margin=0.06, collision=0.01, reserve=0.5, energy=True, touch_awake=touch_awake,
+            stats=stats[touch_awake]).ravel()
+    contact, awake = stats[False]["contact"].ravel(), stats[False]["contact_awake"].ravel()
+    assert (contact - awake > 60).all()
+    assert np.allclose(fitness[True] - fitness[False], 60.0 / 600.0 * 0.01 * (contact - awake))
+
+
+class Knowing(WalkThenStop):
+    """WalkThenStop pressing on, keeping what it is told it knows."""
+
+    def __init__(self):
+        super().__init__(False)
+        self.known = []
+
+    def __call__(self, o):
+        self.known.append(np.array(o["known"]))
+        return super().__call__(o)
+
+
+def test_the_tags_a_flat_lacks_are_absent(monkeypatch):
+    # With area each flat has its own count of chargers (experiment 129): in a batch the tags of a flat with fewer than
+    # the most are absent: never known, holding nothing; each arena goes as it would alone with its count of foods.
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/train")
+    seeds, counts = [2000000, 2000001, 2000006], [7, 4, 6]  # flats 4, 6 and 3
+
+    def episodes(seeds, foods, area, agent):
+        stats = {}
+        fitness = forage2d.run(None, 0, seeds, agent=agent, sleep=True, pad=0.15, seconds=60.0, life=600.0,
+                               margin=0.06, foods=foods, known=1.0, reserve=0.5, energy=True, area=area, stats=stats)
+        return np.array([fitness.ravel(), *(stats[k].ravel() for k in ("left", "taken", "darks", "contact"))])
+
+    knowing = Knowing()
+    together = episodes(seeds, 4, 12.0, knowing)
+    assert all((known == (np.arange(7) < np.array(counts)[:, None])).all() for known in knowing.known)
+    for i, (seed, count) in enumerate(zip(seeds, counts)):
+        assert np.array_equal(together[:, i], episodes([seed], count, None, WalkThenStop(False))[:, 0]), seed

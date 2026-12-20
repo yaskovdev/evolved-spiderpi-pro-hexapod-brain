@@ -35,3 +35,18 @@ def test_a_flat_that_cannot_keep_its_tags_out_of_sight_says_so(capsys):
     _, tags, _, _ = flat.arena(flat.load("worlds/flat.json"), 2000000, 4, apart=lambda tags, normals: True)
     assert len(tags) == 4
     assert "note: arena 2000000: no draw of 4 tags had them out of each other's sight" in capsys.readouterr().err
+
+
+def test_with_area_each_flat_has_its_count_of_chargers():
+    # A charger per 12 m² of rooms (experiment 129): the home's density in every flat, at least foods; a batch pads
+    # the tags of a flat with fewer than the most with absent ones, and an arena's tags are those it has alone.
+    from spider import flat
+    paths = ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"))]
+    assert [flat.chargers(flat.load(path), 4, 12.0) for path in paths] == [4, 4, 4, 6, 7, 10, 4, 6, 4, 4]
+    assert flat.chargers(flat.load("worlds/train/5.json"), 4) == 4
+    seeds = [2000000, 2000001, 2000006]  # flats 4, 6 and 3
+    _, tags, _ = flat.worlds("worlds/train", seeds, 4, area=12.0)
+    assert tags.shape == (3, 7, 2) and flat.present(tags).sum(axis=1).tolist() == [7, 4, 6]
+    for i, seed in enumerate(seeds):
+        _, alone, _ = flat.worlds("worlds/train", [seed], 4, area=12.0)
+        assert np.array_equal(tags[i][flat.present(tags[i])], alone[0])

@@ -228,6 +228,11 @@ def main():
     p.add_argument("--life", type=float, default=600.0)
     p.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
     p.add_argument("--foods", type=int, default=4)
+    p.add_argument("--charger-area", type=float,
+                   help="with --like, in a flat: a charger per this many m² of its rooms, at least --foods "
+                        "(recorded for its scores; planner2d evolve's)")
+    p.add_argument("--touch-awake", action="store_true", default=None,
+                   help="only the touching while up and awake costs (recorded for its scores; planner2d evolve's)")
     p.add_argument("--regrow", type=float, default=30.0)
     p.add_argument("--margin", type=float, default=0.06)
     p.add_argument("--robust", type=float, default=0.5)
