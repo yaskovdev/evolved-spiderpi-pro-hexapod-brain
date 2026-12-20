@@ -891,6 +891,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         camera_walls=bool(getattr(args, "camera_walls", False))
                         or str(getattr(args, "agent", None)).startswith("oracle-camera"),
                         camera_near=bool(getattr(args, "camera_near", False)), sight=sight,
+                        camera_measured=bool(getattr(args, "camera_measured", False)),
                         energy=getattr(args, "fitness", None) == "energy",
                         known=getattr(args, "know_chargers", None) or 0.0,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
@@ -940,7 +941,7 @@ def evolve(args):
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                              ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
-                             ("sense_charged", False)):
+                             ("sense_charged", False), ("camera_measured", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1073,7 +1074,7 @@ def settings(brain, args):
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                          ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
-                         ("sense_charged", False)):
+                         ("sense_charged", False), ("camera_measured", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1367,6 +1368,9 @@ def main():
     e.add_argument("--camera-near", action="store_true",
                    help="with --camera-walls (or oracle-camera): the camera cannot see the floor near the robot, as "
                         "the real one (forage2d.WALL_NEAR): a nearer wall reads as that near")
+    e.add_argument("--camera-measured", action="store_true",
+                   help="with --camera-walls: its walls are off as the real camera's measured errors, lasting with the "
+                        "place and missed from afar in places (forage2d.MEASURED_BIAS), not by WALL_NOISE")
     e.add_argument("--occlude", action="store_true",
                    help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle (not "
                         "through walls into the next room)")
@@ -1547,6 +1551,9 @@ def main():
                             "(evolve's --camera-walls; default: the run's)")
         s.add_argument("--camera-near", action="store_true", default=None,
                        help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (default: the run's)")
+        s.add_argument("--camera-measured", action="store_true", default=None,
+                       help="the camera's walls are off as the real camera's measured errors "
+                            "(forage2d.MEASURED_BIAS; default: the run's)")
         s.add_argument("--sonar-cone", action="store_true", default=None,
                        help="the map takes the sonar's echo across its cone (evolve's --sonar-cone; default: the "
                             "run's)")

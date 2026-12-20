@@ -29,6 +29,7 @@ import json
 import math
 import os
 import pickle
+import statistics
 import time
 from pathlib import Path
 
@@ -370,9 +371,56 @@ def wall_bound(walls, near):
     return walls <= WALL_NEAR + 1e-9 if near and walls.shape[-1] == WALL_RAYS else np.zeros(walls.shape, bool)
 
 
-def wall_ranges(discs, rng, near=False):
+# The camera's errors as measured (camera_measured; robot session of 2026-12-19, SegFormer's floor, robot/floor_seg.py;
+# wiki Robot-sessions): its middle ray against the sonar in the 7 films with truth below 1.5 m reads MEASURED_BIAS far
+# on average, each film off by MEASURED_PLACE more or less (a radiator read 28 % near, a wall at 30° 22 % far) and each
+# frame by MEASURED_FRAME about its film's error. As the films' errors stay while the view does, a ray's error stays
+# with the place it meets: a field over the floor, standard normal values every MEASURED_CELL m (a guess: the films do
+# not tell how far a look's error reaches), drawn for each arena. Beyond MEASURED_SURE the camera often misses a wall
+# (reads none): of the two walls filmed from there, the dark one in 62-99 % of the frames, the lit one in 8 %; a place
+# is missed from there for MEASURED_MISS of the field's places (a second field), at every look.
+MEASURED_BIAS = 0.027
+MEASURED_PLACE = 0.174
+MEASURED_FRAME = 0.033
+MEASURED_CELL = 0.5
+MEASURED_SURE = 1.5
+MEASURED_MISS = 0.5
+
+
+class CameraErrors:
+    """camera_measured's fields for the robots of a run (each seed's, the same for its brains: robot r is seed r % s's):
+    the error's and the misses' (see MEASURED_BIAS), standard normal on a grid MEASURED_CELL wide over the arenas."""
+
+    def __init__(self, seeds, half):
+        self.extent = float(np.max(np.abs(half))) + MEASURED_CELL
+        cells = int(np.ceil(2 * self.extent / MEASURED_CELL)) + 2
+        drawn = np.stack([np.random.default_rng([seed, 71]).normal(size=(2, cells, cells)) for seed in seeds])
+        self.error, self.miss = drawn[:, 0], drawn[:, 1]
+        self.miss_below = statistics.NormalDist().inv_cdf(MEASURED_MISS)
+
+    def at(self, field, points):
+        """The field at points (robots x 2, m), bilinear between its values, scaled back to a standard normal."""
+        u = (points + self.extent) / MEASURED_CELL
+        i = np.clip(np.floor(u).astype(int), 0, field.shape[1] - 2)
+        f = np.clip(u - i, 0.0, 1.0)
+        s = np.arange(len(points)) % len(field)
+        w = [(1 - f[:, 0]) * (1 - f[:, 1]), f[:, 0] * (1 - f[:, 1]), (1 - f[:, 0]) * f[:, 1], f[:, 0] * f[:, 1]]
+        v = (w[0] * field[s, i[:, 0], i[:, 1]] + w[1] * field[s, i[:, 0] + 1, i[:, 1]]
+             + w[2] * field[s, i[:, 0], i[:, 1] + 1] + w[3] * field[s, i[:, 0] + 1, i[:, 1] + 1])
+        return v / np.sqrt(sum(x * x for x in w))
+
+    def read(self, true, points, rng):
+        """What the camera reads (m; WALL_REACH: none) for walls true m away at points."""
+        error = (MEASURED_BIAS + MEASURED_PLACE * self.at(self.error, points)
+                 + MEASURED_FRAME * rng.normal(size=len(true)))
+        missed = (true >= MEASURED_SURE) & (self.at(self.miss, points) < self.miss_below)
+        return np.where((true < WALL_REACH) & ~missed, true * (1 + error), WALL_REACH)
+
+
+def wall_ranges(discs, rng, near=False, measured=None):
     """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none);
-    with near, no nearer than WALL_NEAR (see wall_bound)."""
+    with near, no nearer than WALL_NEAR (see wall_bound); with measured (a CameraErrors), off as the real camera's
+    measured errors (see MEASURED_BIAS), else by WALL_NOISE."""
     n = len(discs.pos)
     heading = np.asarray(discs.heading, float)
     out = np.empty((n, WALL_RAYS))
@@ -380,7 +428,12 @@ def wall_ranges(discs, rng, near=False):
         best = world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n)) \
             if world2d.fast2d is None else world2d.fast2d.sonar(discs.pos, heading + a, discs.half, discs.centres,
                                                                 discs.radii, np.zeros(n))
-        out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
+        if measured is None:
+            out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
+        else:
+            hit = discs.pos + np.minimum(best, WALL_REACH)[:, None] * np.stack([np.cos(heading + a),
+                                                                               np.sin(heading + a)], 1)
+            out[:, k] = measured.read(best, hit, rng)
     out = np.clip(out, 0.02, WALL_REACH)
     return np.maximum(out, WALL_NEAR) if near else out
 
@@ -482,7 +535,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
         camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
-        camera_near=False, sight=False, energy=False, known=0.0, keep=None):
+        camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -530,7 +583,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     apart: no tag in sight from another's plate (see world).
     camera_walls: the agent also gets walls, how far (m) the walls and obstacles are along WALL_RAYS rays across the
     camera's field (see wall_ranges; experiment 77). camera_near: as near as WALL_NEAR, they cannot tell how near (the
-    agent gets walls_near, so it knows to take such a ray only as "this near or nearer").
+    agent gets walls_near, so it knows to take such a ray only as "this near or nearer"). camera_measured: the walls are
+    off as the real camera's measured errors (see MEASURED_BIAS: lasting with the place, missed beyond MEASURED_SURE in
+    places) instead of by WALL_NOISE.
     energy (with reserve, no hints): the fitness is the energy gained instead of the time awake (issue 45): a sleep's
     charging goes on with the battery full, the charger giving as much as ever, and what the battery cannot hold goes
     to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
@@ -611,6 +666,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             if k is not None:
                 raising.setdefault(round(k[0] / DT), []).append((i, np.arange(width) < len(posts[i])))
     discs = (body or Discs)(seeds, b, robust, arena, margin, real)
+    measured = CameraErrors(seeds, discs.half) if camera_walls and camera_measured else None
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
@@ -679,7 +735,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
-            walls = wall_ranges(discs, rng, camera_near) if camera_walls else None
+            walls = wall_ranges(discs, rng, camera_near, measured) if camera_walls else None
             seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
             close += alive * seen * (distance < NEAR) * DECIDE
             if sight is not None:

@@ -61,6 +61,30 @@ def test_camera_near_limit_only_with_camera_near(brain, settings):
     assert far != near
 
 
+def test_measured_camera_lasts_with_the_place():
+    # camera_measured (wiki experiment 128): a look's error stays with the place it meets, and only a far wall can go
+    # unseen, then at every look from there.
+    from spider.forage2d import MEASURED_FRAME, MEASURED_SURE, WALL_REACH, CameraErrors
+    n = 400
+    camera = CameraErrors(list(range(n)), np.full(n, 5.0))
+    rng = np.random.default_rng(0)
+    here, there = rng.uniform(-4, 4, (2, n, 2))
+    wall = np.full(n, 1.0)
+    look, again, elsewhere = (camera.read(wall, points, rng) - 1 for points in (here, here, there))
+    assert np.std(again - look) < 2 * MEASURED_FRAME < np.std(elsewhere - look) / 2
+    closer, farther = np.full(n, MEASURED_SURE - 0.01), np.full(n, MEASURED_SURE + 0.01)
+    assert not np.any(camera.read(closer, here, rng) == WALL_REACH)
+    missed = camera.read(farther, here, rng) == WALL_REACH
+    assert 0.3 < np.mean(missed) < 0.7
+    assert np.array_equal(missed, camera.read(farther, here, rng) == WALL_REACH)
+
+
+def test_measured_camera_reaches_the_map():
+    plain, measured = (run("worlds/flat.json", what="knows", brain=FLAT, world=FLAT, seconds=120, seeds=[2000001],
+                           set={"occlude": True, "camera_walls": True, "camera_measured": on}) for on in (False, True))
+    assert plain != measured
+
+
 @pytest.mark.parametrize("occlude", [False, True])
 def test_fast_reflex_matches_torch(occlude):
     fast, torch = run(None, what="parity", brain=SQUARE, seconds=300, seeds=list(range(2000000, 2000004)),

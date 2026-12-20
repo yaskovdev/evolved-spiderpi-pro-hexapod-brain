@@ -216,6 +216,9 @@ def main():
     p.add_argument("--camera-near", action="store_true", default=None,
                    help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (recorded for its scores; "
                         "planner2d evolve's)")
+    p.add_argument("--camera-measured", action="store_true", default=None,
+                   help="the camera's walls are off as the real camera's measured errors (forage2d.MEASURED_BIAS; "
+                        "recorded for its scores; planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
     p.add_argument("--roam", dest="changing", action="store_const", const="roam",
                    help="one tag at a time, moving to another wall every few minutes")
