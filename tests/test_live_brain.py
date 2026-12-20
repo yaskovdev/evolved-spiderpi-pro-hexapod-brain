@@ -1,0 +1,42 @@
+"""robot/live_brain.py's plates that run dry and its pose: python -m pytest tests/test_live_brain.py (seconds)."""
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "robot"))
+import live_brain  # noqa: E402
+from spider import forage2d  # noqa: E402
+
+
+def test_a_plate_gives_what_it_holds_then_stays_dark_until_it_holds_reappear_of_its_reserve():
+    plates = live_brain.Plates(0.5, (1200.0, 2400.0), np.random.default_rng(0))
+    plates.meet(7, 0.0)
+    held = plates.stock[7]
+    assert forage2d.STOCKED[0] * 0.5 <= held <= forage2d.STOCKED[1] * 0.5
+    assert sum(plates.take(7, 1 / 120) for _ in range(120)) == pytest.approx(held)
+    assert 7 in plates.dark
+    dark_for = forage2d.REAPPEAR * 0.5 / plates.fill[7]
+    assert 600.0 <= dark_for <= 1200.0
+    plates.refilled(0.99 * dark_for)
+    assert 7 in plates.dark
+    plates.refilled(0.02 * dark_for)
+    assert 7 not in plates.dark
+
+
+def test_a_plate_met_late_has_refilled_since_the_start():
+    plates = live_brain.Plates(0.5, (1200.0, 2400.0), np.random.default_rng(0))
+    plates.meet(7, 3000.0)
+    assert plates.stock[7] == 0.5
+
+
+def test_a_dark_plates_tag_puts_the_pose_right_but_is_not_seen():
+    pose = live_brain.Pose()
+    tag = (7, 0.0, 1.0, math.pi)
+    assert pose.saw([tag])[0]
+    pose.pos += [0.2, 0.0]
+    seen, *_ = pose.saw([tag], hidden={7})
+    assert not seen
+    assert pose.pos[0] == pytest.approx(0.2 - live_brain.TRUST * 0.2)

@@ -5,15 +5,17 @@ forage2d.run has them: the battery and the servos' heat are virtual (the measure
 from SIT s after it lay down, while its centre is within the pad of a plate (forage2d.DOCK in front of a tag); asleep it
 lies down. Its pose is the gyro's heading and the translation the flat world's model of the gait gives the commands
 (world2d.Discs.move, with the measured speeds), put right by each sighting of a tag whose pose is known: the first sighting of a tag
-places it (its normal from the tag's two upright edges, tag_camera.posed).
+places it (its normal from the tag's two upright edges, tag_camera.posed). A brain that learnt with chargers that run
+dry (reserve) gets them here too (Plates): each plate's store is virtual, and a plate emptied goes dark, its tag hidden
+from the brain (still used for the pose) until it has refilled.
 
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
-        [--seconds 900] [--battery 0.5] [--still] [--out live.jsonl]
+        [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl]
 
-The brain's args.json (next to it) gives its world (life, pad, charge, heat) and its reflex's settings
-(planner2d.reflex_of). --still: the brain thinks but the robot stands (to check the camera and the map). Every decision
-goes as a JSON line into --out: the senses, the pose, the map's tags, the commands and the virtual state. Ctrl-C lays
-the robot down.
+The brain's args.json (next to it) gives its world (life, pad, charge, heat, reserve, refill, fitness) and its reflex's
+settings (planner2d.reflex_of). --seed: the plates' draws (their stores at the start and refilling times). --still: the
+brain thinks but the robot stands (to check the camera and the map). Every decision goes as a JSON line into --out: the
+senses, the pose, the map's tags, the commands and the virtual state. Ctrl-C lays the robot down.
 """
 import argparse
 import json
@@ -40,8 +42,7 @@ FORWARD, BACK, SIDE = 0.150, 0.128, 0.070
 # A brain whose map learnt with the flat world's true walls cannot run here; nor does the robot give it these yet
 # (issue 56), so it runs without them.
 TRUTH = ("know_walls", "clean_map")
-MISSING = {"camera_walls": "the camera's wall ranges, which the robot does not send: its map takes the sonar alone",
-           "reserve": "chargers that run dry and go dark: here every plate charges without end"}
+MISSING = {"camera_walls": "the camera's wall ranges, which the robot does not send: its map takes the sonar alone"}
 
 
 class Body:
@@ -85,9 +86,10 @@ class Pose:
     def eye(self):
         return self.pos + forage2d.CAMERA_X * np.array([math.cos(self.heading), math.sin(self.heading)])
 
-    def saw(self, tags):
+    def saw(self, tags, hidden=()):
         """Maps new tags, puts the pose right by known ones; returns the nearest one the flat world's camera would see
-        (forage2d.camera: in the field, within REACH, not too slanted) as (seen, bearing, distance, which, normal)."""
+        (forage2d.camera: in the field, within REACH, not too slanted, not hidden: a dark plate's) as (seen, bearing,
+        distance, which, normal)."""
         best = (False, 0.0, 0.0, -1, np.zeros(2))
         for i, bearing, distance, normal in tags:
             angle = self.heading + bearing
@@ -99,10 +101,41 @@ class Pose:
                 self.pos += TRUST * (at - v - self.eye())
             index, at, facing = self.tags[i]
             n = np.array([math.cos(facing), math.sin(facing)])
-            if (abs(bearing) < forage2d.FIELD and distance < forage2d.REACH
+            if (i not in hidden and abs(bearing) < forage2d.FIELD and distance < forage2d.REACH
                     and -(v @ n) / distance > math.cos(forage2d.SLANT) and (not best[0] or distance < best[2])):
                 best = (True, bearing, distance, index, n)
         return best
+
+
+class Plates:
+    """Chargers that run dry, as forage2d.run's reserve: each plate holds reserve full batteries at most, refills from
+    empty in its own time drawn from refill (s), and starts with a random part of its reserve (forage2d.STOCKED); a
+    plate emptied goes dark until it holds forage2d.REAPPEAR of its reserve again. A plate is met when its tag is first
+    seen, filled as if it had refilled since the start."""
+
+    def __init__(self, reserve, refill, rng):
+        self.reserve, self.refill, self.rng = reserve, refill, rng
+        self.stock, self.fill, self.dark = {}, {}, set()
+
+    def meet(self, tag, elapsed):
+        if tag not in self.stock:
+            self.fill[tag] = self.reserve / self.rng.uniform(*self.refill)
+            start = self.reserve * self.rng.uniform(*forage2d.STOCKED)
+            self.stock[tag] = min(self.reserve, start + self.fill[tag] * elapsed)
+
+    def refilled(self, seconds):
+        for tag in self.stock:
+            self.stock[tag] = min(self.reserve, self.stock[tag] + self.fill[tag] * seconds)
+            if self.stock[tag] >= forage2d.REAPPEAR * self.reserve:
+                self.dark.discard(tag)
+
+    def take(self, tag, amount):
+        """What the plate gives of amount; emptied, it goes dark."""
+        given = min(amount, self.stock[tag])
+        self.stock[tag] -= given
+        if self.stock[tag] <= 1e-9:
+            self.dark.add(tag)
+        return given
 
 
 def main():
@@ -113,6 +146,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=900.0)
     parser.add_argument("--battery", type=float, default=0.5)
     parser.add_argument("--room", type=float, default=25.0)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--still", action="store_true")
     parser.add_argument("--out", default="live.jsonl")
     args = parser.parse_args()
@@ -131,6 +165,12 @@ def main():
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
     brain = planner2d.reflex_of(model, params, 1, argparse.Namespace(**world))
+    plates = None
+    if world.get("reserve") is not None:
+        plates = Plates(world["reserve"], tuple(world.get("refill") or planner2d.REFILL),
+                        np.random.default_rng(args.seed))
+    # With the energy score a plate gives its full rate while the battery is full (forage2d.run's offspring).
+    energy = world.get("fitness") == "energy"
 
     body = Body(args.robot, args.port)
     pose = Pose()
@@ -181,13 +221,21 @@ def main():
             # does, while the real one, moving with the body, misses the tag for a moment (and the brain woke at once).
             tags = sensed["tags"] if sensed["tags"] or moving else held
             held = tags
-            seen, bearing, distance, which, normal = pose.saw(tags)
-            plates = [at + dock_out * np.array([math.cos(f), math.sin(f)]) for _, at, f in pose.tags.values()]
-            near = min((float(np.linalg.norm(pose.pos - p)) for p in plates), default=math.inf)
+            if plates:
+                plates.refilled(dt)
+                for i, *_ in tags:
+                    plates.meet(i, now - start)
+            dark = plates.dark if plates else set()
+            seen, bearing, distance, which, normal = pose.saw(tags, hidden=dark)
+            lit = [(i, at + dock_out * np.array([math.cos(f), math.sin(f)])) for i, (_, at, f) in pose.tags.items()
+                   if i not in dark]
+            on, near = min(((i, float(np.linalg.norm(pose.pos - p))) for i, p in lit), key=lambda x: x[1],
+                           default=(None, math.inf))
             was = charging
             charging = asleep and since >= delay and near < pad
             if charging:
-                battery = min(1.0, battery + world2d.DECIDE / charge)
+                amount = world2d.DECIDE / charge if energy else min(world2d.DECIDE / charge, 1.0 - battery)
+                battery = min(1.0, battery + (plates.take(on, amount) if plates else amount))
             o = dict(time=now - start, vanishes=False, dock_out=dock_out, reading=np.array([reading]),
                      battery=np.array([battery]), seen=np.array([seen]), bearing=np.array([bearing]),
                      distance=np.array([distance]), which=np.array([which]), normal=normal[None],
@@ -216,13 +264,15 @@ def main():
                           asleep=asleep, getting_up=getting_up, charging=charging, plate=round(near, 3),
                           decided=np.round(decided, 3).tolist(), command=command.round(3).tolist(), lie=lie,
                           lying=sensed["lying"], meal=charging and not was,
-                          frames=sensed.get("frames"), hits=sensed.get("hits"))
+                          stock={str(i): round(s, 4) for i, s in plates.stock.items()} if plates else None,
+                          dark=sorted(dark), frames=sensed.get("frames"), hits=sensed.get("hits"))
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             print(f"{record['time']:6.1f}s pos ({pose.pos[0]:+.2f},{pose.pos[1]:+.2f}) "
                   f"head {math.degrees(pose.heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
                   f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
-                  f"plate {near:.2f} {'ASLEEP' if asleep else ''}{' CHARGING' if charging else ''} "
+                  f"plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
+                  f"{' CHARGING' if charging else ''} "
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
     except KeyboardInterrupt:
         print("stopped")
