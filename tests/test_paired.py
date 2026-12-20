@@ -1,3 +1,5 @@
+import pytest
+
 from spider import paired, score_parts
 
 
@@ -53,6 +55,15 @@ def test_paired_cells_pairs_each_cell_both_arms_ran_then_averages_over_the_cells
     assert capsys.readouterr().out.splitlines() == [
         "nominal b-{} - a-{} over 2 cells, 4 arenas: fitness +0.150 ± 0.071, cells won 1, lost 0; lived -300 ± 300 s",
         "    2 +0.000 ± 0.100, home +0.300 ± 0.100*"]
+
+
+def test_paired_cells_names_the_columns_when_asked_for_one_the_tables_lack(tmp_path):
+    for arm in "ab":
+        (tmp_path / f"{arm}-home.tsv").write_text("world\tseed\tfitness\tseen\nnominal\t1\t0\t0.5\n")
+    with pytest.raises(SystemExit, match="looked not in every table; the columns: fitness, seen"):
+        paired.main(["--cells", "--columns", "fitness,looked", str(tmp_path / "a-{}.tsv"), str(tmp_path / "b-{}.tsv")])
+
+
 def test_score_parts_takes_the_error_over_all_the_parts_arenas_from_their_tables(tmp_path, capsys):
     head = "world\tseed\tfitness\tlived\n"
     for part, (first, a, b) in enumerate(((1, 1.0, 2.0), (3, 3.0, 6.0))):

@@ -113,6 +113,10 @@ def by_cells(patterns, columns):
         sys.exit("--cells: no cell has every arm's files")
     names = [Path(p.split("+")[0]).stem + (f" (mean of {p.count('+') + 1})" if "+" in p else "") for p in patterns]
     tables = {c: [table(p) for p in paths] for c, paths in found.items()}
+    have = [list(next(iter(t.values()))) for ts in tables.values() for t in ts if t]
+    missing = [col for col in columns if not all(col in h for h in have)]
+    if missing:
+        sys.exit(f"--columns: {', '.join(missing)} not in every table; the columns: {', '.join(have[0])}")
     for world in ("nominal", "robust"):
         for i in range(1, len(patterns)):
             per, arenas = {}, 0
