@@ -43,7 +43,8 @@ def test_oracle_seen_is_pinned():
 @pytest.mark.parametrize("brain, settings", [
     ("oracle", {}), ("oracle-sonar", {}), ("oracle-camera", {}), ("oracle-sonar-explorer", {}),
     ("oracle-sonar-settled", {}), ("oracle-sonar-map", {"sonar_cone": True}),
-    (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True}), (FLAT, {"sonar_cone": True})])
+    (FLAT, {"occlude": True}), (FLAT, {"occlude": True, "camera_walls": True}), (FLAT, {"sonar_cone": True}),
+    (FLAT, {"frontier_reach": True, "frontier_turn": 1.0})])
 def test_runs(brain, settings):
     # One arena: the sensors' noise depends on the batch, and alone on this one the oracles start knowing no wall.
     fitness = run("worlds/flat.json", what="fitness", brain=brain, world=FLAT, seconds=120, seeds=[2000001],
@@ -370,6 +371,34 @@ def test_unknown_cost_keeps_the_way_on_the_known_floor():
     assert math.cos(direction) < 0
     long, direction, _ = path(g, px, py, tx, ty, 0.0, INFLATE, 3.0)
     assert math.cos(direction) > 0 and long > short
+
+
+def test_frontier_reach_finds_the_unlooked_floor_it_can_walk_to():
+    # Issue 55: the frontier was the nearest unlooked block as the crow flies, so it lay behind a mapped wall (or
+    # outside the flat) half the explorer's time. Everything looked on the robot's side of a wall across the map but a
+    # pocket 2.2 m back, nothing beyond the wall, 1 m ahead: reach takes the pocket; through a wide door, the far side;
+    # with the pocket looked too and no door, nothing.
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, INFLATE, LIMIT, reach
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+
+    def frontier(door, pocket):
+        g = np.full((GRID, GRID), -1.0)
+        g[c + 6, :] = LIMIT
+        if door:
+            g[c + 6, c - 5:c + 6] = -1.0
+        looked = np.zeros((GRID, GRID))
+        looked[:c + 7, :] = 1.0
+        if pocket:
+            looked[:8, :] = 0.0
+        counts = looked.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        found = reach(g.ravel(), looked.ravel(), counts, at(c), at(c), 0.0, 1.0, INFLATE, 1.0)
+        return (at(found // GRID), at(found % GRID)) if found >= 0 else None
+
+    assert frontier(door=False, pocket=True)[0] < -2.0
+    x, y = frontier(door=True, pocket=True)
+    assert x > at(c + 6) and abs(y - at(c)) < 0.5
+    assert frontier(door=False, pocket=False) is None
 
 
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():

@@ -3,8 +3,10 @@ its battery, asleep or not, the touching, the chargers' dark times), its map's o
 the nearest true surface (stray ones can close a doorway, issue 48), and a PNG of the map (the reflex brain's, or
 oracle-sonar-map's) over the true walls and posts with its way, its touches (black dots), the plates (orange: lit at
 the end, grey: dark) and where it ended (a cross); for a reflex brain also what it sensed at its last decision: the
-plate its memory held lit, the frontier block, its way's target (a blue square) and the way's first steps (a green
-line; issue 55). Its arguments are planner2d film's, the PNG for the GIF:
+plate its memory held lit, the frontier it went for, its way's target (a blue square) and the way's first steps (a
+green line; issue 55), and, in a single flat (SPIDER_FLAT one file), where the frontier it went for lay while it was
+awake: outside the flat, in a fixture, a wall or a closed door, or on the floor. Its arguments are planner2d film's,
+the PNG for the GIF:
 
     SPIDER_FLAT=worlds/train/4.json python -m spider.map_diag runs/exp93-memory/champion.npz 2000003 x.png --teach
         --nominal --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -12,6 +14,7 @@ line; issue 55). Its arguments are planner2d film's, the PNG for the GIF:
 Alone an arena draws other noise than in score's batch (one generator a batch): with score's --episodes (and --first)
 it runs that batch and shows the arena as score ran it.
 """
+import os
 import sys
 
 import numpy as np
@@ -32,7 +35,12 @@ class Spy:
         if "truth" not in seen:
             seen["truth"] = o["truth"]
             seen["centres"], seen["radii"] = np.array(o["truth"]["centres"]), np.array(o["truth"]["radii"])
-        return self.agent(o)
+        command = self.agent(o)
+        k = seen.get("k")
+        if k is not None and hasattr(self.agent, "goal") and np.ravel(o["alive"])[k]:
+            awake = "asleep" not in o or not np.ravel(o["asleep"])[k]
+            seen.setdefault("goals", []).append((float(o["time"]), awake, *self.agent.goal[k]))
+        return command
 
     def __getattr__(self, name):
         return getattr(self.agent, name)
@@ -51,18 +59,50 @@ def spied(make):
 
 def decision(brain, k):
     """What the reflex brain k sensed at its last decision (its sensed inputs): where it was and its heading, the
-    nearest plate its memory held lit (or None), the nearest frontier block (or None), and its way's target (that
-    plate, else that block, else None) with the world direction (rad) of the way's first steps."""
+    nearest plate its memory held lit (or None), the frontier it went for (or None), and its way's target (that
+    plate, else that frontier, else None) with the world direction (rad) of the way's first steps."""
     x, (px, py), hd = brain.sensed[k], brain.last_pos[k], float(brain.last_heading[k])
     at = lambda d, a: (px + d * np.cos(hd + a), py + d * np.sin(hd + a))
     plate = at(4 * x[9], np.arctan2(x[10], x[11])) if x[8] > 0 else None
-    front = 17 if brain.frontier else None
-    block = at(4 * x[front + 1], np.arctan2(x[front + 2], x[front + 3])) if front and x[front] > 0 else None
+    block = tuple(brain.goal[k]) if brain.frontier and not np.isnan(brain.goal[k, 0]) else None
     target, way = plate if plate is not None else block, None
     if brain.path and target is not None:
         p = 17 + 4 * brain.frontier
         way = hd + np.arctan2(x[p], x[p + 1])
     return {"at": (px, py), "heading": hd, "plate": plate, "block": block, "target": target, "way": way}
+
+
+def kinds(goals, centres):
+    """Where the frontier it went for lay while it was awake, in a single flat: the seconds outside the flat's outline,
+    in each fixture, a wall or a closed door, on the floor, or with none; None in several flats (each arena mirrored
+    or not)."""
+    from matplotlib.path import Path as Outline
+    from spider import flat
+    names = flat.files(os.environ.get("SPIDER_FLAT", ""))
+    if len(names) != 1 or not goals:
+        return None
+    f = flat.load(names[0])
+    # The arena's posts are the flat's less the start: the outline's first post gives it.
+    start = flat.posts(f, flat.closed_doors())[0][0] - centres[0]
+    outline = Outline(f["outline"])
+    boxes = [(x["name"], x["box"]) for x in f["fixtures"]] + [("a wall", w) for w in f["walls"]] + [
+        ("a closed door", d["box"]) for d in f["doors"] if d["name"] in flat.closed_doors()]
+    g = np.array(goals)
+    every = np.median(np.diff(g[:, 0])) if len(g) > 1 else forage2d.DT
+    dt = np.diff(g[:, 0], append=g[-1, 0] + every)
+    tally = {}
+    for (t, awake, x, y), d in zip(g, dt):
+        if not awake:
+            continue
+        if np.isnan(x):
+            kind = "none"
+        elif not outline.contains_point((x + start[0], y + start[1])):
+            kind = "outside the flat"
+        else:
+            kind = next((name for name, (x0, y0, x1, y1) in boxes
+                         if x0 <= x + start[0] <= x1 and y0 <= y + start[1] <= y1), "the floor")
+        tally[kind] = tally.get(kind, 0.0) + d
+    return tally
 
 
 def cells_of(grid):
@@ -79,6 +119,7 @@ def diagnose(args):
     params = planner2d.brain_params(args)
     planner2d.make_oracle, planner2d.make_reflex = spied(planner2d.make_oracle), spied(planner2d.make_reflex)
     seeds, k = planner2d.score_batch(args.seed, args.episodes, args.first)
+    seen["k"] = k
     stats = {}
     fitness, track = planner2d.run(model, params, seeds, args, record="light", robust=not args.nominal,
                                    device=args.device, stats=stats, sight=True)
@@ -110,10 +151,15 @@ def diagnose(args):
     if last is not None:
         where = lambda p: "none" if p is None else f"({p[0]:.2f}, {p[1]:.2f})"
         print(f"the last decision: at {where(last['at'])}, heading {np.degrees(last['heading']):.0f} deg, battery "
-              f"{brain.sensed[k][2]:.3f}; the plate held lit {where(last['plate'])}, the frontier block "
-              f"{where(last['block'])} (the inputs reach 4 m at most); the way's first steps toward "
+              f"{brain.sensed[k][2]:.3f}; the plate held lit {where(last['plate'])}, the frontier "
+              f"{where(last['block'])}; the way's first steps toward "
               + ("none" if last["way"] is None else f"{np.degrees(last['way']):.0f} deg")
               + (f"; the teacher's state {np.round(brain.tutor[k], 3).tolist()}" if brain.tutor.shape[1] else ""))
+    tally = kinds(seen.get("goals", []), centres)
+    if tally:
+        total = sum(tally.values())
+        print(f"the frontier it went for while awake ({total:.0f} s): " + ", ".join(
+            f"{kind} {v:.0f} s ({v / total:.0%})" for kind, v in sorted(tally.items(), key=lambda a: -a[1])))
     draw(args.gif, pos[alive], touched & alive, centres[real], radii[real], cells, docks, pad, gone[alive][-1], last)
     print(args.gif)
 

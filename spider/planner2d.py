@@ -696,13 +696,14 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        dark=getattr(args, "dark_below", None), fed=getattr(args, "teach_explore_fed", None),
                        fed_until=getattr(args, "teach_explore_fed_until", None), wait=getattr(args, "teach_wait", None),
                        dark_fed=getattr(args, "dark_fed", None),
-                       keep_relight=bool(getattr(args, "keep_relight", False)))
+                       keep_relight=bool(getattr(args, "keep_relight", False)),
+                       reach=bool(getattr(args, "frontier_reach", False)))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                keep_relight=False):
+                keep_relight=False, reach=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -728,8 +729,12 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     plates, its senses show the plates the memory holds dark too (the teacher exploring fed goes back to a plate as it
     gets hungry, and its pupil learns with them; experiment 121; None: never; only the compiled one). keep_relight: a
     plate its memory finds dark while it already holds it dark keeps the relight expected, rather than starting the
-    wait again (fast_reflex.step; experiment 121's check; only the compiled one)."""
-    way = {"unknown": unknown, "turn": turn} if margin is None else {"margin": margin, "unknown": unknown, "turn": turn}
+    wait again (fast_reflex.step; experiment 121's check; only the compiled one). reach: the frontier is the unlooked
+    cell cheapest to walk to over the map, not the nearest block as the crow flies (fast_reflex.reach, issue 55; only
+    the compiled one)."""
+    way = {"unknown": unknown, "turn": turn, "reach": reach}
+    if margin is not None:
+        way["margin"] = margin
     if teach and dark is not None and dark != explore:
         raise ValueError(f"the teacher's senses show dark plates below its explore battery ({explore}), not {dark}")
     if np.shape(params)[1] == RULES:
@@ -783,6 +788,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
+    if reach:
+        raise NotImplementedError("the frontier along the way (--frontier-reach) is only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
 
@@ -830,6 +838,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("the way's margin (--way-margin) is only the reflex's")
     if agent is None and (getattr(args, "unknown_cost", 1) or 1) != 1 and kind not in ("reflex", "hand"):
         raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the reflex's")
+    if agent is None and getattr(args, "frontier_reach", False) and kind not in ("reflex", "hand"):
+        raise NotImplementedError("the frontier along the way (--frontier-reach) is only the reflex's")
     if agent is not None:
         planner = agent
     elif getattr(args, "agent", "planner") in ORACLES:
@@ -909,7 +919,7 @@ def evolve(args):
                              ("sonar_cone", False), ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                              ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
-                             ("dark_fed", None), ("keep_relight", False)):
+                             ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1037,7 +1047,7 @@ def settings(brain, args):
                          ("know_walls", False), ("wall_cost", 0), ("dark_after", 1),
                          ("dark_when_emptied", False), ("clean_map", False), ("way_margin", None),
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
-                         ("dark_fed", None), ("keep_relight", False)):
+                         ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1367,6 +1377,11 @@ def main():
                    help="reflex: choosing the nearest frontier block, a radian off its heading counts as this many "
                         "metres more (default 0: the nearest, which flips behind it as it turns to look; "
                         "fast_reflex.step)")
+    e.add_argument("--frontier-reach", action="store_true",
+                   help="reflex: the frontier is the unlooked cell cheapest to walk to over its map, at the way's "
+                        "prices (--unknown-cost, --way-margin), rather than the nearest block as the crow flies, which "
+                        "may lie behind a mapped wall, inside a fixture or outside the flat (fast_reflex.reach; "
+                        "issue 55)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1527,6 +1542,9 @@ def main():
         s.add_argument("--frontier-turn", type=float, default=None,
                        help="reflex: metres a radian off the heading adds to a frontier block's distance (evolve's "
                             "--frontier-turn; default: the run's)")
+        s.add_argument("--frontier-reach", action="store_true", default=None,
+                       help="reflex: the frontier is the unlooked cell cheapest to walk to (evolve's --frontier-reach; "
+                            "default: the run's)")
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")

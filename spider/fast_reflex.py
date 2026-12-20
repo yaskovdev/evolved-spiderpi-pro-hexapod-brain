@@ -205,6 +205,60 @@ def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown):
         x[at], x[at + 1], x[at + 2] = 0.0, 0.0, 0.0
 
 
+@njit(cache=True)
+def reach(g, looked, counts, px, py, hd, turn, r, unknown):
+    """The frontier along the way (--frontier-reach, issue 55): of the cells not looked at in blocks less than UNLOOKED
+    looked at, the one cheapest to walk to from (px, py) over the map g (one robot's grid), as an index into g (-1:
+    none can be reached). Its cost: the way's (path's, in metres: unknown and near cells as there) plus turn metres a
+    radian off the heading hd. The way never enters a cell the map holds as an obstacle, nor cuts a corner between
+    two, except within the body's radius of where it stands (it stands there, so that is free); so blocks behind a
+    mapped wall or inside a mapped fixture are not frontier, whereas the nearest as the crow flies may lie there. A
+    cell nearer than the body's radius is no frontier: the camera, ahead of the body, cannot look at it."""
+    start, _ = cell(px, py)
+    si, sj = start // GRID, start % GRID
+    body = int(math.ceil(RADIUS / CELL))
+    cost = np.full(GRID * GRID, np.inf)
+    near = np.full(GRID * GRID, -1, np.int8)
+    done = np.zeros(GRID * GRID, np.bool_)
+    cost[start] = 0.0
+    heap = [(0.0, start)]
+    best, found = np.inf, -1
+    while len(heap) > 0:
+        c, u = heapq.heappop(heap)
+        if done[u]:
+            continue
+        done[u] = True
+        if c * CELL >= best:
+            break
+        ui, uj = u // GRID, u % GRID
+        x, y = (ui + 0.5) * CELL - EXTENT, (uj + 0.5) * CELL - EXTENT
+        if looked[u] == 0 and counts[(ui // BLOCK) * BLOCKS + uj // BLOCK] < UNLOOKED * BLOCK * BLOCK \
+                and (x - px) ** 2 + (y - py) ** 2 >= RADIUS ** 2:
+            total = c * CELL + turn * abs(wrap(math.atan2(y - py, x - px) - hd))
+            if total < best:
+                best, found = total, u
+        for di in range(-1, 2):
+            for dj in range(-1, 2):
+                vi, vj = ui + di, uj + dj
+                if (di == 0 and dj == 0) or not (0 <= vi < GRID and 0 <= vj < GRID):
+                    continue
+                v = vi * GRID + vj
+                if done[v]:
+                    continue
+                diagonal = di != 0 and dj != 0
+                wall = g[v] > OBSTACLE or (diagonal and (g[ui * GRID + vj] > OBSTACLE or g[vi * GRID + uj] > OBSTACLE))
+                if wall and (vi - si) ** 2 + (vj - sj) ** 2 > body * body:
+                    continue
+                if near[v] < 0:
+                    near[v] = 1 if blocked(g, vi, vj, r) else 0
+                c_v = c + (1.4142135623730951 if diagonal else 1.0) * ((unknown if g[v] == 0.0 else 1.0) +
+                                                                     PENALTY * near[v])
+                if c_v < cost[v]:
+                    cost[v] = c_v
+                    heapq.heappush(heap, (c_v, v))
+    return found
+
+
 @njit(cache=True, parallel=True)
 def paths(grid, pos, heading, goal, has):
     """path_inputs for every robot (for planner2d.Reflex)."""
@@ -449,7 +503,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -459,7 +513,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     also senses whether it is asleep and charging, and its fourth output asks to sleep (planner2d.SLEEP_INPUTS); while
     asleep its walking commands are not obeyed, so it expects them to do nothing. noise (n x outputs) is added to the
     network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise). surface (n x
-    GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces)."""
+    GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces). goal (n x 2) takes
+    the frontier each robot went for (NaN: none; spider.map_diag)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -623,7 +678,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 k, inside = cell(px + (RADIUS + 0.1) * math.cos(a), py + (RADIUS + 0.1) * math.sin(a))
                 danger = max(danger, max(grid[r, k], 0.0) / LIMIT if inside else 1.0)
             x[13 + q] = danger
-        near, far = 0, np.inf
+        near, far, gx, gy = 0, np.inf, 0.0, 0.0
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             for ray in range(7):
@@ -638,26 +693,38 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         break
             # With flags[12] (--frontier-turn) a block's distance counts flags[12] thousandths of a metre more a
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
-            # before, and it spins on the spot.
-            best_cost = np.inf
-            for b in range(BLOCKS * BLOCKS):
-                if counts[r, b] < UNLOOKED * BLOCK * BLOCK:
-                    d = math.sqrt((blocks[b // BLOCKS] - px) ** 2 + (blocks[b % BLOCKS] - py) ** 2)
-                    c = d
-                    if flags[12] > 0:
-                        off = abs(wrap(math.atan2(blocks[b % BLOCKS] - py, blocks[b // BLOCKS] - px) - hd))
-                        c = d + flags[12] / 1000.0 * off
-                    if c < best_cost:
-                        near, far, best_cost = b, d, c
+            # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
+            # cheapest to walk to (reach), not the nearest block as the crow flies, which may lie behind a wall or
+            # outside the flat; the target (gx, gy) is then that cell, else the block's centre.
+            if flags[16] == 1:
+                found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                              float(flags[10]))
+                if found >= 0:
+                    gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
+                    near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
+                    far = math.sqrt((gx - px) ** 2 + (gy - py) ** 2)
+            else:
+                best_cost = np.inf
+                for b in range(BLOCKS * BLOCKS):
+                    if counts[r, b] < UNLOOKED * BLOCK * BLOCK:
+                        d = math.sqrt((blocks[b // BLOCKS] - px) ** 2 + (blocks[b % BLOCKS] - py) ** 2)
+                        c = d
+                        if flags[12] > 0:
+                            off = abs(wrap(math.atan2(blocks[b % BLOCKS] - py, blocks[b // BLOCKS] - px) - hd))
+                            c = d + flags[12] / 1000.0 * off
+                        if c < best_cost:
+                            near, far, best_cost = b, d, c
+                gx, gy = blocks[near // BLOCKS], blocks[near % BLOCKS]
             if far < np.inf:
-                way = wrap(math.atan2(blocks[near % BLOCKS] - py, blocks[near // BLOCKS] - px) - hd)
+                way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
+        goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
         stopped = 1.0 - overheated[r]
         teacher = rule_set.shape[1] > 0
         if teacher:
             out = np.zeros(3)
-            fx = blocks[near // BLOCKS] if far < np.inf else 0.0
-            fy = blocks[near % BLOCKS] if far < np.inf else 0.0
+            fx = gx if far < np.inf else 0.0
+            fy = gy if far < np.inf else 0.0
             if hand(grid[r], px, py, hd, x, food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2], best,
                     any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6]), flags[9], float(flags[10])):
                 counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
@@ -667,7 +734,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_path and (pupil or not teacher):
             tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
             if not has and frontier and far < np.inf:
-                tx, ty, has = blocks[near // BLOCKS], blocks[near % BLOCKS], True
+                tx, ty, has = gx, gy, True
             path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]), flags[9],
                         float(flags[10]))
         if with_near and any_food > 0:
@@ -790,7 +857,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False):
+                 keep_relight=False, reach=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -817,7 +884,9 @@ class FastReflex:
         dark_fed: (battery, plates): below that battery, once the memory knows that many plates, the senses show the
         plates it holds dark too (see step; None: never; planner2d's --dark-fed). keep_relight: a plate found dark
         while the memory already holds it dark keeps the relight the memory expects, rather than starting the wait
-        again; a charge that stops still starts it (see step; planner2d's --keep-relight)."""
+        again; a charge that stops still starts it (see step; planner2d's --keep-relight). reach: the frontier is the
+        unlooked cell cheapest to walk to over the map, not the nearest block as the crow flies (see reach; planner2d's
+        --frontier-reach; issue 55)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -857,11 +926,12 @@ class FastReflex:
         fed_below, fed_known = (0.0, 0) if dark_fed is None else dark_fed
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
-                               round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight)],
-                              np.int64)
+                               round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
+                               int(reach)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
+        self.goal = np.full((n, 2), np.nan)
         self.tutor = tutor_state(n, explore, until, fed, fed_until, wait) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
@@ -894,6 +964,7 @@ class FastReflex:
              self.command, self.pupil, self.lead, self.taught, self.sensed, float(o.get("dock_out", APPROACH)), self.near,
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
-             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface)
+             f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
+             self.goal)
         self.flags[:2] = 1
         return self.command.copy()

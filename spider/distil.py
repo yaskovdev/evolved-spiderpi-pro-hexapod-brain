@@ -206,6 +206,9 @@ def main():
                         "the pupil's, recorded for its scores; planner2d's)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
+    p.add_argument("--frontier-reach", action="store_true", default=None,
+                   help="the frontier is the unlooked cell cheapest to walk to (the digest teacher's and the pupil's, "
+                        "recorded for its scores; planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
     p.add_argument("--roam", dest="changing", action="store_const", const="roam",
                    help="one tag at a time, moving to another wall every few minutes")
