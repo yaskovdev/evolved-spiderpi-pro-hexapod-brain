@@ -5,7 +5,8 @@ oracle-sonar-map's) over the true walls and posts with its way, its touches (bla
 the end, grey: dark) and where it ended (a cross); for a reflex brain also what it sensed at its last decision: the
 plate its memory held lit, the frontier it went for, its way's target (a blue square) and the way's first steps (a
 green line; issue 55), and, in a single flat (SPIDER_FLAT one file), where the frontier it went for lay while it was
-awake: outside the flat, in a fixture, a wall or a closed door, or on the floor. Its arguments are planner2d film's,
+awake: outside the flat (and how far past its outline), in a fixture, a wall or a closed door, or on the floor. With
+--targets the PNG also marks each frontier cell it went for while awake. Its other arguments are planner2d film's,
 the PNG for the GIF:
 
     SPIDER_FLAT=worlds/train/4.json python -m spider.map_diag runs/exp93-memory/champion.npz 2000003 x.png --teach
@@ -14,6 +15,7 @@ the PNG for the GIF:
 Alone an arena draws other noise than in score's batch (one generator a batch): with score's --episodes (and --first)
 it runs that batch and shows the arena as score ran it.
 """
+import argparse
 import os
 import sys
 
@@ -39,7 +41,8 @@ class Spy:
         k = seen.get("k")
         if k is not None and hasattr(self.agent, "goal") and np.ravel(o["alive"])[k]:
             awake = "asleep" not in o or not np.ravel(o["asleep"])[k]
-            seen.setdefault("goals", []).append((float(o["time"]), awake, *self.agent.goal[k]))
+            x, y = self.agent.goal[k]
+            seen.setdefault("goals", []).append((float(o["time"]), awake, x, y, held(self.agent, k, x, y)))
         return command
 
     def __getattr__(self, name):
@@ -57,6 +60,23 @@ def spied(make):
     return made
 
 
+def held(agent, k, x, y):
+    """What the reflex brain k's map holds at (x, y) (NaN with no such point or map): below 0 free, 0 unknown, above
+    0 an obstacle may be there."""
+    brain = agent if hasattr(agent, "grid") else getattr(agent, "brain", None)
+    if brain is None or np.isnan(x):
+        return np.nan
+    i, j = int((x + fast_reflex.EXTENT) // fast_reflex.CELL), int((y + fast_reflex.EXTENT) // fast_reflex.CELL)
+    return float(np.asarray(brain.grid[k]).reshape(-1)[i * fast_reflex.GRID + j])
+
+
+def by_held(rows):
+    """The seconds of (what the map held, seconds) rows by what it held: free, unknown, may hold an obstacle."""
+    rows = np.asarray(rows, float).reshape(-1, 2)
+    return {"free": rows[rows[:, 0] < 0, 1].sum(), "unknown": rows[rows[:, 0] == 0, 1].sum(),
+            "may hold an obstacle": rows[rows[:, 0] > 0, 1].sum()}
+
+
 def decision(brain, k):
     """What the reflex brain k sensed at its last decision (its sensed inputs): where it was and its heading, the
     nearest plate its memory held lit (or None), the frontier it went for (or None), and its way's target (that
@@ -72,37 +92,80 @@ def decision(brain, k):
     return {"at": (px, py), "heading": hd, "plate": plate, "block": block, "target": target, "way": way}
 
 
-def kinds(goals, centres):
-    """Where the frontier it went for lay while it was awake, in a single flat: the seconds outside the flat's outline,
-    in each fixture, a wall or a closed door, on the floor, or with none; None in several flats (each arena mirrored
-    or not)."""
-    from matplotlib.path import Path as Outline
+def single_flat(centres):
+    """The single flat (SPIDER_FLAT one file) and where the arena's start lies in it, or None in several flats (each
+    arena mirrored or not)."""
     from spider import flat
-    names = flat.files(os.environ.get("SPIDER_FLAT", ""))
-    if len(names) != 1 or not goals:
+    names = flat.files(os.environ.get("SPIDER_FLAT", "")) if os.environ.get("SPIDER_FLAT") else []
+    if len(names) != 1:
         return None
     f = flat.load(names[0])
     # The arena's posts are the flat's less the start: the outline's first post gives it.
-    start = flat.posts(f, flat.closed_doors())[0][0] - centres[0]
-    outline = Outline(f["outline"])
+    return f, flat.posts(f, flat.closed_doors())[0][0] - centres[0]
+
+
+def past_outline(points, f, start):
+    """How far past the flat f's outline each point (in the arena, whose start lies at start in the flat) lies (m;
+    negative inside). The outline's posts stand on its outer side, out to 2 * flat.OUTLINE_POST."""
+    from matplotlib.path import Path as Outline
+    o = np.array(f["outline"], float)
+    p = np.nan_to_num(np.asarray(points, float).reshape(-1, 2)) + start
+    a, ab = o, np.roll(o, -1, 0) - o
+    along = np.einsum("pkd,kd->pk", p[:, None] - a[None], ab) / np.maximum(np.einsum("kd,kd->k", ab, ab), 1e-12)
+    d = np.linalg.norm(p[:, None] - (a[None] + np.clip(along, 0, 1)[..., None] * ab[None]), axis=2).min(axis=1)
+    return np.where(Outline(o).contains_points(p), -d, d)
+
+
+def timed(goals):
+    """The goals' rows (time, awake, the frontier's x and y, what the map held there) and how long each held (s)."""
+    g = np.array(goals, float).reshape(-1, 5)
+    if not len(g):
+        return g, np.zeros(0)
+    every = np.median(np.diff(g[:, 0])) if len(g) > 1 else forage2d.DT
+    return g, np.diff(g[:, 0], append=g[-1, 0] + every)
+
+
+def kinds(goals, centres):
+    """Where the frontier it went for lay while it was awake, in a single flat: the seconds outside the flat's outline,
+    in each fixture, a wall or a closed door, on the floor, or with none, and the seconds outside as (how far past
+    the outline it lay (m), seconds, what the map held there) rows; None in several flats."""
+    found = single_flat(centres)
+    if found is None or not goals:
+        return None
+    f, start = found
+    from spider import flat
     boxes = [(x["name"], x["box"]) for x in f["fixtures"]] + [("a wall", w) for w in f["walls"]] + [
         ("a closed door", d["box"]) for d in f["doors"] if d["name"] in flat.closed_doors()]
-    g = np.array(goals)
-    every = np.median(np.diff(g[:, 0])) if len(g) > 1 else forage2d.DT
-    dt = np.diff(g[:, 0], append=g[-1, 0] + every)
-    tally = {}
-    for (t, awake, x, y), d in zip(g, dt):
+    g, dt = timed(goals)
+    past = past_outline(g[:, 2:4], f, start)
+    tally, outside = {}, []
+    for (t, awake, x, y, there), d, beyond in zip(g, dt, past):
         if not awake:
             continue
         if np.isnan(x):
             kind = "none"
-        elif not outline.contains_point((x + start[0], y + start[1])):
+        elif beyond > 0:
             kind = "outside the flat"
+            outside.append((beyond, d, there))
         else:
             kind = next((name for name, (x0, y0, x1, y1) in boxes
                          if x0 <= x + start[0] <= x1 and y0 <= y + start[1] <= y1), "the floor")
         tally[kind] = tally.get(kind, 0.0) + d
-    return tally
+    return tally, np.array(outside).reshape(-1, 3)
+
+
+def pursued(goals, centres):
+    """The frontier cells it went for while awake: their centres (m), the seconds it went for each and whether each
+    lay outside the flat's outline (in a single flat; else none did)."""
+    g, dt = timed(goals)
+    keep = (g[:, 1] > 0) & ~np.isnan(g[:, 2])
+    index = np.floor((g[keep, 2:4] + fast_reflex.EXTENT) / fast_reflex.CELL).astype(int)
+    cells, which = np.unique(index, axis=0, return_inverse=True)
+    seconds = np.bincount(which.ravel(), weights=dt[keep], minlength=len(cells))
+    centres_m = -fast_reflex.EXTENT + (cells + 0.5) * fast_reflex.CELL
+    found = single_flat(centres)
+    outside = past_outline(centres_m, *found) > 0 if found is not None else np.zeros(len(cells), bool)
+    return centres_m, seconds, outside
 
 
 def cells_of(grid):
@@ -191,20 +254,35 @@ def diagnose(args):
               f"{where(last['block'])}; the way's first steps toward "
               + ("none" if last["way"] is None else f"{np.degrees(last['way']):.0f} deg")
               + (f"; the teacher's state {np.round(brain.tutor[k], 3).tolist()}" if brain.tutor.shape[1] else ""))
-    tally = kinds(seen.get("goals", []), centres)
-    if tally:
+    found = kinds(seen.get("goals", []), centres)
+    if found:
+        tally, outside = found
         total = sum(tally.values())
         print(f"the frontier it went for while awake ({total:.0f} s): " + ", ".join(
             f"{kind} {v:.0f} s ({v / total:.0%})" for kind, v in sorted(tally.items(), key=lambda a: -a[1])))
+        if len(outside):
+            from spider import flat
+            wall = 2 * flat.OUTLINE_POST
+            print(f"of it outside the flat, past the outline: in the outer wall (0-{wall:g} m) "
+                  f"{outside[outside[:, 0] <= wall, 1].sum():.0f} s, {wall:g}-0.5 m "
+                  f"{outside[(outside[:, 0] > wall) & (outside[:, 0] <= 0.5), 1].sum():.0f} s, beyond 0.5 m "
+                  f"{outside[outside[:, 0] > 0.5, 1].sum():.0f} s; where the map held it "
+                  + ", ".join(f"{kind} {v:.0f} s" for kind, v in by_held(outside[:, [2, 1]]).items()))
+        g, dt = timed(seen["goals"])
+        mine = (g[:, 1] > 0) & ~np.isnan(g[:, 2])
+        print("all of it, where the map held it " + ", ".join(
+            f"{kind} {v:.0f} s" for kind, v in by_held(np.stack([g[mine, 4], dt[mine]], axis=1)).items()))
+    targets = pursued(seen.get("goals", []), centres) if seen.get("targets") else None
     draw(args.gif, pos[alive], touched & alive, centres[real], radii[real], cells, docks, pad, gone[alive][-1], last,
-         floor)
+         floor, targets)
     print(args.gif)
 
 
-def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None, floor=None):
+def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None, floor=None, targets=None):
     """The PNG: the true posts (grey), the map's occupied cells (red) and, with floor (floor_of), its free cells looked
     at (pale blue) and not (yellow), those that may hold an obstacle (pink), the unknown ones looked at (lavender) and
-    the frontier (orange squares)."""
+    the frontier (orange squares); with targets (pursued, --targets) the frontier cells it went for while awake, over
+    its way (dots, bigger the longer it went for them: magenta outside the flat, teal in it)."""
     lo, hi = np.min(centres - radii[:, None], axis=0) - 0.2, np.max(centres + radii[:, None], axis=0) + 0.2
     if last is not None and last["target"] is not None:
         lo, hi = np.minimum(lo, np.array(last["target"]) - 0.3), np.maximum(hi, np.array(last["target"]) + 0.3)
@@ -233,6 +311,9 @@ def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None,
     for s in np.flatnonzero(touched[:len(way)]):
         x, y = xy(way[s])
         d.ellipse([x - 2, y - 2, x + 2, y + 2], fill="black")
+    for c, seconds, outside in zip(*targets) if targets is not None else ():
+        (x, y), rr = xy(c), 2 + min(8.0, np.sqrt(seconds))
+        d.ellipse([x - rr, y - rr, x + rr, y + rr], fill="#d81b60" if outside else "#00897b")
     for q, (c, g) in enumerate(zip(docks, dark)):
         (x, y), rr = xy(c), pad * scale
         d.ellipse([x - rr, y - rr, x + rr, y + rr], outline="#9e9e9e" if g else "#f9a825", width=3)
@@ -250,6 +331,10 @@ def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None,
 
 
 if __name__ == "__main__":
+    own = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    own.add_argument("--targets", action="store_true")
+    mine, rest = own.parse_known_args()
+    seen["targets"] = mine.targets
     planner2d.film = diagnose
-    sys.argv[1:1] = ["film"]
+    sys.argv[1:] = ["film"] + rest
     planner2d.main()
