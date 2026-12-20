@@ -46,3 +46,35 @@ def test_distil_fit_rebuilds_the_charge_since_lying_down_as_the_teacher_keeps_it
     asleep = np.array([[0, 1, 1, 1, 1, 0, 1, 1]], bool)
     charging = np.array([[0, 0, 1, 0, 0, 0, 0, 1]], bool)
     assert distil_fit.since(asleep, charging).astype(int).tolist() == [[0, 0, 1, 1, 1, 0, 0, 1]]
+
+
+def test_distil_fit_counts_the_lying_down_and_getting_up_as_events():
+    # One robot, eleven decisions, the pupil driving. Inputs as fast_reflex.teach reads them: battery (2), a lit plate
+    # known (8), its distance / 4 (9); asleep and charging at 10 and 11.
+    asleep = [0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0]
+    charging = [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    food = [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1]
+    dist = [0.05] * 7 + [1.0, 0.2, 0.2, 0.2]
+    x = np.zeros((1, 11, 12), dtype=np.float32)
+    x[0, :, 2], x[0, :, 8], x[0, :, 9], x[0, :, 10], x[0, :, 11] = 0.5, food, np.array(dist) / 4, asleep, charging
+    y, out = np.zeros((1, 11, 4), dtype=np.float32), np.zeros((1, 11, 4), dtype=np.float32)
+    # The teacher gets up as the charge stops (3), then waits (4, 5), and lies down to wait at 7; the pupil lies on at
+    # 3, gets up at 5, misses the lie-down at 7, lies down off its plate at 8 and gets up as the teacher calls (9).
+    y[0, :, 3] = np.where([1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0], 1, -1)
+    out[0, :, 3] = np.where([1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0], 1, -1)
+    m = np.ones((1, 11), bool)
+    got = distil_fit.events(x, y, m, out, 10, False, 0.3)
+    assert (got["lie-downs"], got["rises"], got["meals"], got["stops"], got["dry"]) == (2, 2, 1, 1, 1)
+    assert (got["awake"], got["charging"], got["after"], got["before"]) == (5, 2, 3, 1)
+    assert (got["lie-downs where it stays up"], got["  near its plate"], got["rises where it lies on"]) == (1, 1, 1)
+    # Missed as the charge stopped, it lay on 2 s after the call ended; before any charge, it got up with the teacher.
+    assert got["rise"] == {"as a charge stops": [(False, 2)], "after a charge, battery at most the wait": [],
+                           "after a charge, battery above it": [], "before any charge": [(True, 0)]}
+    assert got["lie"] == {"on its plate": [True], "elsewhere": [False]}
+    assert got["died"] == 0
+    # The teacher driving misses none of its own calls; a robot dead after decision 9 died asleep.
+    m[0, 10] = False
+    got = distil_fit.events(x, y, m, out, 10, True, 0.3)
+    assert all(rose for calls in got["rise"].values() for rose, _ in calls)
+    assert all(lay for calls in got["lie"].values() for lay in calls)
+    assert (got["died"], got["died asleep"]) == (1, 1)

@@ -12,6 +12,13 @@ charging inputs, as the teacher keeps it): a pupil with --sense-charged senses i
 
   SPIDER_FLAT=worlds/train python -m spider.distil_fit runs/exp123-PWK-s1 runs/exp118-PX-s1 [--episodes 32]
 
+With --events it also counts, for each driver, the lying down and getting up as events in an episode (experiment 131):
+the teacher's calls to get up while the robot lies (by kind: as a charge stops, after a charge with the battery at
+most --teach-wait's or above it, before any charge) and how often the driver got up within each, how long it lay on
+after the ones it missed; the teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the
+driver lay down; the driver's lie-downs where the teacher stays up and its rises where the teacher lies on; its
+lie-downs with no charge before it got up again; its deaths.
+
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
 import argparse
@@ -23,7 +30,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from spider import distil, planner2d
+from spider import distil, fast_reflex, planner2d, world2d
 
 
 def commands(params, x, inputs, hidden, outputs):
@@ -67,6 +74,79 @@ def report(name, x, y, m, out, at_sleep):
               flush=True)
 
 
+def spells(flag):
+    """(robot, start, end) of every run of True in flag (robots x decisions), the end exclusive."""
+    out = []
+    for r, row in enumerate(flag):
+        d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+        out += [(r, s, e) for s, e in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1))]
+    return out
+
+
+RISES = ("as a charge stops", "after a charge, battery at most the wait", "after a charge, battery above it",
+         "before any charge")
+LIES = ("on its plate", "elsewhere")
+
+
+def events(x, y, m, out, at_sleep, teacher_drives, wait):
+    """The driver's (the teacher's, else the pupil's) lying down and getting up as events, each an episode's mean over
+    the robots (see the module's --events). wait: the battery above which the teacher waits on a plate that has
+    charged it (--teach-wait; above 1: never)."""
+    n = len(m)
+    asleep, awake = (x[..., at_sleep] > 0) & m, (x[..., at_sleep] <= 0) & m
+    charging = (x[..., at_sleep + 1] > 0) & m
+    charged = since(x[..., at_sleep] > 0, x[..., at_sleep + 1] > 0)
+    # As fast_reflex.teach reads them: whether its memory holds a plate lit, how far that plate is, the battery.
+    food, dist, battery = x[..., 8] > 0, 4.0 * x[..., 9], x[..., 2]
+    told = y[..., 3] > 0
+    lies = told if teacher_drives else out[..., 3] > 0
+    was = np.concatenate([np.zeros((n, 1), bool), charging[:, :-1]], 1)
+    stops = asleep & was & ~charging
+    got = {"lie-downs": (awake & lies).sum() / n, "rises": (asleep & ~lies).sum() / n,
+           "meals": (charging & ~was).sum() / n, "stops": stops.sum() / n,
+           "dry": sum(not charging[r, s:e].any() for r, s, e in spells(asleep)) / n,
+           "awake": awake.sum() * world2d.DECIDE / n, "charging": charging.sum() * world2d.DECIDE / n,
+           "after": (asleep & ~charging & charged).sum() * world2d.DECIDE / n,
+           "before": (asleep & ~charging & ~charged).sum() * world2d.DECIDE / n,
+           "lie-downs where it stays up": (awake & lies & ~told).sum() / n,
+           "  near its plate": (awake & lies & ~told & food & (dist < fast_reflex.NEAR_DOCK)).sum() / n,
+           "rises where it lies on": (asleep & ~lies & told).sum() / n,
+           "died": (~m[:, -1]).sum(), "died asleep": sum(asleep[r, np.flatnonzero(m[r])[-1]]
+                                                         for r in np.flatnonzero(~m[:, -1] & m.any(1)))}
+    calls = {kind: [] for kind in RISES}
+    for r, s, e in spells(asleep & ~told):
+        kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait)]
+        rose = (~lies[r, s:e]).any()
+        # Missed: it lay on after the call ended, till it got up (or died, or the episode ended).
+        calls[kind].append((rose, 0 if rose else np.argmax(np.append(~asleep[r, e:], True)) * world2d.DECIDE))
+    got["rise"] = calls
+    calls = {kind: [] for kind in LIES}
+    for r, s, e in spells(awake & told):
+        calls[LIES[0] if food[r, s] and dist[r, s] < fast_reflex.ON_PLATE else LIES[1]].append(lies[r, s:e].any())
+    got["lie"] = calls
+    return got
+
+
+def show(name, got, n):
+    """Prints events' counts."""
+    print(f"  {name:<14} an episode: {got['lie-downs']:.2f} lie-downs ({got['dry']:.2f} with no charge before it got "
+          f"up), {got['rises']:.2f} rises, {got['meals']:.2f} meals, {got['stops']:.2f} charges stopped; awake "
+          f"{got['awake']:.0f} s, asleep charging {got['charging']:.0f} s, after a charge {got['after']:.0f} s, before "
+          f"any {got['before']:.0f} s; died {got['died']} of {n} ({got['died asleep']} asleep)", flush=True)
+    for kind, calls in got["rise"].items():
+        a = np.array(calls, float).reshape(-1, 2)
+        missed = a[a[:, 0] == 0]
+        print(f"  {name:<14} the teacher gets up {kind:<41} {len(a) / n:6.2f} an episode: the driver too in "
+              f"{a[:, 0].mean() if len(a) else float('nan'):.3f}, missed {len(missed) / n:.2f} an episode, lying on "
+              f"{missed[:, 1].mean() if len(missed) else 0:.0f} s after each", flush=True)
+    for kind, calls in got["lie"].items():
+        print(f"  {name:<14} the teacher lies down {kind:<14} {len(calls) / n:6.2f} an episode: the driver too in "
+              f"{np.mean(calls) if calls else float('nan'):.3f}", flush=True)
+    print(f"  {name:<14} the driver lies down where the teacher stays up {got['lie-downs where it stays up']:.2f} an "
+          f"episode ({got['  near its plate']:.2f} within {fast_reflex.NEAR_DOCK} m of its plate), gets up where it "
+          f"lies on {got['rises where it lies on']:.2f}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("runs", nargs="+", help="distil runs (with --sleep), each with its args.json and params")
@@ -75,6 +155,7 @@ def main():
     p.add_argument("--seconds", type=float, help="instead of the runs' episode length (a quick check)")
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--threads", type=int, default=2)
+    p.add_argument("--events", action="store_true", help="also count the lying down and getting up as events")
     a = p.parse_args()
     torch.set_num_threads(a.threads)
     import numba
@@ -105,7 +186,11 @@ def main():
         print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver)", flush=True)
         for name, share in (("teacher drives", 1.0), ("pupil drives", 0.0)):
             x, _, y, m = distil.episodes(model, params, rules, seeds, share, args, np.random.default_rng(a.seed))
-            report(name, x, y, m, commands(params, x, inputs, args.hidden, 3 + args.sleep), at_sleep)
+            out = commands(params, x, inputs, args.hidden, 3 + args.sleep)
+            report(name, x, y, m, out, at_sleep)
+            if a.events:
+                wait = fast_reflex.NEVER if getattr(args, "teach_wait", None) is None else args.teach_wait
+                show(name, events(x, y, m, out, at_sleep, share == 1.0, wait), len(m))
 
 
 if __name__ == "__main__":
