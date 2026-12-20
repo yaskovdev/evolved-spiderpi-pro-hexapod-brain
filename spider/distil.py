@@ -210,6 +210,12 @@ def main():
     p.add_argument("--frontier-reach", action="store_true", default=None,
                    help="the frontier is the unlooked cell cheapest to walk to (the digest teacher's and the pupil's, "
                         "recorded for its scores; planner2d evolve's)")
+    p.add_argument("--camera-walls", action="store_true", default=None,
+                   help="the camera also gives how far the walls are across its field, put in the map (the digest "
+                        "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")
+    p.add_argument("--camera-near", action="store_true", default=None,
+                   help="the camera's walls cannot be nearer than forage2d.WALL_NEAR (recorded for its scores; "
+                        "planner2d evolve's)")
     p.add_argument("--alone", dest="changing", action="store_const", const="alone", default=False)
     p.add_argument("--roam", dest="changing", action="store_const", const="roam",
                    help="one tag at a time, moving to another wall every few minutes")
