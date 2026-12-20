@@ -12,7 +12,8 @@ batch of arenas, so only then is it the same.
 
 With --cells each file names a cell's table with {} (flat and k: home-k0, 1-k05, ...): the arms are paired per arena in
 each cell all of them ran, then averaged over the cells, the error the cells' errors combined (their arenas are apart),
-with the cells each arm won and lost by twice their error.
+with the cells each arm won and lost by twice their error. --columns fitness,gained,hits,contact_awake splits an energy
+fitness's difference into the energy gained and what the blows and the touching cost (see read).
 """
 import argparse
 import glob
@@ -60,11 +61,18 @@ def group(paths):
 
 
 def read(path):
-    """{(world, seed): {column: value}} of one --each table."""
+    """{(world, seed): {column: value}} of one --each table. A table of the energy fitness also gets gained, the energy
+    gained (offspring + end - start): fitness - gained is then the price of the touching and the blows, which go by
+    contact_awake (or contact) and hits, the blows' weight (not blows, their number), at 60 / life times collision and
+    hit (forage2d.energy_of)."""
     lines = Path(path).read_text().splitlines()
     header = lines[0].split("\t")
-    return {(cells[0], int(cells[1])): dict(zip(header[2:], map(float, cells[2:])))
+    rows = {(cells[0], int(cells[1])): dict(zip(header[2:], map(float, cells[2:])))
             for cells in (line.split("\t") for line in lines[1:])}
+    if {"offspring", "end", "start"} <= set(header):
+        for row in rows.values():
+            row["gained"] = row["offspring"] + row["end"] - row["start"]
+    return rows
 
 
 def table(given):

@@ -64,6 +64,16 @@ def test_paired_cells_names_the_columns_when_asked_for_one_the_tables_lack(tmp_p
         paired.main(["--cells", "--columns", "fitness,looked", str(tmp_path / "a-{}.tsv"), str(tmp_path / "b-{}.tsv")])
 
 
+def test_paired_cells_pairs_the_energy_gained_apart_from_the_prices(tmp_path, capsys):
+    # Experiment 138: 1.0 blows more read as 0.1 of the fitness lost, but a blow is priced by its weight (hits), and
+    # these cost 0.018: the loss was in the energy gained (offspring + end - start).
+    head = "world\tseed\tfitness\toffspring\tend\tstart\n"
+    (tmp_path / "a-home.tsv").write_text(head + "nominal\t1\t1.0\t1.0\t0.5\t0.5\nnominal\t2\t1.0\t1.0\t0.5\t0.5\n")
+    (tmp_path / "b-home.tsv").write_text(head + "nominal\t1\t1.1\t1.5\t0.5\t0.5\nnominal\t2\t1.5\t1.5\t0.7\t0.5\n")
+    paired.main(["--cells", "--columns", "fitness,gained", str(tmp_path / "a-{}.tsv"), str(tmp_path / "b-{}.tsv")])
+    assert "fitness +0.300 ± 0.200, cells won 0, lost 0; gained +0.600 ± 0.100" in capsys.readouterr().out
+
+
 def test_score_parts_takes_the_error_over_all_the_parts_arenas_from_their_tables(tmp_path, capsys):
     head = "world\tseed\tfitness\tlived\n"
     for part, (first, a, b) in enumerate(((1, 1.0, 2.0), (3, 3.0, 6.0))):
