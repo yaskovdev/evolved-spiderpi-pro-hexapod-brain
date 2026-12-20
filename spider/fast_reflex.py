@@ -503,7 +503,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -514,7 +514,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     asleep its walking commands are not obeyed, so it expects them to do nothing. noise (n x outputs) is added to the
     network's outputs before their tanh (a learner's exploration, spider/ppo.py; zero otherwise). surface (n x
     GRID * GRID, else n x 0): which cells lie on a true surface, with --clean-map (on_surfaces). goal (n x 2) takes
-    the frontier each robot went for (NaN: none; spider.map_diag)."""
+    the frontier each robot went for (NaN: none; spider.map_diag). since (n): whether its plate has charged it since
+    it lay down, kept from decision to decision (with flags[17] its last input)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -750,16 +751,21 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_sleep:
             at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
             x[at], x[at + 1] = asleep[r], charging[r]
+            # Charged since it lay down, as the teacher's state[9] (teach): sensed with flags[17]
+            # (planner2d.CHARGED_INPUTS, the last input).
+            since[r] = 0.0 if asleep[r] <= 0 else 1.0 if charging[r] > 0 else since[r]
         # The plates its memory knows, lit or dark (planner2d.KNOWN_INPUTS): the network has the input if it has more
         # than the senses above.
         plates = 0.0
         for k in range(TAG_LIMIT):
             if known[r, k]:
                 plates += 1.0
-        with_plates = inputs > 17 + 4 * frontier + 3 * with_path + 5 * with_near + 2 * with_sleep
+        with_plates = inputs > 17 + 4 * frontier + 3 * with_path + 5 * with_near + 2 * with_sleep + flags[17]
         if with_plates:
             plates = min(plates, KNOWN_SCALE)
-            x[inputs - 1] = plates / KNOWN_SCALE
+            x[inputs - 1 - flags[17]] = plates / KNOWN_SCALE
+        if flags[17] == 1:
+            x[inputs - 1] = since[r]
         if tutor.shape[1] > 0:
             tutor[r, 4] = plates
             teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
@@ -857,7 +863,7 @@ class FastReflex:
     def __init__(self, model, params, copies, life, hand=False, rules=None, hidden=None, occlude=False, tutor=False,
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
-                 keep_relight=False, reach=False):
+                 keep_relight=False, reach=False, charged=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -886,7 +892,9 @@ class FastReflex:
         while the memory already holds it dark keeps the relight the memory expects, rather than starting the wait
         again; a charge that stops still starts it (see step; planner2d's --keep-relight). reach: the frontier is the
         unlooked cell cheapest to walk to over the map, not the nearest block as the crow flies (see reach; planner2d's
-        --frontier-reach; issue 55)."""
+        --frontier-reach; issue 55). charged: the network also senses whether its plate has charged it since it lay
+        down, its last input (planner2d.CHARGED_INPUTS: its params' number does not say so; planner2d's
+        --sense-charged)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         params = np.asarray(params, float)
@@ -899,7 +907,9 @@ class FastReflex:
         if hand:
             params = np.zeros((n, planner2d.reflex_size(frontier=True)))
         self.frontier, self.path, self.forgetting, hidden, self.near, self.sleep, self.plates = planner2d.layout(
-            params.shape[1], hidden)
+            params.shape[1], hidden, charged)
+        if charged and not self.sleep:
+            raise ValueError("the charge since lying down comes with the sleep senses")
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -908,7 +918,8 @@ class FastReflex:
             params = params[:, :-planner2d.FORGET_PARAMETERS]
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
                   planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near +
-                  planner2d.SLEEP_INPUTS * self.sleep + planner2d.KNOWN_INPUTS * self.plates)
+                  planner2d.SLEEP_INPUTS * self.sleep + planner2d.KNOWN_INPUTS * self.plates +
+                  planner2d.CHARGED_INPUTS * charged)
         k = hidden * (inputs + hidden)
         self.w_in = np.ascontiguousarray(params[:, :k].reshape(n, hidden, inputs + hidden))
         self.w_out = np.ascontiguousarray(params[:, k:].reshape(n, 3 + self.sleep, hidden + 1))
@@ -918,7 +929,7 @@ class FastReflex:
         self.counts = np.zeros((n, BLOCKS * BLOCKS))
         self.food, self.known = np.zeros((n, TAG_LIMIT, 3)), np.zeros((n, TAG_LIMIT), bool)
         self.until, self.misses = np.zeros((n, TAG_LIMIT)), np.zeros((n, TAG_LIMIT))
-        self.unseen, self.charged = np.zeros(n), np.zeros(n)
+        self.unseen, self.charged, self.since = np.zeros(n), np.zeros(n), np.zeros(n)
         self.gain_sums = np.full((n, 2, 3), PRIOR)
         self.previous, self.h = np.zeros((n, 3)), np.zeros((n, hidden))
         self.last_pos, self.last_heading, self.expected = np.zeros((n, 2)), np.zeros(n), np.zeros((n, 3))
@@ -927,7 +938,7 @@ class FastReflex:
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
-                               int(reach)], np.int64)
+                               int(reach), int(charged)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
@@ -965,6 +976,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal)
+             self.goal, self.since)
         self.flags[:2] = 1
         return self.command.copy()

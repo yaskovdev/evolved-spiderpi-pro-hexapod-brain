@@ -6,7 +6,9 @@ charging and not, their share of all decisions, the share with every command wit
 fit), the share where the pupil asks for the sleep the teacher asks for (the fourth output's sign), and how often it
 asks for none where the teacher asks for it (asleep: gets up where the teacher lies on) and the other way round. A
 pupil that copies well but asleep and not charging copies a teacher whose rule there reads what the pupil does not
-sense (as the waiting teacher's "charged since it lay down", experiment 123).
+sense (as the waiting teacher's "charged since it lay down", experiment 123). So the asleep and not charging
+decisions are split again by whether the plate has charged the robot since it lay down (rebuilt from the asleep and
+charging inputs, as the teacher keeps it): a pupil with --sense-charged senses it (experiment 126).
 
   SPIDER_FLAT=worlds/train python -m spider.distil_fit runs/exp123-PWK-s1 runs/exp118-PX-s1 [--episodes 32]
 
@@ -37,13 +39,26 @@ def commands(params, x, inputs, hidden, outputs):
     return torch.stack(out, 1).numpy()
 
 
+def since(asleep, charging):
+    """Whether the plate has charged the robot since it lay down, at each decision (robots x decisions, from the
+    episode's start): as the waiting teacher's state[9] (fast_reflex.teach) and a pupil's --sense-charged."""
+    out, held = np.zeros(asleep.shape, bool), np.zeros(len(asleep), bool)
+    for s in range(asleep.shape[1]):
+        held = asleep[:, s] & (charging[:, s] | held)
+        out[:, s] = held
+    return out
+
+
 def report(name, x, y, m, out, at_sleep):
     asleep, charging = x[..., at_sleep] > 0, x[..., at_sleep + 1] > 0
+    charged = since(asleep, charging)
     close = np.abs(out - y).max(-1) < 0.1
     pupil, teacher = out[..., 3] > 0, y[..., 3] > 0
     total = max(m.sum(), 1)
     for label, where in (("awake", ~asleep), ("asleep, charging", asleep & charging),
-                         ("asleep, not charging", asleep & ~charging)):
+                         ("asleep, not charging", asleep & ~charging),
+                         ("  after a charge", asleep & ~charging & charged),
+                         ("  before any charge", asleep & ~charging & ~charged)):
         w = where & m
         n = max(w.sum(), 1)
         print(f"  {name:<14} {label:<21} {w.sum() / total:6.1%} of decisions: within 0.1 {(close & w).sum() / n:.3f}, "
@@ -83,7 +98,9 @@ def main():
                  else np.load(args.teacher)["params"])
         at_sleep = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
                     planner2d.NEAR_INPUTS * args.near_plate)
-        inputs = at_sleep + planner2d.SLEEP_INPUTS + planner2d.KNOWN_INPUTS * bool(getattr(args, "plates_known", False))
+        inputs = (at_sleep + planner2d.SLEEP_INPUTS +
+                  planner2d.KNOWN_INPUTS * bool(getattr(args, "plates_known", False)) +
+                  planner2d.CHARGED_INPUTS * bool(getattr(args, "sense_charged", False)))
         seeds = np.random.default_rng(a.seed).integers(0, 2 ** 31, a.episodes).tolist()
         print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver)", flush=True)
         for name, share in (("teacher drives", 1.0), ("pupil drives", 0.0)):

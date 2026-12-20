@@ -30,8 +30,19 @@ def test_distil_fit_tells_getting_up_from_lying_on_by_what_the_robot_is_doing(ca
     out[0, 3, 3] = -1
     out[0, 4, 3] = 1
     distil_fit.report("pupil", x, y, np.ones((1, 5), bool), out, 0)
-    awake, charging, not_charging = capsys.readouterr().out.splitlines()
+    awake, charging, not_charging, after, before = capsys.readouterr().out.splitlines()
     assert "40.0% of decisions" in awake and "none where it sleeps 0.500, sleeps where it does not 0.000" in awake
     assert "20.0% of decisions: within 0.1 1.000, sleep as the teacher 1.000" in charging
     assert "within 0.1 0.000, sleep as the teacher 0.000, none where it sleeps 0.500, sleeps where it does not 0.500" \
         in not_charging
+    # Both asleep and not charging decisions come after the charge: the split puts them all there.
+    assert after.split("after a charge")[1].strip() == not_charging.split("asleep, not charging")[1].strip()
+    assert "0.0% of decisions" in before
+
+
+def test_distil_fit_rebuilds_the_charge_since_lying_down_as_the_teacher_keeps_it():
+    # The waiting teacher's state[9] (fast_reflex.teach): set by a charge asleep, kept while it lies on, reset as it
+    # gets up; a robot that lies down again has not been charged till a charge comes.
+    asleep = np.array([[0, 1, 1, 1, 1, 0, 1, 1]], bool)
+    charging = np.array([[0, 0, 1, 0, 0, 0, 0, 1]], bool)
+    assert distil_fit.since(asleep, charging).astype(int).tolist() == [[0, 0, 1, 1, 1, 0, 0, 1]]

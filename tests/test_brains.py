@@ -532,6 +532,40 @@ def test_plates_known_sense_shows_the_plates_its_memory_knows_and_grows_in_silen
     assert np.array_equal(commands[0], commands[1])
 
 
+def test_charged_sense_holds_a_charge_since_lying_down_and_grows_in_silently():
+    # Experiment 126: the waiting teacher stays on a plate that has charged it since it lay down (fast_reflex.teach's
+    # state[9]), so the pupil senses that (CHARGED_INPUTS, its last input, after the plates known) from the first
+    # charge asleep till it gets up. A brain grown to it behaves as before.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    old = np.random.default_rng(0).normal(0, 0.5, planner2d.reflex_size(True, True, hidden=hidden, near=True,
+                                                                         sleep=True, known=True))
+    new = planner2d.grow(old, True, True, hidden=hidden, has_hidden=hidden, near=True, sleep=True, known=True,
+                         charged=True)
+    assert len(new) == len(old) + hidden * planner2d.CHARGED_INPUTS
+    assert planner2d.layout(len(new), hidden, charged=True)[-1]
+    with pytest.raises(ValueError, match="sleep"):
+        planner2d.grow(old[:planner2d.reflex_size(True, True, hidden=hidden, near=True)], True, True, hidden=hidden,
+                       has_hidden=hidden, near=True, charged=True)
+    seen = {"pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0], "reading": [2.0],
+            "battery": [0.9], "seen": [False], "bearing": [0.0], "distance": [0.0], "which": [-1],
+            "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "vanishes": False,
+            "known": [[True, False, True]],
+            "truth": {"dock": np.array([[[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]]),
+                      "normals": np.array([[[-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]]])}}
+    was = planner2d.make_reflex(model, old[None], 1, args.life, hidden=hidden)
+    now = planner2d.make_reflex(model, new[None], 1, args.life, hidden=hidden, charged=True)
+    sensed = []
+    for t, (asleep, charging) in enumerate(((0, 0), (1, 0), (1, 1), (1, 0), (1, 0), (0, 0), (1, 0))):
+        o = {**seen, "time": 2.0 * t, "asleep": [float(asleep)], "charging": [float(charging)]}
+        assert np.array_equal(was(o), now(o))
+        assert now.sensed[0, -2] == was.sensed[0, -1] == 2 / planner2d.KNOWN_SCALE
+        sensed.append(now.sensed[0, -1])
+    assert sensed == [0, 0, 1, 1, 1, 0, 0]
+
+
 def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
     # Experiment 116: below its explore battery, holding no plate lit, the explorer teacher's senses show the plates its
     # memory holds dark, and its pupils learnt with them; with dark (--dark-below) a pupil senses so when scored too.

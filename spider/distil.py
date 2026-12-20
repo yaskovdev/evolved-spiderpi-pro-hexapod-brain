@@ -64,7 +64,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
     else:
         pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                            rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
-                           occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)))
+                           occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)),
+                           charged=bool(getattr(args, "sense_charged", False)))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -236,6 +237,9 @@ def main():
     p.add_argument("--plates-known", action="store_true",
                    help="with --sleep: the pupil also senses how many plates its memory knows (planner2d.KNOWN_INPUTS; "
                         "the explorer teacher's --teach-explore-until reads it)")
+    p.add_argument("--sense-charged", action="store_true",
+                   help="with --sleep: the pupil also senses whether its plate has charged it since it lay down "
+                        "(planner2d.CHARGED_INPUTS; the waiting teacher's --teach-wait reads it; experiment 126)")
     p.add_argument("--delay", type=float, help="with --sleep: charging starts that long after lying down (s)")
     p.add_argument("--heat", choices=("guess", "measured"), default="guess",
                    help="the servos' heat (the pupils before experiment 65: guess)")
@@ -286,14 +290,19 @@ def main():
     args.plates_known = bool(getattr(args, "plates_known", False))
     if args.plates_known and not args.sleep:
         p.error("--plates-known comes after the sleep senses: needs --sleep")
+    if args.sense_charged and not args.sleep:
+        p.error("--sense-charged comes after the sleep senses: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
-                                 near=args.near_plate, sleep=args.sleep, known=args.plates_known)
+                                 near=args.near_plate, sleep=args.sleep, known=args.plates_known,
+                                 charged=args.sense_charged)
     inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
               planner2d.NEAR_INPUTS * args.near_plate + planner2d.SLEEP_INPUTS * args.sleep +
-              planner2d.KNOWN_INPUTS * args.plates_known)
-    params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden,
-                             has_hidden=planner2d.settings(args.init, argparse.Namespace()).hidden, near=args.near_plate,
-                             sleep=args.sleep, known=args.plates_known, forgetting=args.forgetting)
+              planner2d.KNOWN_INPUTS * args.plates_known + planner2d.CHARGED_INPUTS * args.sense_charged)
+    init = planner2d.settings(args.init, argparse.Namespace()) if args.init else None
+    params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden, has_hidden=init.hidden,
+                             near=args.near_plate, sleep=args.sleep, known=args.plates_known,
+                             forgetting=args.forgetting, charged=args.sense_charged,
+                             has_charged=bool(init.sense_charged))
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")

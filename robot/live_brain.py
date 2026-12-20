@@ -118,7 +118,7 @@ def main():
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
     brain = planner2d.make_reflex(model, params, 1, life, hidden=world.get("hidden"),
-                                 occlude=bool(world.get("occlude")))
+                                 occlude=bool(world.get("occlude")), charged=bool(world.get("sense_charged")))
 
     body = Body(args.robot, args.port)
     pose = Pose()

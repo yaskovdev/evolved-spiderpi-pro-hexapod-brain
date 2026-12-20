@@ -120,7 +120,8 @@ class Sampler:
         n = len(seeds)
         self.reflex = FastReflex(model, np.repeat(np.asarray(params, float)[None], n, 0), 1, args.life,
                                  hidden=args.hidden, occlude=bool(getattr(args, "occlude", False)),
-                                 cone=bool(getattr(args, "sonar_cone", False)))
+                                 cone=bool(getattr(args, "sonar_cone", False)),
+                                 charged=bool(getattr(args, "sense_charged", False)))
         self.copies, self.life, self.std, self.rng = 1, args.life, np.asarray(std, float), rng
         self.seconds = args.seconds
         self.keys = ("x", "h", "eps", "alive", "walk", "score", "time")
