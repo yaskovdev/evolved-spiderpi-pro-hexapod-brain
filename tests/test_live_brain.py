@@ -1,4 +1,4 @@
-"""robot/live_brain.py's plates that run dry and its pose: python -m pytest tests/test_live_brain.py (seconds)."""
+"""robot/live_brain.py's dry plates, pose and camera walls: python -m pytest tests/test_live_brain.py (seconds)."""
 import math
 import sys
 from pathlib import Path
@@ -40,3 +40,16 @@ def test_a_dark_plates_tag_puts_the_pose_right_but_is_not_seen():
     seen, *_ = pose.saw([tag], hidden={7})
     assert not seen
     assert pose.pos[0] == pytest.approx(0.2 - live_brain.TRUST * 0.2)
+
+
+def test_the_cameras_rays_read_as_the_flat_worlds_and_one_without_floor_only_says_near():
+    reach, near = forage2d.WALL_REACH, forage2d.WALL_NEAR
+    # eyes_video.rays: (angle, column, row, distance, no floor in sight, nothing within reach), right ray first.
+    rays = [(0, 0, 0, reach, False, True), (0, 0, 0, 1.2, False, False),
+            (0, 0, 0, 0.655, True, False),  # behind the claws the robot's own limit is beyond WALL_NEAR's
+            (0, 0, 0, 0.3, False, False), (0, 0, 0, 1.5, False, True),  # the horizon nearer than the reach
+            (0, 0, 0, reach, False, True), (0, 0, 0, reach, False, True)]
+    walls = live_brain.walls_of(rays, near=True)
+    assert walls.tolist() == [reach, 1.2, near[2], near[3], reach, reach, reach]
+    assert forage2d.wall_bound(walls, True).tolist() == [False, False, True, True, False, False, False]
+    assert live_brain.walls_of(rays, near=False).tolist() == [reach, 1.2, 0.655, 0.3, reach, reach, reach]

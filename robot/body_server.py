@@ -4,24 +4,30 @@ Runs on the SpiderPi Pro: the body for a higher brain that runs elsewhere (robot
 gait 25 times a second with the latest commands, lies down and stands up when told, and tells what it senses. Stop the
 Hiwonder service first: sudo systemctl stop spiderpi.
 
-    python3 body_server.py gaits/omni5.npz [port=5005] [wrist=260] [sizes=1:0.15,0:0.05] [exposure=100|auto]
+    python3 body_server.py gaits/omni5.npz [port=5005] [wrist=260] [arm=550:91:450] [sizes=1:0.15,0:0.05]
+        [exposure=100|auto]
 
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
 the gyro's yaw summed since the start (radians, left positive), "reading": the latest sonar range (m) or null, "tags":
 [[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
-bool}. Each walk's log (walk_brain.walk's, with the robot's
-clock at its start, "began") goes into body-walk-<i>.json, for learning the gait's physics from the robot. A client
-that stops talking for STALE seconds gets the robot standing still; "end" or Ctrl-C lays it down and
-stops the server. The wrist (servo 24) tilts the claw's camera down so a tag 10 cm high stays in view from about 0.45 m
-(robot/drift_test.py).
+bool}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
+camera_probe.py films, in base64) and "frame_age" (s), for the camera's wall ranges (live_brain.Eyes). Each walk's log
+(walk_brain.walk's, with the robot's clock at its start, "began") goes into body-walk-<i>.json, for learning the gait's
+physics from the robot. A client that stops talking for STALE seconds gets the robot standing still; "end" or Ctrl-C
+lays it down and stops the server. The wrist (servo 24) tilts the claw's camera down so a tag 10 cm high stays in view
+from about 0.45 m (robot/drift_test.py); arm=SHOULDER:ELBOW:WRIST puts the whole arm (servos 22-24, the base 21 at 500)
+there instead: the camera's wall ranges need session.CAMERA_POSE, where its height and pitch were measured.
 """
+import base64
 import json
 import math
 import socket
 import sys
 import threading
 import time
+
+import cv2
 
 sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board  # noqa: E402
@@ -51,8 +57,15 @@ class Body:
             self.heard = time.time()
             tags = [[int(i), b, d * self.sizes.get(int(i), camera.size) / camera.size, n]
                     for i, b, d, n in camera.poses(within=RECENT)]
-            return {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading, "reading": self.reading,
-                    "tags": tags, "lying": self.lying, "frames": camera.frames, "hits": camera.hits}
+            answer = {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading,
+                      "reading": self.reading, "tags": tags, "lying": self.lying, "frames": camera.frames,
+                      "hits": camera.hits}
+        # Outside the lock, which the gait's loop takes 25 times a second.
+        if message.get("frame") and camera.frame is not None:
+            taken, frame = camera.frame
+            answer["frame"] = base64.b64encode(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1]).decode()
+            answer["frame_age"] = round(time.time() - taken, 3)
+        return answer
 
     def turned(self, sample, period):
         if sample is not None and self.bias is not None:
@@ -77,8 +90,9 @@ def serve(body, camera, port):
         print("client gone", flush=True)
 
 
-def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100):
+def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=None):
     sizes = {int(k): float(v) for k, v in (pair.split(":") for pair in sizes.split(","))}
+    pose = [[24, wrist]] if arm is None else [[21, 500]] + [[s, int(v)] for s, v in zip((22, 23, 24), arm.split(":"))]
     camera = tag_camera.TagCamera(exposure=exposure)
     body = Body(sizes)
     bus = SMBus(1)
@@ -107,7 +121,10 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100):
                 time.sleep(0.2)
                 continue
             body.bias = walk_brain.stand_up(board)
-            board.bus_servo_set_position(0.5, [[24, wrist]])
+            if arm is not None:
+                # camera_probe.rest_arm leaves the shoulder released; the SDK's False loads it (camera_probe.arm).
+                board.bus_servo_enable_torque(22, False)
+            board.bus_servo_set_position(0.5, pose)
             body.lying = False
             began = time.time()
             log = walk_brain.walk(board, brain, 1e6, commands, body.bias, sonar=lambda: sonar_probe.metres(bus),
@@ -126,4 +143,4 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100):
 if __name__ == "__main__":
     given = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
     main(sys.argv[1], int(given.get("port", 5005)), int(given.get("wrist", 260)), given.get("sizes", "1:0.15,0:0.05"),
-         None if given.get("exposure") == "auto" else int(given.get("exposure", 100)))
+         None if given.get("exposure") == "auto" else int(given.get("exposure", 100)), given.get("arm"))

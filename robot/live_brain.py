@@ -7,7 +7,9 @@ lies down. Its pose is the gyro's heading and the translation the flat world's m
 (world2d.Discs.move, with the measured speeds), put right by each sighting of a tag whose pose is known: the first sighting of a tag
 places it (its normal from the tag's two upright edges, tag_camera.posed). A brain that learnt with chargers that run
 dry (reserve) gets them here too (Plates): each plate's store is virtual, and a plate emptied goes dark, its tag hidden
-from the brain (still used for the pose) until it has refilled.
+from the brain (still used for the pose) until it has refilled. A brain that learnt with the camera's wall ranges
+(camera_walls) gets them from the body's frames (Eyes): the body must hold its arm where they were measured
+(body_server.py arm=550:91:450, session.CAMERA_POSE).
 
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
         [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl]
@@ -18,6 +20,7 @@ brain thinks but the robot stands (to check the camera and the map). Every decis
 senses, the pose, the map's tags, the commands and the virtual state. Ctrl-C lays the robot down.
 """
 import argparse
+import base64
 import json
 import math
 import os
@@ -25,7 +28,11 @@ import socket
 import sys
 import time
 
+import cv2
 import numpy as np
+
+import eyes_video
+import floor_seg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -39,10 +46,13 @@ TRUST = 0.5
 # brain's own mixed commands of the first run (run1.jsonl; full commands alone, plan.jsonl, give forward 0.173 and
 # back 0.19), well below the flat world's (world2d: 0.235, 0.19, 0.088).
 FORWARD, BACK, SIDE = 0.150, 0.128, 0.070
-# A brain whose map learnt with the flat world's true walls cannot run here; nor does the robot give it these yet
-# (issue 56), so it runs without them.
+# A brain whose map learnt with the flat world's true walls cannot run here.
 TRUTH = ("know_walls", "clean_map")
-MISSING = {"camera_walls": "the camera's wall ranges, which the robot does not send: its map takes the sonar alone"}
+# The camera's wall ranges: a frame older than FRESH s is not used; the floor's colour (Eyes) is the last COLOURS
+# frames', made anew every RENEW frames.
+FRESH = 0.5
+COLOURS = 60
+RENEW = 10
 
 
 class Body:
@@ -52,8 +62,9 @@ class Body:
         self.socket = socket.create_connection((host, port), timeout=10)
         self.stream = self.socket.makefile("rw")
 
-    def tell(self, command, lie, end=False):
-        self.stream.write(json.dumps({"command": [float(c) for c in command], "lie": bool(lie), "end": end}) + "\n")
+    def tell(self, command, lie, end=False, frame=False):
+        message = {"command": [float(c) for c in command], "lie": bool(lie), "end": end}
+        self.stream.write(json.dumps({**message, "frame": True} if frame else message) + "\n")
         self.stream.flush()
         return json.loads(self.stream.readline())
 
@@ -105,6 +116,40 @@ class Pose:
                     and -(v @ n) / distance > math.cos(forage2d.SLANT) and (not best[0] or distance < best[2])):
                 best = (True, bearing, distance, index, n)
         return best
+
+
+def walls_of(rays, near):
+    """eyes_video.rays as the brain learnt them (forage2d.wall_ranges): a ray that sees nothing within WALL_REACH reads
+    WALL_REACH; with near (camera_near) none reads nearer than WALL_NEAR, and one that sees no floor (it tells only that
+    something is that near or nearer) reads WALL_NEAR, which the brain's map passes over (forage2d.wall_bound)."""
+    walls = np.clip([forage2d.WALL_REACH if nothing else d for _, _, _, d, _, nothing in rays], 0.02,
+                    forage2d.WALL_REACH)
+    if near:
+        bound = np.array([b for _, _, _, _, b, _ in rays])
+        walls = np.where(bound, forage2d.WALL_NEAR, np.maximum(walls, forage2d.WALL_NEAR))
+    return walls
+
+
+class Eyes:
+    """The camera's wall ranges from the body's frames: where the floor ends along each of the WALL_RAYS rays
+    (eyes_video.rays; the floor SegFormer's with the colour model's band nearer than floor_seg.BAND, as tuned:
+    floor_seg.Learned), seen from the height h (m) and pitch (radians) measured with the arm at session.CAMERA_POSE.
+    The pitch stays fixed (following the body's tilt changed the Ranges session's bench by half a point)."""
+
+    def __init__(self, near, h=0.39, pitch=math.radians(16.9)):
+        self.near, self.h, self.pitch = near, h, pitch
+        self.seg, self.learned, self.recent, self.count = floor_seg.FloorSeg(), None, [], 0
+
+    def ranges(self, jpeg):
+        """The ranges in a frame (a JPEG's bytes as uint8)."""
+        self.recent = (self.recent + [jpeg])[-COLOURS:]
+        if self.learned is None:
+            self.learned = floor_seg.Learned(self.recent, self.seg, h=self.h)
+        elif self.count % RENEW == 0:
+            self.learned.colour = eyes_video.floor_model(self.recent)
+        self.count += 1
+        frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+        return walls_of(eyes_video.rays(frame, self.h, self.pitch, self.learned), self.near)
 
 
 class Plates:
@@ -159,9 +204,6 @@ def main():
     if truth:
         parser.error(f"the brain's map learnt with the flat world's true walls ({', '.join(truth)}), "
                      "which the robot does not know")
-    for key, what in MISSING.items():
-        if world.get(key):
-            print(f"warning: the brain learnt with {what}", file=sys.stderr)
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
     brain = planner2d.reflex_of(model, params, 1, argparse.Namespace(**world))
@@ -171,6 +213,8 @@ def main():
                         np.random.default_rng(args.seed))
     # With the energy score a plate gives its full rate while the battery is full (forage2d.run's offspring).
     energy = world.get("fitness") == "energy"
+    eyes = Eyes(bool(world.get("camera_near"))) if world.get("camera_walls") else None
+    walls, framed, warned = None, False, False
 
     body = Body(args.robot, args.port)
     pose = Pose()
@@ -196,7 +240,7 @@ def main():
             dt = now - last
             last = now
             before = pose.heading
-            sensed = body.tell(command, lie)
+            sensed = body.tell(command, lie, frame=eyes is not None)
             heading = sensed["heading"] - heading0
             moving = not (lie or sensed["lying"] or getting_up > 0)
             if moving:
@@ -226,6 +270,13 @@ def main():
                 for i, *_ in tags:
                     plates.meet(i, now - start)
             dark = plates.dark if plates else set()
+            # The walls as the tags: lying down, lying or getting up it sees what it saw.
+            framed = framed or "frame" in sensed
+            if eyes is not None and moving and "frame" in sensed and sensed["frame_age"] < FRESH:
+                walls = eyes.ranges(np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8))
+            if eyes is not None and not framed and now - start > 10 and not warned:
+                print("warning: the body sends no frames: the brain's map takes the sonar alone", file=sys.stderr)
+                warned = True
             seen, bearing, distance, which, normal = pose.saw(tags, hidden=dark)
             lit = [(i, at + dock_out * np.array([math.cos(f), math.sin(f)])) for i, (_, at, f) in pose.tags.items()
                    if i not in dark]
@@ -241,7 +292,8 @@ def main():
                      distance=np.array([distance]), which=np.array([which]), normal=normal[None],
                      temperature=np.array([forage2d.sensed(temperature, heat)]), overheated=np.array([overheated]),
                      alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
-                     asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]))
+                     asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
+                     **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}))
             decided = brain(o)[0]
             wish = len(decided) > 3 and decided[3] > 0
             lying_down = not asleep and getting_up <= 0 and wish
@@ -265,7 +317,8 @@ def main():
                           decided=np.round(decided, 3).tolist(), command=command.round(3).tolist(), lie=lie,
                           lying=sensed["lying"], meal=charging and not was,
                           stock={str(i): round(s, 4) for i, s in plates.stock.items()} if plates else None,
-                          dark=sorted(dark), frames=sensed.get("frames"), hits=sensed.get("hits"))
+                          dark=sorted(dark), walls=None if walls is None else np.round(walls, 3).tolist(),
+                          frames=sensed.get("frames"), hits=sensed.get("hits"))
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             print(f"{record['time']:6.1f}s pos ({pose.pos[0]:+.2f},{pose.pos[1]:+.2f}) "
@@ -273,6 +326,7 @@ def main():
                   f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
                   f"plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
                   f"{' CHARGING' if charging else ''} "
+                  f"{'' if walls is None else 'walls ' + ' '.join(f'{w:.1f}' for w in walls) + ' '}"
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
     except KeyboardInterrupt:
         print("stopped")

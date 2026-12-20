@@ -246,6 +246,7 @@ def fake_tag_camera():
             return FakeBoard.sim.tags_seen(self.fov)
 
         frames = hits = 0
+        frame = None  # no pictures: a client that asks for frames gets none
 
         def poses(self, within=0.0):
             return FakeBoard.sim.tags_seen(self.fov, posed=True)

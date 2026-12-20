@@ -106,6 +106,7 @@ class TagCamera:
             self.capture.set(cv2.CAP_PROP_EXPOSURE, exposure)
         self.name, self.detect = detector()
         self.latest, self.posed, self.taken, self.frames = [], [], 0.0, 0
+        self.frame = None  # (when taken, the latest frame)
         self.last, self.hits = {}, 0  # id -> (time, pose) of its latest detection; frames with any tag
         self.running = True
         self.thread = threading.Thread(target=self.loop, daemon=True)
@@ -118,6 +119,7 @@ class TagCamera:
                 time.sleep(0.05)
                 continue
             taken = time.time()
+            self.frame = (taken, frame)
             grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             if self.scale != 1:
                 grey = cv2.resize(grey, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_CUBIC)
