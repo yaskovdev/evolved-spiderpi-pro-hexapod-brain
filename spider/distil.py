@@ -77,6 +77,7 @@ def episodes(model, params, rules, seeds, share, args, rng):
                      delay=forage2d.SIT if args.delay is None else args.delay, seconds=args.seconds, agent=recorder,
                      changing=args.changing, gap=args.gap or forage2d.BARRIER_GAP,
                      dock_out=args.dock_out or forage2d.DOCK, plate_clear=args.plate_clear,
+                     area=getattr(args, "charger_area", None), touch_awake=bool(getattr(args, "touch_awake", False)),
                      **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
     return recorder.data()
 
@@ -229,7 +230,7 @@ def main():
     p.add_argument("--seconds", type=float, default=forage2d.HEAT_SECONDS)
     p.add_argument("--foods", type=int, default=4)
     p.add_argument("--charger-area", type=float,
-                   help="with --like, in a flat: a charger per this many m² of its rooms, at least --foods "
+                   help="in a flat: a charger per this many m² of its rooms, at least --foods "
                         "(recorded for its scores; planner2d evolve's)")
     p.add_argument("--touch-awake", action="store_true", default=None,
                    help="only the touching while up and awake costs (recorded for its scores; planner2d evolve's)")
