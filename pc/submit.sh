@@ -9,11 +9,12 @@
 # HOST is mac (this Mac) or an ssh name of a PC (pc1, pc2); GROUP the pueue group (default: default); LABEL the task's
 # name (default: the run's; the parts of a score split into parts <job>-<number>, pc/watch.sh); FILE takes the run's
 # output (from the repo; default: the log); THREADS are those it takes if its args do not say (pc/job.sh). It prints
-# the threads the run takes. ID is a task there that must end well first (pueue's --after; to go on with a run that
-# reaches its --generations, queue it again with more, after it). Args must not need quoting (no spaces or shell
-# characters). The machine's repo must be at the commit the run needs (git pull there first). REPO is the repo's
-# directory there (default: evolved-spiderpi-pro-hexapod-brain): a second clone at another commit (its .venv and runs
-# linked to the first's) runs newer code while older runs go on in the first.
+# the threads the run takes, and then how busy the machine is (pc/busy.sh), to see one whose runs would wait. ID is a
+# task there that must end well first (pueue's --after; to go on with a run that reaches its --generations, queue it
+# again with more, after it). Args must not need quoting (no spaces or shell characters). The machine's repo must be at
+# the commit the run needs (git pull there first). REPO is the repo's directory there (default:
+# evolved-spiderpi-pro-hexapod-brain): a second clone at another commit (its .venv and runs linked to the first's) runs
+# newer code while older runs go on in the first.
 set -e
 host=$1; shift
 group=default label= threads= after= repo=evolved-spiderpi-pro-hexapod-brain job=()
@@ -35,8 +36,10 @@ add=(add -g "$group" -l "$label")
 [[ -z "$after" ]] || add+=(--after "$after")
 if [[ "$host" == mac ]]; then
   pueue "${add[@]}" -- bash "$(cd "$(dirname "$0")" && pwd)/job.sh" "${job[@]}" "$@"
+  bash "$(dirname "$0")/busy.sh" "$group" "$host" || true
 else
   queue="pueue ${add[*]} -- bash $repo/pc/job.sh ${job[*]} $*"
-  ssh -o BatchMode=yes "$host" "wsl -d Ubuntu-22.04 --cd ~ -- .local/bin/$queue" \
+  wsl="wsl -d Ubuntu-22.04 --cd ~ --"
+  ssh -o BatchMode=yes "$host" "$wsl .local/bin/$queue && $wsl bash $repo/pc/busy.sh $group $host" \
     2>&1 | grep -v "post-quantum\|store now\|openssh.com"
 fi
