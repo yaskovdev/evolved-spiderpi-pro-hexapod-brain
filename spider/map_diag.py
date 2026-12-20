@@ -107,9 +107,37 @@ def kinds(goals, centres):
 
 def cells_of(grid):
     """The centres (m) of a map's occupied cells."""
-    i, j = np.divmod(np.flatnonzero(grid > planner2d.OBSTACLE), fast_reflex.GRID)
+    return centres_of(np.asarray(grid) > planner2d.OBSTACLE)
+
+
+def centres_of(mask):
+    """The centres (m) of the cells a mask over the map (GRID * GRID) holds."""
+    i, j = np.divmod(np.flatnonzero(mask), fast_reflex.GRID)
     return np.stack([-fast_reflex.EXTENT + (i + 0.5) * fast_reflex.CELL,
                      -fast_reflex.EXTENT + (j + 0.5) * fast_reflex.CELL], axis=1)
+
+
+def floor_of(brain, k):
+    """The reflex brain k's map by kind (each the centres, m, of its cells): free and looked at, free and not, the
+    cells it holds an obstacle may be in (above 0, not above OBSTACLE), and the frontier as fast_reflex.reach with free
+    (--frontier-free) may find it: not looked at, in a block less than UNLOOKED looked at (or given up), no obstacle,
+    and free or beside a free cell (reach's way goes on only from those)."""
+    n, block = fast_reflex.GRID, planner2d.BLOCK
+    g, looked = np.asarray(brain.grid[k], float).reshape(n, n), np.asarray(brain.looked[k], float).reshape(n, n)
+    if hasattr(brain, "counts"):
+        counts = np.asarray(brain.counts[k], float).reshape(n // block, n // block)
+    else:
+        counts = (looked > 0).reshape(n // block, block, n // block, block).sum(axis=(1, 3))
+    free = g < 0
+    beside = np.zeros_like(free)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            beside[max(di, 0):n + min(di, 0), max(dj, 0):n + min(dj, 0)] |= \
+                free[max(-di, 0):n + min(-di, 0), max(-dj, 0):n + min(-dj, 0)]
+    open_block = np.repeat(np.repeat(counts < planner2d.UNLOOKED * block * block, block, 0), block, 1)
+    frontier = (looked == 0) & open_block & (g <= planner2d.OBSTACLE) & beside
+    return {"looked": centres_of((free & (looked > 0)).ravel()), "unlooked": centres_of((free & (looked == 0)).ravel()),
+            "maybe": centres_of(((g > 0) & (g <= planner2d.OBSTACLE)).ravel()), "frontier": centres_of(frontier.ravel())}
 
 
 def diagnose(args):
@@ -141,12 +169,17 @@ def diagnose(args):
     agent = seen["agent"]
     brain = agent if hasattr(agent, "grid") else getattr(agent, "brain", None)
     cells = cells_of(brain.grid[k]) if brain is not None else np.zeros((0, 2))
+    floor = floor_of(brain, k) if brain is not None and hasattr(brain, "looked") else None
     real = radii > 0
+    off = lambda c: (np.linalg.norm(c[:, None] - centres[real][None], axis=2) - radii[real][None]).min(axis=1)
+    bands = lambda c: ", ".join(f"{lo:g}-{hi:g} m {np.mean((off(c) >= lo) & (off(c) < hi)):.0%}"
+                                for lo, hi in ((-9, 0.1), (0.1, 0.3), (0.3, 0.6), (0.6, 99)))
     if len(cells):
-        off = (np.linalg.norm(cells[:, None] - centres[real][None], axis=2) - radii[real][None]).min(axis=1)
-        print(f"the map: {len(cells)} occupied cells; from the nearest true surface: " +
-              ", ".join(f"{lo:g}-{hi:g} m {np.mean((off >= lo) & (off < hi)):.0%}"
-                        for lo, hi in ((-9, 0.1), (0.1, 0.3), (0.3, 0.6), (0.6, 99))))
+        print(f"the map: {len(cells)} occupied cells; from the nearest true surface: " + bands(cells))
+    if floor is not None:
+        print(f"the map's free cells: {len(floor['looked'])} looked at, {len(floor['unlooked'])} not; "
+              f"{len(floor['maybe'])} that may hold an obstacle; {len(floor['frontier'])} frontier cells"
+              + (": from the nearest true surface " + bands(floor["frontier"]) if len(floor["frontier"]) else ""))
     last = decision(brain, k) if brain is not None and hasattr(brain, "sensed") else None
     if last is not None:
         where = lambda p: "none" if p is None else f"({p[0]:.2f}, {p[1]:.2f})"
@@ -160,11 +193,14 @@ def diagnose(args):
         total = sum(tally.values())
         print(f"the frontier it went for while awake ({total:.0f} s): " + ", ".join(
             f"{kind} {v:.0f} s ({v / total:.0%})" for kind, v in sorted(tally.items(), key=lambda a: -a[1])))
-    draw(args.gif, pos[alive], touched & alive, centres[real], radii[real], cells, docks, pad, gone[alive][-1], last)
+    draw(args.gif, pos[alive], touched & alive, centres[real], radii[real], cells, docks, pad, gone[alive][-1], last,
+         floor)
     print(args.gif)
 
 
-def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None):
+def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None, floor=None):
+    """The PNG: the true posts (grey), the map's occupied cells (red) and, with floor (floor_of), its free cells looked
+    at (pale blue) and not (yellow), those that may hold an obstacle (pink) and the frontier (orange squares)."""
     lo, hi = np.min(centres - radii[:, None], axis=0) - 0.2, np.max(centres + radii[:, None], axis=0) + 0.2
     if last is not None and last["target"] is not None:
         lo, hi = np.minimum(lo, np.array(last["target"]) - 0.3), np.maximum(hi, np.array(last["target"]) + 0.3)
@@ -177,9 +213,16 @@ def draw(path, way, touched, centres, radii, cells, docks, pad, dark, last=None)
         (x, y), rr = xy(c), r * scale
         d.ellipse([x - rr, y - rr, x + rr, y + rr], fill="#bbbbbb")
     h = fast_reflex.CELL * scale / 2
+    for kind, colour in (("looked", "#bbdefb"), ("unlooked", "#fff176"), ("maybe", "#f8bbd0")):
+        for c in floor[kind] if floor is not None else ():
+            x, y = xy(c)
+            d.rectangle([x - h, y - h, x + h, y + h], fill=colour)
     for c in cells:
         x, y = xy(c)
         d.rectangle([x - h, y - h, x + h, y + h], fill="#d32f2f")
+    for c in floor["frontier"] if floor is not None else ():
+        x, y = xy(c)
+        d.rectangle([x - h, y - h, x + h, y + h], outline="#ef6c00", width=2)
     for s in range(1, len(way)):
         f = s / len(way)
         d.line([xy(way[s - 1]), xy(way[s])], fill=(int(255 * f), 0, int(255 * (1 - f))), width=2)
