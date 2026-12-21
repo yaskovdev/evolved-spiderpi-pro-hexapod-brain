@@ -1,13 +1,17 @@
 """Compares runs of spider.deaths (experiment 159): for each world, each run's deaths by class over the flats that every
 run has, and, against the first run, the arenas where a run dies and the first lives, and those where the first dies and
-it lives, by class. Each run is NAME=DIR with {f} in DIR for the flat; --png draws the deaths by class, a bar a run:
+it lives, by class; then each run's mean energy score (the fitness column) and its difference from the first run's,
+paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164). Each run
+is NAME=DIR with {f} in DIR for the flat; --png draws the deaths by class, a bar a run:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
 """
 import argparse
 import csv
+import math
 import os
+import statistics
 from collections import Counter
 
 from spider.deaths import CLASSES
@@ -40,6 +44,22 @@ def compare(runs, flats):
                 Counter(r["class"] for r, o in mine if r["class"] != "lives" and o["class"] == "lives"),
                 Counter(o["class"] for r, o in mine if o["class"] != "lives" and r["class"] == "lives"))
     return done, counts, against
+
+
+def energy(runs, done):
+    """For each run and world ("both" for the two together): its mean energy score over the flats done, and the mean
+    and standard error of its differences from the first run's in the same arenas (flat, world and seed)."""
+    data = {name: {f: load(p.format(f=f)) for f in done} for name, p in runs}
+    first = data[runs[0][0]]
+    out = {}
+    for name, _ in runs:
+        for world in WORLDS + ("both",):
+            pairs = [(float(data[name][f][k]["fitness"]), float(first[f][k]["fitness"]))
+                     for f in done for k in first[f] if world in ("both", k[0])]
+            diffs = [a - b for a, b in pairs]
+            error = statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else math.nan
+            out[name, world] = statistics.fmean(a for a, _ in pairs), statistics.fmean(diffs), error
+    return out
 
 
 def line(counter):
@@ -86,6 +106,12 @@ def main():
             only, rev = against[name, world]
             print(f"  {name:<{width}} dies {line(counts[name, world])}" + (
                 f"; where {runs[0][0]} lives {line(only)}; lives where {runs[0][0]} dies {line(rev)}" if i else ""))
+    scores = energy(runs, done)
+    for world in WORLDS + ("both",):
+        print(f"energy, {world}:")
+        for i, (name, _) in enumerate(runs):
+            mean, diff, error = scores[name, world]
+            print(f"  {name:<{width}} {mean:.3f}" + (f", {diff:+.3f} ± {error:.3f} paired with {runs[0][0]}" if i else ""))
     if args.png:
         draw(runs, done, counts, args.png)
 

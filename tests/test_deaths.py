@@ -201,3 +201,23 @@ def test_compare_pairs_each_run_s_deaths_with_the_first_run_s_in_the_same_arenas
     assert counts["a", "robust"] == {"stuck": 1} and counts["b", "robust"] == {"asleep": 1}
     assert against["b", "robust"] == ({"asleep": 1}, {"stuck": 1})
     assert against["b", "nominal"] == ({}, {}) and counts["b", "nominal"] == {"astray": 1}
+
+
+def test_energy_pairs_each_run_s_score_with_the_first_run_s_in_the_same_arenas(tmp_path):
+    from spider import deaths_compare
+
+    def run(name, scores):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("world\tseed\tclass\tfitness\n" + "".join(f"{w}\t{s}\tlives\t{v}\n" for (w, s), v in scores.items()))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", {("robust", "0"): 1.0, ("robust", "1"): 5.0, ("nominal", "0"): 2.0, ("nominal", "1"): 2.0})
+    other = run("b", {("robust", "1"): 6.0, ("robust", "0"): 3.0, ("nominal", "0"): 2.0, ("nominal", "1"): 3.0})
+    scores = deaths_compare.energy([first, other], ["1"])
+    assert scores["a", "robust"] == (3.0, 0.0, 0.0)
+    mean, diff, error = scores["b", "robust"]
+    assert (mean, diff) == (4.5, 1.5) and abs(error - 0.5) < 1e-12
+    mean, diff, error = scores["b", "both"]
+    assert (mean, diff) == (3.5, 1.0) and abs(error - (2 / 3) ** 0.5 / 2) < 1e-12
