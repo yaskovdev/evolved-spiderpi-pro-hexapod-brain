@@ -15,14 +15,17 @@ nearest in a straight line (as fast_reflex.step picks it), whether that plate wa
 robot's own way to it over its map then and how many of that way's cells its map held as obstacles (more than none:
 the map holds the plate cut off, issue 49), its straight distance from where it last woke (the walk --lit-afford
 prices), and the plate lit then nearest by the true way. And from its last wake how long a plate lit then had its tag
-in the camera's sight, which plates, and how long its camera saw a tag (sight).
+in the camera's sight, which plates, and how long its camera saw a tag (sight). With --frontier-reach, also whether
+its map still held a frontier there (frontier_left): a robot that lies down with none left never gets up for one, as
+lying it looks at nothing new (experiment 159's films).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
 --each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory
 first knew it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's
 tag looked (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while
-so held and not yet known (missed, s); and map_diag's PNG of each death's way from its last wake (its map's cells when
-it died, the plates as at its death) as OUT/WORLD-SEED.png:
+so held and not yet known (missed, s); map_diag's PNG of each death's way from its last wake (its map's cells when
+it died, the plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as OUT/WORLD-SEED.npz
+(grid, looked, counts, pos, heading, flags, time), to look into offline:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -42,7 +45,7 @@ CLASSES = ("asleep", "out of reach", "stuck", "astray")
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
-           "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake")
+           "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake", "frontier", "frontier_loose")
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -67,6 +70,10 @@ class Mourner(map_diag.Spy):
                                    "grid": brain.grid[k].copy(), "food": brain.food[k].copy(),
                                    "known": brain.known[k].copy(), "until": brain.until[k].copy(),
                                    "flags": brain.flags.copy()}
+                    if hasattr(brain, "looked") and hasattr(brain, "counts") and "heading" in o:
+                        at_death[k].update(looked=np.asarray(brain.looked[k]).copy(),
+                                           counts=np.asarray(brain.counts[k]).copy(),
+                                           heading=float(np.asarray(o["heading"])[k]))
         command = super().__call__(o)
         if brain is not None and hasattr(brain, "known"):
             times = known_at.setdefault("times", np.full(brain.known.shape, np.inf))
@@ -181,6 +188,27 @@ def aim(snap, docks, pad, half, centres, radii, lit, pos, woke=None):
                    own_way=length, crossed=int(crossed))
         if woke is not None:
             row["goal_from_wake"] = float(np.linalg.norm(docks[q] - woke))
+    return row
+
+
+def frontier_left(snap):
+    """What its frontier senses held as it died (snap: its brain then, see Mourner; a fast_reflex brain with
+    --frontier-reach): the straight distance (m) from where its brain held it stood to the frontier cell
+    fast_reflex.reach finds there as its flags have it (frontier; inf: none, so the frontier's senses were quiet, as
+    when the teacher lies down for having nothing left to find), and to the one it finds with the way going on from
+    cells the map does not hold free too (frontier_loose; it differs only with --frontier-free). Inf in both: every
+    cell not looked at lies behind the map's walls; in frontier alone: behind floor the map does not hold free.
+    Viewpoints (--frontier-face) are left out. Empty for a brain without them."""
+    if "looked" not in snap or snap["flags"][16] < 1:
+        return {}
+    flags, (px, py) = snap["flags"], snap["pos"]
+    row = {}
+    for name, free in (("frontier", flags[16] == 2), ("frontier_loose", False)):
+        found = fast_reflex.reach(snap["grid"], snap["looked"], snap["counts"], px, py, snap["heading"],
+                                  flags[12] / 1000.0, int(flags[9]), float(flags[10]), bool(free))
+        i, j = found // fast_reflex.GRID, found % fast_reflex.GRID
+        row[name] = np.inf if found < 0 else float(np.hypot((i + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - px,
+                                                            (j + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - py))
     return row
 
 
@@ -303,6 +331,13 @@ def deaths(args, out):
                     if snap is not None:
                         row.update(aim(snap, docks, pad, half, centres, radii, t["gone"][end - 1] <= 0,
                                        t["pos"][end - 1], t["pos"][wake]))
+                        row.update(frontier_left(snap))
+                        if "looked" in snap:
+                            np.savez_compressed(os.path.join(out, f"{world}-{seed}.npz"),
+                                                grid=snap["grid"].astype(np.float32),
+                                                looked=snap["looked"].astype(np.float32),
+                                                counts=snap["counts"].astype(np.float32), pos=snap["pos"],
+                                                heading=snap["heading"], flags=snap["flags"], time=snap["time"])
                     real = radii > 0
                     grid = snap["grid"] if snap is not None else brain.grid[k] if brain is not None else None
                     cells = map_diag.cells_of(grid) if grid is not None else np.zeros((0, 2))
@@ -325,7 +360,9 @@ def deaths(args, out):
                              f"way {row['own_way']:.1f} m crossing {row['crossed']} cells its map held as obstacles"
                              if row.get("goal", "-") != "-" else "; making for no plate")
                           + (f"; the nearest lit by the true way: plate {row['best']}, {row['best_way']:.1f} m"
-                             if "best" in row and row["best"] != "-" else ""), flush=True)
+                             if "best" in row and row["best"] != "-" else "")
+                          + (f"; its frontier {row['frontier']:.1f} m off ({row['frontier_loose']:.1f} m over floor "
+                             f"not held free)" if "frontier" in row else ""), flush=True)
                 rows.append(row)
             # t's arrays are views of the track's: kept, this world's track would stay in memory through the next.
             del track, t

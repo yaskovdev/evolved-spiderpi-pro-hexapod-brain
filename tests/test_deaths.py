@@ -48,6 +48,29 @@ def test_aim_takes_the_nearest_plate_held_lit_and_counts_the_mapped_walls_its_ow
     assert row["best"] == "1" and row["best_way"] < 0.8
 
 
+def test_frontier_left_is_none_behind_floor_looked_at_but_not_held_free_unless_the_way_may_cross_it():
+    from spider import fast_reflex
+    g = fast_reflex.GRID
+    x = (np.arange(g * g) // g + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT
+    # Free floor west of x = 0, looked at as far as x = 0.3 (the strip between neither free nor a wall), east unlooked.
+    grid = np.where(x < 0.0, -1.0, 0.0)
+    looked = (x < 0.3).astype(float)
+    blocks = (np.arange(g * g) // g) // fast_reflex.BLOCK * fast_reflex.BLOCKS + \
+        (np.arange(g * g) % g) // fast_reflex.BLOCK
+    counts = np.bincount(blocks, looked, fast_reflex.BLOCKS ** 2)
+    flags = np.zeros(40, np.int64)
+    flags[9], flags[10], flags[12], flags[16] = 0, 3, 1000, 2
+    snap = {"pos": np.array([-1.0, 0.0]), "heading": 0.0, "grid": grid, "looked": looked, "counts": counts,
+            "flags": flags}
+    row = deaths.frontier_left(snap)
+    assert np.isinf(row["frontier"])
+    assert 1.4 < row["frontier_loose"] < 1.6
+    flags[16] = 1
+    assert deaths.frontier_left(snap)["frontier"] == row["frontier_loose"]
+    flags[16] = 0
+    assert deaths.frontier_left(snap) == {}
+
+
 def test_a_death_tells_the_plate_it_last_woke_by_and_whether_that_plate_was_lit():
     # It lies on plate 0, gone dark, until step 20, then walks for plate 1 and dies on the way.
     n = 50
