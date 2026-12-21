@@ -123,6 +123,9 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert aims[0] == "frontier" and aims[-1] == "plate" and set(aims) <= {"none", "plate", "dark", "frontier"}
     end = steps[-1]
     assert math.dist((float(end["x"]), float(end["y"])), (float(end["aim_x"]), float(end["aim_y"]))) < 0.2
+    # What its memory held: no plate at the start; at the end the plate it lies at, held lit, no relight to wait for.
+    assert set(steps[0]["held"]) == {"."} and steps[0]["lit_near"] == steps[0]["relight"] == ""
+    assert "L" in end["held"] and float(end["lit_near"]) < 0.2 and end["relight"] == "0"
     # Its figures (spider.trace_plot), the map with the meals at the arena's plates.
     for command in (["panels", str(tmp_path / "panels.png"), str(trace), "--seconds", "120"],
                     ["map", str(tmp_path / "map.png"), "worlds/flat.json", "2000001", str(trace)]):

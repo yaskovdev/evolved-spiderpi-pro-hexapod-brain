@@ -894,14 +894,20 @@ def make_oracle(model, params, args):
 
 
 class Aiming:
-    """A compiled reflex (spider/fast_reflex.py) that also appends its aim (n x 3) to aims after each decision."""
+    """A compiled reflex (spider/fast_reflex.py) that also appends to aims after each decision, for the robots keep
+    picks (None: all), its aim (fast_reflex.step's: x, y, kind) and what its memory then held of each tag's plate,
+    TAG_LIMIT of each: the seconds till the relight it expects (0 once due, held lit; NaN: not known), then the
+    plate's x and y."""
 
-    def __init__(self, inner, aims):
+    def __init__(self, inner, aims, keep=None):
         self.inner, self.aims, self.copies = inner, aims, inner.copies
+        self.keep = slice(None) if keep is None else keep
 
     def __call__(self, o):
         command = self.inner(o)
-        self.aims.append(self.inner.aim.copy())
+        r, inner = self.keep, self.inner
+        wait = np.where(inner.known[r], np.maximum(inner.until[r] - float(o["time"]), 0.0), np.nan)
+        self.aims.append(np.concatenate([inner.aim[r], wait, inner.food[r, :, 0], inner.food[r, :, 1]], axis=1))
         return command
 
 
@@ -945,7 +951,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
     if aims is not None and hasattr(planner, "aim"):
-        planner = Aiming(planner, aims)
+        planner = Aiming(planner, aims, keep)
     return forage2d.run(None, 0, seeds, record=record, keep=keep, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=getattr(args, "heat", None) or "guess", life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
@@ -1316,9 +1322,13 @@ def write_trace(track, path, aims=None):
     its offspring (batteries; with --fitness energy), whether it lies down and whether it charges (also with a full
     battery; a meal is the start of a charge), the seconds it touched and its blows (as score counts them, film2d.blows)
     since the last decision, every plate's state (1 dark, 0 lit) in plate order and, with --reserve, what each plate
-    holds (stock0, stock1, ...; batteries). With aims (decisions x 3, fast_reflex.step's aim; the compiled reflex's),
+    holds (stock0, stock1, ...; batteries). With aims (decisions x 3 + 3 TAG_LIMIT, Aiming's; the compiled reflex's),
     also what its way went for at that decision (aim: plate, dark, frontier or none: fast_reflex.AIM_*) and where
-    (aim_x, aim_y; empty for none): the way input's target, which the digest teacher follows (issue 55)."""
+    (aim_x, aim_y; empty for none): the way input's target, which the digest teacher follows (issue 55); and what its
+    memory held then (memory_cells): each tag's plate (held: L held lit, D held dark, . not known; a tag's plate is
+    the plate of that number, the last tag's the rest), the straight way to the nearest plate held lit (lit_near, m;
+    empty: none) and the seconds till the relight it expects at the nearest plate it knows (relight; 0: held lit;
+    empty: none known), where it lies when it waits."""
     from spider import film2d
     every = round(DECIDE / forage2d.DT)
     battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
@@ -1329,7 +1339,7 @@ def write_trace(track, path, aims=None):
     with open(path, "w") as out:
         out.write("t,x,y,heading,battery,offspring,asleep,charging,meals,touched,blows,dark" +
                   ("".join(f",stock{i}" for i in range(stock.shape[1])) if stock is not None else "") +
-                  (",aim,aim_x,aim_y" if aims is not None else "") + "\n")
+                  (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + "\n")
         for j, k in enumerate(range(every - 1, len(battery), every)):
             if battery[k] <= 0:
                 break
@@ -1340,7 +1350,8 @@ def write_trace(track, path, aims=None):
                       f"{track['touched'][span].sum() * forage2d.DT:.1f},{hit[span].sum()},"
                       f"{''.join('1' if d else '0' for d in dark[k])}" +
                       ("".join(f",{v:.4f}" for v in stock[k]) if stock is not None else "") +
-                      (aim_cells(aims[j]) if aims is not None else "") + "\n")
+                      (aim_cells(aims[j]) + memory_cells(aims[j], track["pos"][k]) if aims is not None else "") +
+                      "\n")
 
 
 def aim_cells(aim):
@@ -1348,6 +1359,19 @@ def aim_cells(aim):
     from spider.fast_reflex import AIMS
     kind = AIMS[int(aim[2])]
     return f",{kind},," if kind == "none" else f",{kind},{aim[0]:.3f},{aim[1]:.3f}"
+
+
+def memory_cells(aim, pos):
+    """One decision's memory (Aiming's after the aim: each tag's wait, then its plate's x and y) as write_trace's held,
+    lit_near and relight cells, the robot at pos."""
+    wait, x, y = np.reshape(aim[3:], (3, -1))
+    known = ~np.isnan(wait)
+    lit = known & (np.nan_to_num(wait, nan=1.0) == 0)
+    held = "".join("L" if l else "D" if k else "." for k, l in zip(known, lit))
+    way = np.hypot(x - pos[0], y - pos[1])
+    lit_near = f"{way[lit].min():.2f}" if lit.any() else ""
+    relight = f"{wait[known][np.argmin(way[known])]:.0f}" if known.any() else ""
+    return f",{held},{lit_near},{relight}"
 
 
 def film(args):
@@ -1366,7 +1390,7 @@ def film(args):
                          stats=stats, sight=True, keep=slice(k, k + 1), aims=aims)
     track = {key: v[0] for key, v in track.items()}
     if args.trace:
-        write_trace(track, args.trace, np.array(aims)[:, k] if aims else None)
+        write_trace(track, args.trace, np.array(aims)[:, 0] if aims else None)
     summary = (f"score {np.ravel(fitness)[k]:.6g}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
                f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
                f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
