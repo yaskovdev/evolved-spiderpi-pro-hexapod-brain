@@ -530,8 +530,10 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # --teach-wait), whether its plate has charged it since it lay down and whether it was charging at the last decision;
 # for how many decisions after a charge stops it holds its call to get up made then (--teach-hold-rise; experiment 131)
 # and how many of those are left; the battery below which, lying on a plate, it gets up for no plate held lit FAR or
-# farther (below 0: never; --teach-stay; experiment 143) and whether it has lain on a plate since it lay down.
-TUTOR = 15
+# farther (below 0: never; --teach-stay; experiment 143) and whether it has lain on a plate since it lay down; and
+# whether the senses hid every plate held dark, as its battery lasts the wait at none (written by step before each
+# decision; --dark-lasts; experiment 152).
+TUTOR = 16
 NEVER = 2.0
 # The plate's distance sensed (x[9], a quarter of the metres) at its most: 4 m or farther, how far unknown.
 FAR = 1.0
@@ -586,11 +588,13 @@ def teach(x, at_path, at_sleep, state, out):
     little past the stop is told to get up (experiment 131). With its battery below state[13] (--teach-stay), asleep
     and not charging, having lain on a plate since it lay down, it does not get up for a plate held lit FAR or farther:
     it waits for its own to relight, which it does within the memory's wait, rather than set out with too little
-    battery for a walk it cannot tell the length of (experiment 142's deaths)."""
+    battery for a walk it cannot tell the length of (experiment 142's deaths). With state[15] (--dark-lasts: the senses
+    hid every plate held dark, its battery lasting the wait at none) it explores at any battery while a frontier is
+    left, rather than lie down to die waiting (experiment 152)."""
     out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
     food = x[8] > 0
     roam = not food and x[17] > 0 and ((x[2] > state[3] and state[4] < state[5]) or
-                                       (x[2] > state[6] and state[4] < state[7]))
+                                       (x[2] > state[6] and state[4] < state[7]) or state[15] > 0)
     dist = 4.0 * x[9]
     last = state[1]
     state[1] = dist if food else np.inf
@@ -851,8 +855,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # whose walk its battery does not last with flags[25] thousandths of a battery to spare is not shown: it
         # waits on its own rather than die on the way (experiments 143 and 148). With flags[27] (--dark-idle) and the
         # frontier sensed, once none is left they show them at any battery: fed with nothing left to find, it goes
-        # back to a plate to wait there for the relight, rather than lie down where it is (experiment 149). So the
-        # food's senses are taken after the frontier's, which neither read nor change them.
+        # back to a plate to wait there for the relight, rather than lie down where it is (experiment 149). With
+        # flags[30] at least 0 (--dark-lasts), while a frontier is left, a plate it holds dark whose walk and wait (as
+        # --dark-reserve prices them) its battery does not last with flags[30] thousandths of a battery to spare is
+        # not shown: hiding every one, the teacher explores (its state[15]; see teach) rather than lie down on a plate
+        # it would die waiting at (experiment 150's deaths). So the food's senses are taken after the frontier's,
+        # which neither read nor change them.
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
@@ -945,6 +953,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if flags[27] == 1 and frontier and far == np.inf:
             hungry = True
         nearest, best, least = 0, np.inf, np.inf
+        too_long = False
         for dark in range(2 if hungry else 1):
             if best < np.inf:
                 break
@@ -953,6 +962,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
                     if flags[25] >= 0 and on_plate and until[r, k] <= now and d >= 0.25 \
                             and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
+                        continue
+                    if flags[30] >= 0 and far < np.inf and until[r, k] > now and battery[r] * flags[26] < \
+                            WALK * d + max(until[r, k] - now - PACE * d, 0.0) + flags[30] / 1000 * flags[26]:
+                        too_long = True
                         continue
                     cost = d
                     if dark == 1 and flags[22] > 0:
@@ -1026,6 +1039,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             x[inputs - 1] = since[r]
         if tutor.shape[1] > 0:
             tutor[r, 4] = plates
+            tutor[r, 15] = 1.0 if too_long and best == np.inf else 0.0
             teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
         if pupil or not teacher:
             for i in range(inputs):
@@ -1123,7 +1137,7 @@ class FastReflex:
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
-                 lit_afford=None, dark_idle=False, face=False, face_price=0.0):
+                 lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1179,7 +1193,13 @@ class FastReflex:
         with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
         planner2d's --dark-idle; experiment 149). face: with reach, the camera faces the map's walls, and a viewpoint
         of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53), face_price
-        metres dearer than its way (inf: only once no floor frontier is left; planner2d's --face-price)."""
+        metres dearer than its way (inf: only once no floor frontier is left; planner2d's --face-price). dark_hold: the
+        seconds (above 0) the memory holds a plate dark at its first miss, each miss more still the brain's growth
+        times longer (see step; planner2d's --dark-hold; experiment 152; None: the brain's own). lasts: with the plates
+        held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
+        plate held dark and the wait there for its relight, without which, while a frontier is left, the senses do not
+        show that plate; with tutor, hiding every one, the teacher explores (see step and teach; planner2d's
+        --dark-lasts; experiment 152; None: they always do)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1215,6 +1235,12 @@ class FastReflex:
         if lit_afford is not None and lit_afford < 0:
             raise ValueError(f"the battery to spare over a walk to a plate held lit (--lit-afford) is at least 0, not "
                              f"{lit_afford}")
+        if dark_hold is not None and not dark_hold > 0:
+            raise ValueError(f"the memory's first hold of a plate dark (--dark-hold) is above 0 s, not {dark_hold}")
+        if lasts is not None and (lasts < 0 or (explore is None and dark_fed is None)):
+            raise ValueError(f"the battery to spare over the walk to a plate held dark and the wait there "
+                             f"(--dark-lasts) hides plates from the senses that show the plates held dark "
+                             f"(--dark-below, --dark-fed), at least 0, not {lasts}")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -1233,12 +1259,17 @@ class FastReflex:
                              "senses")
         if face and not self.frontier:
             raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
+        if lasts is not None and not self.frontier:
+            raise ValueError("the plates held dark hidden while a frontier is left (--dark-lasts) come with the "
+                             "frontier senses")
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
             self.regrow = 60 * np.logaddexp(0.0, params[:, -2])
             self.growth = params[:, -1].copy()
             params = params[:, :-planner2d.FORGET_PARAMETERS]
+        if dark_hold is not None:
+            self.regrow = dark_hold / np.exp(np.minimum(self.growth, GROWTH_LIMIT))
         inputs = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS * self.frontier +
                   planner2d.PATH_INPUTS * self.path + planner2d.NEAR_INPUTS * self.near +
                   planner2d.SLEEP_INPUTS * self.sleep + planner2d.KNOWN_INPUTS * self.plates +
@@ -1267,7 +1298,8 @@ class FastReflex:
                                -1 if reserve is None else round(1000 * reserve),
                                -1 if lit_afford is None else round(1000 * lit_afford),
                                round(life / forage2d.LYING_DRAIN), int(dark_idle), int(face),
-                               -1 if face_price == np.inf else round(1000 * face_price)],
+                               -1 if face_price == np.inf else round(1000 * face_price),
+                               -1 if lasts is None else round(1000 * lasts)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

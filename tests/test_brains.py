@@ -1018,6 +1018,80 @@ def test_dark_idle_shows_a_fed_robot_its_dark_plate_once_no_frontier_is_left():
                               dark_idle=True)
 
 
+def test_dark_hold_sets_how_long_the_memory_holds_a_plate_dark_at_its_first_miss():
+    # Experiment 152: the memory held a plate found dark for the brain's own wait at the first miss (the teacher's:
+    # 1200 s, the longest a plate emptied stays dark), so a robot waiting on one plate took the others for dark long
+    # after they had relit. With --dark-hold 900 the first miss holds it 900 s; a miss after that, the brain's growth
+    # times longer.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def lie(dark_hold, times):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      keep_relight=True, dark_hold=dark_hold)
+        until = []
+        for t in times:
+            # On the plate known at (1, 0), its tag facing west, the robot facing it and seeing no tag.
+            agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+                   "overheated": [0.0], "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0],
+                   "distance": [0.0], "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42,
+                   "known": [[True]], "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+            until.append(agent.until[0, 0])
+        return np.array(until), agent
+
+    until, agent = lie(900.0, range(10))
+    assert np.allclose(until, 900.0)
+    until, agent = lie(900.0, list(range(10)) + [901])
+    assert agent.misses[0, 0] == 2 and np.isclose(until[-1], 901 + 900 * np.exp(agent.growth[0]))
+    with pytest.raises(ValueError, match="dark-hold"):
+        lie(0.0, [0])
+
+
+def test_dark_lasts_has_the_teacher_explore_rather_than_wait_for_a_relight_its_battery_does_not_last():
+    # Experiment 150's deaths: hungry, the robot lay down on a plate held dark whose relight its memory expected after
+    # its battery would run out. With --dark-lasts 0, while a frontier is left, the senses hide a plate held dark whose
+    # walk (fast_reflex.WALK, 50 s of lying a metre) and wait left on arrival its battery (2000 s of lying in a life of
+    # 600 s) does not last: 2 m ahead, relighting in 1000 s, 100 + 984 = 1084 s, so at 0.5 (1000 s) the teacher aims
+    # at the frontier, at 0.6 (1200 s) at the plate, and with --dark-lasts 0.1 (200 s more) at the frontier again;
+    # with no frontier left, at the plate. Lying on that plate at 0.45 (900 s of a 1000-s wait) it gets up to explore;
+    # without --dark-lasts it lies on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_DARK, AIM_FRONTIER
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight = hidden, (0.9, 1), True
+    assert args.life == 600
+
+    def teacher(battery, lasts, frontier_left=True, lying=False):
+        args.dark_lasts = lasts
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.until[0, 0] = 1000.0
+        agent.tutor[0, 0] = 10.0
+        if not frontier_left:
+            agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        agent({"time": 0.0, "pos": [[2.0 if lying else 0.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+               "overheated": [0.0], "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0],
+               "distance": [0.0], "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42,
+               "asleep": [float(lying)], "charging": [0.0], "known": [[True]],
+               "truth": {"dock": np.array([[[2.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent
+
+    assert teacher(0.5, None).aim[0, 2] == AIM_DARK
+    assert teacher(0.5, 0.0).aim[0, 2] == AIM_FRONTIER
+    assert teacher(0.6, 0.0).aim[0, 2] == AIM_DARK
+    assert teacher(0.6, 0.1).aim[0, 2] == AIM_FRONTIER
+    assert teacher(0.5, 0.0, frontier_left=False).aim[0, 2] == AIM_DARK
+    assert teacher(0.45, None, lying=True).taught[0, 3] > 0
+    assert teacher(0.45, 0.0, lying=True).taught[0, 3] < 0
+    args.dark_fed = None
+    with pytest.raises(ValueError, match="dark-lasts"):
+        teacher(0.5, 0.0)
+
+
 def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
     # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
     from argparse import Namespace

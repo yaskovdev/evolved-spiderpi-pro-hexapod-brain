@@ -237,6 +237,13 @@ def main():
                    help="with the frontier senses, once no frontier is left the senses show the plates held dark at "
                         "any battery (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
                         "experiment 149)")
+    p.add_argument("--dark-hold", type=float, metavar="SECONDS",
+                   help="the memory holds a plate dark this long at its first miss (the digest teacher's and the "
+                        "pupil's, recorded for its scores; planner2d's; experiment 152; default: the brain's own)")
+    p.add_argument("--dark-lasts", type=float, metavar="BATTERY",
+                   help="while a frontier is left, the senses hide a plate held dark whose walk and wait the battery "
+                        "does not last with this to spare, and the digest teacher explores once they show none (the "
+                        "teacher's and the pupil's, recorded for its scores; planner2d's; experiment 152)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,
