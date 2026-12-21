@@ -722,14 +722,15 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                        known=bool(getattr(args, "occlude_known", False)),
                        through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
-                       camera_margin=float(getattr(args, "camera_margin", 0.0) or 0.0))
+                       camera_margin=float(getattr(args, "camera_margin", 0.0) or 0.0),
+                       stay=getattr(args, "teach_stay", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                through=0.0, camera_margin=0.0):
+                through=0.0, camera_margin=0.0, stay=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -767,7 +768,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     experiment 140; only the compiled one). through: with known, how far (m) past that cell the look first goes on
     over any cells, a wall's thickness (fast_reflex.look; experiment 142; only the compiled one). camera_margin: the
     camera's reading over 1 + this is as far as its map takes the floor free, and a ray that reads no wall looks only
-    that far (fast_reflex.camera_ray, fast_reflex.look; issue 57; only the compiled one, like the camera's walls)."""
+    that far (fast_reflex.camera_ray, fast_reflex.look; issue 57; only the compiled one, like the camera's walls).
+    stay: with teach, the battery below which the teacher, lying on a plate, gets up for no plate held lit 4 m or
+    farther (fast_reflex.teach; experiment 143; None: never)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free}
     if margin is not None:
         way["margin"] = margin
@@ -784,7 +787,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
                           until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed,
                           keep_relight=keep_relight, charged=charged, hold=hold, depth=depth, known=known,
-                          through=through, camera_margin=camera_margin, **way)
+                          through=through, camera_margin=camera_margin, stay=stay, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -1743,6 +1746,10 @@ def main():
                        help="with --teach-wait: the teacher holds its call to get up, made as a charge stops, for that "
                             "many decisions more while the robot lies; it acts the same (the robot gets up meanwhile), "
                             "but teaches a pupil those decisions as the stop (fast_reflex.teach; experiment 131)")
+        s.add_argument("--teach-stay", type=float, default=None, metavar="BATTERY",
+                       help="with --teach: the battery below which the teacher, lying on a plate, gets up for no plate "
+                            "held lit 4 m or farther, waiting for its own to relight (default: never; "
+                            "fast_reflex.teach; experiment 143)")
     args = parser.parse_args()
     {"collect": collect, "train": train, "evolve": evolve, "score": score, "show": show, "film": film}[args.command](args)
 

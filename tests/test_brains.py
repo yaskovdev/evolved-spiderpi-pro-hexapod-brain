@@ -303,6 +303,29 @@ def test_digest_teacher_holds_its_call_to_get_up_as_a_charge_stops():
     assert calls(2, [1, 0, 1], [1, 0, 0]) == calls(0, [1, 0, 1], [1, 0, 0]) == [1, 1, 1]
 
 
+def test_digest_teacher_stays_on_its_plate_rather_than_set_out_far_on_a_low_battery():
+    # Experiment 143: with --teach-stay B, lying on a dark plate, the teacher gets up for a plate held lit at the
+    # distance sense's cap (4 m or farther) only with its battery at B or more; a nearer plate still gets it up, and so
+    # does a far one if it has not lain on a plate.
+    from spider.fast_reflex import teach, tutor_state
+
+    def gets_up(stay, battery, far, on_plate=True):
+        # Asleep: its own plate under it (hungry, the senses show it dark), then a plate held lit 5 m or 2 m away.
+        state, out = tutor_state(1, wait=0.3, stay=stay)[0], np.zeros(4)
+        state[0], state[2] = 10.0, 1.0
+        for food, dist in ((float(on_plate), 0.02), (1.0, 5.0 if far else 2.0)):
+            x = np.zeros(31)
+            x[2], x[8], x[9], x[11], x[29] = battery, food, food * min(dist, 4.0) / 4, food, 1.0
+            teach(x, 21, 29, state, out)
+        return out[3] < 0
+
+    assert gets_up(None, 0.2, True)
+    assert not gets_up(0.3, 0.2, True)
+    assert gets_up(0.3, 0.4, True)
+    assert gets_up(0.3, 0.2, False)
+    assert gets_up(0.3, 0.2, True, on_plate=False)
+
+
 def test_digest_teacher_explores_fed_until_it_knows_more_plates():
     # Experiment 120: X0U3 explores at any battery till it knows three plates; with --teach-explore-fed 0.8 and
     # --teach-explore-fed-until 4 it also explores while its battery is above 0.8 and it knows fewer than four.
@@ -314,9 +337,10 @@ def test_digest_teacher_explores_fed_until_it_knows_more_plates():
     model, hidden = planner2d.Model(args.model, "cpu"), 4
     params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
     args.hidden, args.teach_explore, args.teach_explore_until = hidden, 0.0, 3.0
-    args.teach_explore_fed, args.teach_explore_fed_until, args.teach_wait = 0.8, 4.0, 0.3
+    args.teach_explore_fed, args.teach_explore_fed_until, args.teach_wait, args.teach_stay = 0.8, 4.0, 0.3, 0.25
     teacher = planner2d.reflex_of(model, params, 1, args, teach=True)
     assert teacher.tutor[0, 3:9].tolist() == [0.0, 0.0, 3.0, 0.8, 4.0, 0.3]
+    assert teacher.tutor[0, 13] == 0.25
 
     def walks(fed, battery, known):
         # Awake, no plate held lit, a frontier straight ahead (the way at 21), having known a plate.

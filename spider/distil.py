@@ -207,6 +207,9 @@ def main():
                    help="the digest teacher holds its call to get up, made as a charge stops, for that many decisions "
                         "more while the robot lies, so a pupil that lay on a little past the stop is told to get up "
                         "(planner2d score's; experiment 131; default: none)")
+    p.add_argument("--teach-stay", type=float, metavar="BATTERY",
+                   help="the battery below which the digest teacher, lying on a plate, gets up for no plate held lit "
+                        "4 m or farther (planner2d score's; experiment 143; default: never)")
     p.add_argument("--dark-fed", type=float, nargs=2, metavar=("BATTERY", "PLATES"),
                    help="below BATTERY, once its memory knows PLATES plates, the senses (the digest teacher's and the "
                         "pupil's, recorded for its scores) show the plates the memory holds dark (planner2d's; "
