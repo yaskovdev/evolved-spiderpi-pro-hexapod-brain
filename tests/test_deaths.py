@@ -225,6 +225,30 @@ def test_energy_pairs_each_run_s_score_with_the_first_run_s_in_the_same_arenas(t
     assert (mean, diff) == (3.5, 1.0) and abs(error - (2 / 3) ** 0.5 / 2) < 1e-12
 
 
+def test_the_figure_draws_energy_against_the_first_run_only_when_there_is_another_run(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from spider import deaths_compare
+
+    def run(name, rows):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("world\tseed\tclass\tfitness\n")
+            f.write("".join(f"{w}\t{s}\t{c}\t{v}\n" for (w, s), (c, v) in rows.items()))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", {("robust", "0"): ("astray", 1), ("robust", "1"): ("lives", 5), ("nominal", "0"): ("lives", 2)})
+    other = run("b", {("robust", "0"): ("lives", 3), ("robust", "1"): ("lives", 6), ("nominal", "0"): ("asleep", 1)})
+    for runs, panels in (([first, other], 3), ([first], 2)):
+        done, counts, _ = deaths_compare.compare(runs, ["1"])
+        png = tmp_path / f"{len(runs)}.png"
+        deaths_compare.draw(runs, done, counts, str(png), deaths_compare.energy(runs, done))
+        assert png.stat().st_size > 0 and len(plt.gcf().axes) == panels
+        plt.close("all")
+
+
 def test_several_dirs_of_a_run_add_their_deaths_and_score_their_mean_in_each_arena(tmp_path):
     from spider import deaths_compare
 

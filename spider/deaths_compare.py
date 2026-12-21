@@ -4,7 +4,8 @@ it lives, by class; then each run's mean energy score (the fitness column) and i
 paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164). Each run
 is NAME=DIR with {f} in DIR for the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas),
 taken as one: their deaths add up and their energy is their mean in each arena (experiment 165), and the deaths where
-the first run lives are told only between single runs. --png draws the deaths by class, a bar a run:
+the first run lives are told only between single runs. --png draws the deaths by class, a bar a run, and each run's
+energy against the first's in both worlds, with twice its error:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
@@ -91,12 +92,18 @@ def line(counter):
     return f"{sum(counter.values()):3d} (" + ", ".join(f"{c} {counter[c]}" for c in CLASSES) + ")"
 
 
-def draw(runs, done, counts, png):
+def draw(runs, done, counts, png, scores):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     colours = {"asleep": "tab:purple", "out of reach": "tab:red", "stuck": "tab:gray", "astray": "tab:orange"}
-    fig, axes = plt.subplots(1, len(WORLDS), figsize=(3 + 1.6 * len(runs) * len(WORLDS), 4.4), sharey=True)
+    others = [name for name, _ in runs[1:]]
+    panels = len(WORLDS) + bool(others)
+    fig, axes = plt.subplots(1, panels, figsize=(3 + 1.6 * len(runs) * len(WORLDS) + 1.4 * len(others), 4.4),
+                             gridspec_kw={"width_ratios": [len(runs)] * len(WORLDS) + [len(others) + 1] * bool(others)})
+    for ax in axes[1:len(WORLDS)]:
+        ax.sharey(axes[0])
+        ax.tick_params(labelleft=False)
     top = max([sum(counts[name, world].values()) for name, _ in runs for world in WORLDS] + [1])
     axes[0].set_ylim(0, top * 1.35)  # room above the bars for the legend, clear of their counts
     for ax, world in zip(axes, WORLDS):
@@ -111,6 +118,19 @@ def draw(runs, done, counts, png):
         ax.set_title(f"{world}, flats {', '.join(done)}", fontsize=10)
     axes[0].set_ylabel("deaths")
     axes[0].legend(fontsize=8, loc="upper right")
+    if others:
+        ax = axes[-1]
+        diff = [scores[name, "both"][1] for name in others]
+        error = [2 * scores[name, "both"][2] for name in others]
+        ax.bar(range(len(others)), diff, yerr=error, capsize=4, color="tab:blue")
+        ax.axhline(0, color="black", linewidth=0.8)
+        for i, (d, e) in enumerate(zip(diff, error)):
+            ax.text(i, max(d, 0) + e, f"{d:+.3f}\n± {e / 2:.3f}", ha="center", va="bottom", fontsize=8)
+        low, high = ax.get_ylim()
+        ax.set_ylim(low, high + 0.3 * (high - low))  # room above the bars for their numbers
+        ax.set_xticks(range(len(others)), others, fontsize=8)
+        ax.set_title(f"energy against {runs[0][0]}, both worlds", fontsize=10)
+        ax.set_ylabel("paired by arena; bars: twice the error")
     fig.tight_layout()
     fig.savefig(png, dpi=110)
 
@@ -142,7 +162,7 @@ def main():
             mean, diff, error = scores[name, world]
             print(f"  {name:<{width}} {mean:.3f}" + (f", {diff:+.3f} ± {error:.3f} paired with {runs[0][0]}" if i else ""))
     if args.png:
-        draw(runs, done, counts, args.png)
+        draw(runs, done, counts, args.png, scores)
 
 
 if __name__ == "__main__":
