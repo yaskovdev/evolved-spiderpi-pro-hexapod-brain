@@ -1091,15 +1091,16 @@ def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_
     # Experiment 148: lying on its plate held dark, a plate held lit 6 m away (fast_reflex.WALK, 50 s of lying a metre:
     # 300 s) is shown (at the distance sense's cap, 4 m) unless, with --lit-afford 0.05 (100 s of 2000 more), its
     # battery lasts less: at 0.19 (380 s) the senses show its own plate instead (hungry, --dark-fed), at 0.25 (500 s)
-    # the lit one; awake, or lying off a plate, always the lit one.
+    # the lit one; awake, or lying off a plate, always the lit one. Priced at 75 s a metre (--lit-afford-price,
+    # experiment 172) the walk takes 550 s: at 0.25 its own plate, at 0.28 (560 s) the lit one.
     from argparse import Namespace
     from spider import planner2d
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
     model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
 
-    def distance_sensed(battery, lit_afford, asleep=True, at=0.0):
+    def distance_sensed(battery, lit_afford, asleep=True, at=0.0, lit_price=None):
         agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
-                                      dark_fed=(0.9, 1), lit_afford=lit_afford)
+                                      dark_fed=(0.9, 1), lit_afford=lit_afford, lit_price=lit_price)
         agent.until[0, 0] = 1000.0
         agent({"time": 0.0, "pos": [[at, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
                "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
@@ -1114,6 +1115,10 @@ def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_
     assert distance_sensed(0.25, 0.05) == pytest.approx(4.0)
     assert distance_sensed(0.19, 0.05, asleep=False) == pytest.approx(4.0)
     assert distance_sensed(0.19, 0.05, at=0.5) == pytest.approx(4.0)
+    assert distance_sensed(0.25, 0.05, lit_price=75.0) == pytest.approx(0.0)
+    assert distance_sensed(0.28, 0.05, lit_price=75.0) == pytest.approx(4.0)
+    with pytest.raises(ValueError, match="lit-afford-price"):
+        distance_sensed(0.28, None, lit_price=75.0)
 
 
 def test_dark_idle_shows_a_fed_robot_its_dark_plate_once_no_frontier_is_left():

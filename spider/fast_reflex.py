@@ -872,9 +872,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # of a battery: it explores on what it can spare and goes back in time to lie there till the plate relights
         # (experiment 148). With flags[25] at least 0 (--lit-afford), lying on a plate it knows, a plate it holds lit
         # whose walk its battery does not last with flags[25] thousandths of a battery to spare is not shown: it
-        # waits on its own rather than die on the way (experiments 143 and 148). With flags[27] (--dark-idle) and the
-        # frontier sensed, once none is left they show them at any battery: fed with nothing left to find, it goes
-        # back to a plate to wait there for the relight, rather than lie down where it is (experiment 149). With
+        # waits on its own rather than die on the way (experiments 143 and 148); the walk costs WALK seconds of lying a
+        # metre as the crow flies, or with flags[39] above 0 (--lit-afford-price) flags[39] thousandths of a second:
+        # the last walks it died on cost a median 91 a metre it gained (experiment 172). With flags[27] (--dark-idle)
+        # and the frontier sensed, once none is left they show them at any battery: fed with nothing left to find, it
+        # goes back to a plate to wait there for the relight, rather than lie down where it is (experiment 149). With
         # flags[30] at least 0 (--dark-lasts), while a frontier is left, a plate it holds dark whose walk and wait (as
         # --dark-reserve prices them) its battery does not last with flags[30] thousandths of a battery to spare is
         # not shown: hiding every one, the teacher explores (its state[15]; see teach) rather than lie down on a plate
@@ -1058,7 +1060,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     continue
                 d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
                 if flags[25] >= 0 and on_plate and (until[r, k] <= now or kind == 1) and d >= 0.25 \
-                        and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
+                        and battery[r] * flags[26] < (flags[39] / 1000 if flags[39] > 0 else WALK) * d + \
+                        flags[25] / 1000 * flags[26]:
                     continue
                 if flags[30] >= 0 and kind == 2 and far < np.inf and until[r, k] > now and battery[r] * flags[26] < \
                         WALK * d + max(until[r, k] - now - PACE * d, 0.0) + flags[30] / 1000 * flags[26]:
@@ -1237,7 +1240,7 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False):
+                 reopen=False, lit_price=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1289,7 +1292,9 @@ class FastReflex:
         held dark (rather than below dark_fed's battery) and above which the teacher explores fed (rather than above
         fed; see step; planner2d's --dark-reserve; experiment 148; None: dark_fed's and fed). lit_afford: the battery
         to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
-        not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). dark_idle:
+        not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). lit_price: with
+        lit_afford, the seconds of lying (above 0) a metre of that walk costs as the crow flies (planner2d's
+        --lit-afford-price; experiment 172; None: WALK). dark_idle:
         with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
         planner2d's --dark-idle; experiment 149). face: with reach, the camera faces the map's walls, and a viewpoint
         of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53), face_price
@@ -1365,6 +1370,9 @@ class FastReflex:
         if lit_afford is not None and lit_afford < 0:
             raise ValueError(f"the battery to spare over a walk to a plate held lit (--lit-afford) is at least 0, not "
                              f"{lit_afford}")
+        if lit_price is not None and not (lit_afford is not None and lit_price > 0):
+            raise ValueError(f"the price of a metre walked to a plate held lit (--lit-afford-price) is --lit-afford's, "
+                             f"above 0 s of lying, not {lit_price}")
         if dark_hold is not None and not dark_hold > 0:
             raise ValueError(f"the memory's first hold of a plate dark (--dark-hold) is above 0 s, not {dark_hold}")
         if early is not None and not early >= 0:
@@ -1446,7 +1454,8 @@ class FastReflex:
                                -1 if early is None else round(early),
                                -1 if lit_explore is None else round(1000 * lit_explore), int(border),
                                -1 if renew is None else round(renew[0]),
-                               0 if renew is None else round(1000 * renew[1]), int(reopen)],
+                               0 if renew is None else round(1000 * renew[1]), int(reopen),
+                               0 if lit_price is None else round(1000 * lit_price)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

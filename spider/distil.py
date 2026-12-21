@@ -254,6 +254,10 @@ def main():
                    help="lying on a plate, the senses hide a plate held lit whose walk the battery does not last with "
                         "this to spare (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
                         "experiment 148; default: they never do)")
+    p.add_argument("--lit-afford-price", type=float, metavar="SECONDS",
+                   help="with --lit-afford, the seconds of lying a metre of that walk costs as the crow flies (the "
+                        "digest teacher's and the pupil's, recorded for its scores; planner2d's; experiment 172; "
+                        "default: fast_reflex.WALK)")
     p.add_argument("--dark-idle", action="store_true", default=None,
                    help="with the frontier senses, once no frontier is left the senses show the plates held dark at "
                         "any battery (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
