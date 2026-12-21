@@ -37,3 +37,26 @@ def test_aim_takes_the_nearest_plate_held_lit_and_counts_the_mapped_walls_its_ow
     assert abs(row["goal_straight"] - 2.0) < 1e-9
     assert row["crossed"] > 0
     assert row["best"] == "1" and row["best_way"] < 0.8
+
+
+def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind_a_post():
+    from spider import forage2d, world2d
+    every = round(world2d.DECIDE / forage2d.DT)
+    n = 4 * every
+    # It faces +x from the origin throughout; the camera saw a tag at its first two decisions.
+    t = {"pos": np.zeros((n, 2)), "heading": np.zeros(n), "seen": np.zeros(n), "gone": np.zeros((n, 5))}
+    t["seen"][:2 * every] = 1.0
+    # Tag 0 ahead, facing it; 1 behind it; 2 ahead but its face turned 70 degrees away; 3 ahead behind a post;
+    # 4 ahead, facing it, but dark.
+    tags = np.array([[1.5, 0.0], [-1.5, 0.0], [1.5, 0.5], [1.5, -0.6], [1.0, 0.3]])
+    a = np.radians(70.0)
+    normals = np.array([[-1.0, 0.0], [1.0, 0.0], [-np.cos(a), np.sin(a)], [-1.0, 0.0], [-1.0, 0.0]])
+    t["gone"][:, 4] = 100.0
+    posts, radii = np.array([[0.8, -0.32]]), np.array([0.1])
+    looked, plates, saw = deaths.sight(t, tags, normals, posts, radii, 0, n)
+    assert plates == "0"
+    assert abs(looked - 4 * world2d.DECIDE) < 1e-9 and abs(saw - 2 * world2d.DECIDE) < 1e-9
+    # From its third decision tag 0 goes dark too: nothing lit left in sight.
+    t["gone"][2 * every:, 0] = 100.0
+    looked, plates, _ = deaths.sight(t, tags, normals, posts, radii, 0, n)
+    assert plates == "0" and abs(looked - 2 * world2d.DECIDE) < 1e-9

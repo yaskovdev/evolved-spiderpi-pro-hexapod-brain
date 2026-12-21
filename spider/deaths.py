@@ -12,7 +12,8 @@ after that, how long it touched, its blows, and whether it died asleep. Each dea
 Where it died it also takes what it was making for, from its brain as it was then: the plate its memory held lit
 nearest in a straight line (as fast_reflex.step picks it), whether that plate was lit, its true way from there, the
 robot's own way to it over its map then and how many of that way's cells its map held as obstacles (more than none:
-the map holds the plate cut off, issue 49), and the plate lit then nearest by the true way.
+the map holds the plate cut off, issue 49), and the plate lit then nearest by the true way. And from its last wake
+how long a plate lit then had its tag in the camera's sight, which plates, and how long its camera saw a tag (sight).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
 --each), and map_diag's PNG of each death's way from its last wake (its map's cells when it died, the plates as at its
@@ -34,7 +35,8 @@ STUCK_SPAN = 300.0
 STUCK_SHARE = 0.25
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
-           "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way")
+           "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
+           "in_sight_plates", "saw")
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -136,6 +138,35 @@ def aim(snap, docks, pad, half, centres, radii, lit, pos):
     return row
 
 
+def sight(t, tags, normals, centres, radii, wake, end):
+    """At its decisions from its last wake (wake) to its death (end): the seconds a plate lit then had its tag in the
+    camera's sight as forage2d.camera takes it (within FIELD, REACH and SLANT off its face, not behind a post; its
+    random misses aside), those plates, and the seconds its camera saw a tag (the track's seen). A lit plate in sight
+    yet never seen points at the misses; none in sight, at where it looked (experiment 147). Against the track of
+    flat 5's 128 arenas over 420 s awake: the camera saw a tag at 88 % of the decisions with one in sight (it misses
+    10 %), at 0.06 % of the rest."""
+    every = round(world2d.DECIDE / forage2d.DT)
+    s = np.arange(-(-wake // every) * every, end, every)
+    if not len(s):
+        return 0.0, "-", 0.0
+    h = t["heading"][s]
+    eye = t["pos"][s] + forage2d.CAMERA_X * np.stack([np.cos(h), np.sin(h)], -1)
+    v = tags[None] - eye[:, None]
+    distance = np.linalg.norm(v, axis=2)
+    bearing = (np.arctan2(v[..., 1], v[..., 0]) - h[:, None] + math.pi) % (2 * math.pi) - math.pi
+    facing = -np.einsum("sfk,fk->sf", v, normals) / np.maximum(distance, 1e-9)
+    ok = ((np.abs(bearing) < forage2d.FIELD) & (distance < forage2d.REACH) & (facing > math.cos(forage2d.SLANT)) &
+          (t["gone"][s] <= 0))
+    real = radii > 0
+    c, r = centres[real], radii[real]
+    for i, f in zip(*np.nonzero(ok)):
+        tt = np.clip((c - eye[i]) @ v[i, f] / max(v[i, f] @ v[i, f], 1e-9), 0, 1)
+        if (np.linalg.norm(eye[i] + tt[:, None] * v[i, f] - c, axis=1) < r).any():
+            ok[i, f] = False
+    plates = ",".join(map(str, np.flatnonzero(ok.any(axis=0)))) or "-"
+    return ok.any(axis=1).sum() * world2d.DECIDE, plates, (t["seen"][s] > 0).sum() * world2d.DECIDE
+
+
 def death(t, docks, pad, half, centres, radii, life):
     """An arena's death from its last wake (forage2d's light track of it), or None if it lives."""
     battery, pos, touched, asleep, gone = t["battery"], t["pos"], t["touched"], t["asleep"].astype(bool), t["gone"]
@@ -206,6 +237,9 @@ def deaths(args, out):
                 if got is not None:
                     more, wake, end = got
                     row.update(more)
+                    looked, plates, saw = sight(t, np.asarray(truth["tags"])[k], np.asarray(truth["normals"])[k],
+                                                centres, radii, wake, end)
+                    row.update(in_sight=looked, in_sight_plates=plates, saw=saw)
                     snap = at_death.get(k)
                     if snap is not None:
                         row.update(aim(snap, docks, pad, half, centres, radii, t["gone"][end - 1] <= 0,
@@ -220,7 +254,8 @@ def deaths(args, out):
                           f"{row['reach']:.0f} m), plates lit {row['lit']} (the nearest by the way {row['way']:.1f} m); "
                           f"walked {row['walked']:.1f} m, touching {row['touching']:.0f} s, {row['blows']} blows, "
                           f"{row['stuck_share']:.0%} of its last {STUCK_SPAN:.0f} s; came within "
-                          f"{row['nearest_lit']:.2f} m of a lit plate" + (
+                          f"{row['nearest_lit']:.2f} m of a lit plate; a lit plate's tag in sight "
+                          f"{row['in_sight']:.0f} s (plates {row['in_sight_plates']}), a tag seen {row['saw']:.0f} s" + (
                               f"; asleep from {row['slept_at']:.0f} s, {row['slept_plate']:.2f} m from a plate "
                               f"{'lit' if row['slept_lit'] == 'yes' else 'dark'} then" if row["class"] == "asleep" else "")
                           + (f"; making for plate {row['goal']} ({'lit' if row['goal_lit'] == 'yes' else 'dark'}), "
