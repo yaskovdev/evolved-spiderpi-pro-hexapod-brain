@@ -830,6 +830,31 @@ def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():
     assert food_sensed(None, 0.5, (0.6, 2)) == 0.0
 
 
+def test_dark_relight_shows_a_hungry_robot_the_dark_plate_cheapest_to_eat_from():
+    # Experiment 145: of two plates held dark, one 0.5 m ahead relighting in 1000 s, the other 3 m behind in 100 s,
+    # the senses show the nearest; with --dark-relight WALK the one costing least, WALK seconds of lying a metre walked
+    # and the wait left on arrival: 50 a metre makes the far one worth the walk (226 against 1021), 500 not.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def distance_sensed(relight):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      dark_fed=(0.6, 1), relight=relight)
+        agent.until[0, :2] = 1000.0, 100.0
+        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.5], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True, True]],
+               "truth": {"dock": np.array([[[0.5, 0.0], [-3.0, 0.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [1.0, 0.0]]])}})
+        return 4 * agent.sensed[0, 9]
+
+    assert distance_sensed(0.0) == pytest.approx(0.5)
+    assert distance_sensed(50.0) == pytest.approx(3.0)
+    assert distance_sensed(500.0) == pytest.approx(0.5)
+
+
 def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
     # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
     from argparse import Namespace

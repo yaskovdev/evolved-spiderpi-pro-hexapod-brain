@@ -586,10 +586,13 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
     return move
 
 
-# What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry)
-# or the frontier.
+# What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry;
+# with --dark-relight the cheapest to wait for) or the frontier.
 AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER = 0, 1, 2, 3
 AIMS = ("none", "plate", "dark", "frontier")  # their names (planner2d.write_trace)
+# The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
+# 198 such walks in experiment 142's films was 7.7 to 8.4 by their length (--dark-relight, see step).
+PACE = 8.0
 
 
 @njit(cache=True, parallel=True)
@@ -728,21 +731,28 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) and no plate it
         # holds lit, they show the plates it holds dark: hungry, it goes to the nearest plate it knows and waits there.
         # So too below flags[13] thousandths once its memory knows flags[14] plates (--dark-fed: the teacher exploring
-        # fed goes back to a plate as it gets hungry, rather than lying down where it is; experiment 121).
+        # fed goes back to a plate as it gets hungry, rather than lying down where it is; experiment 121). With
+        # flags[22] (--dark-relight), of the plates it holds dark they show the one cheapest to eat from, in seconds of
+        # lying: flags[22] thousandths a metre walked, as the crow flies, and the wait left on arrival (PACE seconds a
+        # metre), rather than the nearest, often the one that has just run out under it and relights last
+        # (experiment 145).
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
                 count += 1
         hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
-        nearest, best = 0, np.inf
+        nearest, best, least = 0, np.inf, np.inf
         for dark in range(2 if hungry else 1):
             if best < np.inf:
                 break
             for k in range(TAG_LIMIT):
                 if known[r, k] and (until[r, k] <= now or dark == 1):
                     d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
-                    if d < best:
-                        nearest, best = k, d
+                    cost = d
+                    if dark == 1 and flags[22] > 0:
+                        cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
+                    if cost < least:
+                        nearest, best, least = k, d, cost
         any_food = 1.0 if best < np.inf else 0.0
         towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
         face = wrap(food[r, nearest, 2] - hd)
@@ -957,7 +967,7 @@ class FastReflex:
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                 through=0.0, camera_margin=0.0, stay=None):
+                 through=0.0, camera_margin=0.0, stay=None, relight=0.0):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -999,7 +1009,10 @@ class FastReflex:
         reading over 1 + this is as far as the map takes the floor free along its ray (see camera_ray; planner2d's
         --camera-margin; issue 57; 0: up to a cell short of the reading), and a ray that reads no wall looks only that
         far (see look). stay: with tutor, the battery below which the teacher, lying on a plate, gets up for no plate
-        held lit FAR or farther (see teach; --teach-stay; experiment 143; None: never)."""
+        held lit FAR or farther (see teach; --teach-stay; experiment 143; None: never). relight: with the plates held
+        dark sensed (explore or dark_fed), the seconds of lying a metre walked to one is worth: the senses show the one
+        cheapest to eat from, the walk and the wait left on arrival, not the nearest (see step; planner2d's
+        --dark-relight; experiment 145; 0: the nearest)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1016,6 +1029,9 @@ class FastReflex:
                              f"knows (--occlude-known), at least 0 and at most its depth, not {through}")
         if camera_margin < 0:
             raise ValueError(f"the camera's margin (--camera-margin) is at least 0, not {camera_margin}")
+        if relight < 0 or (relight > 0 and explore is None and dark_fed is None):
+            raise ValueError(f"the plate held dark cheapest to eat from (--dark-relight) is shown by the senses that "
+                             f"show the plates held dark (--dark-below, --dark-fed), at least 0, not {relight}")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -1058,7 +1074,8 @@ class FastReflex:
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
                                int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known),
-                               round(through / (CELL / 2)), round(1000 * camera_margin)], np.int64)
+                               round(through / (CELL / 2)), round(1000 * camera_margin), round(1000 * relight)],
+                              np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))
