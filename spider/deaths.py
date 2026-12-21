@@ -1,7 +1,8 @@
 """Why the episodes that die die (experiment 105). It runs planner2d score's arenas as score does (its arguments, both
 worlds, in its batches: the same arenas and noise) and takes each episode that dies from its last wake to its death:
 when it last ate and woke, its battery then and how far that carries it walking straight ahead at full speed, the way
-from where it woke to each plate lit then over the true walls and posts (its body's radius off them), how far it walked
+from where it woke to each plate lit then over the true walls and posts (its body's radius off them), the plate nearest
+where it woke and whether that plate was lit then (lying on its plate gone dark, experiment 147), how far it walked
 after that, how long it touched, its blows, and whether it died asleep. Each death gets the first class it fits:
 
     asleep        it died asleep;
@@ -12,8 +13,9 @@ after that, how long it touched, its blows, and whether it died asleep. Each dea
 Where it died it also takes what it was making for, from its brain as it was then: the plate its memory held lit
 nearest in a straight line (as fast_reflex.step picks it), whether that plate was lit, its true way from there, the
 robot's own way to it over its map then and how many of that way's cells its map held as obstacles (more than none:
-the map holds the plate cut off, issue 49), and the plate lit then nearest by the true way. And from its last wake
-how long a plate lit then had its tag in the camera's sight, which plates, and how long its camera saw a tag (sight).
+the map holds the plate cut off, issue 49), its straight distance from where it last woke (the walk --lit-afford
+prices), and the plate lit then nearest by the true way. And from its last wake how long a plate lit then had its tag
+in the camera's sight, which plates, and how long its camera saw a tag (sight).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
 --each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start and when the robot's memory
@@ -37,7 +39,7 @@ STUCK_SHARE = 0.25
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
-           "in_sight_plates", "saw")
+           "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake")
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -122,13 +124,14 @@ def classify(died_asleep, lit, ways, reach, stuck_share):
     return "astray"
 
 
-def aim(snap, docks, pad, half, centres, radii, lit, pos):
+def aim(snap, docks, pad, half, centres, radii, lit, pos, woke=None):
     """What it was making for as it died (snap: its brain then, see Mourner), true position pos, the plates lit
     then: the plate (its index in docks) its memory held lit nearest in a straight line from where its brain held it
     stood, as fast_reflex.step picks it, whether that plate was lit, the straight distance to it, its true way from
     pos, the robot's own way to it over its map then (fast_reflex.path with its way's wall cost, margin and unknown
-    cost) and how many of that way's cells its map held as obstacles; and the plate lit then nearest by the true
-    way. No goal ("-") if its memory held none lit."""
+    cost) and how many of that way's cells its map held as obstacles, and the straight distance to it from woke, the
+    true position where it last woke (the walk it set out on, which --lit-afford prices); and the plate lit then
+    nearest by the true way. No goal ("-") if its memory held none lit."""
     ways = way_lengths(half, centres, radii, pos, docks, pad)
     near = np.where(lit, ways, np.inf)
     best = int(near.argmin()) if np.isfinite(near).any() else -1
@@ -145,6 +148,8 @@ def aim(snap, docks, pad, half, centres, radii, lit, pos):
                                               float(flags[10]))
         row.update(goal=str(q), goal_lit="yes" if lit[q] else "no", goal_straight=straight[k], goal_way=ways[q],
                    own_way=length, crossed=int(crossed))
+        if woke is not None:
+            row["goal_from_wake"] = float(np.linalg.norm(docks[q] - woke))
     return row
 
 
@@ -194,13 +199,16 @@ def death(t, docks, pad, half, centres, radii, life):
     meals = np.flatnonzero(t["ate"][:end])
     near = np.linalg.norm(pos[wake:end, None] - docks[None], axis=2)
     near = np.where(gone[wake:end] <= 0, near, np.inf).min(initial=np.inf)
+    under = np.linalg.norm(docks - pos[wake], axis=1)
+    w = int(under.argmin())
     died_asleep = bool(asleep[end - 1])
     row = {"class": classify(died_asleep, lit, ways, reach, share), "meals": len(meals),
            "last_meal": meals[-1] * forage2d.DT if len(meals) else -1.0, "wake": wake * forage2d.DT,
            "battery": battery[wake], "reach": reach, "lit": ",".join(map(str, np.flatnonzero(lit))) or "-",
            "way": ways[lit].min(initial=np.inf), "walked": np.linalg.norm(np.diff(pos[wake:end], axis=0), axis=1).sum(),
            "touching": touched[wake:end].sum() * forage2d.DT, "blows": int(blows_of(t)[wake:end].sum()),
-           "stuck_share": share, "nearest_lit": near, "slept_at": -1.0, "slept_plate": np.nan, "slept_lit": "-"}
+           "stuck_share": share, "nearest_lit": near, "slept_at": -1.0, "slept_plate": np.nan, "slept_lit": "-",
+           "woke_plate": under[w], "woke_lit": "yes" if gone[wake, w] <= 0 else "no"}
     if died_asleep:
         fell = np.flatnonzero(~asleep[:end - 1] & asleep[1:end]) + 1
         s = int(fell[-1]) if len(fell) else 0
@@ -259,7 +267,7 @@ def deaths(args, out):
                     snap = at_death.get(k)
                     if snap is not None:
                         row.update(aim(snap, docks, pad, half, centres, radii, t["gone"][end - 1] <= 0,
-                                       t["pos"][end - 1]))
+                                       t["pos"][end - 1], t["pos"][wake]))
                     real = radii > 0
                     grid = snap["grid"] if snap is not None else brain.grid[k] if brain is not None else None
                     cells = map_diag.cells_of(grid) if grid is not None else np.zeros((0, 2))
@@ -267,7 +275,9 @@ def deaths(args, out):
                                   centres[real], radii[real], cells, docks, pad, t["gone"][end - 1])
                     print(f"{world} {seed}: {row['class']}, dead at {row['lived']:.0f} s; {row['meals']} meals, the last at "
                           f"{row['last_meal']:.0f} s; woke at {row['wake']:.0f} s with {row['battery']:.2f} (reach "
-                          f"{row['reach']:.0f} m), plates lit {row['lit']} (the nearest by the way {row['way']:.1f} m); "
+                          f"{row['reach']:.0f} m), {row['woke_plate']:.2f} m from a plate "
+                          f"{'lit' if row['woke_lit'] == 'yes' else 'dark'} then, plates lit {row['lit']} (the nearest "
+                          f"by the way {row['way']:.1f} m); "
                           f"walked {row['walked']:.1f} m, touching {row['touching']:.0f} s, {row['blows']} blows, "
                           f"{row['stuck_share']:.0%} of its last {STUCK_SPAN:.0f} s; came within "
                           f"{row['nearest_lit']:.2f} m of a lit plate; a lit plate's tag in sight "
@@ -275,7 +285,8 @@ def deaths(args, out):
                               f"; asleep from {row['slept_at']:.0f} s, {row['slept_plate']:.2f} m from a plate "
                               f"{'lit' if row['slept_lit'] == 'yes' else 'dark'} then" if row["class"] == "asleep" else "")
                           + (f"; making for plate {row['goal']} ({'lit' if row['goal_lit'] == 'yes' else 'dark'}), "
-                             f"{row['goal_straight']:.1f} m straight, {row['goal_way']:.1f} m by the true way, its own "
+                             f"{row['goal_straight']:.1f} m straight ({row['goal_from_wake']:.1f} m from where it "
+                             f"woke), {row['goal_way']:.1f} m by the true way, its own "
                              f"way {row['own_way']:.1f} m crossing {row['crossed']} cells its map held as obstacles"
                              if row.get("goal", "-") != "-" else "; making for no plate")
                           + (f"; the nearest lit by the true way: plate {row['best']}, {row['best_way']:.1f} m"

@@ -40,11 +40,29 @@ def test_aim_takes_the_nearest_plate_held_lit_and_counts_the_mapped_walls_its_ow
             "known": np.array([True, True, True, False]), "until": np.array([0.0, 50.0, 0.0, 0.0]),
             "flags": np.array([0, 0, 0, 0, 0, 0, 200, 4, 1, 2, 3])}
     row = deaths.aim(snap, docks, 0.15, 2.5, np.zeros((0, 2)), np.zeros(0), np.array([True, True, False, False]),
-                     np.array([-1.0, 0.0]))
+                     np.array([-1.0, 0.0]), np.array([1.0, -3.0]))
     assert row["goal"] == "0" and row["goal_lit"] == "yes"
     assert abs(row["goal_straight"] - 2.0) < 1e-9
+    assert abs(row["goal_from_wake"] - 3.0) < 1e-9
     assert row["crossed"] > 0
     assert row["best"] == "1" and row["best_way"] < 0.8
+
+
+def test_a_death_tells_the_plate_it_last_woke_by_and_whether_that_plate_was_lit():
+    # It lies on plate 0, gone dark, until step 20, then walks for plate 1 and dies on the way.
+    n = 50
+    pos = np.zeros((n, 2))
+    pos[20:, 0] = np.linspace(0.0, 1.5, n - 20)
+    asleep = np.zeros(n, bool)
+    asleep[:20] = True
+    gone = np.zeros((n, 2))
+    gone[:, 0] = 1.0
+    t = {"battery": np.linspace(0.2, 0.0, n), "pos": pos, "touched": np.zeros(n, bool), "asleep": asleep,
+         "gone": gone, "ate": np.zeros(n, bool), "impact": np.full(n, -1.0)}
+    row, wake, _ = deaths.death(t, np.array([[0.05, 0.0], [3.0, 0.0]]), 0.15, 5.0, np.zeros((0, 2)), np.zeros(0),
+                                7200.0)
+    assert wake == 20
+    assert abs(row["woke_plate"] - 0.05) < 1e-9 and row["woke_lit"] == "no"
 
 
 def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind_a_post():
