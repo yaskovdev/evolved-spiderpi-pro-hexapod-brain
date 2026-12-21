@@ -7,14 +7,28 @@ spider.deaths_compare's). --png draws them, a row a world:
 
     python -m spider.deaths_known B50L05=runs/exp166d/X0U3WF8DKCRMIFOD5KG35B50L05-{f}-k0 \\
         --flats home 1 3 4 5 8 --png images/exp167-known.png
+
+It prints too each run's deaths asleep away from a plate (lain down farther than AWAY from it, experiment 166) and by
+one, with how many of them had no frontier left (deaths.tsv's frontier inf, where the run has that column); and, for
+the first run against each other of one DIR, in the arenas where one dies and the other lives, the plates each knew by
+the dying one's death (experiment 167).
 """
 import argparse
 import csv
+import math
 import os
 from collections import Counter, defaultdict
 
 from spider.deaths import CLASSES
 from spider.deaths_compare import WORLDS, gather, members
+
+AWAY = 0.3  # m from the nearest plate past which a robot lain down is not on it (deaths.tsv's slept_plate)
+
+
+def none_left(row):
+    """Whether no frontier was left at the death (deaths.tsv's frontier inf); None if the run has no such column."""
+    frontier = row.get("frontier")
+    return None if frontier in (None, "") else math.isinf(float(frontier))
 
 
 def plates(path):
@@ -51,6 +65,56 @@ def known(runs, flats):
                             never += sum(float(q["floor_at"]) > lived for q in unknown)
             out[name, world] = knew, missed, held, never
     return done, out
+
+
+def asleep(runs, done, data):
+    """Each run's deaths asleep in each world: [away from a plate, those with no frontier left, by one, those with no
+    frontier left], the frontier counts None if a DIR has no frontier column."""
+    out = {}
+    for name, _ in runs:
+        for world in WORLDS:
+            counts, column = [0, 0, 0, 0], True
+            for f in done:
+                for rows in data[name][f]:
+                    for key, r in rows.items():
+                        if key[0] != world or r["class"] != "asleep":
+                            continue
+                        i = 0 if float(r["slept_plate"] or "nan") > AWAY else 2
+                        left = none_left(r)
+                        counts[i] += 1
+                        counts[i + 1] += bool(left)
+                        column = column and left is not None
+            out[name, world] = counts if column else [counts[0], None, counts[2], None]
+    return out
+
+
+def by_other(runs, done, data):
+    """The first run against each other run of one DIR, both ways, in each world: [the arenas where the first named
+    dies and the second lives, the plates the dying one knew by its death and the living one by then (summed over
+    the arenas), the arenas where the living one knew more, fewer, and with no frontier left at the death (None if
+    the dying run has no frontier column)], by (dying, living, world)."""
+    single = [name for name, p in runs if len(members(p)) == 1]
+    if not single or single[0] != runs[0][0]:
+        return {}
+    tables = {(name, f): plates(p.format(f=f)) for name, p in runs if name in single for f in done}
+    out = {}
+    for other in single[1:]:
+        for dies, lives in ((single[0], other), (other, single[0])):
+            for world in WORLDS:
+                t = [0, 0, 0, 0, 0, 0]
+                for f in done:
+                    living = data[lives][f][0]
+                    for key, r in data[dies][f][0].items():
+                        if key[0] != world or r["class"] == "lives" or living[key]["class"] != "lives":
+                            continue
+                        lived = float(r["lived"])
+                        nx = sum(float(q["known_at"]) <= lived for q in tables[dies, f][key])
+                        ny = sum(float(q["known_at"]) <= lived for q in tables[lives, f][key])
+                        left = none_left(r)
+                        t = [t[0] + 1, t[1] + nx, t[2] + ny, t[3] + (ny > nx), t[4] + (ny < nx),
+                             None if left is None or t[5] is None else t[5] + left]
+                out[dies, lives, world] = t
+    return out
 
 
 def draw(runs, done, out, png):
@@ -117,6 +181,21 @@ def main():
                   + ", ".join(f"{c} {knew[c] + missed[c]} ({knew[c]})" for c in CLASSES)
                   + f"; lives {knew['lives'] + missed['lives']} ({knew['lives']}); plates unknown at the deaths: "
                     f"floor held {held}, never {never}")
+    _, data = gather(runs, done)
+    sleeps = asleep(runs, done, data)
+    print(f"deaths asleep away from a plate (farther than {AWAY} m) and by one (in brackets: with no frontier left):")
+    for world in WORLDS:
+        for name, _ in runs:
+            away, away_left, by, by_left = ("?" if n is None else n for n in sleeps[name, world])
+            print(f"  {world:<7} {name:<{width}} away {away} ({away_left}), by one {by} ({by_left})")
+    others = by_other(runs, done, data)
+    if others:
+        print("where one dies and the other lives, the plates each knew by the death:")
+    for (dies, lives, world), (n, nx, ny, more, fewer, left) in others.items():
+        if n:
+            print(f"  {world:<7} {dies} dies and {lives} lives in {n}: {dies} knew {nx / n:.2f}, {lives} {ny / n:.2f}; "
+                  f"{lives} more in {more}, fewer in {fewer}"
+                  + ("" if left is None else f"; no frontier left in {left}"))
     if args.png:
         draw(runs, done, out, args.png)
 

@@ -260,3 +260,25 @@ def test_known_splits_each_run_s_arenas_by_whether_its_memory_knew_every_plate_b
     done, out = deaths_known.known([("a", str(tmp_path / "a" / "{f}"))], ["1", "2"])
     knew, missed, held, never = out["a", "robust"]
     assert done == ["1"] and knew == {"asleep": 1} and missed == {"asleep": 1, "lives": 1} and (held, never) == (1, 1)
+
+
+def test_known_counts_deaths_asleep_away_and_the_plates_each_run_knew_where_the_other_lives(tmp_path):
+    from spider import deaths_compare, deaths_known
+
+    def run(name, deaths, known_at):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        (path / "deaths.tsv").write_text("world\tseed\tclass\tlived\tslept_plate\tfrontier\n" + "".join(
+            f"robust\t{s}\t{c}\t{lived}\t{plate}\t{frontier}\n" for s, (c, lived, plate, frontier) in deaths.items()))
+        (path / "plates.tsv").write_text("world\tseed\tplate\tknown_at\tfloor_at\n" + "".join(
+            f"robust\t{s}\t{p}\t{t}\tinf\n" for s, times in known_at.items() for p, t in enumerate(times)))
+        return name, str(tmp_path / name / "{f}")
+
+    runs = [run("a", {0: ("asleep", 100, 2.0, "inf"), 1: ("asleep", 300, 0.1, 4.0), 2: ("lives", 900, "", "")},
+                {0: [50, 150], 1: [50, 250], 2: [50, 60]}),
+            run("b", {0: ("lives", 900, "", ""), 1: ("lives", 900, "", ""), 2: ("astray", 200, "", "inf")},
+                {0: [20, 80], 1: [400, 500], 2: [50, "inf"]})]
+    done, data = deaths_compare.gather(runs, ["1"])
+    assert deaths_known.asleep(runs, done, data)["a", "robust"] == [1, 1, 1, 0]
+    others = deaths_known.by_other(runs, done, data)
+    assert others["a", "b", "robust"] == [2, 3, 2, 1, 1, 1] and others["b", "a", "robust"] == [1, 1, 2, 1, 0, 1]
