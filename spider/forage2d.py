@@ -737,14 +737,17 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     h = np.zeros((n, hidden))
     command = np.zeros((n, 3))
     bumped = np.zeros(n, bool)
-    track = {key: [] for key in ("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature",
-                                 "overheated", "gone", "tags", "centres", "radii", "command", "impact", "asleep",
-                                 "charging", "offspring", "stock")}
+    # Each field's record, made at its first step and filled in place: lists of steps stacked at the end held it twice
+    # (spider.deaths' 64 episodes of 6 hours in a flat: 9.7 GB, 2026-12-21).
+    track = dict.fromkeys(("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature", "overheated",
+                           "gone", "tags", "centres", "radii", "command", "impact", "asleep", "charging", "offspring",
+                           "stock"))
+    steps = round(seconds / DT)
     every = round(DECIDE / DT)
     sight = Sight(discs) if sight and stats is not None else None
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
-    for step in range(round(seconds / DT)):
+    for step in range(steps):
         for i, which in removals.get(step, []):
             gone[np.arange(i, n, s)[:, None], which] = np.inf
         for i, which in returns.get(step, []):
@@ -915,7 +918,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 # Score's light record leaves out what only a film or its trace uses.
                 if value is not None and (record != "light" or key not in ("centres", "radii", "charging", "offspring",
                                                                            "stock")):
-                    track[key].append(np.array(value if keep is None else value[keep]).copy())
+                    value = np.asarray(value if keep is None else value[keep])
+                    if track[key] is None:
+                        track[key] = np.zeros((len(value), steps) + value.shape[1:], value.dtype)
+                    elif track[key].dtype != value.dtype:
+                        track[key] = track[key].astype(np.result_type(track[key], value))
+                    track[key][:, step] = value
     priced = contact_awake if touch_awake else contact
     fitness = (energy_of(offspring, battery, start, priced, hits, collision, hit, life) if energy else
                fitness_of(awake if sleep else lived, priced, hits, meals, close, visited, collision, hit, meal, near,
@@ -942,7 +950,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             seen_share, fresh_share = sight.stats()
             stats["seen"], stats["fresh"] = seen_share.reshape(b, s), fresh_share.reshape(b, s)
     if record:
-        return fitness, {key: np.stack(value, 1) for key, value in track.items() if value}
+        return fitness, {key: value for key, value in track.items() if value is not None}
     return fitness
 
 

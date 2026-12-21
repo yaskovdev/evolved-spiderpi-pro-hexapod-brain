@@ -1,4 +1,6 @@
 """forage2d's helpers that read run's record."""
+import tracemalloc
+
 import numpy as np
 
 from spider import forage2d
@@ -90,3 +92,18 @@ def test_the_tags_a_flat_lacks_are_absent(monkeypatch):
     assert all((known == (np.arange(7) < np.array(counts)[:, None])).all() for known in knowing.known)
     for i, (seed, count) in enumerate(zip(seeds, counts)):
         assert np.array_equal(together[:, i], episodes([seed], count, None, WalkThenStop(False))[:, 0]), seed
+
+
+def test_a_record_takes_about_its_own_size_in_memory():
+    # Each step's arrays kept in lists and stacked at the end held the record twice and more at once: spider.deaths'
+    # 64 episodes of 6 hours in a flat took 9.7 GB (2026-12-21).
+    seeds = [2000001, 2000002]
+    forage2d.run(None, 0, seeds, agent=WalkThenStop(False), seconds=1.0)  # what only the first run makes
+    tracemalloc.start()
+    try:
+        _, track = forage2d.run(None, 0, seeds, record=True, agent=WalkThenStop(False), seconds=100.0)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    size = sum(v.nbytes for v in track.values())
+    assert peak < 1.3 * size, (peak, size)
