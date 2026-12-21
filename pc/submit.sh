@@ -7,15 +7,15 @@
 #         [KEY=VALUE...] spider.MODULE ... --run runs/<name>
 #
 # HOST is mac (this Mac) or an ssh name of a PC (pc1, pc2); GROUP the pueue group (default: default); PRIORITY puts the
-# task ahead of those of lower priority (default 0) waiting for the group's slots (pc/priority.sh); LABEL the task's
-# name (default: the run's; the parts of a score split into parts <job>-<number>, pc/watch.sh); FILE takes the run's
-# output (from the repo; default: the log); THREADS are the threads it takes and GB the memory it holds at its peak if
-# its args do not say (pc/job.sh). It prints the threads and memory the run takes, and then how busy the machine is
-# (pc/busy.sh), to see one whose runs would wait. ID is a task there that must end well first (pueue's --after; to go
-# on with a run that reaches its --generations, queue it again with more, after it). Args must not need quoting (no
-# spaces or shell characters). The machine's repo must be at the commit the run needs (git pull there first). REPO is
-# the repo's directory there (default: evolved-spiderpi-pro-hexapod-brain): a second clone at another commit (its .venv
-# and runs linked to the first's) runs newer code while older runs go on in the first.
+# task ahead of those of lower priority (default 0) waiting for the group's slots (pc/priority.sh) and then at the gate
+# (pc/gate.py); LABEL the task's name (default: the run's; the parts of a score split into parts <job>-<number>,
+# pc/watch.sh); FILE takes the run's output (from the repo; default: the log); THREADS are the threads it takes and GB
+# the memory it holds at its peak if its args do not say (pc/job.sh). It prints the threads and memory the run takes,
+# and then how busy the machine is (pc/busy.sh), to see one whose runs would wait. ID is a task there that must end well
+# first (pueue's --after; to go on with a run that reaches its --generations, queue it again with more, after it). Args
+# must not need quoting (no spaces or shell characters). The machine's repo must be at the commit the run needs (git
+# pull there first). REPO is the repo's directory there (default: evolved-spiderpi-pro-hexapod-brain): a second clone
+# at another commit (its .venv and runs linked to the first's) runs newer code while older runs go on in the first.
 set -e
 host=$1; shift
 group=default label= threads= memory= after= priority= repo=evolved-spiderpi-pro-hexapod-brain job=()

@@ -50,10 +50,11 @@ def stop(process):
     process.wait()
 
 
-def run(start, threads, memory=None, then="sleep 600"):
+def run(start, threads, memory=None, then="sleep 600", priority=0):
     """A pc/job.sh: waits at the gate, then holds its threads (and memory, GB at its peak) while it does then."""
     peak = "" if memory is None else f" -m {memory}"
-    return start(f'"{sys.executable}" pc/gate.py wait $$ -t {threads}{peak} -- spider.planner2d evolve && {then}')
+    return start(f'"{sys.executable}" pc/gate.py wait $$ -t {threads}{peak} -p {priority} -- spider.planner2d evolve'
+                 f' && {then}')
 
 
 def until(condition, seconds=10.0):
@@ -76,6 +77,29 @@ def test_runs_are_let_in_as_they_came_while_their_threads_fit(machine):
     assert not (gate_dir / f"{small.pid}.run").exists(), "it would fit, but the big run came first"
     stop(first)
     until(lambda: (gate_dir / f"{big.pid}.run").exists() and (gate_dir / f"{small.pid}.run").exists())
+
+
+def test_a_run_of_a_higher_priority_is_let_in_before_those_that_came_before_it(machine):
+    start, gate_dir = machine
+    first = run(start, 3)
+    until(lambda: (gate_dir / f"{first.pid}.run").exists())
+    low = run(start, 2, priority=1)
+    until(lambda: (gate_dir / f"{low.pid}.wait").exists())
+    high = run(start, 2, priority=2)
+    until(lambda: (gate_dir / f"{high.pid}.wait").exists())
+    stop(first)
+    until(lambda: (gate_dir / f"{high.pid}.run").exists())
+    time.sleep(0.5)
+    assert not (gate_dir / f"{low.pid}.run").exists(), "it came first, but at a lower priority"
+
+
+def test_a_runs_priority_is_its_running_pueue_tasks():
+    args = ["SPIDER_FLAT=worlds/flat.json", "spider.deaths", "runs/x", "--threads", "4"]
+    tasks = [{"status": {"Running": {}}, "priority": 2, "command": "bash pc/job.sh -t 4 -o x.txt " + " ".join(args)},
+             {"status": "Queued", "priority": 5, "command": "bash pc/job.sh " + " ".join(args)},
+             {"status": {"Running": {}}, "priority": 3, "command": "bash pc/job.sh spider.deaths runs/ex --threads 4"}]
+    assert gate.task_priority(tasks, args) == 2
+    assert gate.task_priority(tasks, ["spider.deaths", "runs/y"]) == 0
 
 
 def test_spider_processes_run_past_the_gate_count(machine):

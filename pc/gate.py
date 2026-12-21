@@ -4,9 +4,12 @@ they let a machine take more threads than it has cores (on 14.12 pc2's evolution
 more memory than it has (on 12.12 nine scores of 12 to 27 GB each ran the Mac out of it; pc2's 64 threads let 16
 spider.deaths runs of 4 threads go at once, 4 to 6 GB each).
 
-    python3 pc/gate.py wait PID [-t THREADS] [-m GB] -- ARGS   pc/job.sh (PID its own, ARGS its run's): when it may go
-    python3 pc/gate.py need [-t THREADS] [-m GB] -- ARGS       pc/submit.sh: the threads and memory the run takes
-    python3 pc/gate.py status                                  pc/status.sh: threads busy, memory held, runs waiting
+    python3 pc/gate.py wait PID [-t THREADS] [-m GB] [-p PRIORITY] -- ARGS
+        pc/job.sh (PID its own, ARGS its run's): when it may go
+    python3 pc/gate.py need [-t THREADS] [-m GB] -- ARGS
+        pc/submit.sh: the threads and memory the run takes
+    python3 pc/gate.py status
+        pc/status.sh: threads busy, memory held, runs waiting
 
 The thread budget is the number in ~/.spider-threads if there is one, else the machine's physical cores (pc2 64, pc1 8,
 the Mac 14); the memory budget, in GB, the number in ~/.spider-memory, else 3/4 of the machine's memory (pc2 94, pc1 23,
@@ -14,13 +17,17 @@ the Mac 27; the rest for the system and what else runs there). Busy are the thre
 pc/job.sh ends, and those of every other python -m spider.* process (queued past pc/job.sh or started in a shell). A
 run takes THREADS if given, else what its args say: its --threads (times its --processes), its --workers or its
 module's default (DEFAULT). Held is the memory of the same runs and processes: what each holds now (resident, with every
-process under it) or what it will at its peak if more, GB if given, else its module's (MEMORY). Runs are let in in the
-order they came when both their threads and their memory fit, so small ones do not pass a big one and starve it; one
-bigger than a budget runs alone. A run is a file in ~/.spider-gate named by its pc/job.sh's pid (.wait, then .run),
+process under it) or what it will at its peak if more, GB if given, else its module's (MEMORY). Runs are let in when
+both their threads and their memory fit, those of a higher priority first and those of one in the order they came, so
+small ones do not pass a big one and starve it; one bigger than a budget runs alone. A run's priority is PRIORITY if
+given, else its pueue task's (pc/submit.sh -p, pc/priority.sh; 0 if none is found), so a probe queued urgently does not
+wait at the gate behind the runs its queue's slots let start before it (on 21.12 a P2 probe would have waited an hour
+on the Mac behind P1 deaths runs). A run is a file in ~/.spider-gate named by its pc/job.sh's pid (.wait, then .run),
 changed under a lock; a file whose pc/job.sh has ended (killed with it) is dropped."""
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -44,6 +51,8 @@ IDLE = {"spider.population_mean"}
 MEMORY = {"spider.deaths": 8, "spider.distil": 8}
 # The machine's memory the runs may hold when ~/.spider-memory does not say.
 SHARE = 0.75
+# Where pueue is when it is not on the PATH (a pueue task's may lack it): the PCs', the Mac's.
+PUEUE = (Path.home() / ".local/bin/pueue", Path("/opt/homebrew/bin/pueue"))
 
 
 def budget():
@@ -172,8 +181,8 @@ def outside(table, known, whole):
 
 
 def runs(table, clean=False):
-    """The runs the gate knows, the first come first: their records, with their pid and kind (wait or run). Those whose
-    pc/job.sh has ended (its pid gone or another process's) are left out, with clean their files removed."""
+    """The runs the gate knows, in the order it lets them in: their records, with their pid and kind (wait or run). Those
+    whose pc/job.sh has ended (its pid gone or another process's) are left out, with clean their files removed."""
     found = []
     for path in GATE.glob("*.*"):
         kind = path.suffix[1:]
@@ -187,7 +196,13 @@ def runs(table, clean=False):
             found.append(record)
         elif clean:
             path.unlink(missing_ok=True)
-    return sorted(found, key=lambda r: (r["ticket"], r["pid"]))
+    return sorted(found, key=turn)
+
+
+def turn(record):
+    """A run's place in the gate's order: the higher its priority (0 in a record from before there were any) the sooner,
+    then the sooner it came."""
+    return -record.get("priority", 0), record["ticket"], record["pid"]
 
 
 def look(clean=False):
@@ -209,13 +224,34 @@ def save(path, record):
     part.replace(path)
 
 
-def wait(pid, args, threads, memory=None):
-    """Returns when the run of pc/job.sh pid (its args) may start: the runs before it let in and its threads and memory
-    (GB) fitting."""
+def priority(args):
+    """The priority of the pueue task (still running) whose command is pc/job.sh's with args, 0 if none is found."""
+    pueue = shutil.which("pueue") or next((str(path) for path in PUEUE if path.exists()), None)
+    if pueue is None:
+        return 0
+    try:
+        out = subprocess.run([pueue, "status", "--json"], capture_output=True, text=True, timeout=60).stdout
+        return task_priority(json.loads(out)["tasks"].values(), args)
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return 0
+
+
+def task_priority(tasks, args):
+    """The priority of the running task among tasks (pueue status --json's) whose command ends with args, 0 for none."""
+    tail = " " + " ".join(args)
+    return max((task.get("priority", 0) for task in tasks
+                if isinstance(task["status"], dict) and "Running" in task["status"]
+                and (task.get("original_command") or task.get("command", "")).endswith(tail)), default=0)
+
+
+def wait(pid, args, threads, memory=None, rank=None):
+    """Returns when the run of pc/job.sh pid (its args) may start: the runs before it in the gate's order let in and its
+    threads and memory (GB) fitting. rank is its priority, its pueue task's if None."""
     GATE.mkdir(exist_ok=True)
     mine = GATE / f"{pid}.wait"
     record = {"ticket": time.time_ns(), "threads": threads or need(job(args)),
-              "memory": peak(job(args)) if memory is None else memory, "args": " ".join(args)}
+              "memory": peak(job(args)) if memory is None else memory,
+              "priority": priority(args) if rank is None else rank, "args": " ".join(args)}
     said, since = False, time.time()
     while True:
         with open(GATE / "lock", "w") as lock:
@@ -226,7 +262,7 @@ def wait(pid, args, threads, memory=None):
             table, whole, known, busy, holds, _, memory = look(clean=True)
             if pid not in [r["pid"] for r in known]:
                 sys.exit(f"gate: pc/job.sh {pid} has ended")
-            ahead = [r for r in known if r["kind"] == "wait" and (r["ticket"], r["pid"]) < (record["ticket"], pid)]
+            ahead = [r for r in known if r["kind"] == "wait" and turn(r) < turn(dict(record, pid=pid))]
             takes = record["threads"] or whole
             if not ahead and (busy == 0 or (busy + takes <= whole and holds + record["memory"] <= memory)):
                 save(GATE / f"{pid}.run", record)
@@ -234,8 +270,9 @@ def wait(pid, args, threads, memory=None):
                 break
         if not said:
             before = counted(len(ahead), "run")
-            print(f"=== waiting for {counted(takes, 'thread')} and {record['memory']:g} GB: {busy} of {whole} threads"
-                  f" busy, {holds:.0f} of {memory:.0f} GB held, {before} ahead", flush=True)
+            at = f" at priority {record['priority']}" if record["priority"] else ""
+            print(f"=== waiting{at} for {counted(takes, 'thread')} and {record['memory']:g} GB: {busy} of {whole}"
+                  f" threads busy, {holds:.0f} of {memory:.0f} GB held, {before} ahead", flush=True)
             said = True
         time.sleep(POLL)
     if said:
@@ -264,17 +301,19 @@ def main(argv):
     if action not in ("wait", "need"):
         sys.exit(__doc__)
     pid = int(rest.pop(0)) if action == "wait" else None
-    threads = memory = None
-    while rest[:1] in (["-t"], ["-m"]):
+    threads = memory = rank = None
+    while rest[:1] in (["-t"], ["-m"], ["-p"]):
         if rest[0] == "-t":
             threads = int(rest[1])
-        else:
+        elif rest[0] == "-m":
             memory = float(rest[1])
+        else:
+            rank = int(rest[1])
         rest = rest[2:]
     if rest[:1] == ["--"]:
         rest = rest[1:]
     if action == "wait":
-        wait(pid, rest, threads, memory)
+        wait(pid, rest, threads, memory, rank)
     else:
         threads = threads or need(job(rest))
         memory = peak(job(rest)) if memory is None else memory

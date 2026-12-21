@@ -1,9 +1,9 @@
 #!/bin/bash
 # Run on the Mac: sets the priority of tasks queued on a machine (mac or a PC's ssh name). Of the tasks a group may
-# start, pueue starts those of the highest priority first (default 0; pc/submit.sh -p), so a few runs queued behind a
-# long batch need not wait for all of it. Only queued or stashed tasks can be changed (pueue edit, its "editor" a
-# script that rewrites their priority); the others are left as they are (given to pueue edit, a task not there left
-# those before it locked) and it exits non-zero. It prints each task's priority then:
+# start, pueue starts those of the highest priority first (default 0; pc/submit.sh -p), and pc/gate.py lets them in
+# first, so a few runs queued behind a long batch need not wait for all of it. Only queued or stashed tasks can be
+# changed (pueue edit, its "editor" a script that rewrites their priority); the others are left as they are (given to
+# pueue edit, a task not there left those before it locked) and it exits non-zero. It prints each task's priority then:
 #
 #     pc/priority.sh HOST PRIORITY ID...
 host=$1 priority=$2
