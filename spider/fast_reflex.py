@@ -591,7 +591,7 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER = 0, 1, 2, 3
 AIMS = ("none", "plate", "dark", "frontier")  # their names (planner2d.write_trace)
 # The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
-# 198 such walks in experiment 142's films was 7.7 to 8.4 by their length (--dark-relight, see step).
+# 198 such walks in experiment 142's films was 8.1, quartiles 7.5 and 9.0 (spider.walk_cost; --dark-relight, see step).
 PACE = 8.0
 
 

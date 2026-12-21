@@ -1522,8 +1522,8 @@ def main():
                    help="reflex, with --dark-below or --dark-fed: of the plates its memory holds dark, its senses show "
                         "the one cheapest to eat from, WALK seconds of lying a metre walked to it as the crow flies "
                         "and the wait left on arrival (fast_reflex.PACE seconds a metre), not the nearest, often the "
-                        "one just run out under it, which relights last (a metre's walk measured about 50; "
-                        "spider.distil records it; default 0: the nearest; experiment 145)")
+                        "one just run out under it, which relights last (experiment 142's films: about 50, "
+                        "spider.walk_cost; spider.distil records it; default 0: the nearest; experiment 145)")
     e.add_argument("--forgetting", action="store_true",
                    help="reflex: also evolves how long food is gone and how it gives up on a tag found empty")
     e.add_argument("--path", action="store_true",
