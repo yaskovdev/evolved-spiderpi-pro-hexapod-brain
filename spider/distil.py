@@ -221,6 +221,10 @@ def main():
                    help="of the plates the memory holds dark, the senses show the one cheapest to eat from, WALK "
                         "seconds of lying a metre walked to it (the digest teacher's and the pupil's, recorded for its "
                         "scores; planner2d's; experiment 145; default: the nearest)")
+    p.add_argument("--dark-afford", action="store_true", default=None,
+                   help="with --dark-relight, the nearest of those plates whose cost the battery lasts lying, the "
+                        "cheapest only if it lasts none (the digest teacher's and the pupil's, recorded for its "
+                        "scores; planner2d's; experiment 145)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,

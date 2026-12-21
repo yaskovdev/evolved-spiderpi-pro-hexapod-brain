@@ -735,7 +735,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # flags[22] (--dark-relight), of the plates it holds dark they show the one cheapest to eat from, in seconds of
         # lying: flags[22] thousandths a metre walked, as the crow flies, and the wait left on arrival (PACE seconds a
         # metre), rather than the nearest, often the one that has just run out under it and relights last
-        # (experiment 145).
+        # (experiment 145). With flags[23] too (--dark-afford), the nearest of those its battery lasts that cost lying
+        # (flags[23] seconds of lying a whole battery), as the wait drains the battery wherever it lies and only the
+        # walk costs the score: the cheapest only if its battery lasts none.
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
@@ -751,6 +753,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     cost = d
                     if dark == 1 and flags[22] > 0:
                         cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
+                        if flags[23] > 0 and cost <= battery[r] * flags[23]:
+                            cost = d - 1e9
                     if cost < least:
                         nearest, best, least = k, d, cost
         any_food = 1.0 if best < np.inf else 0.0
@@ -967,7 +971,7 @@ class FastReflex:
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                 through=0.0, camera_margin=0.0, stay=None, relight=0.0):
+                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1012,7 +1016,9 @@ class FastReflex:
         held lit FAR or farther (see teach; --teach-stay; experiment 143; None: never). relight: with the plates held
         dark sensed (explore or dark_fed), the seconds of lying a metre walked to one is worth: the senses show the one
         cheapest to eat from, the walk and the wait left on arrival, not the nearest (see step; planner2d's
-        --dark-relight; experiment 145; 0: the nearest)."""
+        --dark-relight; experiment 145; 0: the nearest). afford: with relight, of those plates the senses show the
+        nearest whose cost its battery lasts lying, the cheapest only if it lasts none (see step; planner2d's
+        --dark-afford; experiment 145)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1032,6 +1038,9 @@ class FastReflex:
         if relight < 0 or (relight > 0 and explore is None and dark_fed is None):
             raise ValueError(f"the plate held dark cheapest to eat from (--dark-relight) is shown by the senses that "
                              f"show the plates held dark (--dark-below, --dark-fed), at least 0, not {relight}")
+        if afford and not relight:
+            raise ValueError("the nearest plate held dark the battery lasts the walk to and the wait at (--dark-afford) "
+                             "is chosen by the cost of each (--dark-relight)")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -1074,7 +1083,8 @@ class FastReflex:
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
                                int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known),
-                               round(through / (CELL / 2)), round(1000 * camera_margin), round(1000 * relight)],
+                               round(through / (CELL / 2)), round(1000 * camera_margin), round(1000 * relight),
+                               round(life / forage2d.LYING_DRAIN) if afford else 0],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
