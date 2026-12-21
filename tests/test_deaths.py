@@ -115,6 +115,38 @@ def test_the_mourner_keeps_when_the_memory_first_knew_each_plate():
     assert np.isinf(times).all()
 
 
+class _Looker(_Brain):
+    """A brain whose map holds every block looked from its decision at 2 s, and whose memory knows plate 1 for robot 0
+    from 4 s."""
+
+    def __init__(self):
+        super().__init__()
+        self.counts = np.zeros((2, deaths.fast_reflex.BLOCKS ** 2))
+
+    def __call__(self, o):
+        if o["time"] == 2.0:
+            self.counts[:] = deaths.fast_reflex.BLOCK ** 2
+        if o["time"] == 4.0:
+            self.known[0, 1] = True
+        return np.zeros((2, 4))
+
+
+def test_the_mourner_keeps_when_the_floor_before_a_tag_was_held_looked_and_how_long_it_was_missed_lit():
+    deaths.known_at.clear()
+    deaths.at_death.clear()
+    deaths.map_diag.seen.clear()
+    spy = deaths.Mourner(_Looker())
+    tags = np.array([[[1.0, 0.0], [0.0, 1.0]]] * 2)
+    truth = {"centres": np.zeros((2, 0, 2)), "radii": np.zeros((2, 0)), "tags": tags, "normals": -tags,
+             "gone": np.array([[100.0, 0.0], [0.0, 0.0]])}
+    for time in (1.0, 2.0, 3.0, 4.0, 5.0):
+        spy({"time": time, "truth": truth, "alive": np.array([True, time < 3.0]), "pos": np.zeros((2, 2))})
+    assert deaths.known_at["floor"].tolist() == [[2.0, 2.0], [2.0, 2.0]]
+    # Robot 0's plate 0 was dark, its plate 1 lit and its floor held looked from 2 s till its memory knew it at 4 s;
+    # robot 1 died at 3 s (a dead robot misses nothing).
+    assert deaths.known_at["missed"].tolist() == [[0.0, 2.0], [1.0, 1.0]]
+
+
 def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
     # A second arena's plate rows once went into a name a death before had taken for its plates in sight, and broke.
     env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")

@@ -13,8 +13,8 @@ At each of a trace's decisions (its rows: the poses the brain decides at), for e
 - floor: the first decision the reflex's frontier (fast_reflex.step's camera rays, without --occlude) holds the floor's
   block OUT in front of the tag as looked (without the teacher's give-ups, which hold a block looked too).
 
-The arena is the film's: SPIDER_FLAT (which also sets the map's size, so it must be set) and the seed, --foods and
---apart as the film's."""
+The arena is the film's: SPIDER_FLAT (which also sets the map's size, so it must be set) and the seed, --foods,
+--apart and --charger-area as the film's."""
 import argparse
 import csv
 import math
@@ -49,11 +49,11 @@ def cells(points):
     return np.clip(i, 0, GRID - 1) * GRID + np.clip(j, 0, GRID - 1), inside
 
 
-def sight(seed, pos, heading, dark, foods=4, apart=True):
+def sight(seed, pos, heading, dark, foods=4, apart=True, area=None):
     """Per decision and plate: read, the nearest the camera comes with the tag in its field and slant (m), the echoes
     on its wall near it and their ranges (m, inf where none); and per plate and OUT, the first decision its floor is
-    held looked (-1 never). Also the tags and normals."""
-    (half, centres, radii), tags, normals = forage2d.world([seed], foods, apart)
+    held looked (-1 never). Also the tags and normals. area: a charger per area m² (forage2d.world)."""
+    (half, centres, radii), tags, normals = forage2d.world([seed], foods, apart, area)
     half, tags, normals = half[0], tags[0], normals[0]
     real = radii[0] > 0
     centres, radii = centres[0][real], radii[0][real]
@@ -110,12 +110,14 @@ def main():
     p.add_argument("--foods", type=int, default=4, help="the film's --foods")
     p.add_argument("--apart", action=argparse.BooleanOptionalAction, default=True,
                    help="the tags apart as the film had them (its --apart; default: yes)")
+    p.add_argument("--charger-area", type=float, help="the film's --charger-area (m² of rooms a charger)")
     args = p.parse_args()
     if not os.environ.get("SPIDER_FLAT"):
         sys.exit("SPIDER_FLAT must be the film's: it sets the arena and the map's size")
     for path in args.traces:
         t, pos, heading, dark = load(path)
-        read, nearest, echo, ranges, floor, tags, _ = sight(args.seed, pos, heading, dark, args.foods, args.apart)
+        read, nearest, echo, ranges, floor, tags, _ = sight(args.seed, pos, heading, dark, args.foods, args.apart,
+                                                             args.charger_area)
         print(f"{path}: {len(t)} decisions to {t[-1]:.0f} s")
         for f in range(len(tags)):
             seen = np.flatnonzero(read[:, f])

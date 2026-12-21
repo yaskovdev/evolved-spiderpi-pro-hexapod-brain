@@ -18,9 +18,11 @@ prices), and the plate lit then nearest by the true way. And from its last wake 
 in the camera's sight, which plates, and how long its camera saw a tag (sight).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
---each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start and when the robot's memory
-first knew it (s; inf: never; what it explores, experiment 147); and map_diag's PNG of each death's way from its last
-wake (its map's cells when it died, the plates as at its death) as OUT/WORLD-SEED.png:
+--each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory
+first knew it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's
+tag looked (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while
+so held and not yet known (missed, s); and map_diag's PNG of each death's way from its last wake (its map's cells when
+it died, the plates as at its death) as OUT/WORLD-SEED.png:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -32,7 +34,7 @@ import sys
 
 import numpy as np
 
-from spider import fast_reflex, forage2d, map_diag, oracle, planner2d, world2d
+from spider import fast_reflex, forage2d, map_diag, oracle, planner2d, plate_sight, world2d
 
 STUCK_SPAN = 300.0
 STUCK_SHARE = 0.25
@@ -44,9 +46,11 @@ COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "
 # brain's pose), its map and its memory of the plates.
 at_death = {}
 # When each robot's memory first knew each plate: "times", s from the start (inf: not yet) by robot and memory slot
-# (fast_reflex's: the tag's number).
+# (fast_reflex's: the tag's number). By robot and plate: "floor", when its map first held the floor before the plate's
+# tag looked (the blocks plate_sight.OUT out, so that its frontier no longer leads there; issue 53), and "missed", the
+# s the plate was lit while so held and its memory did not yet know it.
 known_at = {}
-PLATE_COLUMNS = ("world", "seed", "plate", "way", "known_at")
+PLATE_COLUMNS = ("world", "seed", "plate", "way", "known_at", "floor_at", "missed")
 
 
 class Mourner(map_diag.Spy):
@@ -66,7 +70,33 @@ class Mourner(map_diag.Spy):
         if brain is not None and hasattr(brain, "known"):
             times = known_at.setdefault("times", np.full(brain.known.shape, np.inf))
             times[brain.known & np.isinf(times)] = float(o["time"])
+            if hasattr(brain, "counts") and "tags" in o["truth"]:
+                floor_held(o, np.asarray(brain.counts), times)
         return command
+
+
+def floor_held(o, counts, times):
+    """known_at's floor and missed after decision o, from the brain's looked counts and its memory's first times."""
+    time, truth = float(o["time"]), o["truth"]
+    if "floor" not in known_at:
+        tags, normals = np.asarray(truth["tags"], float), np.asarray(truth["normals"], float)
+        blocks = []
+        for out in plate_sight.OUT:
+            c, inside = plate_sight.cells(tags + out * normals)
+            blocks.append(np.where(inside, (c // fast_reflex.GRID) // fast_reflex.BLOCK * fast_reflex.BLOCKS
+                                   + (c % fast_reflex.GRID) // fast_reflex.BLOCK, -1))
+        known_at.update(blocks=np.stack(blocks, -1), floor=np.full(tags.shape[:2], np.inf),
+                        missed=np.zeros(tags.shape[:2]), state=np.zeros(tags.shape[:2], bool), last=time)
+    blocks = known_at["blocks"]
+    n, plates = blocks.shape[:2]
+    looked = np.take_along_axis(counts, np.maximum(blocks, 0).reshape(n, -1), 1).reshape(blocks.shape)
+    held = ((looked >= fast_reflex.UNLOOKED * fast_reflex.BLOCK ** 2) & (blocks >= 0)).all(axis=2)
+    floor = known_at["floor"]
+    floor[held & np.isinf(floor)] = time
+    known_at["missed"] += (time - known_at["last"]) * known_at["state"]
+    slots = np.minimum(np.arange(plates), times.shape[1] - 1)
+    alive = np.asarray(o.get("alive", np.ones(n, bool)), bool).reshape(n, 1)
+    known_at.update(state=held & alive & (np.asarray(truth["gone"]) <= 0) & np.isinf(times[:, slots]), last=time)
 
 
 def mourned(make):
@@ -254,9 +284,13 @@ def deaths(args, out):
                 row = {"world": world, "seed": seed, "fitness": f"{np.ravel(fitness)[k]:.6g}",
                        "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives"}
                 times = known_at.get("times")
+                floor, missed = known_at.get("floor"), known_at.get("missed")
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):
-                    plate_rows.append({"world": world, "seed": seed, "plate": p, "way": way, "known_at": np.inf
-                                   if times is None else times[k, min(p, fast_reflex.TAG_LIMIT - 1)]})
+                    slot = min(p, fast_reflex.TAG_LIMIT - 1)
+                    plate_rows.append({"world": world, "seed": seed, "plate": p, "way": way,
+                                       "known_at": np.inf if times is None else times[k, slot],
+                                       "floor_at": np.inf if floor is None else floor[k, p],
+                                       "missed": np.nan if missed is None else missed[k, p]})
                 got = death(t, docks, pad, half, centres, radii, args.life)
                 if got is not None:
                     more, wake, end = got
