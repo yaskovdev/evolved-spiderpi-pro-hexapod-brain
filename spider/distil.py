@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from spider import forage2d, oracle, planner2d, provenance
+from spider import fast_reflex, forage2d, oracle, planner2d, provenance
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
 
@@ -129,13 +129,18 @@ def train(params, data, inputs, args):
     # Decisions within 1 m of the remembered plate (x[8] any food, x[9] its distance/4) weigh args.plate_weight times
     # as much: the steps that keep the robot off the wall there are rare among the plain walking.
     m = m.float() * (1 + (args.plate_weight - 1) * ((x[..., 8] > 0) & (x[..., 9] < 0.25)).float())
+    # The awake ones within NEAR_DOCK of it (the teacher's docking, about 2 % of the decisions, where the pupil stands
+    # past its plate) weigh args.dock_weight times as much again (experiment 161).
+    at_sleep = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
+                planner2d.NEAR_INPUTS * args.near_plate)
+    if getattr(args, "dock_weight", 1.0) != 1.0:
+        docking = (x[..., at_sleep] <= 0) & (x[..., 8] > 0) & (x[..., 9] < fast_reflex.NEAR_DOCK / 4)
+        m = m * (1 + (args.dock_weight - 1) * docking.float())
     # Where the robot is awake and its teacher lies down, the robot does not move whatever the motion commands
     # (fast_reflex zeroes them), so with --skip-lying-motion they are not taught there: the nothing its teacher commands
     # there borders its sliding onto the plate just outside (experiment 159).
     taught = torch.ones_like(y)
     if getattr(args, "skip_lying_motion", False):
-        at_sleep = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
-                    planner2d.NEAR_INPUTS * args.near_plate)
         taught[..., :3] *= 1 - ((x[..., at_sleep] <= 0) & (y[..., 3] > 0)).float()[..., None]
     x, y, m, taught = windows(x), windows(y), windows(m), windows(taught)
     h = h[:, :t:args.window].reshape(-1, args.hidden)
@@ -336,6 +341,9 @@ def main():
                    help="the servos' heat (the pupils before experiment 65: guess)")
     p.add_argument("--plate-weight", type=float, default=1.0,
                    help="how many times a decision within 1 m of the remembered plate weighs in the fit")
+    p.add_argument("--dock-weight", type=float, default=1.0,
+                   help="how many times as much again an awake decision within fast_reflex.NEAR_DOCK of the plate the "
+                        "memory holds lit (the teacher's docking) weighs in the fit (experiment 161)")
     p.add_argument("--skip-lying-motion", action="store_true",
                    help="with --sleep: leave the motion commands untaught where the robot is awake and its teacher "
                         "lies down (the robot does not move then; experiment 159)")
@@ -388,6 +396,8 @@ def main():
         p.error("--sense-charged comes after the sleep senses: needs --sleep")
     if args.skip_lying_motion and not args.sleep:
         p.error("--skip-lying-motion reads the teacher's lying down: needs --sleep")
+    if args.dock_weight != 1.0 and not args.sleep:
+        p.error("--dock-weight reads whether the robot is awake: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
                                  near=args.near_plate, sleep=args.sleep, known=args.plates_known,
                                  charged=args.sense_charged)

@@ -1,6 +1,7 @@
 import argparse
 
 import numpy as np
+import torch
 
 from spider import distil, planner2d
 
@@ -28,3 +29,29 @@ def test_distil_leaves_the_motion_untaught_only_where_the_awake_robot_lies_down(
     assert not np.allclose(motion_rows(0, False), before)
     args.skip_lying_motion = False
     assert not np.allclose(motion_rows(0, True), before)
+
+
+def test_distil_weighs_the_awake_decisions_by_the_lit_plate_by_dock_weight():
+    at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(7)
+    params = rng.normal(0, 0.3, hidden * (inputs + hidden) + 4 * (hidden + 1)).astype(np.float32)
+    args = argparse.Namespace(hidden=hidden, sleep=1, window=5, plate_weight=1.0, lr=0.01, epochs=20, batch=8,
+                              near_plate=False, forgetting=False)
+
+    def episodes(metres, target):
+        x = rng.normal(0, 1, (4, 10, inputs)).astype(np.float32)
+        x[..., at_sleep], x[..., 8], x[..., 9] = 0, 1, metres / 4
+        return x, np.zeros((4, 10, hidden), np.float32), np.full((4, 10, 4), target, np.float32), np.ones((4, 10), bool)
+
+    def trained(weight, data):
+        torch.manual_seed(0)
+        args.dock_weight = weight
+        return distil.train(params, data, inputs, args)
+
+    far, near = episodes(2.0, -0.9), episodes(0.2, 0.9)
+    assert np.array_equal(trained(10.0, [far]), trained(1.0, [far]))
+    # The fit's loss is a weighted mean: weighing every decision alike changes nothing.
+    assert np.array_equal(trained(2.0, [near]), trained(1.0, [near]))
+    args.dock_weight = 1.0
+    assert (distil.fit(trained(10.0, [far, near]), [near], inputs, args)[0] <
+            distil.fit(trained(1.0, [far, near]), [near], inputs, args)[0])
