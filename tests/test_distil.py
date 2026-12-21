@@ -31,6 +31,29 @@ def test_distil_leaves_the_motion_untaught_only_where_the_awake_robot_lies_down(
     assert not np.allclose(motion_rows(0, True), before)
 
 
+def test_distil_leaves_the_motion_untaught_where_the_robot_senses_itself_asleep_but_as_it_gets_up():
+    at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(6)
+    params = rng.normal(0, 0.3, hidden * (inputs + hidden) + 4 * (hidden + 1)).astype(np.float32)
+    args = argparse.Namespace(hidden=hidden, sleep=1, window=5, plate_weight=1.0, lr=0.01, epochs=3, batch=8,
+                              near_plate=False, forgetting=False, skip_asleep_motion=True)
+
+    def motion_rows(asleep, weighed=True):
+        x = rng.normal(0, 1, (4, 10, inputs)).astype(np.float32)
+        x[..., at_sleep] = asleep
+        data = [(x, np.zeros((4, 10, hidden), np.float32), np.full((4, 10, 4), 0.9, np.float32),
+                 np.broadcast_to(weighed, (4, 10)).copy())]
+        return distil.unpack(distil.train(params, data, inputs, args), inputs, hidden, 4)[1][:3]
+
+    before = distil.unpack(params, inputs, hidden, 4)[1][:3]
+    assert np.array_equal(motion_rows(1), before)
+    # The last decision getting up (the next one senses it awake, not weighed here itself) moves the robot: taught.
+    rising = np.r_[np.ones(9), 0]
+    assert not np.allclose(motion_rows(rising, rising > 0), before)
+    args.skip_asleep_motion = False
+    assert not np.allclose(motion_rows(1), before)
+
+
 def test_distil_weighs_the_awake_decisions_by_the_lit_plate_by_dock_weight():
     at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
     inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(7)

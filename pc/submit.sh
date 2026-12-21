@@ -3,10 +3,11 @@
 # starts it as soon as one of its group's slots (pueue parallel) is free, and it waits there till its threads fit the
 # machine (pc/gate.py), so queue all work, scores too, this way.
 #
-#     pc/submit.sh HOST [-g GROUP] [-l LABEL] [-o FILE] [-t THREADS] [-a ID] [-r REPO] [KEY=VALUE...] \
+#     pc/submit.sh HOST [-g GROUP] [-l LABEL] [-o FILE] [-t THREADS] [-a ID] [-p PRIORITY] [-r REPO] [KEY=VALUE...] \
 #         spider.MODULE ... --run runs/<name>
 #
-# HOST is mac (this Mac) or an ssh name of a PC (pc1, pc2); GROUP the pueue group (default: default); LABEL the task's
+# HOST is mac (this Mac) or an ssh name of a PC (pc1, pc2); GROUP the pueue group (default: default); PRIORITY puts the
+# task ahead of those of lower priority (default 0) waiting for the group's slots (pc/priority.sh); LABEL the task's
 # name (default: the run's; the parts of a score split into parts <job>-<number>, pc/watch.sh); FILE takes the run's
 # output (from the repo; default: the log); THREADS are those it takes if its args do not say (pc/job.sh). It prints
 # the threads the run takes, and then how busy the machine is (pc/busy.sh), to see one whose runs would wait. ID is a
@@ -17,14 +18,15 @@
 # newer code while older runs go on in the first.
 set -e
 host=$1; shift
-group=default label= threads= after= repo=evolved-spiderpi-pro-hexapod-brain job=()
-while [[ "$1" == -[glotar] ]]; do
+group=default label= threads= after= priority= repo=evolved-spiderpi-pro-hexapod-brain job=()
+while [[ "$1" == -[glotapr] ]]; do
   case $1 in
     -g) group=$2 ;;
     -l) label=$2 ;;
     -o) job+=(-o "$2") ;;
     -t) job+=(-t "$2"); threads=$2 ;;
     -a) after=$2 ;;
+    -p) priority=$2 ;;
     -r) repo=$2 ;;
   esac
   shift 2
@@ -34,6 +36,7 @@ done
 echo "$label: $(python3 "$(dirname "$0")/gate.py" need ${threads:+-t "$threads"} -- "$@")"
 add=(add -g "$group" -l "$label")
 [[ -z "$after" ]] || add+=(--after "$after")
+[[ -z "$priority" ]] || add+=(--priority "$priority")
 if [[ "$host" == mac ]]; then
   pueue "${add[@]}" -- bash "$(cd "$(dirname "$0")" && pwd)/job.sh" "${job[@]}" "$@"
   bash "$(dirname "$0")/busy.sh" "$group" "$host" || true

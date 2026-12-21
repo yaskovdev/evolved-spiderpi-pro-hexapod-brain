@@ -142,6 +142,14 @@ def train(params, data, inputs, args):
     taught = torch.ones_like(y)
     if getattr(args, "skip_lying_motion", False):
         taught[..., :3] *= 1 - ((x[..., at_sleep] <= 0) & (y[..., 3] > 0)).float()[..., None]
+    # Sensing itself asleep (lying, or getting up: forage2d), the robot does not move either, but for the last decision
+    # of getting up (the next one senses it awake), so with --skip-asleep-motion the motion is not taught there: the
+    # nothing its teacher commands while it lies, most of its life, no longer pulls the motion it learns (experiment 162).
+    if getattr(args, "skip_asleep_motion", False):
+        asleep = x[..., at_sleep] > 0
+        rising = torch.zeros_like(asleep)
+        rising[:, :-1] = asleep[:, :-1] & ~asleep[:, 1:]
+        taught[..., :3] *= (~asleep | rising).float()[..., None]
     x, y, m, taught = windows(x), windows(y), windows(m), windows(taught)
     h = h[:, :t:args.window].reshape(-1, args.hidden)
     keep = m.sum(1) > 0
@@ -347,6 +355,9 @@ def main():
     p.add_argument("--skip-lying-motion", action="store_true",
                    help="with --sleep: leave the motion commands untaught where the robot is awake and its teacher "
                         "lies down (the robot does not move then; experiment 159)")
+    p.add_argument("--skip-asleep-motion", action="store_true",
+                   help="with --sleep: leave the motion commands untaught where the robot senses itself asleep but for "
+                        "the last decision of getting up (the robot does not move then; experiment 162)")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
@@ -396,6 +407,8 @@ def main():
         p.error("--sense-charged comes after the sleep senses: needs --sleep")
     if args.skip_lying_motion and not args.sleep:
         p.error("--skip-lying-motion reads the teacher's lying down: needs --sleep")
+    if args.skip_asleep_motion and not args.sleep:
+        p.error("--skip-asleep-motion reads whether the robot is asleep: needs --sleep")
     if args.dock_weight != 1.0 and not args.sleep:
         p.error("--dock-weight reads whether the robot is awake: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
