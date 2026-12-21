@@ -1,7 +1,8 @@
 """The machine's thread and memory budgets, which pc/job.sh waits on before its run starts (issue #47). The queue's
 slots (pueue parallel) bound how many runs go at once, not how many threads they take or how much memory they hold, so
 they let a machine take more threads than it has cores (on 14.12 pc2's evolutions slowed tenfold beside 65 scores) and
-more memory than it has (spider.deaths runs of up to 10 GB each ran the Mac out of it).
+more memory than it has (on 12.12 nine scores of 12 to 27 GB each ran the Mac out of it; pc2's 64 threads let 16
+spider.deaths runs of 4 threads go at once, 4 to 6 GB each).
 
     python3 pc/gate.py wait PID [-t THREADS] [-m GB] -- ARGS   pc/job.sh (PID its own, ARGS its run's): when it may go
     python3 pc/gate.py need [-t THREADS] [-m GB] -- ARGS       pc/submit.sh: the threads and memory the run takes
