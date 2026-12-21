@@ -269,6 +269,10 @@ def main():
                    help="once the memory knows PLATES plates, after more than METRES walked for the frontier since it "
                         "last learnt a plate, the frontier senses go quiet until it learns another (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d's; experiment 153)")
+    p.add_argument("--dark-early", type=float, metavar="SECONDS",
+                   help="the battery lasting the walk to and the wait at none of the plates held dark, the senses show "
+                        "the nearest held dark this long or longer, which may have relit (the digest teacher's and the "
+                        "pupil's, recorded for its scores; planner2d's; experiment 164)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,

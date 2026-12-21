@@ -691,9 +691,10 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 
 
 # What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry;
-# with --dark-relight the cheapest to wait for) or the frontier.
-AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER = 0, 1, 2, 3
-AIMS = ("none", "plate", "dark", "frontier")  # their names (planner2d.write_trace)
+# with --dark-relight the cheapest to wait for), the frontier, or the nearest plate held dark that may have relit
+# (--dark-early).
+AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER, AIM_EARLY = 0, 1, 2, 3, 4
+AIMS = ("none", "plate", "dark", "frontier", "early")  # their names (planner2d.write_trace)
 # The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
 # 198 such walks in experiment 142's films was 8.1, quartiles 7.5 and 9.0 (spider.walk_cost; --dark-relight, see step).
 PACE = 8.0
@@ -860,8 +861,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # flags[30] at least 0 (--dark-lasts), while a frontier is left, a plate it holds dark whose walk and wait (as
         # --dark-reserve prices them) its battery does not last with flags[30] thousandths of a battery to spare is
         # not shown: hiding every one, the teacher explores (its state[15]; see teach) rather than lie down on a plate
-        # it would die waiting at (experiment 150's deaths). So the food's senses are taken after the frontier's,
-        # which neither read nor change them.
+        # it would die waiting at (experiment 150's deaths). With flags[33] at least 0 (--dark-early), when no plate
+        # held lit is shown and its battery lasts the walk to and the wait at none it holds dark (as --dark-reserve
+        # prices them), they show the nearest it has held dark for flags[33] s or more, hungry or not: the memory
+        # holds a plate dark for the world's longest dark time, so a robot that cannot last that checks the plate as
+        # soon as it may have relit, rather than learn of the relight too late to walk there (experiments 152 and
+        # 159), while a fed one still waits for the plate to fill. So the food's senses are taken after the
+        # frontier's, which neither read nor change them.
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
@@ -969,26 +975,43 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             hungry = True
         nearest, best, least = 0, np.inf, np.inf
         too_long = False
-        for dark in range(2 if hungry else 1):
-            if best < np.inf:
+        early = False
+        # The plates held lit; then (--dark-early), its battery lasting the walk to and the wait at none held dark,
+        # those held dark that may have relit; then, hungry, every plate held dark.
+        for kind in range(3):
+            if best < np.inf or (kind == 2 and not hungry):
                 break
+            if kind == 1:
+                lasts_one = flags[33] < 0
+                for k in range(TAG_LIMIT):
+                    if known[r, k] and until[r, k] > now:
+                        d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                        if battery[r] * flags[26] >= WALK * d + max(until[r, k] - now - PACE * d, 0.0):
+                            lasts_one = True
+                if lasts_one:
+                    continue
             for k in range(TAG_LIMIT):
-                if known[r, k] and (until[r, k] <= now or dark == 1):
-                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
-                    if flags[25] >= 0 and on_plate and until[r, k] <= now and d >= 0.25 \
-                            and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
-                        continue
-                    if flags[30] >= 0 and far < np.inf and until[r, k] > now and battery[r] * flags[26] < \
-                            WALK * d + max(until[r, k] - now - PACE * d, 0.0) + flags[30] / 1000 * flags[26]:
-                        too_long = True
-                        continue
-                    cost = d
-                    if dark == 1 and flags[22] > 0:
-                        cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
-                        if flags[23] > 0 and cost <= battery[r] * flags[23]:
-                            cost = d - 1e9
-                    if cost < least:
-                        nearest, best, least = k, d, cost
+                if not known[r, k] or (kind == 0 and until[r, k] > now):
+                    continue
+                if kind == 1 and (until[r, k] <= now or now < until[r, k] - regrow[r] * math.exp(
+                        min(growth[r] * misses[r, k], GROWTH_LIMIT)) + flags[33]):
+                    continue
+                d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                if flags[25] >= 0 and on_plate and (until[r, k] <= now or kind == 1) and d >= 0.25 \
+                        and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
+                    continue
+                if flags[30] >= 0 and kind == 2 and far < np.inf and until[r, k] > now and battery[r] * flags[26] < \
+                        WALK * d + max(until[r, k] - now - PACE * d, 0.0) + flags[30] / 1000 * flags[26]:
+                    too_long = True
+                    continue
+                cost = d
+                if kind == 2 and flags[22] > 0:
+                    cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
+                    if flags[23] > 0 and cost <= battery[r] * flags[23]:
+                        cost = d - 1e9
+                if cost < least:
+                    nearest, best, least = k, d, cost
+                    early = kind == 1
         any_food = 1.0 if best < np.inf else 0.0
         towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
         face = wrap(food[r, nearest, 2] - hd)
@@ -998,7 +1021,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
         if any_food > 0:
             aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
-            aim[r, 2] = AIM_PLATE if until[r, nearest] <= now else AIM_DARK
+            aim[r, 2] = AIM_PLATE if until[r, nearest] <= now else AIM_EARLY if early else AIM_DARK
         elif far < np.inf:
             aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_FRONTIER
         else:
@@ -1153,7 +1176,7 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None):
+                 patience=None, early=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1218,7 +1241,10 @@ class FastReflex:
         --dark-lasts; experiment 152; None: they always do). patience: (metres, plates): once the memory knows that
         many plates, after more than that many metres walked for the frontier since it last learnt a plate, the
         frontier's senses go quiet, as when none is left, until it learns another (see step; planner2d's
-        --explore-patience; experiment 153; None: never)."""
+        --explore-patience; experiment 153; None: never). early: the seconds (at least 0) after which a plate the
+        memory holds dark may have relit: its battery lasting the walk to and the wait at none it holds dark, the
+        senses show the nearest held dark that long or longer, hungry or not (see step; planner2d's --dark-early;
+        experiment 164; None: they never do)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1256,6 +1282,9 @@ class FastReflex:
                              f"{lit_afford}")
         if dark_hold is not None and not dark_hold > 0:
             raise ValueError(f"the memory's first hold of a plate dark (--dark-hold) is above 0 s, not {dark_hold}")
+        if early is not None and not early >= 0:
+            raise ValueError(f"the seconds after which a plate held dark may have relit (--dark-early) are at least "
+                             f"0, not {early}")
         if patience is not None and (len(patience) != 2 or patience[0] < 0 or patience[1] < 0):
             raise ValueError(f"the explorer's patience (--explore-patience) is metres and plates, each at least 0, "
                              f"not {patience}")
@@ -1325,7 +1354,8 @@ class FastReflex:
                                -1 if face_price == np.inf else round(1000 * face_price),
                                -1 if lasts is None else round(1000 * lasts),
                                -1 if patience is None else round(1000 * patience[0]),
-                               0 if patience is None else round(patience[1])],
+                               0 if patience is None else round(patience[1]),
+                               -1 if early is None else round(early)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

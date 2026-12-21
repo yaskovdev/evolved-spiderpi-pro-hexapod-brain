@@ -1095,6 +1095,49 @@ def test_dark_lasts_has_the_teacher_explore_rather_than_wait_for_a_relight_its_b
         teacher(0.5, 0.0)
 
 
+def test_dark_early_has_a_robot_that_lasts_no_wait_check_a_plate_held_dark_long_enough_to_have_relit():
+    # Experiment 164: the memory holds a plate emptied dark for the world's longest dark time (1200 s here, as the
+    # teacher's), so lying down with no plate held lit the teacher learnt of the relight too late to walk there and
+    # died (experiment 159's films). With --dark-early 600, 700 s after the plate 2 m ahead was emptied, its battery
+    # (2000 s of lying in a life of 600 s) lasting not the walk (fast_reflex.WALK, 50 s of lying a metre: 100 s) and
+    # the wait left on arrival (1200 - 700 - 16 = 484 s), its senses show that plate though not hungry: at 0.25
+    # (500 s) the teacher makes for it, getting up where it lay. At 0.35 (700 s), or with --dark-early 900, or with
+    # another plate held dark 1 m away whose walk and wait (50 + 12 s) it lasts, they do not, and it lies on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_EARLY, AIM_NONE
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight, args.dark_hold = hidden, None, True, 1200.0
+    assert args.life == 600
+
+    def teacher(battery, early, lying=False, other=False):
+        args.dark_early = early
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.until[0, 0], agent.until[0, 1] = 1200.0, 720.0
+        agent.tutor[0, 0] = 10.0
+        agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        agent({"time": 700.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [float(lying)],
+               "charging": [0.0], "known": [[True, other]],
+               "truth": {"dock": np.array([[[2.0, 0.0], [0.0, 1.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}})
+        return agent
+
+    assert teacher(0.25, None).aim[0, 2] == AIM_NONE
+    agent = teacher(0.25, 600.0)
+    assert agent.aim[0, 2] == AIM_EARLY and 4 * agent.sensed[0, 9] == pytest.approx(2.0)
+    assert teacher(0.35, 600.0).aim[0, 2] == AIM_NONE
+    assert teacher(0.25, 900.0).aim[0, 2] == AIM_NONE
+    assert teacher(0.25, 600.0, other=True).aim[0, 2] == AIM_NONE
+    assert teacher(0.25, None, lying=True).taught[0, 3] > 0
+    assert teacher(0.25, 600.0, lying=True).taught[0, 3] < 0
+    with pytest.raises(ValueError, match="dark-early"):
+        teacher(0.25, -1.0)
+
+
 def test_explore_patience_quiets_the_frontier_after_metres_walked_for_it_without_a_new_plate():
     # Experiment 153: fed, the teacher explored on long after its memory knew every plate (79 m in flat 5's 2000104).
     # With --explore-patience 2 1, a robot knowing one plate (held dark, so its way goes for the frontier) senses the
