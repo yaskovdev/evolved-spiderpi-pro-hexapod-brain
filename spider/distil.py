@@ -129,10 +129,18 @@ def train(params, data, inputs, args):
     # Decisions within 1 m of the remembered plate (x[8] any food, x[9] its distance/4) weigh args.plate_weight times
     # as much: the steps that keep the robot off the wall there are rare among the plain walking.
     m = m.float() * (1 + (args.plate_weight - 1) * ((x[..., 8] > 0) & (x[..., 9] < 0.25)).float())
-    x, y, m = windows(x), windows(y), windows(m)
+    # Where the robot is awake and its teacher lies down, the robot does not move whatever the motion commands
+    # (fast_reflex zeroes them), so with --skip-lying-motion they are not taught there: the nothing its teacher commands
+    # there borders its sliding onto the plate just outside (experiment 159).
+    taught = torch.ones_like(y)
+    if getattr(args, "skip_lying_motion", False):
+        at_sleep = (planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS +
+                    planner2d.NEAR_INPUTS * args.near_plate)
+        taught[..., :3] *= 1 - ((x[..., at_sleep] <= 0) & (y[..., 3] > 0)).float()[..., None]
+    x, y, m, taught = windows(x), windows(y), windows(m), windows(taught)
     h = h[:, :t:args.window].reshape(-1, args.hidden)
     keep = m.sum(1) > 0
-    x, y, m, h = x[keep], y[keep], m[keep], h[keep]
+    x, y, m, h, taught = x[keep], y[keep], m[keep], h[keep], taught[keep]
     optimiser = torch.optim.Adam([w_in, w_out], lr=args.lr)
     for epoch in range(args.epochs):
         order = torch.randperm(len(x))
@@ -143,7 +151,7 @@ def train(params, data, inputs, args):
             for s in range(args.window):
                 state = torch.tanh(torch.cat([x[i, s], state], -1) @ w_in.T)
                 out = torch.tanh(torch.cat([torch.ones(len(i), 1), state], -1) @ w_out.T)
-                loss = loss + (((out - y[i, s]) ** 2).sum(-1) * m[i, s]).sum()
+                loss = loss + (((out - y[i, s]) ** 2 * taught[i, s]).sum(-1) * m[i, s]).sum()
             loss = loss / m[i].sum().clamp(min=1)
             optimiser.zero_grad()
             loss.backward()
@@ -328,6 +336,9 @@ def main():
                    help="the servos' heat (the pupils before experiment 65: guess)")
     p.add_argument("--plate-weight", type=float, default=1.0,
                    help="how many times a decision within 1 m of the remembered plate weighs in the fit")
+    p.add_argument("--skip-lying-motion", action="store_true",
+                   help="with --sleep: leave the motion commands untaught where the robot is awake and its teacher "
+                        "lies down (the robot does not move then; experiment 159)")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
@@ -375,6 +386,8 @@ def main():
         p.error("--plates-known comes after the sleep senses: needs --sleep")
     if args.sense_charged and not args.sleep:
         p.error("--sense-charged comes after the sleep senses: needs --sleep")
+    if args.skip_lying_motion and not args.sleep:
+        p.error("--skip-lying-motion reads the teacher's lying down: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
                                  near=args.near_plate, sleep=args.sleep, known=args.plates_known,
                                  charged=args.sense_charged)
