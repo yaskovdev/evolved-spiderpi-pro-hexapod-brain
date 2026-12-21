@@ -59,8 +59,15 @@ DOCK = 0.42
 CAMERA_X = 0.1
 # Half the camera's horizontal field of view (robot/tag_camera.py FOV, measured on the robot 2026-12-12).
 FIELD = math.radians(73.0 / 2)
-REACH = 2.0
-SLANT = math.radians(60.0)
+# A tag is read within REACH (m) and at most SLANT off its face: assumed, not measured (wiki Flat-world), and the robot
+# holds its detector to it (robot/live_brain.py). SPIDER_TAG_REACH (m) and SPIDER_TAG_SLANT (degrees) change the
+# reading for a diagnostic (experiment 173): what reading the tags farther or more slantwise would be worth. The
+# arenas' tags are placed (in_sight) and the camera's walls read (WALL_REACH) by the assumed TAG_REACH and TAG_SLANT
+# either way, so the arenas stay the same.
+TAG_REACH = 2.0
+TAG_SLANT = math.radians(60.0)
+REACH = float(os.environ.get("SPIDER_TAG_REACH") or TAG_REACH)
+SLANT = math.radians(float(os.environ["SPIDER_TAG_SLANT"])) if os.environ.get("SPIDER_TAG_SLANT") else TAG_SLANT
 MISS = 0.1
 COLLISION = 1.0
 # A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
@@ -140,7 +147,7 @@ def heat_level(temperature, heat=True):
 
 def world(seeds, foods=FOODS, apart=False, area=None):
     """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
-    positions and the normals of their walls. With apart, no tag is in the camera's sight (REACH, SLANT) from another's
+    positions and the normals of their walls. With apart, no tag is in the camera's sight (in_sight) from another's
     plate (DOCK out), so that turning round at a dark charger finds no other (issue 35): the tags are drawn again until
     so, on different walls if that comes within APART_TRIES draws (not in about a tenth of the arenas, the smallest),
     else on any walls (two or more on one, far enough apart along it). With SPIDER_FLAT set, a flat's instead (see
@@ -180,13 +187,13 @@ APART_TRIES = 500
 
 
 def in_sight(tags, normals, dock_out=DOCK):
-    """Whether any tag is in the camera's sight (within REACH, at most SLANT off its face; the obstacles not counted)
-    from another tag's plate, turning round there."""
+    """Whether any tag is in the camera's sight (within TAG_REACH, at most TAG_SLANT off its face; the obstacles not
+    counted) from another tag's plate, turning round there."""
     eyes = tags + dock_out * normals
     v = tags[None] - eyes[:, None]
     distance = np.linalg.norm(v, axis=2)
     facing = -np.einsum("jkd,kd->jk", v, normals) / np.maximum(distance, 1e-9)
-    seen = (distance < REACH) & (facing > math.cos(SLANT))
+    seen = (distance < TAG_REACH) & (facing > math.cos(TAG_SLANT))
     np.fill_diagonal(seen, False)
     return bool(seen.any())
 
@@ -357,7 +364,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 # the real camera can tell them, e.g. by where the floor meets the wall): WALL_RAYS rays across its FIELD, each the
 # distance to the nearest wall or obstacle up to WALL_REACH (m; beyond: WALL_REACH, nothing), off by WALL_NOISE of it.
 WALL_RAYS = 7
-WALL_REACH = REACH
+WALL_REACH = TAG_REACH
 WALL_NOISE = 0.05
 # The real camera cannot see the floor near the robot (robot session of 2026-12-13, the arm at 550:91:450 standing):
 # below the frame it ends WALL_NEAR_SIDE m ahead, and behind the claws, which hide the middle WALL_CLAWS either side,
@@ -441,7 +448,7 @@ def wall_ranges(discs, rng, near=False, measured=None):
     return np.maximum(out, WALL_NEAR) if near else out
 
 # How much of the flat a robot looks at (score's stats, not the fitness): its floor in cells SIGHT_CELL wide, a cell
-# seen once the camera's view (SIGHT_RAYS rays across its FIELD, up to REACH, stopped by walls and obstacles) has
+# seen once the camera's view (SIGHT_RAYS rays across its FIELD, up to TAG_REACH, stopped by walls and obstacles) has
 # passed over it. "seen": the share of the floor seen at least once; "fresh": the share seen within the last FRESH s,
 # averaged over the time alive (a rat that keeps going round its home scores high; one that looked once and parks, low).
 SIGHT_CELL = 0.25
@@ -484,7 +491,7 @@ class Sight:
         heading = np.asarray(discs.heading, float)
         if world2d.fast2d is not None:
             world2d.fast2d.look(discs.pos, heading, np.asarray(discs.half, float), discs.centres, discs.radii,
-                                np.asarray(alive), self.floor, self.last, float(now), FIELD, SIGHT_RAYS, REACH,
+                                np.asarray(alive), self.floor, self.last, float(now), FIELD, SIGHT_RAYS, TAG_REACH,
                                 SIGHT_CELL, self.edge, FRESH, self.fresh, self.time)
             return
         n = len(discs.pos)
@@ -492,8 +499,8 @@ class Sight:
         for a in np.linspace(-FIELD, FIELD, SIGHT_RAYS):
             reach = np.minimum(world2d.nearest_hit(discs.pos - world2d.SONAR_X * np.stack(
                 [np.cos(heading + a), np.sin(heading + a)], -1), heading + a, discs.half, discs.centres, discs.radii,
-                np.zeros(n)), REACH)
-            for d in np.arange(0.0, REACH, SIGHT_CELL / 2):
+                np.zeros(n)), TAG_REACH)
+            for d in np.arange(0.0, TAG_REACH, SIGHT_CELL / 2):
                 at = discs.pos + d * np.stack([np.cos(heading + a), np.sin(heading + a)], -1)
                 ij = ((at + self.edge) / SIGHT_CELL).astype(int)
                 ok = alive & (d < reach) & (ij >= 0).all(1) & (ij < self.cells).all(1)

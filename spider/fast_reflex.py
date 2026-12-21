@@ -20,7 +20,8 @@ from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID
 CAMERA_X, FIELD, REACH, SLANT = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH, forage2d.SLANT
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
-CAMERA_STEPS = len(np.arange(0.0, REACH, CELL / 2))
+# The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
+CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
 BLOCKS = GRID // BLOCK
 TOUCHED = 3 + SONAR_STEPS + 1 + 5
 # The sonar's cone (cone): its half-angle, the world's nominal one, and bounds (twice the most measured) on the cells on
@@ -334,8 +335,8 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=Non
 
 @njit(cache=True)
 def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, limits=None):
-    """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to REACH, mark the
-    cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
+    """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to TAG_REACH, mark
+    the cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
     map g holds as an obstacle, else it passes walls into the next room; with depth too, it goes on depth steps
     (CELL / 2 each) past that cell first (--occlude-depth, experiment 139): the far half of a block on a wall, which
     the ray stopping at the wall's first cell never looks at, kept it frontier until the explorer walked up to it, one

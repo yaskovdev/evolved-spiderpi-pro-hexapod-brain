@@ -626,7 +626,7 @@ class Reflex(Planner):
         n = len(pos)
         angles = heading[:, None] + torch.linspace(-forage2d.FIELD, forage2d.FIELD, 7, device=self.device)
         eye = pos + forage2d.CAMERA_X * torch.stack([torch.cos(heading), torch.sin(heading)], -1)
-        steps = torch.arange(0.0, forage2d.REACH, CELL / 2, device=self.device)
+        steps = torch.arange(0.0, forage2d.TAG_REACH, CELL / 2, device=self.device)
         points = eye[:, None, None] + steps[None, None, :, None] * \
             torch.stack([torch.cos(angles), torch.sin(angles)], -1)[:, :, None]
         index, inside = self.cells(points.reshape(n, -1, 2))
