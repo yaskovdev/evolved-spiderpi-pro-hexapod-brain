@@ -97,6 +97,8 @@ def draw(runs, done, counts, png):
     import matplotlib.pyplot as plt
     colours = {"asleep": "tab:purple", "out of reach": "tab:red", "stuck": "tab:gray", "astray": "tab:orange"}
     fig, axes = plt.subplots(1, len(WORLDS), figsize=(3 + 1.6 * len(runs) * len(WORLDS), 4.4), sharey=True)
+    top = max([sum(counts[name, world].values()) for name, _ in runs for world in WORLDS] + [1])
+    axes[0].set_ylim(0, top * 1.35)  # room above the bars for the legend, clear of their counts
     for ax, world in zip(axes, WORLDS):
         bottom = [0] * len(runs)
         for c in CLASSES:
@@ -108,7 +110,7 @@ def draw(runs, done, counts, png):
         ax.set_xticks(range(len(runs)), [name for name, _ in runs], fontsize=8)
         ax.set_title(f"{world}, flats {', '.join(done)}", fontsize=10)
     axes[0].set_ylabel("deaths")
-    axes[0].legend(fontsize=8)
+    axes[0].legend(fontsize=8, loc="upper right")
     fig.tight_layout()
     fig.savefig(png, dpi=110)
 
