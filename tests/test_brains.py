@@ -543,6 +543,36 @@ def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():
     assert c + 10 - VIEW_FAR <= found // GRID and abs(found % GRID - w % GRID) == 0
 
 
+def test_face_price_puts_the_floor_frontier_before_the_viewpoints():
+    # Experiment 151: viewpoints as cheap as the floor kept the robot facing the walls of the rooms it had seen while
+    # the floor frontier into the rooms not yet seen waited. The wall 1 m ahead as above, faced nowhere, and a block
+    # about 1 m behind not looked at: a viewpoint costs price metres more than its way, so the robot's own cell (a
+    # viewpoint of the wall straight ahead) wins at a low price, the block behind (its way and turn about 4 m) at a high
+    # one and at inf; with the floor all looked at, inf takes the cheapest viewpoint all the same.
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, INFLATE, LIMIT, reach
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    g = np.full((GRID, GRID), -1.0)
+    g[c + 10, :] = LIMIT
+    behind = (c - 10) // BLOCK
+    looked = np.ones((GRID, GRID))
+    looked[behind * BLOCK:(behind + 1) * BLOCK, c // BLOCK * BLOCK:(c // BLOCK + 1) * BLOCK] = 0
+    faced = np.zeros(GRID * GRID, np.uint8)
+    view = np.zeros(2, np.int64)
+
+    def frontier(price, seen):
+        counts = seen.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        found = reach(g.ravel(), seen.ravel(), counts, at(c), at(c), 0.0, 1.0, INFLATE, 1.0, False, faced, view, price)
+        return found, int(view[0]), int(view[1])
+
+    own = (c * GRID + c, (c + 10) * GRID + c, 0)
+    assert frontier(0.0, looked) == own and frontier(2.0, looked) == own
+    for price in (5.0, np.inf):
+        found, w, side = frontier(price, looked)
+        assert (found // GRID // BLOCK, found % GRID // BLOCK, w, side) == (behind, c // BLOCK, -1, -1)
+    assert frontier(np.inf, np.ones((GRID, GRID))) == own
+
+
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
     # Experiment 138: the occluded look stopped at a wall's first cell, so the far half of a block on the wall stayed
     # unlooked, frontier until the explorer walked up to it. A wall across the map 0.6 m ahead: the look passes it

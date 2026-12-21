@@ -720,6 +720,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        hold=int(getattr(args, "teach_hold_rise", 0) or 0),
                        free=bool(getattr(args, "frontier_free", False)),
                        face=bool(getattr(args, "frontier_face", False)),
+                       face_price=float(getattr(args, "face_price", 0.0) or 0.0),
                        depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                        known=bool(getattr(args, "occlude_known", False)),
                        through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
@@ -736,7 +737,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
-                dark_idle=False, face=False):
+                dark_idle=False, face=False, face_price=0.0):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -788,8 +789,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     senses do not show that plate (fast_reflex.step; experiment 148; None: they always do; only the compiled one).
     dark_idle: with the frontier sensed, once none is left its senses show the plates held dark at any battery
     (fast_reflex.step; experiment 149; only the compiled one). face: with reach, the camera faces the map's walls and
-    a viewpoint of a wall's side not faced is frontier too (fast_reflex.FACE_RAYS; issue 53; only the compiled one)."""
-    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face}
+    a viewpoint of a wall's side not faced is frontier too (fast_reflex.FACE_RAYS; issue 53; only the compiled one),
+    face_price metres dearer than its way (inf: only once no floor frontier is left)."""
+    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -1020,7 +1022,8 @@ def evolve(args):
                              ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
                              ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                              ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
-                             ("lit_afford", None), ("dark_idle", False), ("frontier_face", False)):
+                             ("lit_afford", None), ("dark_idle", False), ("frontier_face", False),
+                             ("face_price", 0.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1157,7 +1160,7 @@ def settings(brain, args):
                          ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
                          ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                          ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
-                         ("lit_afford", None), ("dark_idle", False), ("frontier_face", False)):
+                         ("lit_afford", None), ("dark_idle", False), ("frontier_face", False), ("face_price", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1538,6 +1541,10 @@ def main():
                         "tag) lies 0.5-1.5 m straight ahead is frontier too, where it turns to face it: the floor "
                         "looked at says little of the walls round it, where plates hang (fast_reflex.FACE_RAYS; issue "
                         "53)")
+    e.add_argument("--face-price", type=float, default=0.0,
+                   help="reflex, with --frontier-face: a viewpoint costs this many metres more than its way, so the "
+                        "floor frontier into rooms not yet seen comes before the walls near those seen (inf: a "
+                        "viewpoint only once no floor frontier is left; default 0; experiment 151)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1748,6 +1755,9 @@ def main():
         s.add_argument("--frontier-face", action="store_true", default=None,
                        help="reflex: a viewpoint of a wall not yet faced is frontier too (evolve's --frontier-face; "
                             "default: the run's; issue 53)")
+        s.add_argument("--face-price", type=float, default=None,
+                       help="reflex, with --frontier-face: a viewpoint's price in metres over its way (evolve's "
+                            "--face-price; inf: only once no floor frontier is left; default: the run's)")
         s.add_argument("--occlude", action="store_true", default=None,
                        help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
                             "(evolve's --occlude; default: the run's)")
