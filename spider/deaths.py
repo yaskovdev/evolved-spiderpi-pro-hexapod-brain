@@ -197,19 +197,24 @@ def frontier_left(snap):
     --frontier-reach): the straight distance (m) from where its brain held it stood to the frontier cell
     fast_reflex.reach finds there as its flags have it (frontier; inf: none, so the frontier's senses were quiet, as
     when the teacher lies down for having nothing left to find), and to the one it finds with the way going on from
-    cells the map does not hold free too (frontier_loose; it differs only with --frontier-free). Inf in both: every
-    cell not looked at lies behind the map's walls; in frontier alone: behind floor the map does not hold free.
-    Viewpoints (--frontier-face) are left out. Empty for a brain without them."""
+    cells the map does not hold free too (frontier_loose; it differs only with --frontier-free; with
+    --frontier-fallback, frontier is frontier_loose once none is found over the free floor). Inf in both: every cell
+    not looked at lies behind the map's walls; in frontier alone: behind floor the map does not hold free. Viewpoints
+    (--frontier-face) are left out. Empty for a brain without them."""
     if "looked" not in snap or snap["flags"][16] < 1:
         return {}
     flags, (px, py) = snap["flags"], snap["pos"]
+    found = {}
+    for name, free in (("frontier", flags[16] >= 2), ("frontier_loose", False)):
+        found[name] = fast_reflex.reach(snap["grid"], snap["looked"], snap["counts"], px, py, snap["heading"],
+                                        flags[12] / 1000.0, int(flags[9]), float(flags[10]), bool(free))
+    if found["frontier"] < 0 and flags[16] == 3:
+        found["frontier"] = found["frontier_loose"]
     row = {}
-    for name, free in (("frontier", flags[16] == 2), ("frontier_loose", False)):
-        found = fast_reflex.reach(snap["grid"], snap["looked"], snap["counts"], px, py, snap["heading"],
-                                  flags[12] / 1000.0, int(flags[9]), float(flags[10]), bool(free))
-        i, j = found // fast_reflex.GRID, found % fast_reflex.GRID
-        row[name] = np.inf if found < 0 else float(np.hypot((i + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - px,
-                                                            (j + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - py))
+    for name, k in found.items():
+        i, j = k // fast_reflex.GRID, k % fast_reflex.GRID
+        row[name] = np.inf if k < 0 else float(np.hypot((i + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - px,
+                                                        (j + 0.5) * fast_reflex.CELL - fast_reflex.EXTENT - py))
     return row
 
 

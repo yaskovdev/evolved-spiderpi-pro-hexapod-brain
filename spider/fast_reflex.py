@@ -928,7 +928,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
             # cheapest to walk to (reach), not the nearest block as the crow flies, which may lie behind a wall or
             # outside the flat; the target (gx, gy) is then that cell, else the block's centre. flags[16] 2
-            # (--frontier-free): walked to over the floor the map holds free. With flags[28] (--frontier-face) the
+            # (--frontier-free): walked to over the floor the map holds free; 3 (--frontier-fallback): so, else over
+            # the cells it does not hold free too, as a doorway the look marked looked at but the map not free walls
+            # the free floor in (experiment 166). With flags[28] (--frontier-face) the
             # camera faces the map's walls (face_walls) and a viewpoint of a side not faced is frontier too (reach),
             # flags[29] thousandths of a metre dearer (-1: only once no floor frontier is left; --face-price):
             # within VIEW_AT of it the target is that side's cell, to face it; and facing it (within half the field)
@@ -936,12 +938,18 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if flags[16] >= 1:
                 if flags[28] == 1:
                     face_walls(grid[r], faced[r], ex, ey, hd)
+                    price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                     found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] == 2, faced[r], view,
-                                  flags[29] / 1000.0 if flags[29] >= 0 else np.inf)
+                                  float(flags[10]), flags[16] >= 2, faced[r], view, price)
+                    if found < 0 and flags[16] == 3:
+                        found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                      float(flags[10]), False, faced[r], view, price)
                 else:
                     found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] == 2)
+                                  float(flags[10]), flags[16] >= 2)
+                    if found < 0 and flags[16] == 3:
+                        found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                      float(flags[10]), False)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -1176,7 +1184,7 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None, early=None):
+                 patience=None, early=None, fallback=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1244,12 +1252,17 @@ class FastReflex:
         --explore-patience; experiment 153; None: never). early: the seconds (at least 0) after which a plate the
         memory holds dark may have relit: its battery lasting the walk to and the wait at none it holds dark, the
         senses show the nearest held dark that long or longer, hungry or not (see step; planner2d's --dark-early;
-        experiment 164; None: they never do)."""
+        experiment 164; None: they never do). fallback: with free, once no frontier can be reached over the floor the
+        map holds free, the frontier is the one reached over the cells it does not hold free too (see reach; planner2d's
+        --frontier-fallback; experiment 166)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
             raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
                              "(--frontier-reach)")
+        if fallback and not free:
+            raise ValueError("the frontier's fallback (--frontier-fallback) is the frontier over the free floor's "
+                             "(--frontier-free)")
         if face and not reach:
             raise ValueError("the faced-wall frontier (--frontier-face) is the frontier along the way's "
                              "(--frontier-reach)")
@@ -1345,7 +1358,7 @@ class FastReflex:
         self.flags = np.array([0, 0, 0, int(occlude), 0, int(cone), int(wall), max(int(dark_after), 1), int(emptied),
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
-                               int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known),
+                               int(reach) + int(free) + int(fallback), int(charged), round(depth / (CELL / 2)), int(known),
                                round(through / (CELL / 2)), round(1000 * camera_margin), round(1000 * relight),
                                round(life / forage2d.LYING_DRAIN) if afford else 0,
                                -1 if reserve is None else round(1000 * reserve),

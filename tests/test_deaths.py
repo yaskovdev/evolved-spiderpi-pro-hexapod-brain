@@ -65,6 +65,8 @@ def test_frontier_left_is_none_behind_floor_looked_at_but_not_held_free_unless_t
     row = deaths.frontier_left(snap)
     assert np.isinf(row["frontier"])
     assert 1.4 < row["frontier_loose"] < 1.6
+    flags[16] = 3
+    assert deaths.frontier_left(snap) == {"frontier": row["frontier_loose"], "frontier_loose": row["frontier_loose"]}
     flags[16] = 1
     assert deaths.frontier_left(snap)["frontier"] == row["frontier_loose"]
     flags[16] = 0

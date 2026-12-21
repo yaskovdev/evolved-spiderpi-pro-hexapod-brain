@@ -731,7 +731,8 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        reserve=getattr(args, "dark_reserve", None), lit_afford=getattr(args, "lit_afford", None),
                        dark_idle=bool(getattr(args, "dark_idle", False)), dark_hold=getattr(args, "dark_hold", None),
                        lasts=getattr(args, "dark_lasts", None), patience=getattr(args, "explore_patience", None),
-                       early=getattr(args, "dark_early", None))
+                       early=getattr(args, "dark_early", None),
+                       fallback=bool(getattr(args, "frontier_fallback", False)))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -739,7 +740,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
-                dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None):
+                dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
+                fallback=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -802,8 +804,11 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     quiet, as when none is left, until it learns another (fast_reflex.step; experiment 153; None: never; only the
     compiled one). early: the seconds after which a plate its memory holds dark may have relit: its battery lasting
     the walk to and the wait at none held dark, its senses show the nearest held dark that long or longer, hungry or
-    not (fast_reflex.step; experiment 164; None: never; only the compiled one)."""
-    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price}
+    not (fast_reflex.step; experiment 164; None: never; only the compiled one). fallback: with free, once no frontier
+    can be reached over the floor its map holds free, the frontier is the one reached over the cells it does not hold
+    free too (fast_reflex.reach; experiment 166; only the compiled one)."""
+    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
+           "fallback": fallback}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -881,9 +886,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
-    if reach or free or face:
-        raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face) is "
-                                  "only the compiled reflex's (spider/fast_reflex.py)")
+    if reach or free or face or fallback:
+        raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face, "
+                                  "--frontier-fallback) is only the compiled reflex's (spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -959,7 +964,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     if agent is None and (getattr(args, "unknown_cost", 1) or 1) != 1 and kind not in ("reflex", "hand"):
         raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the reflex's")
     if agent is None and (getattr(args, "frontier_reach", False) or getattr(args, "frontier_free", False)
-                          or getattr(args, "frontier_face", False)) and kind not in ("reflex", "hand"):
+                          or getattr(args, "frontier_face", False) or getattr(args, "frontier_fallback", False)) \
+            and kind not in ("reflex", "hand"):
         raise NotImplementedError("the frontier along the way (--frontier-reach) is only the reflex's")
     if agent is not None:
         planner = agent
@@ -1052,7 +1058,7 @@ def evolve(args):
                              ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                              ("lit_afford", None), ("dark_idle", False), ("frontier_face", False),
                              ("face_price", 0.0), ("dark_hold", None), ("dark_lasts", None),
-                             ("explore_patience", None), ("dark_early", None)):
+                             ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1190,7 +1196,8 @@ def settings(brain, args):
                          ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                          ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                          ("lit_afford", None), ("dark_idle", False), ("frontier_face", False), ("face_price", 0.0),
-                         ("dark_hold", None), ("dark_lasts", None), ("explore_patience", None), ("dark_early", None)):
+                         ("dark_hold", None), ("dark_lasts", None), ("explore_patience", None), ("dark_early", None),
+                         ("frontier_fallback", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1585,6 +1592,11 @@ def main():
                    help="reflex, with --frontier-reach: the way to the frontier goes on only from cells its map holds "
                         "free, so the frontier borders the free floor seen (Yamauchi's) and no gap in a wall not yet "
                         "mapped leads to it, as outside the flat (fast_reflex.reach; experiment 137)")
+    e.add_argument("--frontier-fallback", action="store_true",
+                   help="reflex, with --frontier-free: once no frontier can be reached over the floor its map holds "
+                        "free, the frontier is the one reached over the cells it does not hold free too, as when a "
+                        "doorway its look marked looked at but its map not free walls the free floor in (fast_reflex."
+                        "reach; experiment 166)")
     e.add_argument("--frontier-face", action="store_true",
                    help="reflex, with --frontier-reach: the camera faces the walls its map holds, and a viewpoint from "
                         "which a wall's side not yet faced (within the camera's reach and slant at which it reads a "
@@ -1821,6 +1833,9 @@ def main():
         s.add_argument("--frontier-free", action="store_true", default=None,
                        help="reflex: walked to over the floor its map holds free (evolve's --frontier-free; default: "
                             "the run's)")
+        s.add_argument("--frontier-fallback", action="store_true", default=None,
+                       help="reflex, with --frontier-free: once none is reached so, over the cells its map does not "
+                            "hold free too (evolve's --frontier-fallback; default: the run's; experiment 166)")
         s.add_argument("--frontier-face", action="store_true", default=None,
                        help="reflex: a viewpoint of a wall not yet faced is frontier too (evolve's --frontier-face; "
                             "default: the run's; issue 53)")
