@@ -165,6 +165,19 @@ def kinds(goals, centres):
     return tally, np.array(outside).reshape(-1, 3)
 
 
+def without_frontier(goals):
+    """The seconds it had no frontier to go for, awake and asleep, and from when on it had none to the end (s; None if
+    it had one at its last decision): with --frontier-free, a map whose free floor stops short of a doorway leaves
+    none, and the teacher, knowing a plate, then waits rather than explores (experiment 142)."""
+    g, dt = timed(goals)
+    none, awake = np.isnan(g[:, 2]), g[:, 1] > 0
+    since = None
+    if len(g) and none[-1]:
+        had = np.flatnonzero(~none)
+        since = float(g[had[-1] + 1, 0] if len(had) else g[0, 0])
+    return float(dt[none & awake].sum()), float(dt[none & ~awake].sum()), since
+
+
 def pursued(goals, centres):
     """The frontier cells it went for while awake: their centres (m), the seconds it went for each and whether each
     lay outside the flat's outline (in a single flat; else none did)."""
@@ -290,6 +303,10 @@ def diagnose(args):
         mine = (g[:, 1] > 0) & ~np.isnan(g[:, 2])
         print("all of it, where the map held it " + ", ".join(
             f"{kind} {v:.0f} s" for kind, v in by_held(np.stack([g[mine, 4], dt[mine]], axis=1)).items()))
+    if seen.get("goals") and getattr(brain, "frontier", False):
+        awake, asleep, since = without_frontier(seen["goals"])
+        print(f"no frontier to go for: awake {awake:.0f} s, asleep {asleep:.0f} s"
+              + (f"; none from {since:.0f} s on" if since is not None else ""))
     targets = pursued(seen.get("goals", []), centres) if seen.get("targets") else None
     draw(args.gif, pos[alive], touched & alive, centres[real], radii[real], cells, docks, pad, gone[alive][-1], last,
          floor, targets)
