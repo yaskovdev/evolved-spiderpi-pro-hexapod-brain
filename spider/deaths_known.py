@@ -9,9 +9,11 @@ spider.deaths_compare's). --png draws them, a row a world:
         --flats home 1 3 4 5 8 --png images/exp167-known.png
 
 It prints too each run's deaths asleep away from a plate (lain down farther than AWAY from it, experiment 166) and by
-one, with how many of them had no frontier left (deaths.tsv's frontier inf, where the run has that column); and, for
-the first run against each other of one DIR, in the arenas where one dies and the other lives, the plates each knew by
-the dying one's death (experiment 167).
+one, with how many of them had no frontier left (deaths.tsv's frontier inf, where the run has that column); those by
+one with a frontier left by what was lit at the robot's last wake: every lit plate unknown to it then (and how many
+plates it knew by its death), a plate it knew lit, or none lit (experiment 170); and, for the first run against each
+other of one DIR, in the arenas where one dies and the other lives, the plates each knew by the dying one's death
+(experiment 167).
 """
 import argparse
 import csv
@@ -85,6 +87,36 @@ def asleep(runs, done, data):
                         counts[i + 1] += bool(left)
                         column = column and left is not None
             out[name, world] = counts if column else [counts[0], None, counts[2], None]
+    return out
+
+
+def lit_at_wake(runs, done, data):
+    """Each run's deaths asleep by a plate with a frontier left in each world, by what was lit at its last wake
+    (deaths.tsv's wake and lit): [every plate lit then unknown to its memory, a plate it knew lit, none lit, and of the
+    first the plates it knew by its death, a Counter]; None if a DIR has no wake, lit or frontier column."""
+    out = {}
+    for name, p in runs:
+        tables = {f: [plates(d.format(f=f)) for d in members(p)] for f in done}
+        for world in WORLDS:
+            counts, column = [0, 0, 0, Counter()], True
+            for f in done:
+                for rows, table in zip(data[name][f], tables[f]):
+                    for key, r in rows.items():
+                        if key[0] != world or r["class"] != "asleep" or float(r["slept_plate"] or "nan") > AWAY:
+                            continue
+                        left = none_left(r)
+                        if left is None or not r.get("wake") or not r.get("lit"):
+                            column = False
+                            continue
+                        if left:
+                            continue
+                        wake, lived, lit = float(r["wake"]), float(r["lived"]), set(r["lit"].split(","))
+                        shown = [float(q["known_at"]) <= wake for q in table[key] if q["plate"] in lit]
+                        i = 2 if not shown else 1 if any(shown) else 0
+                        counts[i] += 1
+                        if i == 0:
+                            counts[3][sum(float(q["known_at"]) <= lived for q in table[key])] += 1
+            out[name, world] = counts if column else None
     return out
 
 
@@ -188,6 +220,17 @@ def main():
         for name, _ in runs:
             away, away_left, by, by_left = ("?" if n is None else n for n in sleeps[name, world])
             print(f"  {world:<7} {name:<{width}} away {away} ({away_left}), by one {by} ({by_left})")
+    wakes = lit_at_wake(runs, done, data)
+    print("deaths asleep by a plate with a frontier left, by what was lit at the last wake:")
+    for world in WORLDS:
+        for name, _ in runs:
+            if wakes[name, world] is None:
+                print(f"  {world:<7} {name:<{width}} ? (no wake, lit or frontier column)")
+                continue
+            unknown, lit, none, knew = wakes[name, world]
+            print(f"  {world:<7} {name:<{width}} {unknown + lit + none}: every lit plate unknown {unknown}"
+                  + (" (it knew " + ", ".join(f"{k} plates in {n}" for k, n in sorted(knew.items())) + ")"
+                     if knew else "") + f", a plate it knew lit {lit}, none lit {none}")
     others = by_other(runs, done, data)
     if others:
         print("where one dies and the other lives, the plates each knew by the death:")

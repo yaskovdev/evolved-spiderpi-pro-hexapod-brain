@@ -280,5 +280,24 @@ def test_known_counts_deaths_asleep_away_and_the_plates_each_run_knew_where_the_
                 {0: [20, 80], 1: [400, 500], 2: [50, "inf"]})]
     done, data = deaths_compare.gather(runs, ["1"])
     assert deaths_known.asleep(runs, done, data)["a", "robust"] == [1, 1, 1, 0]
+    assert deaths_known.lit_at_wake(runs, done, data)["a", "robust"] is None
     others = deaths_known.by_other(runs, done, data)
     assert others["a", "b", "robust"] == [2, 3, 2, 1, 1, 1] and others["b", "a", "robust"] == [1, 1, 2, 1, 0, 1]
+
+
+def test_known_sorts_deaths_asleep_by_a_plate_with_a_frontier_left_by_what_was_lit_at_the_last_wake(tmp_path):
+    from spider import deaths_compare, deaths_known
+
+    path = tmp_path / "a" / "1"
+    path.mkdir(parents=True)
+    # Seed 0 woke at 100 s with plate 1 lit, known only at 150 s, and knew 3 plates by its death; seed 1 knew lit
+    # plate 0; seed 2 saw none lit; seed 3 had no frontier left, seed 4 lay away from a plate, seed 5 lives.
+    (path / "deaths.tsv").write_text("world\tseed\tclass\tlived\tslept_plate\tfrontier\twake\tlit\n" + "".join(
+        f"robust\t{s}\t{c}\t300\t{plate}\t{frontier}\t100\t{lit}\n" for s, (c, plate, frontier, lit) in enumerate(
+            [("asleep", 0.1, 2.0, "1"), ("asleep", 0.1, 1.0, "0,1"), ("asleep", 0.2, 3.0, "-"),
+             ("asleep", 0.1, "inf", "1"), ("asleep", 2.0, 1.0, "1"), ("lives", "", "", "")])))
+    (path / "plates.tsv").write_text("world\tseed\tplate\tknown_at\tfloor_at\n" + "".join(
+        f"robust\t{s}\t{p}\t{t}\tinf\n" for s in range(6) for p, t in enumerate([50, 150, 60, "inf"])))
+    runs = [("a", str(tmp_path / "a" / "{f}"))]
+    done, data = deaths_compare.gather(runs, ["1"])
+    assert deaths_known.lit_at_wake(runs, done, data)["a", "robust"] == [1, 1, 1, {3: 1}]
