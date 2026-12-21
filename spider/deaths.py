@@ -25,7 +25,8 @@ first knew it (s; inf: never; what it explores, experiment 147), when its map fi
 tag looked (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while
 so held and not yet known (missed, s); map_diag's PNG of each death's way from its last wake (its map's cells when
 it died, the plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as OUT/WORLD-SEED.npz
-(grid, looked, counts, pos, heading, flags, time), to look into offline:
+(grid, looked, counts, pos, heading, flags, time; and the truth: the posts' centres and radii, the plates' docks and
+gone), to look into offline:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -337,7 +338,9 @@ def deaths(args, out):
                                                 grid=snap["grid"].astype(np.float32),
                                                 looked=snap["looked"].astype(np.float32),
                                                 counts=snap["counts"].astype(np.float32), pos=snap["pos"],
-                                                heading=snap["heading"], flags=snap["flags"], time=snap["time"])
+                                                heading=snap["heading"], flags=snap["flags"], time=snap["time"],
+                                                centres=centres[radii > 0], radii=radii[radii > 0], docks=docks,
+                                                gone=t["gone"][end - 1])
                     real = radii > 0
                     grid = snap["grid"] if snap is not None else brain.grid[k] if brain is not None else None
                     cells = map_diag.cells_of(grid) if grid is not None else np.zeros((0, 2))
