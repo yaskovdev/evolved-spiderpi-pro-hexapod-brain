@@ -591,7 +591,8 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
     # floor within 1.1 m, all of it looked at, unknown beyond (so with --frontier-free no frontier is left), the flat
     # has 2 plates: knowing 1, with half a battery or more, it forgets the floor looked at and senses a frontier near
     # it, at most once a minute, the frontier quiet below half a battery and once it knows both; knowing both it does
-    # not forget.
+    # not forget. Reopened (--frontier-reopen), it forgets only the blocks' counts: the floor looked at stays so, and
+    # the cells not looked at in the blocks looked at enough, just past it, are frontier again.
     from argparse import Namespace
     from spider import planner2d
     from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID
@@ -615,8 +616,9 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
                          "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
         return float(agent.sensed[0, 17]), float(agent.sensed[0, 18]) * 4
 
-    def make(renew=None):
-        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, renew=renew)
+    def make(renew=None, reopen=False):
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, renew=renew,
+                                     reopen=reopen)
 
     assert frontier(make(), [True, False], 0.0)[0] == 0.0
     assert frontier(make((60.0, 0.5)), [True, True], 0.0)[0] == 0.0
@@ -630,8 +632,14 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
     assert frontier(agent, [True, False], 62.0)[0] == 1.0 and agent.renew[0, 1] == 62.0
     agent.known[0, 1] = True
     assert frontier(agent, [True, False], 63.0, looked=False)[0] == 0.0
+    agent = make((60.0, 0.5), reopen=True)
+    sensed, far = frontier(agent, [True, False], 0.0)
+    assert sensed == 1.0 and 1.1 < far < 1.3 and agent.looked[0][(ring < 1.1).ravel()].all()
+    assert agent.counts[0].sum() == 0.0 and agent.renew[0].tolist() == [2.0, 0.0, 1.0]
     with pytest.raises(ValueError, match="frontier-renew"):
         planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, renew=(60.0, 0.5))
+    with pytest.raises(ValueError, match="frontier-reopen"):
+        planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, reopen=True)
 
 
 def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():

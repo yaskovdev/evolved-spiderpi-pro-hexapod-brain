@@ -296,6 +296,10 @@ def main():
                    help="with no frontier left while fewer plates are known than the flat has, the floor looked at is "
                         "forgotten with BATTERY or more, at most once every SECONDS (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's; experiment 171)")
+    p.add_argument("--frontier-reopen", action="store_true", default=None,
+                   help="with --frontier-renew, only the blocks' counts are forgotten, not the floor looked at (the "
+                        "digest teacher's and the pupil's, recorded for its scores; planner2d evolve's; experiment "
+                        "171)")
     p.add_argument("--frontier-face", action="store_true", default=None,
                    help="a viewpoint of a wall not yet faced is frontier too (the digest teacher's and the pupil's, "
                         "recorded for its scores; planner2d evolve's; issue 53)")

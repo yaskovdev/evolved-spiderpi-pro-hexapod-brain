@@ -967,7 +967,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 # knows fewer plates than its flat has (renew[r, 0]) and its battery is at least flags[37]
                 # thousandths, it forgets the floor it has looked at, at most once every flags[36] s, and looks at it
                 # all again: a plate whose tag it never read, its floor held looked at, and the rooms past a doorway
-                # whose blocks closed (issue 58) have no frontier left leading to them (experiment 170).
+                # whose blocks closed (issue 58) have no frontier left leading to them (experiment 170). With
+                # flags[38] (--frontier-reopen) it forgets only the blocks' counts: the cells not looked at in the
+                # blocks looked at enough, as along the walls where the camera's rays stopped, are frontier again
+                # (experiment 171: where it died so, an unknown plate's tag was never in sight since it woke).
                 found = -1
                 for again in range(2):
                     if flags[28] == 1:
@@ -987,7 +990,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     if found >= 0 or again == 1 or flags[36] < 0 or count >= renew[r, 0] \
                             or now - renew[r, 1] < flags[36] or battery[r] * 1000 < flags[37]:
                         break
-                    looked[r, :] = 0.0
+                    if flags[38] == 0:
+                        looked[r, :] = 0.0
                     counts[r, :] = 0.0
                     renew[r, 1], renew[r, 2] = now, 1.0
                 if found >= 0:
@@ -1232,7 +1236,8 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None):
+                 patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
+                 reopen=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1311,7 +1316,9 @@ class FastReflex:
         its memory knows fewer plates than its flat has (forage2d.run's truth: the tags present, as its owner would
         tell it) and its battery at least battery, it forgets the floor it has looked at and looks at it all again, at
         most once every seconds; the frontier it then has goes quiet while its battery is below battery and once it
-        knows every plate (see step; planner2d's --frontier-renew; experiment 171; None: it never does)."""
+        knows every plate (see step; planner2d's --frontier-renew; experiment 171; None: it never does). reopen:
+        with renew, it forgets only how much of each block it has looked at, not the floor itself (see step;
+        planner2d's --frontier-reopen; experiment 171)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1323,6 +1330,8 @@ class FastReflex:
         if renew is not None and not (reach and renew[0] >= 0 and 0 <= renew[1] <= 1):
             raise ValueError("the frontier renewed (--frontier-renew) is the frontier along the way's "
                              f"(--frontier-reach), at least 0 s apart and with a battery of 0 to 1, not {renew}")
+        if reopen and renew is None:
+            raise ValueError("the frontier reopened (--frontier-reopen) is the frontier renewed (--frontier-renew)")
         if fallback and not free:
             raise ValueError("the frontier's fallback (--frontier-fallback) is the frontier over the free floor's "
                              "(--frontier-free)")
@@ -1437,7 +1446,7 @@ class FastReflex:
                                -1 if early is None else round(early),
                                -1 if lit_explore is None else round(1000 * lit_explore), int(border),
                                -1 if renew is None else round(renew[0]),
-                               0 if renew is None else round(1000 * renew[1])],
+                               0 if renew is None else round(1000 * renew[1]), int(reopen)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
