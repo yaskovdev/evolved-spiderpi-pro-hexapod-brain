@@ -2,7 +2,9 @@
 run has, and, against the first run, the arenas where a run dies and the first lives, and those where the first dies and
 it lives, by class; then each run's mean energy score (the fitness column) and its difference from the first run's,
 paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164). Each run
-is NAME=DIR with {f} in DIR for the flat; --png draws the deaths by class, a bar a run:
+is NAME=DIR with {f} in DIR for the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas),
+taken as one: their deaths add up and their energy is their mean in each arena (experiment 165), and the deaths where
+the first run lives are told only between single runs. --png draws the deaths by class, a bar a run:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
@@ -25,37 +27,60 @@ def load(path):
         return {(r["world"], r["seed"]): r for r in csv.DictReader(f, delimiter="\t")}
 
 
-def compare(runs, flats):
-    """runs: [(name, DIR with {f})]. Returns the flats every run has, each run's deaths by world and class, and for each
-    run and world the deaths where the first run lives (by its class) and the first run's deaths where it lives (by
-    the first's class)."""
-    done = [f for f in flats if all(os.path.exists(os.path.join(p.format(f=f), "deaths.tsv")) for _, p in runs)]
-    data = {name: {f: load(p.format(f=f)) for f in done} for name, p in runs}
+def members(dirs):
+    """A run's DIRs: one, or several comma-separated taken as one."""
+    return dirs.split(",")
+
+
+def gather(runs, flats):
+    """The flats every DIR of every run has, and each run's deaths.tsv rows by flat, a dict a DIR."""
+    done = [f for f in flats if all(os.path.exists(os.path.join(d.format(f=f), "deaths.tsv"))
+                                    for _, p in runs for d in members(p))]
+    data = {name: {f: [load(d.format(f=f)) for d in members(p)] for f in done} for name, p in runs}
     first = data[runs[0][0]]
-    counts, against = {}, {}
     for name, _ in runs:
         for f in done:
-            if set(data[name][f]) != set(first[f]):
+            if any(set(rows) != set(first[f][0]) for rows in data[name][f]):
                 raise SystemExit(f"{name}'s arenas in flat {f} differ from {runs[0][0]}'s")
+    return done, data
+
+
+def compare(runs, flats):
+    """runs: [(name, DIR with {f})]. Returns the flats every run has, each run's deaths by world and class (added up
+    over its DIRs), and for each single run and world, against a single first run, the deaths where the first run
+    lives (by its class) and the first run's deaths where it lives (by the first's class); None if either is several."""
+    done, data = gather(runs, flats)
+    first = data[runs[0][0]]
+    counts, against = {}, {}
+    for name, p in runs:
+        single = len(members(p)) == 1 and len(members(runs[0][1])) == 1
         for world in WORLDS:
-            mine = [(data[name][f][k], first[f][k]) for f in done for k in first[f] if k[0] == world]
-            counts[name, world] = Counter(r["class"] for r, _ in mine if r["class"] != "lives")
+            keys = [(f, k) for f in done for k in first[f][0] if k[0] == world]
+            counts[name, world] = Counter(rows[k]["class"] for f, k in keys for rows in data[name][f]
+                                          if rows[k]["class"] != "lives")
+            mine = [(data[name][f][0][k], first[f][0][k]) for f, k in keys]
             against[name, world] = (
                 Counter(r["class"] for r, o in mine if r["class"] != "lives" and o["class"] == "lives"),
-                Counter(o["class"] for r, o in mine if o["class"] != "lives" and r["class"] == "lives"))
+                Counter(o["class"] for r, o in mine if o["class"] != "lives" and r["class"] == "lives")) \
+                if single else None
     return done, counts, against
 
 
 def energy(runs, done):
     """For each run and world ("both" for the two together): its mean energy score over the flats done, and the mean
-    and standard error of its differences from the first run's in the same arenas (flat, world and seed)."""
-    data = {name: {f: load(p.format(f=f)) for f in done} for name, p in runs}
+    and standard error of its differences from the first run's in the same arenas (flat, world and seed); a run of
+    several DIRs scores their mean in each arena."""
+    done, data = gather(runs, done)
     first = data[runs[0][0]]
     out = {}
+
+    def score(rows, k):
+        return statistics.fmean(float(r[k]["fitness"]) for r in rows)
+
     for name, _ in runs:
         for world in WORLDS + ("both",):
-            pairs = [(float(data[name][f][k]["fitness"]), float(first[f][k]["fitness"]))
-                     for f in done for k in first[f] if world in ("both", k[0])]
+            pairs = [(score(data[name][f], k), score(first[f], k))
+                     for f in done for k in first[f][0] if world in ("both", k[0])]
             diffs = [a - b for a, b in pairs]
             error = statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else math.nan
             out[name, world] = statistics.fmean(a for a, _ in pairs), statistics.fmean(diffs), error
@@ -102,10 +127,12 @@ def main():
     width = max(len(name) for name, _ in runs)
     for world in WORLDS:
         print(f"{world}:")
-        for i, (name, _) in enumerate(runs):
-            only, rev = against[name, world]
-            print(f"  {name:<{width}} dies {line(counts[name, world])}" + (
-                f"; where {runs[0][0]} lives {line(only)}; lives where {runs[0][0]} dies {line(rev)}" if i else ""))
+        for i, (name, p) in enumerate(runs):
+            several = len(members(p))
+            print(f"  {name:<{width}} dies {line(counts[name, world])}"
+                  + (f" over {several} runs" if several > 1 else "")
+                  + (f"; where {runs[0][0]} lives {line(against[name, world][0])}; lives where {runs[0][0]} dies "
+                     f"{line(against[name, world][1])}" if i and against[name, world] else ""))
     scores = energy(runs, done)
     for world in WORLDS + ("both",):
         print(f"energy, {world}:")
