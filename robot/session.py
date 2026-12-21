@@ -5,14 +5,16 @@ the robot up, waits for Enter, runs and saves its data into sessions/<date-time>
 sonar_probe.json, each walk in <step>.json, everything printed in session.log, notes in notes.txt). Before each step
 that moves the servos it reads the battery.
 
-    python3 session.py [--forage | --heat | --ranges] [--from STEP] [--only STEP,STEP] [--list] [--sim]
+    python3 session.py [--forage | --heat | --ranges | --tags] [--from STEP] [--only STEP,STEP] [--list] [--sim]
 
 With --forage the steps are the foraging session's instead (the camera and the forager, issue #8): two AprilTags
 (tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor. With --heat,
 the servos' heating and cooling (heat_test.py), for the fatigue drive: about 16 minutes on its own. With --ranges, the
 claw camera as a range finder as the brain would get it (forage2d's camera walls, issue #48): it films 4 s treading in
 place at measured distances from walls and things, and walking; robot/camera_ranges.py compares the rays with the
-truth on the Mac.
+truth on the Mac. With --tags, how far and how slantwise the claw camera reads a tag (forage2d's REACH and SLANT, wiki
+experiment 173): it films 4 s treading in place at measured distances and angles off a tag's face, and walking to it;
+robot/tag_reach.py reads the films on the Mac.
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the
@@ -119,9 +121,9 @@ HEAT_STEPS = [
 CAMERA_POSE = "550:91:450"
 
 
-def film(name, setup, seconds=4, turn=0, ahead=0):
+def film(name, setup, seconds=4, turn=0, ahead=0, exposure="auto"):
     return name, setup, ["camera_probe.py", "film", OMNI, str(seconds), CAMERA_POSE, f"turn={turn}", f"ahead={ahead}",
-                         f"out={name}.npz"], True
+                         f"exposure={exposure}", f"out={name}.npz"], True
 
 
 SONAR_FRONT = "the sonar's front (the two round eyes on the head)"
@@ -148,6 +150,37 @@ RANGES_STEPS = [
                                  f"between. It walks forward 15 s and stops by the sonar at 0.4 m.", 15, 0, 1),
     film("turn-room", LYING + "In the middle of the room. It turns left in place for 12 s, about one full turn: every "
                               "kind of wall and thing the room has.", 12, 1, 0),
+    temps("temps-end", LYING + "Right after the last film: how much they heated the servos."),
+]
+# How far and how slantwise the camera reads a tag (forage2d's REACH and SLANT, assumed so far: wiki experiment 173),
+# filmed as the brain reads it (the arm at CAMERA_POSE, treading in place, the exposure body_server.py's) and read by
+# robot/tag_reach.py.
+TAG = "A printed tag (tag36h11, the black square 16 cm across) on a plain wall, its centre 10-15 cm above the floor. "
+LIT = "The room lit as usual. "
+TAG_EXPOSURE = 100
+
+
+def tag_film(d, a, suffix="", setup=LIT, exposure=TAG_EXPOSURE):
+    along, out = d * math.sin(math.radians(a)), d * math.cos(math.radians(a))
+    where = f"{out:.2f} m out from the wall and {along:.2f} m along it (a tape for both)" if a else "straight out"
+    return film(f"tag-{d}-at-{a}{suffix}", LYING + TAG + f"The robot faces the tag, {SONAR_FRONT} {d} m from it and "
+                f"{a}° off its face: {where}. {setup}It stands up, raises the claw and treads in place for 4 s.",
+                exposure=exposure)
+
+
+TAGS_STEPS = [
+    temps("temps-start", LYING + "Before anything: the servos' temperatures at rest."),
+    *[tag_film(d, a, setup=LIT + ("If the room is too small, s skips it. " if d > 4 else ""))
+      for a, ds in ((0, (1, 2, 3, 4, 5)), (45, (2, 3, 4)), (60, (1, 2, 3)), (75, (1, 2))) for d in ds],
+    tag_film(3, 0, "-auto", LIT + "The camera's own exposure (the other films', as the brain reads: 10 ms). ",
+             exposure="auto"),
+    tag_film(3, 0, "-dim", "The room's light dimmed: one lamp off, or the farthest one on only. "),
+    film("walk-to-tag", LYING + TAG + f"Lights back on. The robot faces the tag squarely, {SONAR_FRONT} 4 m from it "
+                                      f"(less if the room is smaller: note it, n). It walks forward 25 s and stops by "
+                                      f"the sonar at 0.4 m.", 25, 0, 1, TAG_EXPOSURE),
+    film("walk-to-tag-at-60", LYING + TAG + LIT + f"The robot faces the tag, {SONAR_FRONT} 3 m from it and 60° off "
+                                                  f"its face: 1.50 m out from the wall and 2.60 m along it. It walks "
+                                                  f"forward 12 s towards the tag.", 12, 0, 1, TAG_EXPOSURE),
     temps("temps-end", LYING + "Right after the last film: how much they heated the servos."),
 ]
 
@@ -206,8 +239,10 @@ def main():
     parser.add_argument("--forage", action="store_true")
     parser.add_argument("--heat", action="store_true")
     parser.add_argument("--ranges", action="store_true")
+    parser.add_argument("--tags", action="store_true")
     args = parser.parse_args()
-    steps = FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else RANGES_STEPS if args.ranges else STEPS
+    steps = (FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else RANGES_STEPS if args.ranges else
+             TAGS_STEPS if args.tags else STEPS)
     if args.start:
         steps = steps[[s[0] for s in steps].index(args.start):]
     if args.only:
