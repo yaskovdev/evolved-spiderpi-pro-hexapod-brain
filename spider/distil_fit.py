@@ -28,7 +28,8 @@ which world the pupil departs from its teacher (experiment 154).
 
 With --dock it also splits the awake decisions near the plate the memory holds lit (the teacher's docking, within
 NEAR_DOCK) by the plate's distance and by whether its centre is ahead of the robot or behind it, to see whether the
-pupil learnt to back onto a plate it has gone past (experiment 158).
+pupil learnt to back onto a plate it has gone past (experiment 158); and it gives the driver's stands there (STAND)
+as spells, split by whether each began past its plate: how many, how long they last, how many end in its death.
 
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
@@ -131,6 +132,36 @@ def spells(flag):
         d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
         out += [(r, s, e) for s, e in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1))]
     return out
+
+
+# A stand (dock's "stands"): an awake decision within NEAR_DOCK of the plate the memory holds lit whose commands move
+# the robot under STAND m and do not ask it to lie down.
+STAND = 0.02
+
+
+def stands(x, c, m, at_sleep):
+    """The driver's (commands c) spells of stands, by where each began: past its plate (its centre behind the robot,
+    ON_PLATE or farther: where the teacher backs onto it) or elsewhere near it; each spell's seconds and whether the
+    robot died at its end."""
+    dist = 4.0 * x[..., 9]
+    near = (x[..., at_sleep] <= 0) & (x[..., 8] > 0) & (dist < fast_reflex.NEAR_DOCK) & m
+    still = near & (steps(c, x)[0] < STAND) & (c[..., 3] <= 0)
+    past = (x[..., 11] < 0) & (dist >= fast_reflex.ON_PLATE)
+    got = {"past its plate": [], "elsewhere near it": []}
+    for r, s, e in spells(still):
+        got["past its plate" if past[r, s] else "elsewhere near it"].append(
+            ((e - s) * world2d.DECIDE, bool(e < m.shape[1] and not m[r, e])))
+    return got
+
+
+def show_stands(name, got, n):
+    """Prints stands' spells: how many an episode, their time, how long they last and how many end in its death."""
+    for label, found in got.items():
+        a = np.array(found, float).reshape(-1, 2)
+        t = a[:, 0] if len(a) else np.zeros(1)
+        print(f"  {name:<14} stands {label:<17} {len(a) / n:6.2f} an episode, {a[:, 0].sum() / n:4.0f} s in all: "
+              f"median {np.median(t):.0f} s, 90 % {np.percentile(t, 90):.0f} s, longest {t.max():.0f} s; "
+              f"{int(a[:, 1].sum())} end in its death", flush=True)
 
 
 RISES = ("as a charge stops", "after a charge, battery at most the wait", "after a charge, battery above it",
@@ -262,6 +293,7 @@ def main():
             report(name, x, y, m, out, at_sleep)
             if a.dock:
                 dock(name, x, y, m, out, at_sleep)
+                show_stands(name, stands(x, y if share == 1.0 else out, m, at_sleep), len(m))
             if a.events:
                 wait = fast_reflex.NEVER if getattr(args, "teach_wait", None) is None else args.teach_wait
                 show(name, events(x, y, m, out, at_sleep, share == 1.0, wait), len(m))

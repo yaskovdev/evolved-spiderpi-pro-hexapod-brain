@@ -86,3 +86,23 @@ def test_distil_fit_counts_the_lying_down_and_getting_up_as_events():
     assert all(rose for calls in got["rise"].values() for rose, _ in calls)
     assert all(lay for calls in got["lie"].values() for lay in calls)
     assert (got["died"], got["died asleep"]) == (1, 1)
+
+
+def test_distil_fit_measures_the_driver_s_stands_near_its_plate_as_spells():
+    # Robot 0 stands past its plate (0.12 m, behind) till it dies; robot 1 stands 0.3 m short of it, then walks on, and
+    # stands too where no plate is near (1 m off) and where it lies down.
+    at_sleep, plate = 13, np.array([1.0, 0.03, 0.0, -1.0, 0.0])  # lit, 0.12 m (dist / 4), bearing behind, facing
+    x = np.zeros((2, 6, 14))
+    x[..., at_sleep] = -1.0
+    x[0, :, 8:13] = plate
+    x[1, :, 8:13] = plate
+    x[1, :3, 9:12] = (0.075, 0.0, 1.0)  # 0.3 m ahead
+    x[1, 3:5, 9] = 0.25
+    c = np.zeros((2, 6, 4))
+    c[..., 3] = -1.0
+    c[1, 2, 1] = 1.0  # walks on
+    c[1, 5, 3] = 1.0  # lies down
+    m = np.ones((2, 6), bool)
+    m[0, 3:] = False
+    got = distil_fit.stands(x, c, m, at_sleep)
+    assert got == {"past its plate": [(3.0, True)], "elsewhere near it": [(2.0, False)]}
