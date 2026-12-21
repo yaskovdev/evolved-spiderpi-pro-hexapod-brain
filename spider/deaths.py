@@ -38,6 +38,7 @@ from spider import fast_reflex, forage2d, map_diag, oracle, planner2d, plate_sig
 
 STUCK_SPAN = 300.0
 STUCK_SHARE = 0.25
+CLASSES = ("asleep", "out of reach", "stuck", "astray")
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
@@ -342,7 +343,7 @@ def deaths(args, out):
         mine = [r for r in rows if r["world"] == world]
         dead = [r for r in mine if r["class"] != "lives"]
         print(f"{world}: {len(dead)} of {len(mine)} die: " + ", ".join(
-            f"{c} {sum(r['class'] == c for r in dead)}" for c in ("asleep", "out of reach", "stuck", "astray")))
+            f"{c} {sum(r['class'] == c for r in dead)}" for c in CLASSES))
 
 
 if __name__ == "__main__":

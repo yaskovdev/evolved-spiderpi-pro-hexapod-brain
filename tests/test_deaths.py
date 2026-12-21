@@ -158,3 +158,23 @@ def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
     assert sum(row["world"] == "nominal" and row["class"] != "lives" for row in rows) == 2
     plates = list(csv.DictReader((tmp_path / "plates.tsv").open(), delimiter="\t"))
     assert {(row["world"], row["seed"]) for row in plates} == {(row["world"], row["seed"]) for row in rows}
+
+
+def test_compare_pairs_each_run_s_deaths_with_the_first_run_s_in_the_same_arenas(tmp_path):
+    from spider import deaths_compare
+
+    def run(name, flat, classes):
+        path = tmp_path / name / flat
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("world\tseed\tclass\n" + "".join(f"{w}\t{s}\t{c}\n" for (w, s), c in classes.items()))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", "1", {("robust", "0"): "stuck", ("robust", "1"): "lives", ("nominal", "0"): "astray"})
+    other = run("b", "1", {("robust", "0"): "lives", ("robust", "1"): "asleep", ("nominal", "0"): "astray"})
+    run("b", "2", {("robust", "0"): "stuck"})
+    done, counts, against = deaths_compare.compare([first, other], ["1", "2"])
+    assert done == ["1"]
+    assert counts["a", "robust"] == {"stuck": 1} and counts["b", "robust"] == {"asleep": 1}
+    assert against["b", "robust"] == ({"asleep": 1}, {"stuck": 1})
+    assert against["b", "nominal"] == ({}, {}) and counts["b", "nominal"] == {"astray": 1}
