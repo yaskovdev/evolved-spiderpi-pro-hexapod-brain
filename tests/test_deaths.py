@@ -243,3 +243,20 @@ def test_several_dirs_of_a_run_add_their_deaths_and_score_their_mean_in_each_are
     assert counts["b", "robust"] == {"stuck": 2, "astray": 1} and against["b", "robust"] is None
     mean, diff, error = deaths_compare.energy([first, seeds], done)["b", "robust"]
     assert (mean, diff) == (5.25, 2.25) and abs(error - 0.25) < 1e-12
+
+
+def test_known_splits_each_run_s_arenas_by_whether_its_memory_knew_every_plate_by_their_end(tmp_path):
+    from spider import deaths_known
+
+    path = tmp_path / "a" / "1"
+    path.mkdir(parents=True)
+    (path / "deaths.tsv").write_text("world\tseed\tclass\tlived\n"
+                                     "robust\t0\tasleep\t100\nrobust\t1\tasleep\t300\nrobust\t2\tlives\t900\n")
+    (path / "plates.tsv").write_text("world\tseed\tplate\tknown_at\tfloor_at\n"
+                                     "robust\t0\t0\t50\t40\nrobust\t0\t1\t150\t90\nrobust\t0\t2\tinf\tinf\n"
+                                     "robust\t1\t0\t50\t40\nrobust\t1\t1\t250\t90\n"
+                                     "robust\t2\t0\t50\t40\nrobust\t2\t1\tinf\t500\n")
+    (tmp_path / "a" / "2").mkdir()
+    done, out = deaths_known.known([("a", str(tmp_path / "a" / "{f}"))], ["1", "2"])
+    knew, missed, held, never = out["a", "robust"]
+    assert done == ["1"] and knew == {"asleep": 1} and missed == {"asleep": 1, "lives": 1} and (held, never) == (1, 1)
