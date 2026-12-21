@@ -222,7 +222,7 @@ def deaths(args, out):
     first = planner2d.EPISODE_BASE + args.first
     seeds = list(range(first, first + args.episodes)) if args.episodes else planner2d.TEST_SEEDS
     rows = []
-    plates = []
+    plate_rows = []
     for robust in (False, True):
         world = "robust" if robust else "nominal"
         for start in range(0, len(seeds), planner2d.SCORE_BATCH):
@@ -247,7 +247,7 @@ def deaths(args, out):
                        "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives"}
                 times = known_at.get("times")
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):
-                    plates.append({"world": world, "seed": seed, "plate": p, "way": way, "known_at": np.inf
+                    plate_rows.append({"world": world, "seed": seed, "plate": p, "way": way, "known_at": np.inf
                                    if times is None else times[k, min(p, fast_reflex.TAG_LIMIT - 1)]})
                 got = death(t, docks, pad, half, centres, radii, args.life)
                 if got is not None:
@@ -290,7 +290,7 @@ def deaths(args, out):
                               for v in (row.get(c, "") for c in COLUMNS)) + "\n")
     with open(os.path.join(out, "plates.tsv"), "w") as f:
         f.write("\t".join(PLATE_COLUMNS) + "\n")
-        for row in plates:
+        for row in plate_rows:
             f.write("\t".join(v if isinstance(v, str) else str(v) if isinstance(v, int) else f"{v:.6g}"
                               for v in (row[c] for c in PLATE_COLUMNS)) + "\n")
     for world in ("nominal", "robust"):

@@ -1,7 +1,15 @@
 """The deaths' sorting (spider/deaths.py)."""
+import csv
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 
 from spider import deaths
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_the_way_goes_round_a_wall_and_is_none_through_a_closed_one():
@@ -87,3 +95,16 @@ def test_the_mourner_keeps_when_the_memory_first_knew_each_plate():
     assert times[1, 3] == 2.0
     times[1, 3] = np.inf
     assert np.isinf(times).all()
+
+
+def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
+    # A second arena's plate rows once went into a name a death before had taken for its plates in sight, and broke.
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
+    done = subprocess.run([sys.executable, "-m", "spider.deaths", str(tmp_path), "tests/brains/flat-reflex/champion.npz",
+                           "--seconds", "60", "--life", "20", "--episodes", "2", "--threads", "1"], cwd=ROOT, env=env,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    rows = list(csv.DictReader((tmp_path / "deaths.tsv").open(), delimiter="\t"))
+    assert sum(row["world"] == "nominal" and row["class"] != "lives" for row in rows) == 2
+    plates = list(csv.DictReader((tmp_path / "plates.tsv").open(), delimiter="\t"))
+    assert {(row["world"], row["seed"]) for row in plates} == {(row["world"], row["seed"]) for row in rows}
