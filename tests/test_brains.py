@@ -586,6 +586,54 @@ def test_frontier_border_senses_a_closed_blocks_unlooked_cells_beside_an_open_bl
         planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, border=True)
 
 
+def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it_does_not_know():
+    # Experiment 171: a plate whose tag it never read, its floor held looked at, has no frontier leading to it. Free
+    # floor within 1.1 m, all of it looked at, unknown beyond (so with --frontier-free no frontier is left), the flat
+    # has 2 plates: knowing 1, with half a battery or more, it forgets the floor looked at and senses a frontier near
+    # it, at most once a minute, the frontier quiet below half a battery and once it knows both; knowing both it does
+    # not forget.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    x = (np.arange(GRID) + 0.5) * CELL - EXTENT
+    ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+
+    def frontier(agent, known, now, battery=0.7, looked=True):
+        agent.until[0, :2] = 1e4
+        agent.grid[0] = np.where(ring < 1.1, -1.0, 0.0).ravel()
+        if looked:
+            agent.looked[0] = (ring < 1.1).astype(float).ravel()
+            agent.counts[0] = agent.looked[0].reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        agent({"time": now, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [0.5], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [1.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
+               "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
+                         "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
+                         "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
+        return float(agent.sensed[0, 17]), float(agent.sensed[0, 18]) * 4
+
+    def make(renew=None):
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, renew=renew)
+
+    assert frontier(make(), [True, False], 0.0)[0] == 0.0
+    assert frontier(make((60.0, 0.5)), [True, True], 0.0)[0] == 0.0
+    agent = make((60.0, 0.5))
+    sensed, far = frontier(agent, [True, False], 0.0)
+    assert sensed == 1.0 and far < 0.5 and agent.renew[0].tolist() == [2.0, 0.0, 1.0]
+    assert frontier(agent, [True, False], 1.0, battery=0.4, looked=False)[0] == 0.0
+    assert frontier(agent, [True, False], 2.0, looked=False)[0] == 1.0
+    assert frontier(agent, [True, False], 59.0)[0] == 0.0 and agent.renew[0, 2] == 0.0
+    assert frontier(agent, [True, False], 61.0, battery=0.4)[0] == 0.0
+    assert frontier(agent, [True, False], 62.0)[0] == 1.0 and agent.renew[0, 1] == 62.0
+    agent.known[0, 1] = True
+    assert frontier(agent, [True, False], 63.0, looked=False)[0] == 0.0
+    with pytest.raises(ValueError, match="frontier-renew"):
+        planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, renew=(60.0, 0.5))
+
+
 def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():
     # Issue 53: plates hang on walls, and the floor before a plate was held looked at while its wall was never faced.
     # The floor all looked at, a wall across the map 1 m ahead (along +x): without faced sides no frontier is left;

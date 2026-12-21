@@ -722,7 +722,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -738,7 +738,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     way goes and why (AIM_*; NaN: nowhere): the way input's target, which the digest teacher follows (planner2d film's
     --trace). faced (n x GRID * GRID with flags[28], else n x 0): the sides of the map's obstacles each robot has
     faced (see FACE_RAYS). explored (n x 2): with flags[31] (--explore-patience), the metres each robot has walked
-    for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision."""
+    for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision. renew
+    (n x 3): with flags[36] at least 0 (--frontier-renew), how many plates each robot's flat has, as its owner would
+    tell it, when (s) it last forgot the floor it had looked at (-inf: never), and whether the frontier it has since
+    is still left (1) or not (0)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -957,20 +960,36 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # with that side still not faced, as when the map holds another obstacle before it, it gives that side up.
             if flags[16] >= 1:
                 border = flags[35] == 1
+                price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                 if flags[28] == 1:
                     face_walls(grid[r], faced[r], ex, ey, hd)
-                    price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
-                    found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] >= 2, faced[r], view, price, border)
-                    if found < 0 and flags[16] == 3:
+                # With flags[36] at least 0 (--frontier-renew): once no frontier can be reached while its memory
+                # knows fewer plates than its flat has (renew[r, 0]) and its battery is at least flags[37]
+                # thousandths, it forgets the floor it has looked at, at most once every flags[36] s, and looks at it
+                # all again: a plate whose tag it never read, its floor held looked at, and the rooms past a doorway
+                # whose blocks closed (issue 58) have no frontier left leading to them (experiment 170).
+                found = -1
+                for again in range(2):
+                    if flags[28] == 1:
                         found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), False, faced[r], view, price, border)
-                else:
-                    found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] >= 2, border=border)
-                    if found < 0 and flags[16] == 3:
+                                      float(flags[10]), flags[16] >= 2, faced[r], view, price, border)
+                        if found < 0 and flags[16] == 3:
+                            found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                          float(flags[10]), False, faced[r], view, price, border)
+                    else:
                         found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), False, border=border)
+                                      float(flags[10]), flags[16] >= 2, border=border)
+                        if found < 0 and flags[16] == 3:
+                            found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                          float(flags[10]), False, border=border)
+                    if found < 0:
+                        renew[r, 2] = 0.0
+                    if found >= 0 or again == 1 or flags[36] < 0 or count >= renew[r, 0] \
+                            or now - renew[r, 1] < flags[36] or battery[r] * 1000 < flags[37]:
+                        break
+                    looked[r, :] = 0.0
+                    counts[r, :] = 0.0
+                    renew[r, 1], renew[r, 2] = now, 1.0
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -996,6 +1015,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # senses go quiet, as when none is left, until it learns another (experiment 153: fed, it explored on
             # long after it knew every plate).
             if flags[31] >= 0 and count >= flags[32] and explored[r, 0] * 1000 > flags[31]:
+                far = np.inf
+            # The frontier left since it forgot the floor (flags[36]) is the errand of a fed robot: it goes quiet
+            # while the battery is below flags[37] thousandths, and once the memory knows every plate of the flat.
+            if renew[r, 2] == 1.0 and (battery[r] * 1000 < flags[37] or count >= renew[r, 0]):
                 far = np.inf
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
@@ -1209,7 +1232,7 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None, early=None, fallback=False, lit_explore=None, border=False):
+                 patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1284,7 +1307,11 @@ class FastReflex:
         show the plates held lit: fed, the teacher explores (see step; planner2d's --lit-explore; experiment 167;
         None: they always do). border: with reach, a block's cells not looked at beside a block looked at less than
         UNLOOKED of are frontier too, though their own block is looked at enough (see reach; planner2d's
-        --frontier-border; issue 58)."""
+        --frontier-border; issue 58). renew: with reach, (seconds, battery): with no frontier left to reach while
+        its memory knows fewer plates than its flat has (forage2d.run's truth: the tags present, as its owner would
+        tell it) and its battery at least battery, it forgets the floor it has looked at and looks at it all again, at
+        most once every seconds; the frontier it then has goes quiet while its battery is below battery and once it
+        knows every plate (see step; planner2d's --frontier-renew; experiment 171; None: it never does)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1293,6 +1320,9 @@ class FastReflex:
         if border and not reach:
             raise ValueError("the frontier at an open block's border (--frontier-border) is the frontier along the "
                              "way's (--frontier-reach)")
+        if renew is not None and not (reach and renew[0] >= 0 and 0 <= renew[1] <= 1):
+            raise ValueError("the frontier renewed (--frontier-renew) is the frontier along the way's "
+                             f"(--frontier-reach), at least 0 s apart and with a battery of 0 to 1, not {renew}")
         if fallback and not free:
             raise ValueError("the frontier's fallback (--frontier-fallback) is the frontier over the free floor's "
                              "(--frontier-free)")
@@ -1405,7 +1435,9 @@ class FastReflex:
                                -1 if patience is None else round(1000 * patience[0]),
                                0 if patience is None else round(patience[1]),
                                -1 if early is None else round(early),
-                               -1 if lit_explore is None else round(1000 * lit_explore), int(border)],
+                               -1 if lit_explore is None else round(1000 * lit_explore), int(border),
+                               -1 if renew is None else round(renew[0]),
+                               0 if renew is None else round(1000 * renew[1])],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
@@ -1416,6 +1448,7 @@ class FastReflex:
         self.surface = np.zeros((n, 0), np.bool_)
         self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
         self.explored = np.zeros((n, 2))
+        self.renew = np.tile([0.0, -np.inf, 0.0], (n, 1))
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
@@ -1427,6 +1460,9 @@ class FastReflex:
         if not self.flags[1] and self.clean:
             self.surface = on_surfaces(np.ascontiguousarray(o["truth"]["centres"], float),
                                        np.ascontiguousarray(o["truth"]["radii"], float))
+        if not self.flags[1] and self.flags[36] >= 0:
+            from spider import flat
+            self.renew[:, 0] = flat.present(np.asarray(o["truth"]["tags"], float)).sum(axis=1)
         if not self.flags[1] and "known" in o:
             # The tags it knows from the start (forage2d.run's known): their plates, as if it had just seen them.
             truth, known = o["truth"], np.asarray(o["known"], bool)
@@ -1447,6 +1483,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since, self.aim, self.faced, self.explored)
+             self.goal, self.since, self.aim, self.faced, self.explored, self.renew)
         self.flags[:2] = 1
         return self.command.copy()
