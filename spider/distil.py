@@ -233,6 +233,10 @@ def main():
                    help="lying on a plate, the senses hide a plate held lit whose walk the battery does not last with "
                         "this to spare (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
                         "experiment 148; default: they never do)")
+    p.add_argument("--dark-idle", action="store_true", default=None,
+                   help="with the frontier senses, once no frontier is left the senses show the plates held dark at "
+                        "any battery (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
+                        "experiment 149)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,

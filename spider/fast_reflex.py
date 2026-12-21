@@ -748,7 +748,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # of a battery: it explores on what it can spare and goes back in time to lie there till the plate relights
         # (experiment 148). With flags[25] at least 0 (--lit-afford), lying on a plate it knows, a plate it holds lit
         # whose walk its battery does not last with flags[25] thousandths of a battery to spare is not shown: it
-        # waits on its own rather than die on the way (experiments 143 and 148).
+        # waits on its own rather than die on the way (experiments 143 and 148). With flags[27] (--dark-idle) and the
+        # frontier sensed, once none is left they show them at any battery: fed with nothing left to find, it goes
+        # back to a plate to wait there for the relight, rather than lie down where it is (experiment 149). So the
+        # food's senses are taken after the frontier's, which neither read nor change them.
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
@@ -767,35 +770,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             hungry = battery[r] * 1000 < flags[11] or (battery[r] < line and count >= flags[14])
         else:
             hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
-        nearest, best, least = 0, np.inf, np.inf
-        for dark in range(2 if hungry else 1):
-            if best < np.inf:
-                break
-            for k in range(TAG_LIMIT):
-                if known[r, k] and (until[r, k] <= now or dark == 1):
-                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
-                    if flags[25] >= 0 and on_plate and until[r, k] <= now and d >= 0.25 \
-                            and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
-                        continue
-                    cost = d
-                    if dark == 1 and flags[22] > 0:
-                        cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
-                        if flags[23] > 0 and cost <= battery[r] * flags[23]:
-                            cost = d - 1e9
-                    if cost < least:
-                        nearest, best, least = k, d, cost
-        any_food = 1.0 if best < np.inf else 0.0
-        towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
-        face = wrap(food[r, nearest, 2] - hd)
         hidden = w_out.shape[2] - 1
         inputs = w_in.shape[2] - hidden
         x = np.zeros(inputs + hidden)
         x[0], x[1], x[2] = 1.0, reading[r] / SONAR_MAX, battery[r]
         x[3], x[4], x[5] = heat_level(temperature[r]), overheated[r], seen[r]
         x[6], x[7] = seen[r] * bearing[r] / FIELD, seen[r] * distance[r] / REACH
-        x[8] = any_food
-        x[9] = any_food * min(best, 4.0) / 4 if any_food > 0 else 0.0
-        x[10], x[11], x[12] = any_food * math.sin(towards), any_food * math.cos(towards), any_food * face / math.pi
         for q in range(4):
             danger = 0.0
             for spread in (0.0, -0.4, 0.4):
@@ -846,6 +826,31 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
+        if flags[27] == 1 and frontier and far == np.inf:
+            hungry = True
+        nearest, best, least = 0, np.inf, np.inf
+        for dark in range(2 if hungry else 1):
+            if best < np.inf:
+                break
+            for k in range(TAG_LIMIT):
+                if known[r, k] and (until[r, k] <= now or dark == 1):
+                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                    if flags[25] >= 0 and on_plate and until[r, k] <= now and d >= 0.25 \
+                            and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
+                        continue
+                    cost = d
+                    if dark == 1 and flags[22] > 0:
+                        cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
+                        if flags[23] > 0 and cost <= battery[r] * flags[23]:
+                            cost = d - 1e9
+                    if cost < least:
+                        nearest, best, least = k, d, cost
+        any_food = 1.0 if best < np.inf else 0.0
+        towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
+        face = wrap(food[r, nearest, 2] - hd)
+        x[8] = any_food
+        x[9] = any_food * min(best, 4.0) / 4 if any_food > 0 else 0.0
+        x[10], x[11], x[12] = any_food * math.sin(towards), any_food * math.cos(towards), any_food * face / math.pi
         goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
         if any_food > 0:
             aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
@@ -999,7 +1004,7 @@ class FastReflex:
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
-                 lit_afford=None):
+                 lit_afford=None, dark_idle=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1051,7 +1056,9 @@ class FastReflex:
         held dark (rather than below dark_fed's battery) and above which the teacher explores fed (rather than above
         fed; see step; planner2d's --dark-reserve; experiment 148; None: dark_fed's and fed). lit_afford: the battery
         to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
-        not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do)."""
+        not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). dark_idle:
+        with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
+        planner2d's --dark-idle; experiment 149)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1094,6 +1101,9 @@ class FastReflex:
             params.shape[1], hidden, charged)
         if charged and not self.sleep:
             raise ValueError("the charge since lying down comes with the sleep senses")
+        if dark_idle and not self.frontier:
+            raise ValueError("the plates held dark shown once no frontier is left (--dark-idle) come with the frontier "
+                             "senses")
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -1127,7 +1137,7 @@ class FastReflex:
                                round(life / forage2d.LYING_DRAIN) if afford else 0,
                                -1 if reserve is None else round(1000 * reserve),
                                -1 if lit_afford is None else round(1000 * lit_afford),
-                               round(life / forage2d.LYING_DRAIN)],
+                               round(life / forage2d.LYING_DRAIN), int(dark_idle)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

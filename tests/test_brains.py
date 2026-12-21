@@ -923,6 +923,36 @@ def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_
     assert distance_sensed(0.19, 0.05, at=0.5) == pytest.approx(4.0)
 
 
+def test_dark_idle_shows_a_fed_robot_its_dark_plate_once_no_frontier_is_left():
+    # Experiment 149: fed (0.7, not hungry), a robot knowing only a plate held dark 2 m ahead senses no food, frontier
+    # or not; with --dark-idle, once every block is looked at (no frontier left) its senses show that plate, so it goes
+    # back to wait there rather than lie down where it is.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+
+    def senses(dark_idle, frontier_left):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, dark_idle=dark_idle)
+        agent.until[0, 0] = 1000.0
+        if not frontier_left:
+            agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True]],
+               "truth": {"dock": np.array([[[2.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return float(agent.sensed[0, 8]), 4 * float(agent.sensed[0, 9]), float(agent.sensed[0, 17])
+
+    assert senses(False, True) == (0.0, 0.0, 1.0)
+    assert senses(False, False) == (0.0, 0.0, 0.0)
+    assert senses(True, True) == (0.0, 0.0, 1.0)
+    assert senses(True, False) == (1.0, pytest.approx(2.0), 0.0)
+    with pytest.raises(ValueError, match="dark-idle"):
+        planner2d.make_reflex(model, np.zeros((1, planner2d.reflex_size(hidden=hidden))), 1, args.life, hidden=hidden,
+                              dark_idle=True)
+
+
 def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
     # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
     from argparse import Namespace
