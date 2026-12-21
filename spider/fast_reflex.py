@@ -231,8 +231,18 @@ def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown):
         x[at], x[at + 1], x[at + 2] = 0.0, 0.0, 0.0
 
 
+@njit(cache=True, inline="always")
+def open_beside(counts, i, j):
+    """Whether one of cell (i, j)'s four neighbours lies in a block looked at less than UNLOOKED of."""
+    for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+        if 0 <= a < GRID and 0 <= b < GRID and counts[(a // BLOCK) * BLOCKS + b // BLOCK] < UNLOOKED * BLOCK * BLOCK:
+            return True
+    return False
+
+
 @njit(cache=True)
-def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=None, view=None, price=0.0):
+def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=None, view=None, price=0.0,
+          border=False):
     """The frontier along the way (--frontier-reach, issue 55): of the cells not looked at in blocks less than UNLOOKED
     looked at, the one cheapest to walk to from (px, py) over the map g (one robot's grid), as an index into g (-1:
     none can be reached). Its cost: the way's (path's, in metres: unknown and near cells as there) plus turn metres a
@@ -246,7 +256,10 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=Non
     leads nowhere, as outside the flat. With faced (the robot's faced sides, see FACE_RAYS; --frontier-face) a
     viewpoint is frontier too, at any distance, its turn the one to face its wall, and price metres more (inf: only
     once no floor frontier can be reached, the cheapest then); view (2) then takes the wall cell and side it faces if
-    the frontier found is a viewpoint, else -1."""
+    the frontier found is a viewpoint, else -1. With border (--frontier-border, issue 58) a cell not looked at in a
+    block looked at enough is frontier too when one of its four neighbours lies in a block that is not: at a doorway
+    the near side's blocks close while their cells across it are not looked at, and with free the way to the open
+    blocks past it then has no cell to go through."""
     start, _ = cell(px, py)
     si, sj = start // GRID, start % GRID
     body = int(math.ceil(RADIUS / CELL))
@@ -268,7 +281,8 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=Non
             break
         ui, uj = u // GRID, u % GRID
         x, y = (ui + 0.5) * CELL - EXTENT, (uj + 0.5) * CELL - EXTENT
-        if looked[u] == 0 and counts[(ui // BLOCK) * BLOCKS + uj // BLOCK] < UNLOOKED * BLOCK * BLOCK \
+        if looked[u] == 0 and (counts[(ui // BLOCK) * BLOCKS + uj // BLOCK] < UNLOOKED * BLOCK * BLOCK
+                               or (border and open_beside(counts, ui, uj))) \
                 and (x - px) ** 2 + (y - py) ** 2 >= RADIUS ** 2:
             total = c * CELL + turn * abs(wrap(math.atan2(y - py, x - px) - hd))
             if total < best:
@@ -935,26 +949,28 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # outside the flat; the target (gx, gy) is then that cell, else the block's centre. flags[16] 2
             # (--frontier-free): walked to over the floor the map holds free; 3 (--frontier-fallback): so, else over
             # the cells it does not hold free too, as a doorway the look marked looked at but the map not free walls
-            # the free floor in (experiment 166). With flags[28] (--frontier-face) the
+            # the free floor in (experiment 166). With flags[35] (--frontier-border) a block's cells not looked at
+            # beside a block that is open are frontier too (reach; issue 58). With flags[28] (--frontier-face) the
             # camera faces the map's walls (face_walls) and a viewpoint of a side not faced is frontier too (reach),
             # flags[29] thousandths of a metre dearer (-1: only once no floor frontier is left; --face-price):
             # within VIEW_AT of it the target is that side's cell, to face it; and facing it (within half the field)
             # with that side still not faced, as when the map holds another obstacle before it, it gives that side up.
             if flags[16] >= 1:
+                border = flags[35] == 1
                 if flags[28] == 1:
                     face_walls(grid[r], faced[r], ex, ey, hd)
                     price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                     found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] >= 2, faced[r], view, price)
+                                  float(flags[10]), flags[16] >= 2, faced[r], view, price, border)
                     if found < 0 and flags[16] == 3:
                         found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), False, faced[r], view, price)
+                                      float(flags[10]), False, faced[r], view, price, border)
                 else:
                     found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                  float(flags[10]), flags[16] >= 2)
+                                  float(flags[10]), flags[16] >= 2, border=border)
                     if found < 0 and flags[16] == 3:
                         found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), False)
+                                      float(flags[10]), False, border=border)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -1193,7 +1209,7 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None, early=None, fallback=False, lit_explore=None):
+                 patience=None, early=None, fallback=False, lit_explore=None, border=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1266,12 +1282,17 @@ class FastReflex:
         --frontier-fallback; experiment 166). lit_explore: with the frontier senses, the battery to spare (at least
         0) over the walk to the frontier as the crow flies, with which, while a frontier is left, the senses do not
         show the plates held lit: fed, the teacher explores (see step; planner2d's --lit-explore; experiment 167;
-        None: they always do)."""
+        None: they always do). border: with reach, a block's cells not looked at beside a block looked at less than
+        UNLOOKED of are frontier too, though their own block is looked at enough (see reach; planner2d's
+        --frontier-border; issue 58)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
             raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
                              "(--frontier-reach)")
+        if border and not reach:
+            raise ValueError("the frontier at an open block's border (--frontier-border) is the frontier along the "
+                             "way's (--frontier-reach)")
         if fallback and not free:
             raise ValueError("the frontier's fallback (--frontier-fallback) is the frontier over the free floor's "
                              "(--frontier-free)")
@@ -1384,7 +1405,7 @@ class FastReflex:
                                -1 if patience is None else round(1000 * patience[0]),
                                0 if patience is None else round(patience[1]),
                                -1 if early is None else round(early),
-                               -1 if lit_explore is None else round(1000 * lit_explore)],
+                               -1 if lit_explore is None else round(1000 * lit_explore), int(border)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

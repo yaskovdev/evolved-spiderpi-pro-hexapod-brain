@@ -204,10 +204,12 @@ def frontier_left(snap):
     if "looked" not in snap or snap["flags"][16] < 1:
         return {}
     flags, (px, py) = snap["flags"], snap["pos"]
+    border = len(flags) > 35 and flags[35] == 1
     found = {}
     for name, free in (("frontier", flags[16] >= 2), ("frontier_loose", False)):
         found[name] = fast_reflex.reach(snap["grid"], snap["looked"], snap["counts"], px, py, snap["heading"],
-                                        flags[12] / 1000.0, int(flags[9]), float(flags[10]), bool(free))
+                                        flags[12] / 1000.0, int(flags[9]), float(flags[10]), bool(free),
+                                        border=bool(border))
     if found["frontier"] < 0 and flags[16] == 3:
         found["frontier"] = found["frontier_loose"]
     row = {}

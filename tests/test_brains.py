@@ -551,6 +551,41 @@ def test_frontier_fallback_senses_the_frontier_past_floor_not_held_free_once_non
         planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, fallback=True)
 
 
+def test_frontier_border_senses_a_closed_blocks_unlooked_cells_beside_an_open_block():
+    # Issue 58: at a doorway the near side's blocks closed with their cells across it not looked at, so with
+    # --frontier-free the way to the open blocks past it had no cell to go through, its frontier senses went quiet and
+    # it lay down for good, a room unexplored. Free floor within 1.1 m, all of it looked at, unknown beyond; its edge is
+    # the third row of its blocks, so they close with their fourth row not looked at: with --frontier-free it senses no
+    # frontier, with --frontier-border too that row.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    x = (np.arange(GRID) + 0.5) * CELL - EXTENT
+    ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+
+    def frontier(border):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True,
+                                      border=border)
+        agent.until[0, 0] = 1e4
+        agent.grid[0] = np.where(ring < 1.1, -1.0, 0.0).ravel()
+        agent.looked[0] = (ring < 1.1).astype(float).ravel()
+        agent.counts[0] = agent.looked[0].reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True]],
+               "truth": {"dock": np.array([[[-3.0, 0.0]]]), "normals": np.array([[[1.0, 0.0]]])}})
+        return float(agent.sensed[0, 17]), float(agent.sensed[0, 18]) * 4
+
+    assert frontier(False)[0] == 0.0
+    sensed, far = frontier(True)
+    assert sensed == 1.0 and 1.1 <= far < 1.4
+    with pytest.raises(ValueError, match="frontier-border"):
+        planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, border=True)
+
+
 def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():
     # Issue 53: plates hang on walls, and the floor before a plate was held looked at while its wall was never faced.
     # The floor all looked at, a wall across the map 1 m ahead (along +x): without faced sides no frontier is left;

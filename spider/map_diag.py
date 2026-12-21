@@ -209,7 +209,8 @@ def floor_of(brain, k):
     cells it holds an obstacle may be in (above 0, not above OBSTACLE), those looked at that it knows nothing of
     (blind: the look passed a wall, which --occlude-depth makes it do, experiment 140), and the frontier as
     fast_reflex.reach with free (--frontier-free) may find it: not looked at, in a block less than UNLOOKED looked at
-    (or given up), no obstacle, and free or beside a free cell (reach's way goes on only from those)."""
+    (or given up; with --frontier-border, or beside such a block), no obstacle, and free or beside a free cell (reach's
+    way goes on only from those)."""
     n, block = fast_reflex.GRID, planner2d.BLOCK
     g, looked = np.asarray(brain.grid[k], float).reshape(n, n), np.asarray(brain.looked[k], float).reshape(n, n)
     if hasattr(brain, "counts"):
@@ -223,6 +224,14 @@ def floor_of(brain, k):
             beside[max(di, 0):n + min(di, 0), max(dj, 0):n + min(dj, 0)] |= \
                 free[max(-di, 0):n + min(-di, 0), max(-dj, 0):n + min(-dj, 0)]
     open_block = np.repeat(np.repeat(counts < planner2d.UNLOOKED * block * block, block, 0), block, 1)
+    flags = getattr(brain, "flags", ())
+    if len(flags) > 35 and flags[35] == 1:
+        beside_open = open_block.copy()
+        beside_open[1:] |= open_block[:-1]
+        beside_open[:-1] |= open_block[1:]
+        beside_open[:, 1:] |= open_block[:, :-1]
+        beside_open[:, :-1] |= open_block[:, 1:]
+        open_block = beside_open
     frontier = (looked == 0) & open_block & (g <= planner2d.OBSTACLE) & beside
     return {"looked": centres_of((free & (looked > 0)).ravel()), "unlooked": centres_of((free & (looked == 0)).ravel()),
             "maybe": centres_of(((g > 0) & (g <= planner2d.OBSTACLE)).ravel()),
