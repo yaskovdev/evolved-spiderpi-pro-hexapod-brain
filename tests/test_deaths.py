@@ -60,3 +60,30 @@ def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind
     t["gone"][2 * every:, 0] = 100.0
     looked, plates, _ = deaths.sight(t, tags, normals, posts, radii, 0, n)
     assert plates == "0" and abs(looked - 2 * world2d.DECIDE) < 1e-9
+
+
+class _Brain:
+    """A brain whose memory learns plate 3 for robot 1 at its decision at 2 s."""
+
+    def __init__(self):
+        self.grid, self.food = np.zeros((2, 4)), np.zeros((2, 12, 3))
+        self.known, self.until, self.flags = np.zeros((2, 12), bool), np.zeros((2, 12)), np.zeros(3)
+
+    def __call__(self, o):
+        if o["time"] == 2.0:
+            self.known[1, 3] = True
+        return np.zeros((2, 4))
+
+
+def test_the_mourner_keeps_when_the_memory_first_knew_each_plate():
+    deaths.known_at.clear()
+    deaths.at_death.clear()
+    deaths.map_diag.seen.clear()
+    spy = deaths.Mourner(_Brain())
+    truth = {"centres": np.zeros((2, 0, 2)), "radii": np.zeros((2, 0))}
+    for time in (1.0, 2.0, 3.0):
+        spy({"time": time, "truth": truth, "alive": np.ones(2, bool), "pos": np.zeros((2, 2))})
+    times = deaths.known_at["times"]
+    assert times[1, 3] == 2.0
+    times[1, 3] = np.inf
+    assert np.isinf(times).all()

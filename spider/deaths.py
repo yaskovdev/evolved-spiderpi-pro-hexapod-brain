@@ -16,8 +16,9 @@ the map holds the plate cut off, issue 49), and the plate lit then nearest by th
 how long a plate lit then had its tag in the camera's sight, which plates, and how long its camera saw a tag (sight).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
---each), and map_diag's PNG of each death's way from its last wake (its map's cells when it died, the plates as at its
-death) as OUT/WORLD-SEED.png:
+--each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start and when the robot's memory
+first knew it (s; inf: never; what it explores, experiment 147); and map_diag's PNG of each death's way from its last
+wake (its map's cells when it died, the plates as at its death) as OUT/WORLD-SEED.png:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -40,10 +41,15 @@ COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
+# When each robot's memory first knew each plate: "times", s from the start (inf: not yet) by robot and memory slot
+# (fast_reflex's: the tag's number).
+known_at = {}
+PLATE_COLUMNS = ("world", "seed", "plate", "way", "known_at")
 
 
 class Mourner(map_diag.Spy):
-    """map_diag's Spy that also keeps each robot's brain (a fast_reflex one's map and memory) as it died."""
+    """map_diag's Spy that also keeps each robot's brain (a fast_reflex one's map and memory) as it died, and when its
+    memory first knew each plate."""
 
     def __call__(self, o):
         brain = self.agent if hasattr(self.agent, "grid") else getattr(self.agent, "brain", None)
@@ -54,7 +60,11 @@ class Mourner(map_diag.Spy):
                                    "grid": brain.grid[k].copy(), "food": brain.food[k].copy(),
                                    "known": brain.known[k].copy(), "until": brain.until[k].copy(),
                                    "flags": brain.flags.copy()}
-        return super().__call__(o)
+        command = super().__call__(o)
+        if brain is not None and hasattr(brain, "known"):
+            times = known_at.setdefault("times", np.full(brain.known.shape, np.inf))
+            times[brain.known & np.isinf(times)] = float(o["time"])
+        return command
 
 
 def mourned(make):
@@ -212,12 +222,14 @@ def deaths(args, out):
     first = planner2d.EPISODE_BASE + args.first
     seeds = list(range(first, first + args.episodes)) if args.episodes else planner2d.TEST_SEEDS
     rows = []
+    plates = []
     for robust in (False, True):
         world = "robust" if robust else "nominal"
         for start in range(0, len(seeds), planner2d.SCORE_BATCH):
             batch = seeds[start:start + planner2d.SCORE_BATCH]
             map_diag.seen.clear()
             at_death.clear()
+            known_at.clear()
             stats = {}
             fitness, track = planner2d.run(model, params, batch, args, record="light", robust=robust,
                                            device=args.device, stats=stats, sight=True)
@@ -233,6 +245,10 @@ def deaths(args, out):
                 centres, radii = map_diag.seen["centres"][k], map_diag.seen["radii"][k]
                 row = {"world": world, "seed": seed, "fitness": f"{np.ravel(fitness)[k]:.6g}",
                        "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives"}
+                times = known_at.get("times")
+                for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):
+                    plates.append({"world": world, "seed": seed, "plate": p, "way": way, "known_at": np.inf
+                                   if times is None else times[k, min(p, fast_reflex.TAG_LIMIT - 1)]})
                 got = death(t, docks, pad, half, centres, radii, args.life)
                 if got is not None:
                     more, wake, end = got
@@ -271,6 +287,11 @@ def deaths(args, out):
         for row in rows:
             f.write("\t".join(v if isinstance(v, str) else str(v) if isinstance(v, int) else f"{v:.6g}"
                               for v in (row.get(c, "") for c in COLUMNS)) + "\n")
+    with open(os.path.join(out, "plates.tsv"), "w") as f:
+        f.write("\t".join(PLATE_COLUMNS) + "\n")
+        for row in plates:
+            f.write("\t".join(v if isinstance(v, str) else str(v) if isinstance(v, int) else f"{v:.6g}"
+                              for v in (row[c] for c in PLATE_COLUMNS)) + "\n")
     for world in ("nominal", "robust"):
         mine = [r for r in rows if r["world"] == world]
         dead = [r for r in mine if r["class"] != "lives"]
