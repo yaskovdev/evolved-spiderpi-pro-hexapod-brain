@@ -22,6 +22,10 @@ where the teacher lies on; its lie-downs with no charge before it got up again; 
 senses itself asleep then too, but its commands are not obeyed: it lies only till it first asks to get up); its
 deaths.
 
+With --robust SHARE its episodes have that share of robust ones (world2d.Discs) instead of the run's (distil's
+--robust, by default 0.5): 0 for the nominal world alone and 1 for the robust one alone, as score has them, to see in
+which world the pupil departs from its teacher (experiment 154).
+
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
 import argparse
@@ -174,6 +178,8 @@ def main():
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--events", action="store_true", help="also count the lying down and getting up as events")
+    p.add_argument("--robust", type=float, help="the share of robust episodes instead of the run's: 0 the nominal "
+                                                "world alone, 1 the robust one alone")
     a = p.parse_args()
     torch.set_num_threads(a.threads)
     import numba
@@ -190,6 +196,8 @@ def main():
         args.processes = 1
         if a.seconds:
             args.seconds = a.seconds
+        if a.robust is not None:
+            args.robust = a.robust
         params = np.load(run / a.params)["params"]
         model = planner2d.Model(args.model)
         rules = (np.zeros(planner2d.RULES) if args.teacher == "hand"
@@ -201,7 +209,8 @@ def main():
                   planner2d.KNOWN_INPUTS * bool(getattr(args, "plates_known", False)) +
                   planner2d.CHARGED_INPUTS * bool(getattr(args, "sense_charged", False)))
         seeds = np.random.default_rng(a.seed).integers(0, 2 ** 31, a.episodes).tolist()
-        print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver)", flush=True)
+        print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver, a share "
+              f"{float(args.robust):g} of them robust)", flush=True)
         for name, share in (("teacher drives", 1.0), ("pupil drives", 0.0)):
             x, _, y, m = distil.episodes(model, params, rules, seeds, share, args, np.random.default_rng(a.seed))
             out = commands(params, x, inputs, args.hidden, 3 + args.sleep)
