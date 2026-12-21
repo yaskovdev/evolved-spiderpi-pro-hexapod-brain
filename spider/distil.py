@@ -273,6 +273,10 @@ def main():
                    help="the battery lasting the walk to and the wait at none of the plates held dark, the senses show "
                         "the nearest held dark this long or longer, which may have relit (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d's; experiment 164)")
+    p.add_argument("--lit-explore", type=float, metavar="BATTERY",
+                   help="while a frontier is left that the battery reaches with this battery to spare, the senses do "
+                        "not show the plates held lit, so that fed the teacher explores (the digest teacher's and the "
+                        "pupil's, recorded for its scores; planner2d's; experiment 167)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,

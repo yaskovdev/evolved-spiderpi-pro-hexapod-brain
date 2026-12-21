@@ -732,7 +732,8 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        dark_idle=bool(getattr(args, "dark_idle", False)), dark_hold=getattr(args, "dark_hold", None),
                        lasts=getattr(args, "dark_lasts", None), patience=getattr(args, "explore_patience", None),
                        early=getattr(args, "dark_early", None),
-                       fallback=bool(getattr(args, "frontier_fallback", False)))
+                       fallback=bool(getattr(args, "frontier_fallback", False)),
+                       lit_explore=getattr(args, "lit_explore", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -741,7 +742,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
-                fallback=False):
+                fallback=False, lit_explore=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -806,7 +807,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     the walk to and the wait at none held dark, its senses show the nearest held dark that long or longer, hungry or
     not (fast_reflex.step; experiment 164; None: never; only the compiled one). fallback: with free, once no frontier
     can be reached over the floor its map holds free, the frontier is the one reached over the cells it does not hold
-    free too (fast_reflex.reach; experiment 166; only the compiled one)."""
+    free too (fast_reflex.reach; experiment 166; only the compiled one). lit_explore: with the frontier sensed, the
+    battery to spare (at least 0) over the walk to the frontier as the crow flies, with which, while a frontier is
+    left, its senses do not show the plates held lit: fed, the teacher explores on what it can spare and goes back to
+    eat as its battery runs down (fast_reflex.step; experiment 167; None: they always do; only the compiled one)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
            "fallback": fallback}
     if margin is not None:
@@ -826,7 +830,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                           keep_relight=keep_relight, charged=charged, hold=hold, depth=depth, known=known,
                           through=through, camera_margin=camera_margin, stay=stay, relight=relight, afford=afford,
                           reserve=reserve, lit_afford=lit_afford, dark_idle=dark_idle, dark_hold=dark_hold,
-                          lasts=lasts, patience=patience, early=early, **way)
+                          lasts=lasts, patience=patience, early=early, lit_explore=lit_explore, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -835,7 +839,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                               dark_fed=dark_fed, keep_relight=keep_relight, charged=charged, depth=depth, known=known,
                               through=through, camera_margin=camera_margin, relight=relight, afford=afford,
                               reserve=reserve, lit_afford=lit_afford, dark_idle=dark_idle, dark_hold=dark_hold,
-                              lasts=lasts, patience=patience, early=early, **way)
+                              lasts=lasts, patience=patience, early=early, lit_explore=lit_explore, **way)
         except ImportError:
             pass
     if dark is not None or dark_fed is not None or relight or afford or reserve is not None:
@@ -850,6 +854,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if patience is not None:
         raise NotImplementedError("the explorer's patience (--explore-patience) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
+    if lit_explore is not None:
+        raise NotImplementedError("the plates held lit hidden while the battery reaches a frontier with some to spare "
+                                  "(--lit-explore) are only the compiled reflex's (spider/fast_reflex.py)")
     if lit_afford is not None:
         raise NotImplementedError("the plates held lit hidden when the battery lasts no walk to them (--lit-afford) "
                                   "are only the compiled reflex's (spider/fast_reflex.py)")
@@ -1058,7 +1065,8 @@ def evolve(args):
                              ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                              ("lit_afford", None), ("dark_idle", False), ("frontier_face", False),
                              ("face_price", 0.0), ("dark_hold", None), ("dark_lasts", None),
-                             ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False)):
+                             ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False),
+                             ("lit_explore", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1197,7 +1205,7 @@ def settings(brain, args):
                          ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                          ("lit_afford", None), ("dark_idle", False), ("frontier_face", False), ("face_price", 0.0),
                          ("dark_hold", None), ("dark_lasts", None), ("explore_patience", None), ("dark_early", None),
-                         ("frontier_fallback", False)):
+                         ("frontier_fallback", False), ("lit_explore", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1640,6 +1648,11 @@ def main():
                    help="reflex: lying on a plate it knows, its senses do not show a plate its memory holds lit whose "
                         "walk (fast_reflex.WALK seconds of lying a metre) its battery does not last with this battery "
                         "to spare (spider.distil records it; experiment 148)")
+    e.add_argument("--lit-explore", type=float, default=None, metavar="BATTERY",
+                   help="reflex, with the frontier senses: while a frontier is left that its battery reaches (fast_"
+                        "reflex.WALK seconds of lying a metre, as the crow flies) with this battery to spare, its "
+                        "senses do not show the plates its memory holds lit, so that fed it explores rather than eat "
+                        "or lie on a plate it knows (spider.distil records it; experiment 167)")
     e.add_argument("--dark-idle", action="store_true",
                    help="reflex, with the frontier senses: once no frontier is left, its senses show the plates its "
                         "memory holds dark at any battery, so that fed with nothing left to find it goes back to a "
@@ -1900,6 +1913,10 @@ def main():
                        help="reflex: its battery lasting the walk to and the wait at none of the plates held dark, "
                             "its senses show the nearest held dark this long or longer (evolve's --dark-early; "
                             "default: the run's; experiment 164)")
+        s.add_argument("--lit-explore", type=float, default=None, metavar="BATTERY",
+                       help="reflex: while a frontier is left that its battery reaches with this battery to spare, "
+                            "its senses do not show the plates held lit (evolve's --lit-explore; default: the run's; "
+                            "experiment 167)")
         s.add_argument("--fitness", choices=("awake", "energy"),
                        help="the score: minutes awake or the energy gained (evolve's --fitness; default: the run's; "
                             "with energy the oracles harvest, spider/oracle.py)")

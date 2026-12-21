@@ -866,8 +866,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # prices them), they show the nearest it has held dark for flags[33] s or more, hungry or not: the memory
         # holds a plate dark for the world's longest dark time, so a robot that cannot last that checks the plate as
         # soon as it may have relit, rather than learn of the relight too late to walk there (experiments 152 and
-        # 159), while a fed one still waits for the plate to fill. So the food's senses are taken after the
-        # frontier's, which neither read nor change them.
+        # 159), while a fed one still waits for the plate to fill. With flags[34] at least 0 (--lit-explore), while
+        # a frontier is left that its battery reaches (WALK seconds of lying a metre, as the crow flies) with flags[34]
+        # thousandths of a battery to spare, they show no plate held lit: fed, the teacher explores on what it can
+        # spare rather than eat or lie on a plate it knows (getting up as a charge stops), and goes back to eat as its
+        # battery runs down; dying, it knew a median 3 of its 6 to 7 plates, the floor of most of the others never
+        # looked at (experiment 167). So the food's senses are taken after the frontier's, which neither read nor
+        # change them.
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
@@ -984,6 +989,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         nearest, best, least = 0, np.inf, np.inf
         too_long = False
         early = False
+        lit_hidden = flags[34] >= 0 and far < np.inf and \
+            battery[r] * flags[26] >= WALK * far + flags[34] / 1000 * flags[26]
         # The plates held lit; then (--dark-early), its battery lasting the walk to and the wait at none held dark,
         # those held dark that may have relit; then, hungry, every plate held dark.
         for kind in range(3):
@@ -998,6 +1005,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                             lasts_one = True
                 if lasts_one:
                     continue
+            if kind == 0 and lit_hidden:
+                continue
             for k in range(TAG_LIMIT):
                 if not known[r, k] or (kind == 0 and until[r, k] > now):
                     continue
@@ -1184,7 +1193,7 @@ class FastReflex:
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
-                 patience=None, early=None, fallback=False):
+                 patience=None, early=None, fallback=False, lit_explore=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1254,7 +1263,10 @@ class FastReflex:
         senses show the nearest held dark that long or longer, hungry or not (see step; planner2d's --dark-early;
         experiment 164; None: they never do). fallback: with free, once no frontier can be reached over the floor the
         map holds free, the frontier is the one reached over the cells it does not hold free too (see reach; planner2d's
-        --frontier-fallback; experiment 166)."""
+        --frontier-fallback; experiment 166). lit_explore: with the frontier senses, the battery to spare (at least
+        0) over the walk to the frontier as the crow flies, with which, while a frontier is left, the senses do not
+        show the plates held lit: fed, the teacher explores (see step; planner2d's --lit-explore; experiment 167;
+        None: they always do)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1325,6 +1337,9 @@ class FastReflex:
             raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
         if patience is not None and not self.frontier:
             raise ValueError("the explorer's patience (--explore-patience) comes with the frontier senses")
+        if lit_explore is not None and not (lit_explore >= 0 and self.frontier):
+            raise ValueError(f"the battery to spare over the walk to the frontier (--lit-explore) is at least 0 and "
+                             f"comes with the frontier senses, not {lit_explore}")
         if lasts is not None and not self.frontier:
             raise ValueError("the plates held dark hidden while a frontier is left (--dark-lasts) come with the "
                              "frontier senses")
@@ -1368,7 +1383,8 @@ class FastReflex:
                                -1 if lasts is None else round(1000 * lasts),
                                -1 if patience is None else round(1000 * patience[0]),
                                0 if patience is None else round(patience[1]),
-                               -1 if early is None else round(early)],
+                               -1 if early is None else round(early),
+                               -1 if lit_explore is None else round(1000 * lit_explore)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

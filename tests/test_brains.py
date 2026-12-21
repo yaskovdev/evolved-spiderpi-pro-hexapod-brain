@@ -1172,6 +1172,52 @@ def test_dark_early_has_a_robot_that_lasts_no_wait_check_a_plate_held_dark_long_
         teacher(0.25, -1.0)
 
 
+def test_lit_explore_has_the_fed_teacher_explore_while_its_battery_reaches_a_frontier_with_some_to_spare():
+    # Experiment 167: dying, the teacher knew a median 3 of its 6 to 7 plates, as fed it explored only once no plate it
+    # knew was lit. With --lit-explore 0.7, while a frontier is left that its battery (2000 s of lying in a life of
+    # 600 s) reaches with 0.7 to spare (fast_reflex.WALK, 50 s of lying a metre as the crow flies), the senses hide
+    # the plate held lit 2 m ahead: at 0.9 the teacher aims at the frontier, at 0.6 at the plate, and just below the
+    # spare plus the walk to the frontier at the plate too; so too with no frontier left, or without the flag. Lying on
+    # that plate (its tag seen), its charge stopped, at 0.9 it gets up to explore; without the flag, or charging, it
+    # lies on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_FRONTIER, AIM_PLATE, CAMERA_X, WALK
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.teach_explore_fed = hidden, None, 0.5
+    assert args.life == 600
+
+    def teacher(battery, spare, frontier_left=True, lying=False, charging=False):
+        args.lit_explore = spare
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.tutor[0, 0] = 10.0
+        if not frontier_left:
+            agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        agent({"time": 0.0, "pos": [[2.0 if lying else 0.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+               "overheated": [0.0], "reading": [2.0], "battery": [battery], "seen": [lying], "bearing": [0.0],
+               "distance": [0.42 - CAMERA_X if lying else 0.0], "which": [0 if lying else -1], "normal": [[-1.0, 0.0]],
+               "alive": [True], "dock_out": 0.42, "asleep": [float(lying)], "charging": [float(charging)],
+               "known": [[True]],
+               "truth": {"dock": np.array([[[2.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent
+
+    assert teacher(0.9, None).aim[0, 2] == AIM_PLATE
+    agent = teacher(0.9, 0.7)
+    assert agent.aim[0, 2] == AIM_FRONTIER and agent.flags[26] == 2000
+    least = 0.7 + WALK * np.hypot(*agent.goal[0]) / 2000
+    assert teacher(least + 0.002, 0.7).aim[0, 2] == AIM_FRONTIER
+    assert teacher(least - 0.002, 0.7).aim[0, 2] == AIM_PLATE
+    assert teacher(0.6, 0.7).aim[0, 2] == AIM_PLATE
+    assert teacher(0.9, 0.7, frontier_left=False).aim[0, 2] == AIM_PLATE
+    assert teacher(0.9, None, lying=True).taught[0, 3] > 0
+    assert teacher(0.9, 0.7, lying=True).taught[0, 3] < 0
+    assert teacher(0.9, 0.7, lying=True, charging=True).taught[0, 3] > 0
+    with pytest.raises(ValueError, match="lit-explore"):
+        teacher(0.9, -0.1)
+
+
 def test_explore_patience_quiets_the_frontier_after_metres_walked_for_it_without_a_new_plate():
     # Experiment 153: fed, the teacher explored on long after its memory knew every plate (79 m in flat 5's 2000104).
     # With --explore-patience 2 1, a robot knowing one plate (held dark, so its way goes for the frontier) senses the
