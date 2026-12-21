@@ -281,7 +281,8 @@ def deaths(args, out):
                           + (f"; the nearest lit by the true way: plate {row['best']}, {row['best_way']:.1f} m"
                              if "best" in row and row["best"] != "-" else ""), flush=True)
                 rows.append(row)
-            del track
+            # t's arrays are views of the track's: kept, this world's track would stay in memory through the next.
+            del track, t
     with open(os.path.join(out, "deaths.tsv"), "w") as f:
         f.write("\t".join(COLUMNS) + "\n")
         for row in rows:
