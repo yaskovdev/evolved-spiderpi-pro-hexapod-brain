@@ -26,6 +26,10 @@ With --robust SHARE its episodes have that share of robust ones (world2d.Discs) 
 --robust, by default 0.5): 0 for the nominal world alone and 1 for the robust one alone, as score has them, to see in
 which world the pupil departs from its teacher (experiment 154).
 
+With --dock it also splits the awake decisions near the plate the memory holds lit (the teacher's docking, within
+NEAR_DOCK) by the plate's distance and by whether its centre is ahead of the robot or behind it, to see whether the
+pupil learnt to back onto a plate it has gone past (experiment 158).
+
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
 import argparse
@@ -79,6 +83,45 @@ def report(name, x, y, m, out, at_sleep):
               f"sleep as the teacher {((pupil == teacher) & w).sum() / n:.3f}, none where it sleeps "
               f"{(~pupil & teacher & w).sum() / n:.3f}, sleeps where it does not {(pupil & ~teacher & w).sum() / n:.3f}",
               flush=True)
+
+
+# The plate's distances (m) that split the docking (dock): the teacher lies down within ON_PLATE facing the tag and
+# slides on within NEAR_DOCK; the pad (planner2d's --pad) is 0.15.
+DOCK = (0.0, fast_reflex.ON_PLATE, 0.15, 0.25, fast_reflex.NEAR_DOCK)
+
+
+def steps(c, x):
+    """How far commands c (robots x decisions x outputs) move the robot in a decision (m), and how far towards the
+    centre of the plate its memory holds (the plate's bearing x[11] ahead, x[10] to the left, as fast_reflex.teach
+    reads them)."""
+    forward = np.where(c[..., 1] > 0, world2d.FORWARD, world2d.BACK) * c[..., 1] * world2d.DECIDE
+    side = world2d.SIDE * c[..., 2] * world2d.DECIDE
+    return np.hypot(forward, side), forward * x[..., 11] + side * x[..., 10]
+
+
+def dock(name, x, y, m, out, at_sleep):
+    """Prints, for the awake decisions with a plate the memory holds lit within NEAR_DOCK, by its distance (DOCK) and
+    whether its centre is ahead of the robot or behind it: their share of all decisions, the share facing the plate's
+    tag (within FACE_OK, as the teacher needs to lie down), the share with every command within 0.1 of the teacher's,
+    how far the teacher's and the pupil's commands take the robot towards the plate's centre in a decision, how often
+    each asks to lie down, and the share where the pupil stands (moves under 0.02 m) while its teacher moves over
+    0.05 m."""
+    near = (x[..., at_sleep] <= 0) & (x[..., 8] > 0) & m
+    dist, behind = 4.0 * x[..., 9], x[..., 11] < 0
+    facing = np.abs(np.pi * x[..., 12]) < fast_reflex.FACE_OK
+    total = max(m.sum(), 1)
+    close = np.abs(out - y).max(-1) < 0.1
+    (moves, to_teacher), (stands, to_pupil) = steps(y, x), steps(out, x)
+    still = (stands < 0.02) & (moves > 0.05)
+    for lo, hi in zip(DOCK, DOCK[1:]):
+        for label, where in (("ahead", ~behind), ("behind", behind)):
+            w = near & (dist >= lo) & (dist < hi) & where
+            n = max(w.sum(), 1)
+            print(f"  {name:<14} plate {label:<6} {lo:.2f}-{hi:.2f} m {w.sum() / total:7.3%} of decisions, facing "
+                  f"{(facing & w).sum() / n:.3f}: within 0.1 {(close & w).sum() / n:.3f}, towards it teacher "
+                  f"{to_teacher[w].sum() / n:+.3f} m pupil {to_pupil[w].sum() / n:+.3f} m, lies down teacher "
+                  f"{((y[..., 3] > 0) & w).sum() / n:.3f} pupil {((out[..., 3] > 0) & w).sum() / n:.3f}, stands "
+                  f"where the teacher moves {(still & w).sum() / n:.3f}", flush=True)
 
 
 def spells(flag):
@@ -180,6 +223,8 @@ def main():
     p.add_argument("--events", action="store_true", help="also count the lying down and getting up as events")
     p.add_argument("--robust", type=float, help="the share of robust episodes instead of the run's: 0 the nominal "
                                                 "world alone, 1 the robust one alone")
+    p.add_argument("--dock", action="store_true", help="also split the awake decisions near the plate by its distance "
+                                                       "and whether it is ahead or behind")
     a = p.parse_args()
     torch.set_num_threads(a.threads)
     import numba
@@ -215,6 +260,8 @@ def main():
             x, _, y, m = distil.episodes(model, params, rules, seeds, share, args, np.random.default_rng(a.seed))
             out = commands(params, x, inputs, args.hidden, 3 + args.sleep)
             report(name, x, y, m, out, at_sleep)
+            if a.dock:
+                dock(name, x, y, m, out, at_sleep)
             if a.events:
                 wait = fast_reflex.NEVER if getattr(args, "teach_wait", None) is None else args.teach_wait
                 show(name, events(x, y, m, out, at_sleep, share == 1.0, wait), len(m))
