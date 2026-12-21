@@ -1,21 +1,25 @@
 #!/bin/bash
 # One run, as a pueue task (pc/submit.sh queues it):
 #
-#     pc/job.sh [-o FILE] [-t THREADS] [KEY=VALUE...] ARGS
+#     pc/job.sh [-o FILE] [-t THREADS] [-m GB] [KEY=VALUE...] ARGS
 #
 # ARGS starting with spider. are that module and its args, any other ARGS spider.evolve --gpu with those args; the
 # leading KEY=VALUE args (SPIDER_FLAT=worlds/train-*.json) are the run's environment. It waits till the run's threads
-# (THREADS if given, else what its args say) fit the machine (pc/gate.py), then runs it niced from the repo, so the
-# machine stays usable, its output into FILE (from the repo) or into the log (pueue log <id>) with the libraries'
-# noise filtered out. A run started again resumes from its last generation.
+# and memory (THREADS and GB at its peak if given, else what its args say) fit the machine (pc/gate.py), then runs it
+# niced from the repo, so the machine stays usable, its output into FILE (from the repo) or into the log (pueue log
+# <id>) with the libraries' noise filtered out. A run started again resumes from its last generation.
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
-out= threads=
-while [[ "$1" == -[ot] ]]; do
-  if [[ "$1" == -o ]]; then out=$2; else threads=$2; fi
+out= threads= memory=
+while [[ "$1" == -[otm] ]]; do
+  case "$1" in
+    -o) out=$2 ;;
+    -t) threads=$2 ;;
+    -m) memory=$2 ;;
+  esac
   shift 2
 done
 trap 'rm -f ~/.spider-gate/$$.*' EXIT
-python3 pc/gate.py wait $$ ${threads:+-t "$threads"} -- "$@" || exit 1
+python3 pc/gate.py wait $$ ${threads:+-t "$threads"} ${memory:+-m "$memory"} -- "$@" || exit 1
 while [[ "$1" == *=* ]]; do export "$1"; shift; done
 if [[ "$1" == spider.* ]]; then command=("$@"); else command=(spider.evolve --gpu "$@"); fi
 echo "=== $(date) $(hostname) $(git rev-parse --short HEAD): ${command[*]}"

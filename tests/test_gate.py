@@ -1,5 +1,6 @@
-"""pc/gate.py, the thread budget the runs wait on: python -m pytest tests/test_gate.py (seconds). Each test is a machine
-of 3 threads with a home of its own, and sees only its own processes, not the machine's runs (SPIDER_GATE_UNDER)."""
+"""pc/gate.py, the thread and memory budgets the runs wait on: python -m pytest tests/test_gate.py (seconds). Each test
+is a machine of 3 threads with a home of its own, and sees only its own processes, not the machine's runs
+(SPIDER_GATE_UNDER)."""
 import os
 import signal
 import subprocess
@@ -49,9 +50,10 @@ def stop(process):
     process.wait()
 
 
-def run(start, threads):
-    """A pc/job.sh: waits at the gate, then holds its threads."""
-    return start(f'"{sys.executable}" pc/gate.py wait $$ -t {threads} -- spider.planner2d evolve && sleep 600')
+def run(start, threads, memory=None, then="sleep 600"):
+    """A pc/job.sh: waits at the gate, then holds its threads (and memory, GB at its peak) while it does then."""
+    peak = "" if memory is None else f" -m {memory}"
+    return start(f'"{sys.executable}" pc/gate.py wait $$ -t {threads}{peak} -- spider.planner2d evolve && {then}')
 
 
 def until(condition, seconds=10.0):
@@ -80,7 +82,7 @@ def test_spider_processes_run_past_the_gate_count(machine):
     start, gate_dir = machine
     # As pueue starts a task: a shell around python -m spider.*, counted once.
     other = start(f'"{sys.executable}" -c "import time; time.sleep(600)" -m spider.planner2d score x --threads 2; true')
-    until(lambda: any(parent == other.pid and gate.spider(args) for parent, _, args in gate.processes().values()))
+    until(lambda: any(parent == other.pid and gate.spider(args) for parent, _, args, _ in gate.processes().values()))
     small = run(start, 1)
     until(lambda: (gate_dir / f"{small.pid}.run").exists())
     big = run(start, 2)
@@ -95,6 +97,33 @@ def test_idle_spider_processes_take_no_threads(machine):
     start, gate_dir = machine
     # population_mean --at waits hours for a generation: once it held a thread and kept a score out.
     other = start(f'"{sys.executable}" -c "import time; time.sleep(600)" -m spider.population_mean run out --at 9; true')
-    until(lambda: any(parent == other.pid and gate.spider(args) for parent, _, args in gate.processes().values()))
+    until(lambda: any(parent == other.pid and gate.spider(args) for parent, _, args, _ in gate.processes().values()))
     big = run(start, 3)
     until(lambda: (gate_dir / f"{big.pid}.run").exists())
+
+
+def test_runs_wait_for_memory_as_for_threads(machine):
+    start, gate_dir = machine
+    (gate_dir.parent / ".spider-memory").write_text("10")
+    first = run(start, 1, memory=6)
+    until(lambda: (gate_dir / f"{first.pid}.run").exists())
+    second = run(start, 1, memory=6)
+    until(lambda: (gate_dir / f"{second.pid}.wait").exists())
+    time.sleep(0.5)
+    assert not (gate_dir / f"{second.pid}.run").exists(), "its thread fits, but not its memory"
+    stop(first)
+    until(lambda: (gate_dir / f"{second.pid}.run").exists())
+
+
+def test_a_run_holding_more_than_its_peak_counts_what_it_holds(machine):
+    start, gate_dir = machine
+    (gate_dir.parent / ".spider-memory").write_text("0.5")
+    holder = f'"{sys.executable}" -c "import time; x = b\'x\' * 400_000_000; time.sleep(600)"'
+    first = run(start, 1, memory=0.1, then=holder)
+    until(lambda: gate.held(gate.processes(), first.pid) > 0.35)
+    second = run(start, 1, memory=0.2)
+    until(lambda: (gate_dir / f"{second.pid}.wait").exists())
+    time.sleep(0.5)
+    assert not (gate_dir / f"{second.pid}.run").exists(), "0.1 GB said, but it holds 0.37"
+    stop(first)
+    until(lambda: (gate_dir / f"{second.pid}.run").exists())

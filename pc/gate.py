@@ -1,18 +1,22 @@
-"""The machine's thread budget, which pc/job.sh waits on before its run starts (issue #47). The queue's slots (pueue
-parallel) bound how many runs go at once, not how many threads they take, so they let a machine take more threads than
-it has cores: on 14.12 pc2's evolutions slowed tenfold beside 65 scores.
+"""The machine's thread and memory budgets, which pc/job.sh waits on before its run starts (issue #47). The queue's
+slots (pueue parallel) bound how many runs go at once, not how many threads they take or how much memory they hold, so
+they let a machine take more threads than it has cores (on 14.12 pc2's evolutions slowed tenfold beside 65 scores) and
+more memory than it has (spider.deaths runs of up to 10 GB each ran the Mac out of it).
 
-    python3 pc/gate.py wait PID [-t THREADS] -- ARGS   pc/job.sh (PID its own, ARGS its run's): returns when it may go
-    python3 pc/gate.py need [-t THREADS] -- ARGS       pc/submit.sh: the threads the run takes
-    python3 pc/gate.py status                          pc/status.sh: the threads busy and the runs waiting
+    python3 pc/gate.py wait PID [-t THREADS] [-m GB] -- ARGS   pc/job.sh (PID its own, ARGS its run's): when it may go
+    python3 pc/gate.py need [-t THREADS] [-m GB] -- ARGS       pc/submit.sh: the threads and memory the run takes
+    python3 pc/gate.py status                                  pc/status.sh: threads busy, memory held, runs waiting
 
-The budget is the number in ~/.spider-threads if there is one, else the machine's physical cores (pc2 64, pc1 8, the
-Mac 14). Busy are the threads of the runs let in, each until its pc/job.sh ends, and those of every other python -m
-spider.* process (queued past pc/job.sh or started in a shell). A run takes THREADS if given, else what its args say:
-its --threads (times its --processes), its --workers or its module's default (DEFAULT). Runs are let in in the order
-they came, so small ones do not pass a big one and starve it; one bigger than the budget runs alone. A run is a file in
-~/.spider-gate named by its pc/job.sh's pid (.wait, then .run), changed under a lock; a file whose pc/job.sh has ended
-(killed with it) is dropped."""
+The thread budget is the number in ~/.spider-threads if there is one, else the machine's physical cores (pc2 64, pc1 8,
+the Mac 14); the memory budget, in GB, the number in ~/.spider-memory, else 3/4 of the machine's memory (pc2 94, pc1 23,
+the Mac 27; the rest for the system and what else runs there). Busy are the threads of the runs let in, each until its
+pc/job.sh ends, and those of every other python -m spider.* process (queued past pc/job.sh or started in a shell). A
+run takes THREADS if given, else what its args say: its --threads (times its --processes), its --workers or its
+module's default (DEFAULT). Held is the memory of the same runs and processes: what each holds now (resident, with every
+process under it) or what it will at its peak if more, GB if given, else its module's (MEMORY). Runs are let in in the
+order they came when both their threads and their memory fit, so small ones do not pass a big one and starve it; one
+bigger than a budget runs alone. A run is a file in ~/.spider-gate named by its pc/job.sh's pid (.wait, then .run),
+changed under a lock; a file whose pc/job.sh has ended (killed with it) is dropped."""
 import fcntl
 import json
 import os
@@ -33,6 +37,12 @@ DEFAULT = {"spider.planner2d evolve": 4, "spider.planner2d": 0, "spider.distil":
            "spider.body3d": 4, "spider.senses_used": 4}
 # Modules that take no thread to speak of, not counted: population_mean --at waits hours for a generation.
 IDLE = {"spider.population_mean"}
+# The memory in GB a module's run holds at its peak when it does not say (-m), for the big ones; the others count by
+# what they hold. Measured on 21.12: spider.deaths' 64 episodes of 6 hours in a flat 5 GB 20 min in (pc2), still
+# growing; spider.distil's 8 rounds 2 GB in round 1 and 3 GB in round 4 on pc2, 6.4 GB in round 4 on the Mac.
+MEMORY = {"spider.deaths": 8, "spider.distil": 8}
+# The machine's memory the runs may hold when ~/.spider-memory does not say.
+SHARE = 0.75
 
 
 def budget():
@@ -53,6 +63,19 @@ def budget():
             if len(core) == 2:
                 cores.add((core["physical id"], core["core id"]))
     return len(cores) or os.cpu_count()
+
+
+def room():
+    """The memory in GB the machine's runs may hold at once: ~/.spider-memory, else SHARE of the machine's."""
+    own = Path.home() / ".spider-memory"
+    if own.exists():
+        return float(own.read_text())
+    if sys.platform == "darwin":
+        total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+    else:
+        total = 1024 * next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                            if line.startswith("MemTotal:"))
+    return SHARE * total / 2 ** 30
 
 
 def job(args):
@@ -79,16 +102,37 @@ def need(command):
     return threads * flags.get("--processes", 1)
 
 
+def peak(command):
+    """The memory in GB a command (a module and its args) holds at its peak, 0 for not known."""
+    return MEMORY.get(" ".join(command[:2]), MEMORY.get(command[0], 0))
+
+
 def processes():
-    """Every process: its pid -> (its parent's pid, its start, its args)."""
-    out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,lstart=,args="], capture_output=True, text=True,
+    """Every process: its pid -> (its parent's pid, its start, its args, its resident memory in GB)."""
+    out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,rss=,lstart=,args="], capture_output=True, text=True,
                          check=True, env=dict(os.environ, LC_ALL="C")).stdout
     table = {}
     for line in out.splitlines():
-        fields = line.split(None, 7)
-        if len(fields) == 8:
-            table[int(fields[0])] = int(fields[1]), " ".join(fields[2:7]), fields[7].split()
+        fields = line.split(None, 8)
+        if len(fields) == 9 and fields[2].isdigit():
+            table[int(fields[0])] = int(fields[1]), " ".join(fields[3:8]), fields[8].split(), int(fields[2]) / 2 ** 20
     return table
+
+
+def held(table, pid):
+    """The resident memory in GB of a process and every process under it."""
+    below = {}
+    for child, (parent, *_) in table.items():
+        if child != parent:
+            below.setdefault(parent, []).append(child)
+    total, todo, seen = 0.0, [pid], set()
+    while todo:
+        one = todo.pop()
+        if one in table and one not in seen:
+            seen.add(one)
+            total += table[one][3]
+            todo.extend(below.get(one, ()))
+    return total
 
 
 def spider(args):
@@ -109,19 +153,21 @@ def ancestors(table, pid):
 
 
 def outside(table, known, whole):
-    """The threads of the python -m spider.* processes not under the runs the gate knows (known: their pids), each read
-    from its args, but one under another counted in it (a pool's workers); whole: every core's."""
-    threads = 0
-    for pid, (_, _, args) in table.items():
+    """The threads and memory (GB) of the python -m spider.* processes not under the runs the gate knows (known: their
+    pids), each's threads read from its args, its memory what it holds or its module's peak if more, but one under
+    another counted in it (a pool's workers); whole: every core's."""
+    threads, memory = 0, 0.0
+    for pid, (_, _, args, _) in table.items():
         command = spider(args)
-        if command is None or command[0] in IDLE:
+        if command is None:
             continue
         above = ancestors(table, pid)
         if known.intersection(above) or any(spider(table[p][2]) for p in above if p in table):
             continue
         if not UNDER or UNDER in above:
-            threads += need(command) or whole
-    return threads
+            threads += 0 if command[0] in IDLE else need(command) or whole
+            memory += max(peak(command), held(table, pid))
+    return threads, memory
 
 
 def runs(table, clean=False):
@@ -144,11 +190,15 @@ def runs(table, clean=False):
 
 
 def look(clean=False):
-    """The processes, the budget, the runs the gate knows, the threads of those let in and of the processes outside."""
+    """The processes, the thread budget, the runs the gate knows, the threads busy and the memory held (GB) by those
+    let in and the processes outside, the threads outside and the memory budget (GB)."""
     table, whole = processes(), budget()
     known = runs(table, clean)
-    let_in = sum(r["threads"] or whole for r in known if r["kind"] == "run")
-    return table, whole, known, let_in, outside(table, {r["pid"] for r in known}, whole)
+    let_in = [r for r in known if r["kind"] == "run"]
+    threads, memory = outside(table, {r["pid"] for r in known}, whole)
+    busy = threads + sum(r["threads"] or whole for r in let_in)
+    holds = memory + sum(max(r.get("memory", 0), held(table, r["pid"])) for r in let_in)
+    return table, whole, known, busy, holds, threads, room()
 
 
 def save(path, record):
@@ -158,11 +208,13 @@ def save(path, record):
     part.replace(path)
 
 
-def wait(pid, args, threads):
-    """Returns when the run of pc/job.sh pid (its args) may start: the runs before it let in and its threads fitting."""
+def wait(pid, args, threads, memory=None):
+    """Returns when the run of pc/job.sh pid (its args) may start: the runs before it let in and its threads and memory
+    (GB) fitting."""
     GATE.mkdir(exist_ok=True)
     mine = GATE / f"{pid}.wait"
-    record = {"ticket": time.time_ns(), "threads": threads or need(job(args)), "args": " ".join(args)}
+    record = {"ticket": time.time_ns(), "threads": threads or need(job(args)),
+              "memory": peak(job(args)) if memory is None else memory, "args": " ".join(args)}
     said, since = False, time.time()
     while True:
         with open(GATE / "lock", "w") as lock:
@@ -170,18 +222,19 @@ def wait(pid, args, threads):
             if "start" not in record:
                 record["start"] = processes().get(pid, (None, None))[1]
                 save(mine, record)
-            table, whole, known, let_in, others = look(clean=True)
+            table, whole, known, busy, holds, _, memory = look(clean=True)
             if pid not in [r["pid"] for r in known]:
                 sys.exit(f"gate: pc/job.sh {pid} has ended")
             ahead = [r for r in known if r["kind"] == "wait" and (r["ticket"], r["pid"]) < (record["ticket"], pid)]
-            busy, takes = let_in + others, record["threads"] or whole
-            if not ahead and (busy == 0 or busy + takes <= whole):
+            takes = record["threads"] or whole
+            if not ahead and (busy == 0 or (busy + takes <= whole and holds + record["memory"] <= memory)):
                 save(GATE / f"{pid}.run", record)
                 mine.unlink()
                 break
         if not said:
             before = counted(len(ahead), "run")
-            print(f"=== waiting for {counted(takes, 'thread')}: {busy} of {whole} busy, {before} ahead", flush=True)
+            print(f"=== waiting for {counted(takes, 'thread')} and {record['memory']:g} GB: {busy} of {whole} threads"
+                  f" busy, {holds:.0f} of {memory:.0f} GB held, {before} ahead", flush=True)
             said = True
         time.sleep(POLL)
     if said:
@@ -193,11 +246,12 @@ def counted(number, thing):
 
 
 def status():
-    """The line pc/status.sh prints (the threads busy, those outside the gate, the runs waiting), the waiting runs."""
-    _, whole, known, let_in, others = look()
+    """The line pc/status.sh prints (the threads busy, those outside the gate, the memory held, the runs waiting), the
+    waiting runs."""
+    _, whole, known, busy, holds, others, memory = look()
     waiting = [r for r in known if r["kind"] == "wait"]
-    busy = let_in + others
-    line = f"threads: {busy} of {whole} busy ({others} outside the gate), {counted(len(waiting), 'run')} waiting"
+    line = (f"threads: {busy} of {whole} busy ({others} outside the gate), memory: {holds:.0f} of {memory:.0f} GB held,"
+            f" {counted(len(waiting), 'run')} waiting")
     return line + (f" for {sum(r['threads'] or whole for r in waiting)}" if waiting else ""), waiting
 
 
@@ -209,16 +263,21 @@ def main(argv):
     if action not in ("wait", "need"):
         sys.exit(__doc__)
     pid = int(rest.pop(0)) if action == "wait" else None
-    threads = None
-    if rest[:1] == ["-t"]:
-        threads, rest = int(rest[1]), rest[2:]
+    threads = memory = None
+    while rest[:1] in (["-t"], ["-m"]):
+        if rest[0] == "-t":
+            threads = int(rest[1])
+        else:
+            memory = float(rest[1])
+        rest = rest[2:]
     if rest[:1] == ["--"]:
         rest = rest[1:]
     if action == "wait":
-        wait(pid, rest, threads)
+        wait(pid, rest, threads, memory)
     else:
         threads = threads or need(job(rest))
-        print(counted(threads, "thread") if threads else "every core")
+        memory = peak(job(rest)) if memory is None else memory
+        print((counted(threads, "thread") if threads else "every core") + (f", {memory:g} GB" if memory else ""))
 
 
 if __name__ == "__main__":
