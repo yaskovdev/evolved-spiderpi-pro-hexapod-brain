@@ -3,10 +3,10 @@ Checks the wiki's clone (one Markdown file per page) for what GitHub would show 
 512,000 bytes, which is all it shows of one, and a link to a page or a heading (Page#anchor) that is not there, as
 when an experiment's heading gains its verdict. With --issues, also the links to the wiki in the repository's issues,
 pull requests and their comments (gh). The lines not pushed yet (git diff against --since, the working tree included)
-are checked for how they lie too: none longer than 120 characters but an image's or a table's row (neither wraps), and
-no wrapped line that GitHub would show as a list item, a quote or a heading (a paragraph's line starting with "- " or
-"1. ", or any starting with "+ ", "> " or "# "). `python -m spider.wiki_check WIKI [--issues] [--since COMMIT]` exits 1
-on a problem.
+are checked for how they lie too: none longer than 120 characters but an image's or a table's row or a line of one
+word, such as a link with a long anchor (none of them wraps), and no wrapped line that GitHub would show as a list
+item, a quote or a heading (a paragraph's line starting with "- " or "1. ", or any starting with "+ ", "> " or "# ").
+`python -m spider.wiki_check WIKI [--issues] [--since COMMIT]` exits 1 on a problem.
 """
 import argparse
 import json
@@ -119,8 +119,9 @@ def new_lines(wiki, since):
 
 def layout(md, numbers=None):
     """(line number, problem) of the page's lines (numbers: only those; None: all) that GitHub would not show as lines
-    of the paragraph or list item they wrap: longer than WIDTH characters (an image's or a table's row may be: neither
-    wraps), or a wrapped line that starts a list item (in a paragraph), a quote or a heading."""
+    of the paragraph or list item they wrap: longer than WIDTH characters (an image's or a table's row or a line of one
+    word may be: none of them wraps), or a wrapped line that starts a list item (in a paragraph), a quote or a
+    heading."""
     previous, in_list = (0, ""), False
     for n, line in outside_fences(md):
         text = line.lstrip()
@@ -129,7 +130,7 @@ def layout(md, numbers=None):
             # A block indented under a list's item (a table, a paragraph after a blank line) is still in its list.
             in_list = bool(ITEM.match(text)) or in_list and line.startswith("  ")
         if text and (numbers is None or n in numbers):
-            if len(line) > WIDTH and not text.startswith(("![", "|")):
+            if len(line) > WIDTH and not text.startswith(("![", "|")) and " " in text.rstrip():
                 yield n, f"{len(line)} characters, more than {WIDTH}"
             if follows and (INTERRUPT.match(line) or (ITEM.match(text) and not in_list)):
                 yield n, f"a wrapped line starting with {text.split()[0]!r} shows as a list item, a quote or a heading"

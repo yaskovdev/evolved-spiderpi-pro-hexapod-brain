@@ -80,11 +80,12 @@ The README is the shop window: what the project is, the highlights with their pi
 it. Details and every experiment with its numbers go to the wiki (clone
 `https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain.wiki.git`, one Markdown file per page, `Home.md` lists
 them); a result worth showing also gets a line in the README's highlights. GitHub shows only the first 512,000 bytes of
-a wiki page: when Experiments nears that, move its oldest 50 to a page of their own (as `Experiments-51-to-100`) and
-repoint the links. Before pushing the wiki, `python -m spider.wiki_check WIKI --issues` finds a page near that, a link
-that no longer resolves (as when a heading gains its verdict) and, among the lines not pushed yet, one longer than 120
-characters (but an image's or a table's row) or a wrapped line that GitHub would show as a list item, a quote or a
-heading. Anything worth coming back to becomes an issue (labels `experiment`, `hardware`, `walking-skeleton`).
+a wiki page: when Experiments nears that, move its oldest 50 to a page of their own (as `Experiments-51-to-100`; two of
+25, as `Experiments-126-to-150`, when 50 would near it too) and repoint the links, the issues' comments' too. Before
+pushing the wiki, `python -m spider.wiki_check WIKI --issues` finds a page near that, a link that no longer resolves (as
+when a heading gains its verdict) and, among the lines not pushed yet, one longer than 120 characters (but an image's or
+a table's row or a line of one word, as a long link) or a wrapped line that GitHub would show as a list item, a quote or
+a heading. Anything worth coming back to becomes an issue (labels `experiment`, `hardware`, `walking-skeleton`).
 
 ## Time on the robot
 
