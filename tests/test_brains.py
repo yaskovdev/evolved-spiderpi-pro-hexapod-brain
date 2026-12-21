@@ -557,6 +557,39 @@ def test_occlude_wall_looks_through_the_wall_before_it_looks_only_over_what_the_
     assert free[c + 6:c + 11, c].all() and not free[c + 11:].any()
 
 
+def test_camera_margin_keeps_the_free_floor_short_of_a_reading_too_far():
+    # Issue 57: the camera's readings too far (a place read 17 % far or more, one in five; a wall past MEASURED_SURE
+    # missed, read as none at WALL_REACH) took the floor free past the wall, and the way got out of the flat through
+    # it. A ray along a row of cells: with a margin of 0.35 the floor is free only to a cell short of the reading over
+    # 1.35, the reading's own cell still occupied, and a reading of none frees nothing as far as a wall the camera can
+    # miss (cell c + 15 on). Such a ray looks only as far, so the unlooked floor beyond borders the floor held free
+    # (with --frontier-free the frontier must).
+    from spider.fast_reflex import BLOCKS, CAMERA_STEPS, CELL, EXTENT, GRID, OCCUPIED, camera_ray, look
+    from spider.forage2d import MEASURED_SURE, WALL_REACH
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    ex = at(c) + 0.02
+
+    def ray(reading, margin):
+        g = np.zeros((GRID, GRID))
+        touched = np.empty(CAMERA_STEPS + 1, np.int64)
+        count = camera_ray(g.ravel(), ex, at(c), 0.0, reading, margin, touched, 0)
+        assert set(touched[:count]) == set(np.flatnonzero(g))
+        return g[:, c]
+
+    plain, doubted = ray(1.0, 0.0), ray(1.0, 0.35)
+    assert (plain[c:c + 10] < 0).all() and plain[c + 10] == OCCUPIED
+    assert (doubted[c:c + 7] < 0).all() and not doubted[c + 7:c + 10].any() and doubted[c + 10] == OCCUPIED
+    assert at(c + 15) - CELL / 2 - ex <= MEASURED_SURE
+    missed, doubted = ray(WALL_REACH, 0.0), ray(WALL_REACH, 0.35)
+    assert (missed[c:c + 20] < 0).all() and not missed[c + 20:].any()
+    assert (doubted[c:c + 15] < 0).all() and not doubted[c + 15:].any()
+    seen = np.zeros(GRID * GRID)
+    look(np.zeros(GRID * GRID), seen, np.zeros(BLOCKS * BLOCKS), ex, at(c), 0.0, True, 0, False, 0,
+         np.full(7, WALL_REACH / 1.35 - CELL))
+    assert np.array_equal(seen.reshape(GRID, GRID)[c:, c] > 0, doubted[c:] < 0)
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

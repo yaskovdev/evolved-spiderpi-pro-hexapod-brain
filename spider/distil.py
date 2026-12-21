@@ -68,7 +68,8 @@ def episodes(model, params, rules, seeds, share, args, rng):
                            charged=bool(getattr(args, "sense_charged", False)),
                            depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                            known=bool(getattr(args, "occlude_known", False)),
-                           through=float(getattr(args, "occlude_wall", 0.0) or 0.0))
+                           through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
+                           camera_margin=float(getattr(args, "camera_margin", 0.0) or 0.0))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -234,6 +235,9 @@ def main():
                    help="with --occlude-known: past the first obstacle the look first goes on over any cells for this "
                         "many metres (the digest teacher's and the pupil's, recorded for its scores; planner2d "
                         "evolve's)")
+    p.add_argument("--camera-margin", type=float,
+                   help="the map takes the floor free along a camera ray only up to a cell short of its reading over "
+                        "1 + this (the digest teacher's and the pupil's, recorded for its scores; planner2d evolve's)")
     p.add_argument("--camera-walls", action="store_true", default=None,
                    help="the camera also gives how far the walls are across its field, put in the map (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")

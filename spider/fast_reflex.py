@@ -111,6 +111,32 @@ def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
 
 
 @njit(cache=True)
+def camera_ray(g, ex, ey, a, reading, margin, touched, t_count):
+    """The camera as a range finder (forage2d.wall_ranges, experiment 77) along its ray from (ex, ey) at the angle a in
+    one robot's map g, like the sonar's: free up to a cell short of the reading, occupied at it (at
+    forage2d.WALL_REACH, none: free only). With a margin, free only up to a cell short of the reading over 1 + margin:
+    a reading may be that much too far (forage2d.MEASURED_PLACE; past MEASURED_SURE a wall missed reads WALL_REACH),
+    and the floor held free past a wall lets the way out of the flat through it (experiment 141, issue 57). Returns
+    t_count with the cells it marked put in touched."""
+    free_to = reading / (1.0 + margin) - CELL
+    for q in range(CAMERA_STEPS):
+        d = q * (CELL / 2)
+        if d < free_to:
+            k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
+            if inside:
+                g[k] += FREE
+                touched[t_count] = k
+                t_count += 1
+    if reading < forage2d.WALL_REACH - 0.01:
+        k, inside = cell(ex + reading * math.cos(a), ey + reading * math.sin(a))
+        if inside:
+            g[k] += OCCUPIED
+            touched[t_count] = k
+            t_count += 1
+    return t_count
+
+
+@njit(cache=True)
 def clear(g, x0, y0, x1, y1, r):
     """Whether the straight line between two points crosses no obstacle grown by r cells."""
     steps = int(math.ceil(math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / (CELL / 2))) + 1
@@ -266,7 +292,7 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
 
 
 @njit(cache=True)
-def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0):
+def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, limits=None):
     """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to REACH, mark the
     cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
     map g holds as an obstacle, else it passes walls into the next room; with depth too, it goes on depth steps
@@ -278,12 +304,17 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0):
     bordered the floor held free, and a room behind a doorway, with its plates, went unexplored (experiment 140).
     With through too (--occlude-wall), it first goes on over any cells for through steps past that cell (a wall's
     thickness): known alone stopped at the first unknown cell in the outer wall or just past it, so the blocks on the
-    wall stayed frontier, reached over the floor the camera's readings too far had mapped behind it (experiment 141)."""
+    wall stayed frontier, reached over the floor the camera's readings too far had mapped behind it (experiment 141).
+    With limits (m, one for each ray), a ray goes no farther than its own: with --camera-margin a ray that reads no wall
+    looks only as far as the map takes the floor free along it (camera_ray), else the unlooked floor beyond would not
+    border the floor held free, and with --frontier-free no frontier could be reached (issue 57)."""
     for ray in range(7):
         a = hd - FIELD + ray * (2 * FIELD / 6)
         stop, sure = -1, -1
         for q in range(CAMERA_STEPS):
             d = q * (CELL / 2)
+            if limits is not None and d >= limits[ray]:
+                break
             k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
             if inside and looked[k] == 0:
                 looked[k] = 1.0
@@ -620,7 +651,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 grid[r, k] += OCCUPIED
                 touched[t_count] = k
                 t_count += 1
-        # The camera as a range finder (forage2d.wall_ranges, experiment 77): like the sonar's, along each of its rays.
+        # The camera as a range finder (camera_ray), along each of its rays; flags[21]: --camera-margin, in thousandths.
         ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
         for ray in range(walls.shape[1]):
             a = hd - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
@@ -629,20 +660,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if flags[4] == 1 and walls.shape[1] == forage2d.WALL_RAYS \
                     and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
                 continue
-            for q in range(CAMERA_STEPS):
-                d = q * (CELL / 2)
-                if d < walls[r, ray] - CELL:
-                    k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
-                    if inside:
-                        grid[r, k] += FREE
-                        touched[t_count] = k
-                        t_count += 1
-            if walls[r, ray] < forage2d.WALL_REACH - 0.01:
-                k, inside = cell(ex + walls[r, ray] * math.cos(a), ey + walls[r, ray] * math.sin(a))
-                if inside:
-                    grid[r, k] += OCCUPIED
-                    touched[t_count] = k
-                    t_count += 1
+            t_count = camera_ray(grid[r], ex, ey, a, walls[r, ray], flags[21] / 1000, touched, t_count)
         # Where it stands is free.
         for ax, ay in ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
             k, inside = cell(px + ax * (RADIUS - CELL), py + ay * (RADIUS - CELL))
@@ -738,8 +756,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2; flags[19]: --occlude-known;
-            # flags[20]: --occlude-wall, in steps of CELL / 2.
-            look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1, flags[20])
+            # flags[20]: --occlude-wall, in steps of CELL / 2. With flags[21] (--camera-margin) a camera ray that reads
+            # no wall looks only as far as camera_ray takes the floor free along it.
+            if flags[21] > 0 and walls.shape[1] == 7:
+                limits = np.full(7, np.inf)
+                for ray in range(7):
+                    if walls[r, ray] >= forage2d.WALL_REACH - 0.01:
+                        limits[ray] = walls[r, ray] / (1 + flags[21] / 1000) - CELL
+                look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1, flags[20],
+                     limits)
+            else:
+                look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1, flags[20])
             # With flags[12] (--frontier-turn) a block's distance counts flags[12] thousandths of a metre more a
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
@@ -920,7 +947,7 @@ class FastReflex:
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                 through=0.0):
+                 through=0.0, camera_margin=0.0):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -958,7 +985,10 @@ class FastReflex:
         --occlude-depth; experiment 139; 0: it stops there). known: with depth, past that cell the look goes on only
         over cells the map knows, to the first it knows nothing of (see look; planner2d's --occlude-known). through:
         with known, how far (m, at most depth) past that cell the look first goes on over any cells, a wall's
-        thickness (see look; planner2d's --occlude-wall; experiment 142; 0: none)."""
+        thickness (see look; planner2d's --occlude-wall; experiment 142; 0: none). camera_margin: the camera's
+        reading over 1 + this is as far as the map takes the floor free along its ray (see camera_ray; planner2d's
+        --camera-margin; issue 57; 0: up to a cell short of the reading), and a ray that reads no wall looks only that
+        far (see look)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -973,6 +1003,8 @@ class FastReflex:
         if through < 0 or (through > 0 and (not known or through > depth)):
             raise ValueError(f"the look through a wall (--occlude-wall) is the look past it over the cells the map "
                              f"knows (--occlude-known), at least 0 and at most its depth, not {through}")
+        if camera_margin < 0:
+            raise ValueError(f"the camera's margin (--camera-margin) is at least 0, not {camera_margin}")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -1015,7 +1047,7 @@ class FastReflex:
                                int(margin), int(unknown), 0 if explore is None else round(1000 * explore),
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
                                int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known),
-                               round(through / (CELL / 2))], np.int64)
+                               round(through / (CELL / 2)), round(1000 * camera_margin)], np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
         self.noise = np.zeros((n, 3 + self.sleep))

@@ -721,14 +721,15 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        free=bool(getattr(args, "frontier_free", False)),
                        depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                        known=bool(getattr(args, "occlude_known", False)),
-                       through=float(getattr(args, "occlude_wall", 0.0) or 0.0))
+                       through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
+                       camera_margin=float(getattr(args, "camera_margin", 0.0) or 0.0))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
                 walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=None, unknown=1, explore=None,
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                through=0.0):
+                through=0.0, camera_margin=0.0):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -764,7 +765,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     only the compiled one, and not the hand-written baseline's, which has no frontier). known: with depth, past that
     cell the look goes on only over cells the map knows, to the first it knows nothing of (fast_reflex.look;
     experiment 140; only the compiled one). through: with known, how far (m) past that cell the look first goes on
-    over any cells, a wall's thickness (fast_reflex.look; experiment 142; only the compiled one)."""
+    over any cells, a wall's thickness (fast_reflex.look; experiment 142; only the compiled one). camera_margin: the
+    camera's reading over 1 + this is as far as its map takes the floor free, and a ray that reads no wall looks only
+    that far (fast_reflex.camera_ray, fast_reflex.look; issue 57; only the compiled one, like the camera's walls)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free}
     if margin is not None:
         way["margin"] = margin
@@ -773,21 +776,22 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if np.shape(params)[1] == RULES:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hand=True, cone=cone, walls=walls, wall=wall,
-                          dark_after=dark_after, emptied=emptied, clean=clean, keep_relight=keep_relight, **way)
+                          dark_after=dark_after, emptied=emptied, clean=clean, keep_relight=keep_relight,
+                          camera_margin=camera_margin, **way)
     if teach:
         from spider.fast_reflex import FastReflex
         return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, tutor=True, cone=cone,
                           walls=walls, wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=explore,
                           until=until, fed=fed, fed_until=fed_until, wait=wait, dark_fed=dark_fed,
                           keep_relight=keep_relight, charged=charged, hold=hold, depth=depth, known=known,
-                          through=through, **way)
+                          through=through, camera_margin=camera_margin, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
             return FastReflex(model, params, copies, life, hidden=hidden, occlude=occlude, cone=cone, walls=walls,
                               wall=wall, dark_after=dark_after, emptied=emptied, clean=clean, explore=dark,
                               dark_fed=dark_fed, keep_relight=keep_relight, charged=charged, depth=depth, known=known,
-                              through=through, **way)
+                              through=through, camera_margin=camera_margin, **way)
         except ImportError:
             pass
     if dark is not None or dark_fed is not None:
@@ -832,6 +836,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if depth or known or through:
         raise NotImplementedError("the look's depth past a wall (--occlude-depth, --occlude-known, --occlude-wall) "
                                   "is only the compiled reflex's (spider/fast_reflex.py)")
+    if camera_margin:
+        raise NotImplementedError("the camera's margin (--camera-margin) is only the compiled reflex's "
+                                  "(spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
 
@@ -981,7 +988,7 @@ def evolve(args):
                              ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                              ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
                              ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
-                             ("occlude_known", False), ("occlude_wall", 0.0)):
+                             ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1116,7 +1123,7 @@ def settings(brain, args):
                          ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                          ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
                          ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
-                         ("occlude_known", False), ("occlude_wall", 0.0)):
+                         ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1444,6 +1451,11 @@ def main():
                    help="with --occlude-known: past the first cell its map holds as an obstacle the look first goes "
                         "on over any cells for this many metres (a wall's thickness, at most --occlude-depth), so the "
                         "outer wall's blocks are looked at (experiment 142; default 0: none)")
+    e.add_argument("--camera-margin", type=float, default=0.0,
+                   help="the map takes the floor free along a camera ray only up to a cell short of its reading over "
+                        "1 + this, and a ray that reads no wall looks only that far: a reading may be that much too "
+                        "far, or miss a far wall (--camera-measured), and floor held free past a wall lets the way out "
+                        "of the flat (issue 57; default 0: up to a cell short of the reading)")
     e.add_argument("--sonar-cone", action="store_true",
                    help="reflex (and oracle-sonar-map): its map takes the sonar's echo across the sonar's cone, not "
                         "only on its centre line, which closed doorways (fast_reflex.cone, issue 48)")
@@ -1679,6 +1691,9 @@ def main():
         s.add_argument("--occlude-wall", type=float, default=None,
                        help="with --occlude-known: past the first obstacle the look first goes on over any cells for "
                             "this many metres (evolve's --occlude-wall; default: the run's)")
+        s.add_argument("--camera-margin", type=float, default=None,
+                       help="the map takes the floor free along a camera ray only up to a cell short of its reading "
+                            "over 1 + this (evolve's --camera-margin; default: the run's)")
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")
