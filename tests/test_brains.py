@@ -1092,6 +1092,39 @@ def test_dark_lasts_has_the_teacher_explore_rather_than_wait_for_a_relight_its_b
         teacher(0.5, 0.0)
 
 
+def test_explore_patience_quiets_the_frontier_after_metres_walked_for_it_without_a_new_plate():
+    # Experiment 153: fed, the teacher explored on long after its memory knew every plate (79 m in flat 5's 2000104).
+    # With --explore-patience 2 1, a robot knowing one plate (held dark, so its way goes for the frontier) senses the
+    # frontier after 1.5 m walked for it, not after 2.5 m; a plate learnt (lit, so its way goes for it) brings it
+    # back. Knowing fewer plates than asked (3), or without patience, it senses the frontier all along.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_FRONTIER, AIM_NONE, AIM_PLATE
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+
+    def frontier(patience):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, patience=patience)
+        agent.until[0, 0] = 1e4
+        sensed = []
+        for x, tag in ((0.0, -1), (1.5, -1), (2.5, -1), (2.5, 1)):
+            agent({"time": 0.0, "pos": [[x, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+                   "reading": [2.0], "battery": [0.7], "seen": [tag >= 0], "bearing": [0.0], "distance": [1.0],
+                   "which": [tag], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True]],
+                   "truth": {"dock": np.array([[[-3.0, 0.0]]]), "normals": np.array([[[1.0, 0.0]]])}})
+            sensed.append((float(agent.sensed[0, 17]), int(agent.aim[0, 2])))
+        return sensed
+
+    F, N, P = AIM_FRONTIER, AIM_NONE, AIM_PLATE
+    assert frontier((2.0, 1)) == [(1.0, F), (1.0, F), (0.0, N), (1.0, P)]
+    assert frontier((2.0, 3)) == [(1.0, F)] * 3 + [(1.0, P)]
+    assert frontier(None) == [(1.0, F)] * 3 + [(1.0, P)]
+    with pytest.raises(ValueError, match="explore-patience"):
+        planner2d.make_reflex(model, np.zeros((1, planner2d.reflex_size(hidden=hidden))), 1, args.life, hidden=hidden,
+                              patience=(2.0, 1))
+
+
 def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
     # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
     from argparse import Namespace

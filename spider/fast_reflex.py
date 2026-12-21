@@ -707,7 +707,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -722,7 +722,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     it lay down, kept from decision to decision (with flags[17] its last input). aim (n x 3) takes where each robot's
     way goes and why (AIM_*; NaN: nowhere): the way input's target, which the digest teacher follows (planner2d film's
     --trace). faced (n x GRID * GRID with flags[28], else n x 0): the sides of the map's obstacles each robot has
-    faced (see FACE_RAYS)."""
+    faced (see FACE_RAYS). explored (n x 2): with flags[31] (--explore-patience), the metres each robot has walked
+    for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -866,6 +867,14 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if known[r, k]:
                 count += 1
         on_plate = with_sleep and asleep[r] > 0 and best < 0.25
+        # With flags[31] at least 0 (--explore-patience): the metres walked for the frontier (its way's aim at the
+        # last decision) since the memory last learnt a plate.
+        if flags[31] >= 0:
+            if aim[r, 2] == AIM_FRONTIER:
+                explored[r, 0] += math.sqrt((px - last_pos[r, 0]) ** 2 + (py - last_pos[r, 1]) ** 2)
+            if count > explored[r, 1]:
+                explored[r, 0] = 0.0
+            explored[r, 1] = count
         if flags[24] >= 0:
             line, near_dark = np.inf, np.inf
             for k in range(TAG_LIMIT):
@@ -947,6 +956,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         if c < best_cost:
                             near, far, best_cost = b, d, c
                 gx, gy = blocks[near // BLOCKS], blocks[near % BLOCKS]
+            # Its patience (flags[31], --explore-patience): once its memory knows flags[32] plates and it has walked
+            # more than flags[31] thousandths of a metre for the frontier since it last learnt one, the frontier's
+            # senses go quiet, as when none is left, until it learns another (experiment 153: fed, it explored on
+            # long after it knew every plate).
+            if flags[31] >= 0 and count >= flags[32] and explored[r, 0] * 1000 > flags[31]:
+                far = np.inf
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
@@ -1137,7 +1152,8 @@ class FastReflex:
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
-                 lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None):
+                 lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
+                 patience=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1199,7 +1215,10 @@ class FastReflex:
         held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
         plate held dark and the wait there for its relight, without which, while a frontier is left, the senses do not
         show that plate; with tutor, hiding every one, the teacher explores (see step and teach; planner2d's
-        --dark-lasts; experiment 152; None: they always do)."""
+        --dark-lasts; experiment 152; None: they always do). patience: (metres, plates): once the memory knows that
+        many plates, after more than that many metres walked for the frontier since it last learnt a plate, the
+        frontier's senses go quiet, as when none is left, until it learns another (see step; planner2d's
+        --explore-patience; experiment 153; None: never)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1237,6 +1256,9 @@ class FastReflex:
                              f"{lit_afford}")
         if dark_hold is not None and not dark_hold > 0:
             raise ValueError(f"the memory's first hold of a plate dark (--dark-hold) is above 0 s, not {dark_hold}")
+        if patience is not None and (len(patience) != 2 or patience[0] < 0 or patience[1] < 0):
+            raise ValueError(f"the explorer's patience (--explore-patience) is metres and plates, each at least 0, "
+                             f"not {patience}")
         if lasts is not None and (lasts < 0 or (explore is None and dark_fed is None)):
             raise ValueError(f"the battery to spare over the walk to a plate held dark and the wait there "
                              f"(--dark-lasts) hides plates from the senses that show the plates held dark "
@@ -1259,6 +1281,8 @@ class FastReflex:
                              "senses")
         if face and not self.frontier:
             raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
+        if patience is not None and not self.frontier:
+            raise ValueError("the explorer's patience (--explore-patience) comes with the frontier senses")
         if lasts is not None and not self.frontier:
             raise ValueError("the plates held dark hidden while a frontier is left (--dark-lasts) come with the "
                              "frontier senses")
@@ -1299,7 +1323,9 @@ class FastReflex:
                                -1 if lit_afford is None else round(1000 * lit_afford),
                                round(life / forage2d.LYING_DRAIN), int(dark_idle), int(face),
                                -1 if face_price == np.inf else round(1000 * face_price),
-                               -1 if lasts is None else round(1000 * lasts)],
+                               -1 if lasts is None else round(1000 * lasts),
+                               -1 if patience is None else round(1000 * patience[0]),
+                               0 if patience is None else round(patience[1])],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
@@ -1309,6 +1335,7 @@ class FastReflex:
         self.tutor = tutor_state(n, explore, until, fed, fed_until, wait, hold, stay) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
         self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
+        self.explored = np.zeros((n, 2))
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
@@ -1340,6 +1367,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since, self.aim, self.faced)
+             self.goal, self.since, self.aim, self.faced, self.explored)
         self.flags[:2] = 1
         return self.command.copy()

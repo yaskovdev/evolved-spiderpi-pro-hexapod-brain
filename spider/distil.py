@@ -244,6 +244,10 @@ def main():
                    help="while a frontier is left, the senses hide a plate held dark whose walk and wait the battery "
                         "does not last with this to spare, and the digest teacher explores once they show none (the "
                         "teacher's and the pupil's, recorded for its scores; planner2d's; experiment 152)")
+    p.add_argument("--explore-patience", type=float, nargs=2, metavar=("METRES", "PLATES"),
+                   help="once the memory knows PLATES plates, after more than METRES walked for the frontier since it "
+                        "last learnt a plate, the frontier senses go quiet until it learns another (the digest "
+                        "teacher's and the pupil's, recorded for its scores; planner2d's; experiment 153)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,
