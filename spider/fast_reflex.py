@@ -593,6 +593,9 @@ AIMS = ("none", "plate", "dark", "frontier")  # their names (planner2d.write_tra
 # The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
 # 198 such walks in experiment 142's films was 8.1, quartiles 7.5 and 9.0 (spider.walk_cost; --dark-relight, see step).
 PACE = 8.0
+# What such a metre costs the battery, in seconds of lying (forage2d.LYING_DRAIN): the median of those walks was 50.2,
+# quartiles 46.1 and 55.9 (spider.walk_cost; --dark-reserve, --lit-afford, see step).
+WALK = 50.0
 
 
 @njit(cache=True, parallel=True)
@@ -737,12 +740,33 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # metre), rather than the nearest, often the one that has just run out under it and relights last
         # (experiment 145). With flags[23] too (--dark-afford), the nearest of those its battery lasts that cost lying
         # (flags[23] seconds of lying a whole battery), as the wait drains the battery wherever it lies and only the
-        # walk costs the score: the cheapest only if its battery lasts none.
+        # walk costs the score: the cheapest only if its battery lasts none. With flags[24] at least 0 (--dark-reserve)
+        # the battery below which they show them once its memory knows flags[14] plates (and above which the teacher
+        # explores fed, its state[6]; see teach) is not flags[13]'s but what the walk to the nearest plate it holds
+        # dark and the wait there for the relight its memory expects take, WALK seconds of lying a metre walked as the
+        # crow flies and PACE seconds a metre (flags[26] seconds of lying a whole battery), plus flags[24] thousandths
+        # of a battery: it explores on what it can spare and goes back in time to lie there till the plate relights
+        # (experiment 148). With flags[25] at least 0 (--lit-afford), lying on a plate it knows, a plate it holds lit
+        # whose walk its battery does not last with flags[25] thousandths of a battery to spare is not shown: it
+        # waits on its own rather than die on the way (experiments 143 and 148).
         count = 0
         for k in range(TAG_LIMIT):
             if known[r, k]:
                 count += 1
-        hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
+        on_plate = with_sleep and asleep[r] > 0 and best < 0.25
+        if flags[24] >= 0:
+            line, near_dark = np.inf, np.inf
+            for k in range(TAG_LIMIT):
+                if known[r, k] and until[r, k] > now:
+                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                    if d < near_dark:
+                        near_dark = d
+                        line = (WALK * d + max(until[r, k] - now - PACE * d, 0.0)) / flags[26] + flags[24] / 1000
+            if tutor.shape[1] > 0:
+                tutor[r, 6] = line
+            hungry = battery[r] * 1000 < flags[11] or (battery[r] < line and count >= flags[14])
+        else:
+            hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
         nearest, best, least = 0, np.inf, np.inf
         for dark in range(2 if hungry else 1):
             if best < np.inf:
@@ -750,6 +774,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             for k in range(TAG_LIMIT):
                 if known[r, k] and (until[r, k] <= now or dark == 1):
                     d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                    if flags[25] >= 0 and on_plate and until[r, k] <= now and d >= 0.25 \
+                            and battery[r] * flags[26] < WALK * d + flags[25] / 1000 * flags[26]:
+                        continue
                     cost = d
                     if dark == 1 and flags[22] > 0:
                         cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
@@ -971,7 +998,8 @@ class FastReflex:
                  cone=False, walls=False, wall=0, dark_after=1, emptied=False, clean=False, margin=INFLATE, unknown=1,
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
-                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False):
+                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
+                 lit_afford=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1018,7 +1046,12 @@ class FastReflex:
         cheapest to eat from, the walk and the wait left on arrival, not the nearest (see step; planner2d's
         --dark-relight; experiment 145; 0: the nearest). afford: with relight, of those plates the senses show the
         nearest whose cost its battery lasts lying, the cheapest only if it lasts none (see step; planner2d's
-        --dark-afford; experiment 145)."""
+        --dark-afford; experiment 145). reserve: with dark_fed, the battery to spare (at least 0) over what the walk to
+        the nearest plate held dark and the wait there for its relight take, below which the senses show the plates
+        held dark (rather than below dark_fed's battery) and above which the teacher explores fed (rather than above
+        fed; see step; planner2d's --dark-reserve; experiment 148; None: dark_fed's and fed). lit_afford: the battery
+        to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
+        not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1041,6 +1074,13 @@ class FastReflex:
         if afford and not relight:
             raise ValueError("the nearest plate held dark the battery lasts the walk to and the wait at (--dark-afford) "
                              "is chosen by the cost of each (--dark-relight)")
+        if reserve is not None and (reserve < 0 or dark_fed is None or relight):
+            raise ValueError(f"the battery to spare over the walk to the nearest plate held dark and the wait there "
+                             f"(--dark-reserve) moves the battery below which the senses show the plates held dark "
+                             f"(--dark-fed), not with the cheapest of them (--dark-relight), at least 0, not {reserve}")
+        if lit_afford is not None and lit_afford < 0:
+            raise ValueError(f"the battery to spare over a walk to a plate held lit (--lit-afford) is at least 0, not "
+                             f"{lit_afford}")
         params = np.asarray(params, float)
         self.copies, self.life, self.walls, self.clean = copies, life, walls, clean
         n = len(params)
@@ -1084,7 +1124,10 @@ class FastReflex:
                                round(1000 * turn), round(1000 * fed_below), round(fed_known), int(keep_relight),
                                int(reach) + int(free), int(charged), round(depth / (CELL / 2)), int(known),
                                round(through / (CELL / 2)), round(1000 * camera_margin), round(1000 * relight),
-                               round(life / forage2d.LYING_DRAIN) if afford else 0],
+                               round(life / forage2d.LYING_DRAIN) if afford else 0,
+                               -1 if reserve is None else round(1000 * reserve),
+                               -1 if lit_afford is None else round(1000 * lit_afford),
+                               round(life / forage2d.LYING_DRAIN)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

@@ -225,6 +225,14 @@ def main():
                    help="with --dark-relight, the nearest of those plates whose cost the battery lasts lying, the "
                         "cheapest only if it lasts none (the digest teacher's and the pupil's, recorded for its "
                         "scores; planner2d's; experiment 145)")
+    p.add_argument("--dark-reserve", type=float, metavar="BATTERY",
+                   help="with --dark-fed, the senses show the plates held dark below the walk to the nearest of them "
+                        "and the wait there plus this, and the digest teacher explores fed above it (the teacher's and "
+                        "the pupil's, recorded for its scores; planner2d's; experiment 148; default: --dark-fed's)")
+    p.add_argument("--lit-afford", type=float, metavar="BATTERY",
+                   help="lying on a plate, the senses hide a plate held lit whose walk the battery does not last with "
+                        "this to spare (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
+                        "experiment 148; default: they never do)")
     p.add_argument("--frontier-turn", type=float, help="metres a radian off the heading adds to a frontier block "
                                                        "(planner2d evolve's)")
     p.add_argument("--frontier-reach", action="store_true", default=None,

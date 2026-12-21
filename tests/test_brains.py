@@ -863,6 +863,66 @@ def test_dark_relight_shows_a_hungry_robot_the_dark_plate_cheapest_to_eat_from_o
         distance_sensed(0.0, afford=True)
 
 
+def test_dark_reserve_shows_the_dark_plate_once_the_battery_lasts_only_the_walk_and_the_wait_there():
+    # Experiment 148: a plate held dark 2 m ahead relights in 1000 s. With --dark-reserve 0.1 the senses show it below
+    # what the walk (fast_reflex.WALK, 50 s of lying a metre: 100 s) and the wait left on arrival (1000 - 8 * 2 = 984 s)
+    # take of a battery (2000 s of lying in a life of 600 s), plus 0.1: 0.642, rather than below --dark-fed's 0.9; the
+    # teacher explores fed above that line rather than above --teach-explore-fed's 0.8.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.teach_explore_fed = hidden, (0.9, 1), 0.8
+    assert args.life == 600
+
+    def senses(battery, reserve):
+        args.dark_reserve = reserve
+        teacher = planner2d.reflex_of(model, params, 1, args, teach=True)
+        teacher.until[0, 0] = 1000.0
+        teacher({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+                 "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+                 "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [[True]],
+                 "truth": {"dock": np.array([[[2.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return float(teacher.sensed[0, 8]), float(teacher.tutor[0, 6])
+
+    assert senses(0.6, None) == (1.0, 0.8) and senses(0.7, None) == (1.0, 0.8)
+    assert senses(0.6, 0.1) == (1.0, pytest.approx(0.642))
+    assert senses(0.7, 0.1) == (0.0, pytest.approx(0.642))
+    args.dark_fed = None
+    with pytest.raises(ValueError, match="dark-reserve"):
+        senses(0.6, 0.1)
+
+
+def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_lying_on_its_plate():
+    # Experiment 148: lying on its plate held dark, a plate held lit 6 m away (fast_reflex.WALK, 50 s of lying a metre:
+    # 300 s) is shown (at the distance sense's cap, 4 m) unless, with --lit-afford 0.05 (100 s of 2000 more), its
+    # battery lasts less: at 0.19 (380 s) the senses show its own plate instead (hungry, --dark-fed), at 0.25 (500 s)
+    # the lit one; awake, or lying off a plate, always the lit one.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def distance_sensed(battery, lit_afford, asleep=True, at=0.0):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      dark_fed=(0.9, 1), lit_afford=lit_afford)
+        agent.until[0, 0] = 1000.0
+        agent({"time": 0.0, "pos": [[at, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [float(asleep)],
+               "charging": [0.0], "known": [[True, True]],
+               "truth": {"dock": np.array([[[0.0, 0.0], [-6.0, 0.0]]]),
+                         "normals": np.array([[[0.0, 1.0], [1.0, 0.0]]])}})
+        return 4 * agent.sensed[0, 9]
+
+    assert distance_sensed(0.19, None) == pytest.approx(4.0)
+    assert distance_sensed(0.19, 0.05) == pytest.approx(0.0)
+    assert distance_sensed(0.25, 0.05) == pytest.approx(4.0)
+    assert distance_sensed(0.19, 0.05, asleep=False) == pytest.approx(4.0)
+    assert distance_sensed(0.19, 0.05, at=0.5) == pytest.approx(4.0)
+
+
 def test_a_brain_without_its_runs_args_refuses_to_run(tmp_path):
     # A champion copied without its run's args.json would run in the defaults' world (scored as another brain).
     from argparse import Namespace
