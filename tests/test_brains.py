@@ -123,6 +123,9 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert aims[0] == "frontier" and aims[-1] == "plate" and set(aims) <= {"none", "plate", "dark", "frontier"}
     end = steps[-1]
     assert math.dist((float(end["x"]), float(end["y"])), (float(end["aim_x"]), float(end["aim_y"]))) < 0.2
+    # The brain's command (experiment 154): it walked there, and lying it commands nothing.
+    assert max(float(step["forward"]) for step in steps) > 0
+    assert all(float(step[c]) == 0 for step in steps if step["asleep"] == "1" for c in ("turn", "forward", "side"))
     # What its memory held: no plate at the start; at the end the plate it lies at, held lit, no relight to wait for.
     assert set(steps[0]["held"]) == {"."} and steps[0]["lit_near"] == steps[0]["relight"] == ""
     assert "L" in end["held"] and float(end["lit_near"]) < 0.2 and end["relight"] == "0"

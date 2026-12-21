@@ -1348,7 +1348,9 @@ def write_trace(track, path, aims=None):
     memory held then (memory_cells): each tag's plate (held: L held lit, D held dark, . not known; a tag's plate is
     the plate of that number, the last tag's the rest), the straight way to the nearest plate held lit (lit_near, m;
     empty: none) and the seconds till the relight it expects at the nearest plate it knows (relight; 0: held lit;
-    empty: none known), where it lies when it waits."""
+    empty: none known), where it lies when it waits. Last, the brain's command that drove it since the last decision
+    (turn, forward, side: -1 to 1 of full speed, before the world's gains; 0 while it lies, gets up or overheats): a
+    pupil that stands still where its teacher would walk shows there (experiment 154)."""
     from spider import film2d
     every = round(DECIDE / forage2d.DT)
     battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
@@ -1359,7 +1361,7 @@ def write_trace(track, path, aims=None):
     with open(path, "w") as out:
         out.write("t,x,y,heading,battery,offspring,asleep,charging,meals,touched,blows,dark" +
                   ("".join(f",stock{i}" for i in range(stock.shape[1])) if stock is not None else "") +
-                  (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + "\n")
+                  (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + ",turn,forward,side\n")
         for j, k in enumerate(range(every - 1, len(battery), every)):
             if battery[k] <= 0:
                 break
@@ -1371,7 +1373,7 @@ def write_trace(track, path, aims=None):
                       f"{''.join('1' if d else '0' for d in dark[k])}" +
                       ("".join(f",{v:.4f}" for v in stock[k]) if stock is not None else "") +
                       (aim_cells(aims[j]) + memory_cells(aims[j], track["pos"][k]) if aims is not None else "") +
-                      "\n")
+                      "".join(f",{v:.3f}" for v in track["command"][k][:3]) + "\n")
 
 
 def aim_cells(aim):
