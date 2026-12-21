@@ -719,6 +719,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        charged=bool(getattr(args, "sense_charged", False)),
                        hold=int(getattr(args, "teach_hold_rise", 0) or 0),
                        free=bool(getattr(args, "frontier_free", False)),
+                       face=bool(getattr(args, "frontier_face", False)),
                        depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                        known=bool(getattr(args, "occlude_known", False)),
                        through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
@@ -735,7 +736,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 turn=0.0, until=None, dark=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
-                dark_idle=False):
+                dark_idle=False, face=False):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -786,8 +787,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     lit_afford: the battery to spare over a walk to a plate held lit, lying on a plate it knows, without which its
     senses do not show that plate (fast_reflex.step; experiment 148; None: they always do; only the compiled one).
     dark_idle: with the frontier sensed, once none is left its senses show the plates held dark at any battery
-    (fast_reflex.step; experiment 149; only the compiled one)."""
-    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free}
+    (fast_reflex.step; experiment 149; only the compiled one). face: with reach, the camera faces the map's walls and
+    a viewpoint of a wall's side not faced is frontier too (fast_reflex.FACE_RAYS; issue 53; only the compiled one)."""
+    way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -855,9 +857,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
-    if reach or free:
-        raise NotImplementedError("the frontier along the way (--frontier-reach) is only the compiled reflex's "
-                                  "(spider/fast_reflex.py)")
+    if reach or free or face:
+        raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face) is "
+                                  "only the compiled reflex's (spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -926,8 +928,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         raise NotImplementedError("the way's margin (--way-margin) is only the reflex's")
     if agent is None and (getattr(args, "unknown_cost", 1) or 1) != 1 and kind not in ("reflex", "hand"):
         raise NotImplementedError("the way's unknown cost (--unknown-cost) is only the reflex's")
-    if agent is None and (getattr(args, "frontier_reach", False) or getattr(args, "frontier_free", False)) \
-            and kind not in ("reflex", "hand"):
+    if agent is None and (getattr(args, "frontier_reach", False) or getattr(args, "frontier_free", False)
+                          or getattr(args, "frontier_face", False)) and kind not in ("reflex", "hand"):
         raise NotImplementedError("the frontier along the way (--frontier-reach) is only the reflex's")
     if agent is not None:
         planner = agent
@@ -1018,7 +1020,7 @@ def evolve(args):
                              ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
                              ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                              ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
-                             ("lit_afford", None), ("dark_idle", False)):
+                             ("lit_afford", None), ("dark_idle", False), ("frontier_face", False)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1155,7 +1157,7 @@ def settings(brain, args):
                          ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
                          ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                          ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
-                         ("lit_afford", None), ("dark_idle", False)):
+                         ("lit_afford", None), ("dark_idle", False), ("frontier_face", False)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1530,6 +1532,12 @@ def main():
                    help="reflex, with --frontier-reach: the way to the frontier goes on only from cells its map holds "
                         "free, so the frontier borders the free floor seen (Yamauchi's) and no gap in a wall not yet "
                         "mapped leads to it, as outside the flat (fast_reflex.reach; experiment 137)")
+    e.add_argument("--frontier-face", action="store_true",
+                   help="reflex, with --frontier-reach: the camera faces the walls its map holds, and a viewpoint from "
+                        "which a wall's side not yet faced (within the camera's reach and slant at which it reads a "
+                        "tag) lies 0.5-1.5 m straight ahead is frontier too, where it turns to face it: the floor "
+                        "looked at says little of the walls round it, where plates hang (fast_reflex.FACE_RAYS; issue "
+                        "53)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1737,6 +1745,9 @@ def main():
         s.add_argument("--frontier-free", action="store_true", default=None,
                        help="reflex: walked to over the floor its map holds free (evolve's --frontier-free; default: "
                             "the run's)")
+        s.add_argument("--frontier-face", action="store_true", default=None,
+                       help="reflex: a viewpoint of a wall not yet faced is frontier too (evolve's --frontier-face; "
+                            "default: the run's; issue 53)")
         s.add_argument("--occlude", action="store_true", default=None,
                        help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
                             "(evolve's --occlude; default: the run's)")

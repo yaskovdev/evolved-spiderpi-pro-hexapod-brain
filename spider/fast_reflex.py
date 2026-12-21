@@ -17,7 +17,7 @@ from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID
                               MEMBERS, NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX,
                               SONAR_X, TAG_LIMIT, UNLOOKED)
 
-CAMERA_X, FIELD, REACH = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH
+CAMERA_X, FIELD, REACH, SLANT = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH, forage2d.SLANT
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 CAMERA_STEPS = len(np.arange(0.0, REACH, CELL / 2))
@@ -232,7 +232,7 @@ def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown):
 
 
 @njit(cache=True)
-def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
+def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=None, view=None):
     """The frontier along the way (--frontier-reach, issue 55): of the cells not looked at in blocks less than UNLOOKED
     looked at, the one cheapest to walk to from (px, py) over the map g (one robot's grid), as an index into g (-1:
     none can be reached). Its cost: the way's (path's, in metres: unknown and near cells as there) plus turn metres a
@@ -243,7 +243,9 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
     (--frontier-free, experiment 137) the way goes on only from cells the map holds free (below 0), but within the
     body's radius: the frontier cell, which may be unknown, borders the free floor seen, as Yamauchi's (1997), and a
     gap the map has no evidence of in a wall not yet mapped (which the camera's look, unlike its range, passes)
-    leads nowhere, as outside the flat."""
+    leads nowhere, as outside the flat. With faced (the robot's faced sides, see FACE_RAYS; --frontier-face) a
+    viewpoint is frontier too, at any distance, its turn the one to face its wall; view (2) then takes the wall cell
+    and side it faces if the frontier found is a viewpoint, else -1."""
     start, _ = cell(px, py)
     si, sj = start // GRID, start % GRID
     body = int(math.ceil(RADIUS / CELL))
@@ -253,6 +255,8 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
     cost[start] = 0.0
     heap = [(0.0, start)]
     best, found = np.inf, -1
+    if view is not None:
+        view[0], view[1] = -1, -1
     while len(heap) > 0:
         c, u = heapq.heappop(heap)
         if done[u]:
@@ -267,6 +271,20 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False):
             total = c * CELL + turn * abs(wrap(math.atan2(y - py, x - px) - hd))
             if total < best:
                 best, found = total, u
+                if view is not None:
+                    view[0], view[1] = -1, -1
+        if faced is not None and view is not None and g[u] < 0.0:
+            if near[u] < 0:
+                near[u] = 1 if blocked(g, ui, uj, r) else 0
+            if near[u] == 0:
+                for side in range(4):
+                    w = unfaced_wall(g, faced, ui, uj, side)
+                    if w >= 0:
+                        wx, wy = (w // GRID + 0.5) * CELL - EXTENT, (w % GRID + 0.5) * CELL - EXTENT
+                        total = c * CELL + turn * abs(wrap(math.atan2(wy - py, wx - px) - hd))
+                        if total < best:
+                            best, found = total, u
+                            view[0], view[1] = w, side
         if free and g[u] >= 0.0 and (ui - si) ** 2 + (uj - sj) ** 2 > body * body:
             continue
         for di in range(-1, 2):
@@ -325,6 +343,79 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, 
                 stop, sure = q + depth, q + through
             if 0 <= stop <= q:
                 break
+
+
+# The faced-wall frontier (--frontier-face, issue 53): a plate's tag hangs on a wall, and the camera reads it within
+# REACH and at most SLANT off its face, whereas the floor looked at says little of the walls round it (a plate missed
+# while the floor before it was held looked at: spider.deaths' missed). A side of a cell the map holds as an obstacle is
+# faced once a camera ray (FACE_RAYS across the field, over the map) ends on it within REACH at most SLANT off that
+# side's normal: faced (a robot's GRID * GRID) holds a bit a side, the side met by a ray going SIDE_I, SIDE_J. A
+# viewpoint: a cell the map holds free, clear of obstacles (the way's margin), from which an unfaced side lies straight
+# along its normal VIEW_NEAR to VIEW_FAR cells away, its cell with an obstacle next to it along the wall (a wall, not a
+# speck). Within VIEW_AT (m) of the viewpoint it goes for, the robot turns to face that side.
+FACE_RAYS = 37
+SIDE_I = np.array([1, -1, 0, 0])
+SIDE_J = np.array([0, 0, 1, -1])
+VIEW_NEAR = 5
+VIEW_FAR = 15
+VIEW_AT = 0.3
+
+
+@njit(cache=True, inline="always")
+def obstacle(g, i, j):
+    return 0 <= i < GRID and 0 <= j < GRID and g[i * GRID + j] > OBSTACLE
+
+
+@njit(cache=True, inline="always")
+def mark_faced(g, faced, i, j, side):
+    """Marks the side of cell (i, j) a ray going side meets faced, if the cell before it is no obstacle."""
+    if not obstacle(g, i - SIDE_I[side], j - SIDE_J[side]):
+        faced[i * GRID + j] |= 1 << side
+
+
+@njit(cache=True)
+def face_walls(g, faced, ex, ey, hd):
+    """The faced-wall frontier's look (--frontier-face): FACE_RAYS camera rays from (ex, ey) across the field round the
+    heading hd, over the map g, each to the first cell it holds as an obstacle within REACH, mark that cell's sides the
+    ray meets at most SLANT off their normals faced (see FACE_RAYS), and the same sides of its obstacle neighbours along
+    the wall, which the rays' gaps may skip (at REACH and SLANT they meet the wall 0.14 m apart). A ray from a camera
+    inside an obstacle marks nothing."""
+    least = math.cos(SLANT)
+    for ray in range(FACE_RAYS):
+        a = hd - FIELD + ray * (2 * FIELD / (FACE_RAYS - 1))
+        ca, sa = math.cos(a), math.sin(a)
+        for q in range(CAMERA_STEPS):
+            d = q * (CELL / 2)
+            k, inside = cell(ex + d * ca, ey + d * sa)
+            if not inside:
+                break
+            if g[k] > OBSTACLE:
+                i, j = k // GRID, k % GRID
+                for side in range(4 if q > 0 else 0):
+                    if ca * SIDE_I[side] + sa * SIDE_J[side] > least:
+                        mark_faced(g, faced, i, j, side)
+                        for along in (-1, 1):
+                            ai, aj = i + along * SIDE_J[side], j + along * SIDE_I[side]
+                            if obstacle(g, ai, aj):
+                                mark_faced(g, faced, ai, aj, side)
+                break
+
+
+@njit(cache=True)
+def unfaced_wall(g, faced, ui, uj, side):
+    """The wall cell an unfaced side of which a viewpoint at (ui, uj) faces going side (see FACE_RAYS; -1: none)."""
+    for q in range(1, VIEW_FAR + 1):
+        wi, wj = ui + q * SIDE_I[side], uj + q * SIDE_J[side]
+        if not (0 <= wi < GRID and 0 <= wj < GRID):
+            return -1
+        w = wi * GRID + wj
+        if g[w] > OBSTACLE:
+            if q < VIEW_NEAR or faced[w] & (1 << side) != 0:
+                return -1
+            if obstacle(g, wi + SIDE_J[side], wj + SIDE_I[side]) or obstacle(g, wi - SIDE_J[side], wj - SIDE_I[side]):
+                return w
+            return -1
+    return -1
 
 
 @njit(cache=True, parallel=True)
@@ -603,7 +694,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -617,7 +708,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     the frontier each robot went for (NaN: none; spider.map_diag). since (n): whether its plate has charged it since
     it lay down, kept from decision to decision (with flags[17] its last input). aim (n x 3) takes where each robot's
     way goes and why (AIM_*; NaN: nowhere): the way input's target, which the digest teacher follows (planner2d film's
-    --trace)."""
+    --trace). faced (n x GRID * GRID with flags[28], else n x 0): the sides of the map's obstacles each robot has
+    faced (see FACE_RAYS)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -784,6 +876,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 danger = max(danger, max(grid[r, k], 0.0) / LIMIT if inside else 1.0)
             x[13 + q] = danger
         near, far, gx, gy = 0, np.inf, 0.0, 0.0
+        view = np.full(2, -1, np.int64)
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2; flags[19]: --occlude-known;
@@ -803,13 +896,25 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
             # cheapest to walk to (reach), not the nearest block as the crow flies, which may lie behind a wall or
             # outside the flat; the target (gx, gy) is then that cell, else the block's centre. flags[16] 2
-            # (--frontier-free): walked to over the floor the map holds free.
+            # (--frontier-free): walked to over the floor the map holds free. With flags[28] (--frontier-face) the
+            # camera faces the map's walls (face_walls) and a viewpoint of a side not faced is frontier too (reach):
+            # within VIEW_AT of it the target is that side's cell, to face it; and facing it (within half the field)
+            # with that side still not faced, as when the map holds another obstacle before it, it gives that side up.
             if flags[16] >= 1:
-                found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                              float(flags[10]), flags[16] == 2)
+                if flags[28] == 1:
+                    face_walls(grid[r], faced[r], ex, ey, hd)
+                    found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                  float(flags[10]), flags[16] == 2, faced[r], view)
+                else:
+                    found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                  float(flags[10]), flags[16] == 2)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
+                    if view[0] >= 0 and (gx - px) ** 2 + (gy - py) ** 2 < VIEW_AT ** 2:
+                        gx, gy = (view[0] // GRID + 0.5) * CELL - EXTENT, (view[0] % GRID + 0.5) * CELL - EXTENT
+                        if abs(wrap(math.atan2(gy - ey, gx - ex) - hd)) < FIELD / 2:
+                            faced[r, view[0]] |= 1 << view[1]
                     far = math.sqrt((gx - px) ** 2 + (gy - py) ** 2)
             else:
                 best_cost = np.inf
@@ -867,7 +972,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             fy = gy if far < np.inf else 0.0
             if hand(grid[r], px, py, hd, x, food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2], best,
                     any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6]), flags[9], float(flags[10])):
-                counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
+                if view[0] >= 0:
+                    faced[r, view[0]] |= 1 << view[1]
+                else:
+                    counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
             for a in range(3):
                 command[r, a] = out[a] * stopped
                 taught[r, a] = command[r, a]
@@ -1004,7 +1112,7 @@ class FastReflex:
                  explore=None, turn=0.0, until=None, fed=None, fed_until=None, wait=None, dark_fed=None,
                  keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
-                 lit_afford=None, dark_idle=False):
+                 lit_afford=None, dark_idle=False, face=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1058,11 +1166,15 @@ class FastReflex:
         to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
         not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). dark_idle:
         with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
-        planner2d's --dark-idle; experiment 149)."""
+        planner2d's --dark-idle; experiment 149). face: with reach, the camera faces the map's walls, and a viewpoint
+        of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
             raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
+                             "(--frontier-reach)")
+        if face and not reach:
+            raise ValueError("the faced-wall frontier (--frontier-face) is the frontier along the way's "
                              "(--frontier-reach)")
         if depth < 0 or (depth > 0 and not occlude):
             raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
@@ -1104,6 +1216,8 @@ class FastReflex:
         if dark_idle and not self.frontier:
             raise ValueError("the plates held dark shown once no frontier is left (--dark-idle) come with the frontier "
                              "senses")
+        if face and not self.frontier:
+            raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
         self.regrow = np.full(n, 60 * math.log1p(math.exp(0.0)))
         self.growth = np.zeros(n)
         if self.forgetting:
@@ -1137,7 +1251,7 @@ class FastReflex:
                                round(life / forage2d.LYING_DRAIN) if afford else 0,
                                -1 if reserve is None else round(1000 * reserve),
                                -1 if lit_afford is None else round(1000 * lit_afford),
-                               round(life / forage2d.LYING_DRAIN), int(dark_idle)],
+                               round(life / forage2d.LYING_DRAIN), int(dark_idle), int(face)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
@@ -1146,6 +1260,7 @@ class FastReflex:
         self.aim = np.tile([np.nan, np.nan, AIM_NONE], (n, 1))
         self.tutor = tutor_state(n, explore, until, fed, fed_until, wait, hold, stay) if tutor else np.zeros((n, 0))
         self.surface = np.zeros((n, 0), np.bool_)
+        self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
@@ -1177,6 +1292,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since, self.aim)
+             self.goal, self.since, self.aim, self.faced)
         self.flags[:2] = 1
         return self.command.copy()

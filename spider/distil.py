@@ -245,6 +245,9 @@ def main():
     p.add_argument("--frontier-free", action="store_true", default=None,
                    help="walked to over the floor the map holds free (the digest teacher's and the pupil's, recorded "
                         "for its scores; planner2d evolve's)")
+    p.add_argument("--frontier-face", action="store_true", default=None,
+                   help="a viewpoint of a wall not yet faced is frontier too (the digest teacher's and the pupil's, "
+                        "recorded for its scores; planner2d evolve's; issue 53)")
     p.add_argument("--occlude", action="store_true", default=None,
                    help="the camera's look stops at what the map holds as an obstacle (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's)")

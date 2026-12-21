@@ -511,6 +511,38 @@ def test_frontier_free_goes_through_no_gap_the_map_has_no_evidence_of():
     assert frontier(door=True, free=True) > at(c + 6)
 
 
+def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():
+    # Issue 53: plates hang on walls, and the floor before a plate was held looked at while its wall was never faced.
+    # The floor all looked at, a wall across the map 1 m ahead (along +x): without faced sides no frontier is left;
+    # with none faced, the robot's own cell is a viewpoint of the wall straight ahead (+x, side 0). The camera facing
+    # the wall from there faces its sides within its field (+-0.74 m at 1 m), smeared a cell along it, but not those
+    # farther along the wall, nor the wall's other face; the frontier is then a viewpoint of an unfaced stretch.
+    from spider.fast_reflex import (BLOCK, BLOCKS, CAMERA_X, CELL, EXTENT, GRID, INFLATE, LIMIT, VIEW_FAR, face_walls,
+                                    reach)
+    c = GRID // 2
+    at = lambda i: -EXTENT + (i + 0.5) * CELL
+    g = np.full((GRID, GRID), -1.0)
+    g[c + 10, :] = LIMIT
+    looked = np.ones((GRID, GRID))
+    counts = looked.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+    faced = np.zeros(GRID * GRID, np.uint8)
+    view = np.zeros(2, np.int64)
+
+    def frontier(heading):
+        found = reach(g.ravel(), looked.ravel(), counts, at(c), at(c), heading, 1.0, INFLATE, 1.0, False, faced, view)
+        return found, int(view[0]), int(view[1])
+
+    assert reach(g.ravel(), looked.ravel(), counts, at(c), at(c), 0.0, 1.0, INFLATE, 1.0) == -1
+    assert frontier(np.pi) == (c * GRID + c, (c + 10) * GRID + c, 0)
+    face_walls(g.ravel(), faced, at(c) + CAMERA_X, at(c), 0.0)
+    wall = faced.reshape(GRID, GRID)[c + 10]
+    assert all(wall[c - 6:c + 7] == 1) and not wall[c + 9:].any() and not wall[:c - 9].any()
+    assert not faced.reshape(GRID, GRID)[c + 11].any()
+    found, w, side = frontier(0.0)
+    assert side == 0 and w // GRID == c + 10 and abs(w % GRID - c) > 6
+    assert c + 10 - VIEW_FAR <= found // GRID and abs(found % GRID - w % GRID) == 0
+
+
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
     # Experiment 138: the occluded look stopped at a wall's first cell, so the far half of a block on the wall stayed
     # unlooked, frontier until the explorer walked up to it. A wall across the map 0.6 m ahead: the look passes it
