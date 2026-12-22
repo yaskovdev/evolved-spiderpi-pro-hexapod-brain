@@ -827,7 +827,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
          with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept,
-         pan):
+         pan, relight):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -849,7 +849,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     tell it, when (s) it last forgot the floor it had looked at (-inf: never), and whether the frontier it has since
     is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept). pan (n): the
     camera's turn off the body's heading as it looked (forage2d.PAN_LIMIT): the camera's rays, its look, the walls
-    it faces and a tag's absence at a plate go by it, while bearing is off the body's heading."""
+    it faces and a tag's absence at a plate go by it, while bearing is off the body's heading. relight (n x TAG_LIMIT
+    with flags[51], else n x 0): when (s) each plate truly relights, 0 if lit."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     # flags[47] above 0 (--look-reach): the thousandths of a metre within which the brain takes the camera to read the
@@ -989,6 +990,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # starts the wait from its end: the plate was lit.
         if ate or emptied or (there and (flags[15] == 0 or until[r, nearest] <= now)):
             until[r, nearest] = now + regrow[r] * math.exp(min(growth[r] * misses[r, nearest], GROWTH_LIMIT))
+        # With flags[51] (--know-relight), an oracle: the memory holds each plate it knows that is truly dark till its
+        # true relight, so it sees it lit again at once (experiment 206: what knowing when the plates relight, each
+        # refilling at its own constant rate, could save); of those lit it keeps its own hold (as after eating).
+        if flags[51] == 1:
+            for k in range(TAG_LIMIT):
+                if known[r, k] and relight[r, k] > 0.0:
+                    until[r, k] = relight[r, k]
         battery[r] = battery_now[r]
         # The senses. With its battery below flags[11] thousandths (an explorer's, --teach-explore) and no plate it
         # holds lit, they show the plates it holds dark: hungry, it goes to the nearest plate it knows and waits there.
@@ -1502,7 +1510,7 @@ class FastReflex:
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
                  wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None,
-                 last_relight=None, reserve_any=None):
+                 last_relight=None, reserve_any=None, know_relight=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1602,7 +1610,9 @@ class FastReflex:
         (see step; planner2d's --dark-last; experiment 199; None: never). last_relight: with last, the seconds (at
         least 0) after the memory found a plate dark at which the last walk takes it to relight, its own (whether to
         set out at all) and those it may walk to, rather than at the memory's wait (see step; planner2d's
-        --dark-last-relight; experiment 203; None: the memory's). fallback: with free, once no frontier can
+        --dark-last-relight; experiment 203; None: the memory's). know_relight: an oracle, the memory holds each
+        plate it knows that is truly dark till its true relight (the world's truth's relight), and of those lit keeps
+        its own hold (see step; planner2d's --know-relight; experiment 206). fallback: with free, once no frontier can
         be reached over the floor the map holds free, the frontier is the one reached over the cells it does not hold
         free too (see reach; planner2d's --frontier-fallback; experiment 166). lit_explore: with the frontier senses,
         the battery to spare (at least 0) over the walk to the frontier as the crow flies, with which, while a
@@ -1798,7 +1808,7 @@ class FastReflex:
                                -1 if look_reach is None else round(1000 * look_reach),
                                -1 if last is None else round(1000 * last),
                                -1 if last_relight is None else round(last_relight),
-                               -1 if reserve_any is None else round(1000 * reserve_any)],
+                               -1 if reserve_any is None else round(1000 * reserve_any), int(know_relight)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
@@ -1839,6 +1849,11 @@ class FastReflex:
                 self.known[rows, k] = True
         self.flags[2] = o.get("vanishes", True)
         self.flags[4] = o.get("walls_near", False)
+        relight = np.zeros((len(self.h), 0))
+        if self.flags[51] == 1:
+            truth = np.asarray(o["truth"]["relight"], float)
+            relight = np.zeros((len(self.h), TAG_LIMIT))
+            relight[:, :min(truth.shape[1], TAG_LIMIT)] = truth[:, :TAG_LIMIT]
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),
              f("alive", bool), self.grid, self.looked, self.counts, self.food, self.known, self.until, self.misses,
@@ -1850,7 +1865,7 @@ class FastReflex:
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
              self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept,
-             f("pan") if "pan" in o else np.zeros(len(self.h)))
+             f("pan") if "pan" in o else np.zeros(len(self.h)), relight)
         self.flags[:2] = 1
         if self.pan > 0:
             return np.concatenate([self.command, self.panned(o)[:, None]], axis=1)

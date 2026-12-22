@@ -33,8 +33,10 @@
 #           memory found it dark, rather than at the memory's wait (experiment 203)
 #   hn      --dark-reserve-any 0.n: holding no plate lit, hungry also below the walk to the nearest plate held dark and
 #           the wait there plus 0.n, at any count of plates known (experiment 203)
+#   o       --know-relight: an oracle, the memory holds each plate it knows that is truly dark till its true
+#           relight (experiment 206)
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h, l, n,
-# p, r, s, t, u, v, w are lower case).
+# o, p, r, s, t, u, v, w are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -78,6 +80,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 =~ e([0-9]+) ]] && extra="$extra --dark-last 0.${BASH_REMATCH[1]}"
   [[ $1 =~ e[0-9]+t([0-9]+) ]] && extra="$extra --dark-last-relight ${BASH_REMATCH[1]}"
   [[ $1 =~ h([0-9]+) ]] && extra="$extra --dark-reserve-any 0.${BASH_REMATCH[1]}"
+  [[ $1 == *o* ]] && extra="$extra --know-relight"
   if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
     extra="$extra --glance ${BASH_REMATCH[1]}"
     if [[ -n ${BASH_REMATCH[3]} ]]; then

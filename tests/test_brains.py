@@ -1772,6 +1772,53 @@ def test_dark_reserve_any_has_a_robot_holding_no_plate_lit_turn_back_to_wait_at_
         teacher(0.55, -0.05)
 
 
+def test_know_relight_has_the_memory_hold_each_plate_it_knows_truly_dark_till_its_true_relight():
+    # Experiment 206's oracle: with --know-relight the memory holds each plate it knows that is truly dark till its
+    # true relight (the world's truth's relight, 0 if lit), and of those lit keeps its own hold. Lying on plate 0 at
+    # 700 s with plate 1 2.24 m away (fast_reflex.WALK, 50 s of lying a metre: 112 s), at 0.2 (400 s of lying) with
+    # --dark-last 0.2, held dark till 1600 s by its memory and plate 1 till 1200 s, it gets up for a last walk, but
+    # knowing its own relights at 1000 s, within its battery, it lies on. At 0.08 (160 s: 48 s to spare of --dark-last
+    # 0.05), held dark till 1200 s and plate 1 till 1720 s, after its own, it lies on, but knowing plate 1 relights at
+    # 750 s, before its own (1600 s), it walks there; with plate 1 truly lit, held dark by its memory, it lies on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_LAST
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight = hidden, None, True
+
+    def teacher(battery, last, own, other, relight=None):
+        args.dark_last, args.know_relight = last, relight is not None
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.until[0, 0], agent.until[0, 1] = own, other
+        agent.tutor[0, 0] = 10.0
+        agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        truth = {"dock": np.array([[[2.0, 0.0], [0.0, 1.0]]]), "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}
+        if relight is not None:
+            truth["relight"] = np.array([relight])
+        agent({"time": 700.0, "pos": [[2.0, 0.0]], "heading": [math.pi], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [1.0],
+               "charging": [0.0], "known": [[True, True]], "truth": truth})
+        return agent
+
+    def walks(agent):
+        return agent.aim[0, 2] == AIM_LAST and agent.taught[0, 3] < 0
+
+    def lies(agent):
+        return agent.aim[0, 2] != AIM_LAST and agent.taught[0, 3] > 0
+
+    assert walks(teacher(0.2, 0.2, 1600.0, 1200.0))
+    agent = teacher(0.2, 0.2, 1600.0, 1200.0, [1000.0, 1100.0])
+    assert lies(agent) and list(agent.until[0, :2]) == [1000.0, 1100.0]
+    assert lies(teacher(0.08, 0.05, 1200.0, 1720.0))
+    agent = teacher(0.08, 0.05, 1200.0, 1720.0, [1600.0, 750.0])
+    assert walks(agent) and 4 * agent.sensed[0, 9] == pytest.approx(math.sqrt(5.0))
+    agent = teacher(0.08, 0.05, 1200.0, 1720.0, [1600.0, 0.0])
+    assert lies(agent) and list(agent.until[0, :2]) == [1600.0, 1720.0]
+
+
 def test_lit_explore_has_the_fed_teacher_explore_while_its_battery_reaches_a_frontier_with_some_to_spare():
     # Experiment 167: dying, the teacher knew a median 3 of its 6 to 7 plates, as fed it explored only once no plate it
     # knew was lit. With --lit-explore 0.7, while a frontier is left that its battery (2000 s of lying in a life of

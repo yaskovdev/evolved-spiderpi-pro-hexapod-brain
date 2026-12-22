@@ -893,10 +893,14 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                visited, collision, hit, meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it,
                     # but for the plates of the tags it knows from the start (known). relit: the longest (s) a charger
-                    # emptied stays dark (the slowest refill's REAPPEAR).
+                    # emptied stays dark (the slowest refill's REAPPEAR); relight: when (s) each dark one relights, 0
+                    # if lit (fast_reflex's --know-relight).
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still,
-                               relit=REAPPEAR * refill[1] if reserve is not None else np.inf))), float)
+                               relit=REAPPEAR * refill[1] if reserve is not None else np.inf,
+                               relight=np.where(dark, step * DT + (REAPPEAR * reserve - stock)
+                                                / np.maximum(fill, 1e-12), 0.0)
+                               if reserve is not None else np.zeros(dark.shape)))), float)
                 if command.shape[1] > 4:
                     pan = np.clip(command[:, 4], -PAN_LIMIT, PAN_LIMIT)
             bumped[:] = False
