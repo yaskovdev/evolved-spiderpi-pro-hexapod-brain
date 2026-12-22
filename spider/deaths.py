@@ -32,7 +32,6 @@ into offline:
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
 """
-import heapq
 import math
 import os
 import sys
@@ -140,17 +139,7 @@ def way_lengths(half, centres, radii, start, targets, within):
     i0, j0 = np.unravel_index(np.argmin(off), off.shape)
     dist = np.full((size, size), np.inf)
     dist[i0, j0] = off[i0, j0]
-    heap = [(dist[i0, j0], i0, j0)]
-    steps = [(di, dj, oracle.GRID * math.hypot(di, dj)) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj]
-    while heap:
-        d, i, j = heapq.heappop(heap)
-        if d > dist[i, j]:
-            continue
-        for di, dj, length in steps:
-            a, b = i + di, j + dj
-            if 0 <= a < size and 0 <= b < size and free[a, b] and d + length < dist[a, b]:
-                dist[a, b] = d + length
-                heapq.heappush(heap, (d + length, a, b))
+    oracle.ways_from(free, dist, int(i0), int(j0))
     return np.array([dist[np.hypot(x - tx, y - ty) < within].min(initial=np.inf) for tx, ty in targets])
 
 

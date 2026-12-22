@@ -7,6 +7,7 @@ import math
 import os
 
 import numpy as np
+from numba import njit, prange
 
 from spider import forage2d, world2d
 
@@ -75,6 +76,50 @@ STALE = 600.0
 MISSES = 3
 
 _gaps = {}
+# A grid's 8 neighbours and the way's length (m) to each.
+MOVES = np.array([(di, dj) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj], np.int64)
+LENGTHS = np.array([GRID * math.hypot(di, dj) for di, dj in MOVES.tolist()])
+
+
+@njit(cache=True, parallel=True)
+def gaps_grid(xs, half, centres, radii):
+    """Each cell's room (m) on the grid xs by xs: the least of half less its larger coordinate (the walls) and its
+    distance to each post less the post's radius. A post is measured only where it could come nearer than the room
+    found so far (the skip's margin is far above rounding, so the result is numpy's to the last bit)."""
+    size = len(xs)
+    gap = np.empty((size, size))
+    for i in prange(size):
+        for j in range(size):
+            g = half - max(abs(xs[i]), abs(xs[j]))
+            for p in range(len(radii)):
+                r = radii[p]
+                if r <= 0 or g + r <= 0:
+                    continue
+                dx, dy = xs[i] - centres[p, 0], xs[j] - centres[p, 1]
+                if dx * dx + dy * dy > (g + r) * (g + r) * (1.0 + 1e-9):
+                    continue
+                d = math.hypot(dx, dy) - r
+                if d < g:
+                    g = d
+            gap[i, j] = g
+    return gap
+
+
+@njit(cache=True)
+def ways_from(free, dist, i0, j0):
+    """Dijkstra's shortest ways (m) over the grid's free cells from cell (i0, j0), whose dist holds where it starts
+    (inf elsewhere), to its 8 neighbours (MOVES, LENGTHS): fills dist."""
+    size = free.shape[0]
+    heap = [(dist[i0, j0], i0, j0)]
+    while len(heap):
+        d, i, j = heapq.heappop(heap)
+        if d > dist[i, j]:
+            continue
+        for k in range(len(LENGTHS)):
+            a, b = i + MOVES[k, 0], j + MOVES[k, 1]
+            if 0 <= a < size and 0 <= b < size and free[a, b] and d + LENGTHS[k] < dist[a, b]:
+                dist[a, b] = d + LENGTHS[k]
+                heapq.heappush(heap, (d + LENGTHS[k], a, b))
 
 
 def wrap(a):
@@ -200,8 +245,8 @@ class Oracle:
 
     @staticmethod
     def gaps(half, centres, radii):
-        """The grid's size and every cell's room (m) to the nearest wall or post (kept: a flat's thousand posts take
-        a second)."""
+        """The grid's size and every cell's room (m) to the nearest wall or post (kept: gaps_grid takes a flat's
+        thousand posts in 15 ms, numpy took 0.3-0.8 s)."""
         key = (round(float(half), 3), np.asarray(centres).tobytes(), np.asarray(radii).tobytes())
         if key not in _gaps:
             if len(_gaps) > 64:
@@ -213,12 +258,8 @@ class Oracle:
     def _gaps(half, centres, radii):
         size = int(math.ceil(2 * half / GRID)) + 1
         xs = -half + GRID * np.arange(size)
-        x, y = np.meshgrid(xs, xs, indexing="ij")
-        gap = half - np.maximum(np.abs(x), np.abs(y))
-        for c, r in zip(centres, radii):
-            if r > 0:
-                gap = np.minimum(gap, np.hypot(x - c[0], y - c[1]) - r)
-        return size, gap
+        centres = np.ascontiguousarray(np.asarray(centres, float).reshape(-1, 2))
+        return size, gaps_grid(xs, float(half), centres, np.ascontiguousarray(np.asarray(radii, float).reshape(-1)))
 
     def refuge(self, half, centres, radii, pos):
         """Where it waits when no plate can be reached: the roomiest point it can reach (drift would take it into a
