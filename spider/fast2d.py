@@ -7,15 +7,15 @@ them when numba is installed (not on the robot) and fall back to numpy otherwise
 import math
 
 import numpy as np
-from numba import njit, prange
+from numba import njit
 
 from spider.world2d import (BACK, DT, FORWARD, RADIUS, SIDE, SIDE_DRIFT_TURN, SONAR_MAX, SONAR_X, TURN,
                             TURN_DRIFT_SIDE)
 
+# The kernels run on one thread: the robots' loops once ran on numba's threads, but with the posts' grid a loop takes 10
+# to 30 us, and starting the threads took about 240 us a call and three times that of the machine's CPU on a busy Mac
+# (2026-12-22).
 JIT = dict(cache=True, error_model="numpy", fastmath=False)
-# The robots are independent: their loop runs on numba's threads (planner2d's --threads), with the same results. A
-# flat's thousand posts made these loops most of an episode's time (experiment 72).
-PARALLEL = dict(JIT, parallel=True)
 # The posts' grid (see grid): each cell GRID_CELL wide lists the posts reaching into it, and a disc or a ray looks only
 # at the posts of the cells it is in or passes over, not at a flat's thousand (they were still 40 % of an episode's
 # time, 2026-12-22). A post is listed PAD beyond its circle and a lookup reaches PAD further than it needs, so rounding
@@ -198,14 +198,14 @@ def hidden(start, items, row, centres, radii, i, ex, ey, vx, vy, distance, edge,
         first, last = start[row, a * size + b], start[row, a * size + b + 1]
 
 
-@njit(**PARALLEL)
+@njit(**JIT)
 def move(command, velocity, heading, pos, gains, drift, lag, skew, half, centres, radii, margin, impact, start, items,
          rows, grid_edge, grid_cell, size):
     """world2d.Discs.move in place on velocity, heading, pos and impact (lag: n, skew: n x 2); returns which discs
     touched something. start to size: the posts' grid (see grid), as in every kernel here."""
     n, m = len(pos), centres.shape[1]
     touched = np.zeros(n, np.bool_)
-    for i in prange(n):
+    for i in range(n):
         turn, forward, side = command[i, 0], command[i, 1], command[i, 2]
         target = (turn * TURN, (FORWARD if forward > 0 else BACK) * forward, side * SIDE)
         # The drift is the gait's (see world2d.Discs.move): at any command, growing only off the other axes.
@@ -244,12 +244,12 @@ def move(command, velocity, heading, pos, gains, drift, lag, skew, half, centres
     return touched
 
 
-@njit(**PARALLEL)
+@njit(**JIT)
 def sonar(pos, heading, half, centres, radii, spread, start, items, rows, grid_edge, grid_cell, size):
     """world2d.sonar's nearest hit of the rays (before noise and lost echoes)."""
     n = len(pos)
     best = np.full(n, SONAR_MAX)
-    for i in prange(n):
+    for i in range(n):
         ox = pos[i, 0] + SONAR_X * math.cos(heading[i])
         oy = pos[i, 1] + SONAR_X * math.sin(heading[i])
         origin = (ox, oy)
@@ -277,7 +277,7 @@ def field_at(field, s, x, y, extent, cell):
     return v / math.sqrt(w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3)
 
 
-@njit(**PARALLEL)
+@njit(**JIT)
 def walls(pos, heading, half, centres, radii, angles, z, noise, reach, cos, sin, error, miss, extent, cell, bias,
           place, frame, sure, miss_below, start, items, rows, grid_edge, grid_cell, size):
     """forage2d.wall_ranges before its clip, all rays in one loop: each ray (angles off the heading) as sonar's
@@ -285,7 +285,7 @@ def walls(pos, heading, half, centres, radii, angles, z, noise, reach, cos, sin,
     error and miss (else empty), as CameraErrors.read at the hit, whose cos and sin (rays x n) are numpy's."""
     n, rays = len(pos), len(angles)
     out = np.empty((n, rays))
-    for i in prange(n):
+    for i in range(n):
         for q in range(rays):
             h = heading[i] + angles[q]
             ox = pos[i, 0] + SONAR_X * math.cos(h)
@@ -311,14 +311,14 @@ def walls(pos, heading, half, centres, radii, angles, z, noise, reach, cos, sin,
     return out
 
 
-@njit(**PARALLEL)
+@njit(**JIT)
 def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, field, reach, slant, miss, start, items,
            rows, grid_edge, grid_cell, size):
     """forage2d.camera with chance (n x tags) the uniform numbers it draws for missed sightings."""
     n, f = len(pos), tags.shape[1]
     seen = np.zeros(n, np.bool_)
     bearing_out, distance_out, which = np.zeros(n), np.zeros(n), np.full(n, -1)
-    for i in prange(n):
+    for i in range(n):
         ex = pos[i, 0] + camera_x * math.cos(heading[i])
         ey = pos[i, 1] + camera_x * math.sin(heading[i])
         nearest, best = 0, np.inf
@@ -342,14 +342,14 @@ def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, 
     return seen, bearing_out, distance_out, which
 
 
-@njit(**PARALLEL)
+@njit(**JIT)
 def look(pos, heading, half, centres, radii, alive, floor, last, now, field, rays, reach, cell, edge, window, shares,
          time, start, items, rows, grid_edge, grid_cell, size):
     """forage2d.Sight.look: marks in last (n x cells²) the floor cells the camera's rays pass over until they hit
     something, and adds to shares the share of floor (n x cells²) seen within window s."""
     n = len(pos)
     cells = int(round(math.sqrt(last.shape[1])))
-    for i in prange(n):
+    for i in range(n):
         if not alive[i]:
             continue
         for q in range(rays):
