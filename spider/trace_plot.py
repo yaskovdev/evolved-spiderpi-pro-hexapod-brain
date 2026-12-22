@@ -11,12 +11,12 @@
 
 A panel's title and the summary say where the time and the energy went: meals, the battery and offspring at the end,
 what the plates wasted while full (and after the robot first charged at each) and what they hold at the end. map takes
-the arena the traces were filmed in as film did (SPIDER_FLAT and the seed; --foods and --apart as the film's) and warns
-if their meals are not at its plates, and prints how many of a trace's decisions awake went for a frontier place
-outside the flat or in a wall or fixture (with a trace's aims, film --trace since issue 55). aims takes the arena as
-map does: a frontier place outside the flat lies on the wall's line when it is within a wall's thickness of the
-outline (the free frontier's, exp137), or in the outside the explorer walks to through gaps in the walls (exp136). All
-need matplotlib."""
+the arena the traces were filmed in as film did (SPIDER_FLAT and the seed; --apart as the film's, as many plates as the
+trace has, --charger-area's too) and warns if their meals are not at its plates, and prints how many of a trace's
+decisions awake went for a frontier place outside the flat or in a wall or fixture (with a trace's aims, film --trace
+since issue 55). aims takes the arena as map does: a frontier place outside the flat lies on the wall's line when it
+is within a wall's thickness of the outline (the free frontier's, exp137), or in the outside the explorer walks to
+through gaps in the walls (exp136). All need matplotlib."""
 import argparse
 import csv
 import sys
@@ -123,6 +123,16 @@ def panels(out, paths, reserve, seconds):
 
 
 COLOURS = [(200, 30, 30), (20, 150, 40), (30, 90, 220), (160, 60, 200), (230, 130, 0), (0, 160, 170)]
+
+
+def plates_of(paths, foods=None):
+    """How many plates the films' arena has: foods, or as many as the first trace has stock columns (a film with
+    --charger-area has more than its --foods in the larger flats: drawn with 4, flat 3's 6 plates lay elsewhere), or 4
+    if it has none."""
+    if foods is not None:
+        return foods
+    with open(paths[0]) as f:
+        return sum(k.startswith("stock") for k in next(csv.reader(f))) or 4
 
 
 def arena(flats, seed, foods, apart):
@@ -248,23 +258,25 @@ def main():
     m.add_argument("flats", help="the film's SPIDER_FLAT (with several, the seed's flat, mirrored if it was)")
     m.add_argument("seed", type=int, help="the arena (film's seed)")
     m.add_argument("traces", nargs="+")
-    m.add_argument("--foods", type=int, default=4, help="the film's --foods")
+    m.add_argument("--foods", type=int, default=None,
+                   help="how many plates the arena has (default: the first trace's stock columns, so a film's "
+                        "--charger-area too; 4 if it has none)")
     m.add_argument("--apart", action=argparse.BooleanOptionalAction, default=True,
                    help="the film's apart (its brain's args.json; every brain since issue 35 has it)")
     a = commands.add_parser("aims", help="what the decisions awake went for, and the frontier places outside")
     a.add_argument("flats", help="as map's")
     a.add_argument("seed", type=int, help="as map's")
     a.add_argument("traces", nargs="+")
-    a.add_argument("--foods", type=int, default=4, help="as map's")
+    a.add_argument("--foods", type=int, default=None, help="as map's")
     a.add_argument("--apart", action=argparse.BooleanOptionalAction, default=True, help="as map's")
     a.add_argument("--spell", type=float, default=1200.0, help="seconds a spell")
     args = parser.parse_args()
     if args.command == "panels":
         panels(args.out, args.traces, args.reserve, args.seconds)
     elif args.command == "map":
-        track_map(args.out, args.flats, args.seed, args.traces, args.foods, args.apart)
+        track_map(args.out, args.flats, args.seed, args.traces, plates_of(args.traces, args.foods), args.apart)
     else:
-        aims(args.flats, args.seed, args.traces, args.foods, args.apart, args.spell)
+        aims(args.flats, args.seed, args.traces, plates_of(args.traces, args.foods), args.apart, args.spell)
 
 
 if __name__ == "__main__":

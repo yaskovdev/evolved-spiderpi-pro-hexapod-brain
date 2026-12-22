@@ -50,3 +50,30 @@ def test_with_area_each_flat_has_its_count_of_chargers():
     for i, seed in enumerate(seeds):
         _, alone, _ = flat.worlds("worlds/train", [seed], 4, area=12.0)
         assert np.array_equal(tags[i][flat.present(tags[i])], alone[0])
+
+
+def test_a_films_map_has_its_chargers(tmp_path):
+    # A film with --charger-area has more plates than its --foods in the larger flats: trace_plot drew flat 3's arena
+    # with 4 plates, elsewhere than the film's 6 (exp183's films). It takes the count from the trace's stock columns.
+    import csv
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from spider import trace_plot
+    root = Path(__file__).resolve().parent.parent
+    flats, seed = "worlds/train/3.json", 2000158
+    _, plates, start, flip = trace_plot.arena(flats, seed, 6, True)
+    trace = tmp_path / "trace.csv"
+    with trace.open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["t", "x", "y", "battery", "offspring", "asleep", "charging", "meals", "dark",
+                      *(f"stock{k}" for k in range(6))])
+        for t, (place, charging) in enumerate([(start, 0), (plates[4], 1), (plates[4], 0), (plates[5], 1)]):
+            out.writerow([t + 1, *flip * (place - start), 0.5, 0.0, charging, charging, 0, "0" * 6, *[0.3] * 6])
+    done = subprocess.run([sys.executable, "-m", "spider.trace_plot", "map", str(tmp_path / "map.png"), flats,
+                           str(seed), str(trace)], cwd=root, env=dict(os.environ, PYTHONPATH=str(root)),
+                          capture_output=True, text=True)
+    assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
+    assert len(json.loads(done.stdout.split(" plates ")[-1])) == 6
