@@ -610,6 +610,7 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
         if looked:
             agent.looked[0] = (ring < 1.1).astype(float).ravel()
             agent.counts[0] = agent.looked[0].reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        agent.kept[:] = 0.0
         agent({"time": now, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
                "reading": [0.5], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [1.0],
                "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
@@ -655,6 +656,42 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
         make(way=0.3)
     with pytest.raises(ValueError, match="frontier-renew-way"):
         make((60.0, 0.0), way=1.5)
+
+
+def test_frontier_kept_while_the_robot_stands_still_senses_what_a_fresh_search_does():
+    # reach_kept keeps the frontier found last while the robot stands where it was and its map changes nothing reach
+    # reads (asleep, 80 to 92 % of the teacher's life). A robot standing still for a while, turning or moving now and
+    # then, its camera's readings changing now and then, senses at each decision what one searching afresh each
+    # decision does; a copy whose kept frontier is made wrong before the decision senses otherwise when it is kept.
+    from argparse import Namespace
+    from copy import deepcopy
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    kept, fresh = (planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, turn=1.0)
+                   for _ in range(2))
+    rng = np.random.default_rng(1)
+    pos, heading, walls, reading, sensed, hits = np.zeros(2), 0.0, np.full(7, 2.0), 1.0, set(), 0
+    for t in range(120):
+        if t % 20 == 19:
+            pos = pos + rng.uniform(-0.4, 0.4, 2)
+        if t % 15 == 14:
+            heading = rng.uniform(-math.pi, math.pi)
+        if t % 6 == 5:
+            walls, reading = rng.uniform(0.6, 3.0, 7), rng.uniform(0.3, 2.0)
+        o = {"time": 0.5 * t, "pos": [pos], "heading": [heading], "temperature": [25.0], "overheated": [0.0],
+             "reading": [reading], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+             "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "walls": [walls]}
+        probe = deepcopy(kept)
+        probe.kept[0, :, 4] = np.where(probe.kept[0, :, 4] >= 0, -1.0, 0.0)
+        fresh.kept[:] = 0.0
+        for agent in (kept, fresh, probe):
+            agent(o)
+        assert np.array_equal(kept.sensed, fresh.sensed) and np.array_equal(kept.command, fresh.command)
+        sensed.add(tuple(kept.sensed[0, 17:21]))
+        hits += not np.array_equal(probe.sensed, fresh.sensed)
+    assert len(sensed) > 10 and hits > 15
 
 
 def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():

@@ -69,13 +69,20 @@ def blocked(g, i, j, r):
     return False
 
 
+@njit(cache=True, inline="always")
+def evidence(v):
+    """All reach reads of a map cell's evidence v: free (below 0), none (0), unsure (up to OBSTACLE) or an obstacle."""
+    return 0 if v < 0.0 else 1 if v == 0.0 else 2 if v <= OBSTACLE else 3
+
+
 @njit(cache=True)
-def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
+def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count, old=None):
     """An echo at range reading from the sonar at (ox, oy) facing (cos_h, sin_h) in one robot's map g, by its cone
     (Moravec and Elfes, 1985): the echo came from somewhere on the arc at that range across the cone, so the evidence
     of one echo (OCCUPIED) is split over the arc's cells, and the cone's inside is free. A cell is in the cone if its
     centre is within CONE of the heading or half a cell of the centre line; on the arc if it is within half a cell of
-    the range, free if a cell nearer. Returns t_count with the cells it marked put in touched."""
+    the range, free if a cell nearer. Returns t_count with the cells it marked put in touched (and, given old, what
+    each held before)."""
     reach = reading + CELL / 2
     xs = (ox, ox + reach * (cos_h * math.cos(CONE) + sin_h * math.sin(CONE)),
           ox + reach * (cos_h * math.cos(CONE) - sin_h * math.sin(CONE)))
@@ -98,6 +105,8 @@ def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
                 continue
             d = math.sqrt(along * along + across * across)
             if d < reading - CELL:
+                if old is not None:
+                    old[t_count] = g[i * GRID + j]
                 g[i * GRID + j] += FREE
                 touched[t_count] = i * GRID + j
                 t_count += 1
@@ -105,6 +114,8 @@ def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
                 arc[n] = i * GRID + j
                 n += 1
     for q in range(n):
+        if old is not None:
+            old[t_count] = g[arc[q]]
         g[arc[q]] += OCCUPIED / n
         touched[t_count] = arc[q]
         t_count += 1
@@ -112,25 +123,29 @@ def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count):
 
 
 @njit(cache=True)
-def camera_ray(g, ex, ey, a, reading, margin, touched, t_count):
+def camera_ray(g, ex, ey, a, reading, margin, touched, t_count, old=None):
     """The camera as a range finder (forage2d.wall_ranges, experiment 77) along its ray from (ex, ey) at the angle a in
     one robot's map g, like the sonar's: free up to a cell short of the reading, occupied at it (at
     forage2d.WALL_REACH, none: free only). With a margin, free only up to a cell short of the reading over 1 + margin:
     a reading may be that much too far (forage2d.MEASURED_PLACE; past MEASURED_SURE a wall missed reads WALL_REACH),
     and the floor held free past a wall lets the way out of the flat through it (experiment 141, issue 57). Returns
-    t_count with the cells it marked put in touched."""
+    t_count with the cells it marked put in touched (and, given old, what each held before)."""
     free_to = reading / (1.0 + margin) - CELL
     for q in range(CAMERA_STEPS):
         d = q * (CELL / 2)
         if d < free_to:
             k, inside = cell(ex + d * math.cos(a), ey + d * math.sin(a))
             if inside:
+                if old is not None:
+                    old[t_count] = g[k]
                 g[k] += FREE
                 touched[t_count] = k
                 t_count += 1
     if reading < forage2d.WALL_REACH - 0.01:
         k, inside = cell(ex + reading * math.cos(a), ey + reading * math.sin(a))
         if inside:
+            if old is not None:
+                old[t_count] = g[k]
             g[k] += OCCUPIED
             touched[t_count] = k
             t_count += 1
@@ -334,6 +349,21 @@ def reach(g, looked, counts, px, py, hd, turn, r, unknown, free=False, faced=Non
 
 
 @njit(cache=True)
+def reach_kept(kept, g, looked, counts, px, py, hd, turn, r, unknown, free, border):
+    """reach without viewpoints, its last answer kept (kept: the robot's 2 x 5, a row for each free: whether it holds,
+    px, py, hd, the answer) while the robot is where it was, to the bit, and its map has changed nothing reach reads:
+    step lets it go when the kind of a cell's evidence changes, a cell is looked at or its counts change. Asleep or
+    dead the robot does not move, and reach without a frontier left searches all the floor it can walk to, each
+    decision (the profile of deaths in flat 8: the step's 18 ms took 57 % of the run)."""
+    row = kept[1 if free else 0]
+    if row[0] == 1.0 and row[1] == px and row[2] == py and row[3] == hd:
+        return int(row[4])
+    found = reach(g, looked, counts, px, py, hd, turn, r, unknown, free, border=border)
+    row[0], row[1], row[2], row[3], row[4] = 1.0, px, py, hd, found
+    return found
+
+
+@njit(cache=True)
 def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, limits=None):
     """The frontier's look: 7 camera rays from (ex, ey) across the field round the heading hd, out to TAG_REACH, mark
     the cells they pass looked at (counted in their blocks). With occlude (--occlude) a ray stops at the first cell the
@@ -349,7 +379,9 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, 
     wall stayed frontier, reached over the floor the camera's readings too far had mapped behind it (experiment 141).
     With limits (m, one for each ray), a ray goes no farther than its own: with --camera-margin a ray that reads no wall
     looks only as far as the map takes the floor free along it (camera_ray), else the unlooked floor beyond would not
-    border the floor held free, and with --frontier-free no frontier could be reached (issue 57)."""
+    border the floor held free, and with --frontier-free no frontier could be reached (issue 57). Returns how many cells
+    it looked at for the first time."""
+    fresh = 0
     for ray in range(7):
         a = hd - FIELD + ray * (2 * FIELD / 6)
         stop, sure = -1, -1
@@ -361,12 +393,14 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, 
             if inside and looked[k] == 0:
                 looked[k] = 1.0
                 counts[(k // GRID) // BLOCK * BLOCKS + (k % GRID) // BLOCK] += 1
+                fresh += 1
             if known and stop >= 0 and q > sure and (not inside or g[k] == 0.0):
                 break
             if occlude and stop < 0 and inside and g[k] > OBSTACLE:
                 stop, sure = q + depth, q + through
             if 0 <= stop <= q:
                 break
+    return fresh
 
 
 # The faced-wall frontier (--frontier-face, issue 53): a plate's tag hangs on a wall, and the camera reads it within
@@ -723,7 +757,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -742,7 +776,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision. renew
     (n x 3): with flags[36] at least 0 (--frontier-renew), how many plates each robot's flat has, as its owner would
     tell it, when (s) it last forgot the floor it had looked at (-inf: never), and whether the frontier it has since
-    is still left (1) or not (0)."""
+    is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept)."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
@@ -750,6 +784,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         px, py, hd = pos[r, 0], pos[r, 1], heading[r]
         cos_h, sin_h = math.cos(hd), math.sin(hd)
         touched = np.empty(TOUCHED + CONE_CELLS * flags[5] + walls.shape[1] * (CAMERA_STEPS + 1), np.int64)
+        old = np.empty(len(touched))
         t_count = 0
         # The surprise: the gains learn the body, and a move much shorter than expected marks what was in the way.
         if has_expected:
@@ -770,6 +805,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     k, inside = cell(px + (RADIUS + 0.05) * math.cos(angle + spread),
                                      py + (RADIUS + 0.05) * math.sin(angle + spread))
                     if inside:
+                        old[t_count] = grid[r, k]
                         grid[r, k] += OCCUPIED
                         touched[t_count] = k
                         t_count += 1
@@ -777,18 +813,20 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # without an echo nothing.
         ox, oy = px + SONAR_X * cos_h, py + SONAR_X * sin_h
         if reading[r] < SONAR_MAX - 0.1 and flags[5] == 1:
-            t_count = cone(grid[r], ox, oy, cos_h, sin_h, reading[r], touched, t_count)
+            t_count = cone(grid[r], ox, oy, cos_h, sin_h, reading[r], touched, t_count, old)
         elif reading[r] < SONAR_MAX - 0.1:
             for q in range(SONAR_STEPS):
                 d = q * (CELL / 2)
                 if d < reading[r] - CELL:
                     k, inside = cell(ox + d * cos_h, oy + d * sin_h)
                     if inside:
+                        old[t_count] = grid[r, k]
                         grid[r, k] += FREE
                         touched[t_count] = k
                         t_count += 1
             k, inside = cell(ox + reading[r] * cos_h, oy + reading[r] * sin_h)
             if inside:
+                old[t_count] = grid[r, k]
                 grid[r, k] += OCCUPIED
                 touched[t_count] = k
                 t_count += 1
@@ -801,11 +839,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if flags[4] == 1 and walls.shape[1] == forage2d.WALL_RAYS \
                     and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
                 continue
-            t_count = camera_ray(grid[r], ex, ey, a, walls[r, ray], flags[21] / 1000, touched, t_count)
+            t_count = camera_ray(grid[r], ex, ey, a, walls[r, ray], flags[21] / 1000, touched, t_count, old)
         # Where it stands is free.
         for ax, ay in ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
             k, inside = cell(px + ax * (RADIUS - CELL), py + ay * (RADIUS - CELL))
             if inside:
+                old[t_count] = grid[r, k]
                 grid[r, k] += 2 * FREE
                 touched[t_count] = k
                 t_count += 1
@@ -816,6 +855,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # as more than unknown.
             if surface.shape[1] > 0 and grid[r, k] > 0.0 and not surface[r, k]:
                 grid[r, k] = 0.0
+        # The frontier found last (reach_kept) goes once the kind of a cell's evidence has changed: a cell touched
+        # more than once is compared from each touch, the first of which held what the cell held before this decision.
+        for q in range(t_count):
+            if evidence(old[q]) != evidence(grid[r, touched[q]]):
+                kept[r, :, 0] = 0.0
+                break
         # The food: a tag seen is remembered with its pose; one eaten or found missing is gone for a while.
         if which[r] >= 0:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
@@ -944,10 +989,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 for ray in range(7):
                     if walls[r, ray] >= forage2d.WALL_REACH - 0.01:
                         limits[ray] = walls[r, ray] / (1 + flags[21] / 1000) - CELL
-                look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1, flags[20],
-                     limits)
+                fresh = look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1,
+                             flags[20], limits)
             else:
-                look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1, flags[20])
+                fresh = look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1,
+                             flags[20])
+            if fresh > 0:
+                kept[r, :, 0] = 0.0
             # With flags[12] (--frontier-turn) a block's distance counts flags[12] thousandths of a metre more a
             # radian it lies off the heading: else the nearest flips behind the robot as it turns to look at the one
             # before, and it spins on the spot. With flags[16] (--frontier-reach) the frontier is the unlooked cell
@@ -986,11 +1034,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                             found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
                                           float(flags[10]), False, faced[r], view, price, border)
                     else:
-                        found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), flags[16] >= 2, border=border)
+                        found = reach_kept(kept[r], grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0,
+                                           flags[9], float(flags[10]), flags[16] >= 2, border)
                         if found < 0 and flags[16] == 3:
-                            found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                          float(flags[10]), False, border=border)
+                            found = reach_kept(kept[r], grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0,
+                                               flags[9], float(flags[10]), False, border)
                     if found < 0:
                         renew[r, 2] = 0.0
                     if found >= 0 or again == 1 or flags[36] < 0 or count >= renew[r, 0] \
@@ -999,6 +1047,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     if flags[38] == 0:
                         looked[r, :] = 0.0
                     counts[r, :] = 0.0
+                    kept[r, :, 0] = 0.0
                     renew[r, 1], renew[r, 2] = now, 1.0
                 # With flags[42] at least 0 (--face-way) a viewpoint is frontier only while the battery spares the walk
                 # to it and on to the plate the memory knows nearest it, lit or dark, as the crow flies, with flags[42]
@@ -1014,11 +1063,11 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     if back < np.inf and battery[r] * flags[26] < \
                             WALK * (math.sqrt((vx - px) ** 2 + (vy - py) ** 2) + back) + flags[42] / 1000 * flags[26]:
                         view[0], view[1] = -1, -1
-                        found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                      float(flags[10]), flags[16] >= 2, border=border)
+                        found = reach_kept(kept[r], grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0,
+                                           flags[9], float(flags[10]), flags[16] >= 2, border)
                         if found < 0 and flags[16] == 3:
-                            found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
-                                          float(flags[10]), False, border=border)
+                            found = reach_kept(kept[r], grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0,
+                                               flags[9], float(flags[10]), False, border)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -1135,6 +1184,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     faced[r, view[0]] |= 1 << view[1]
                 else:
                     counts[r, (near // BLOCKS) * BLOCKS + near % BLOCKS] = BLOCK * BLOCK
+                    kept[r, :, 0] = 0.0
             for a in range(3):
                 command[r, a] = out[a] * stopped
                 taught[r, a] = command[r, a]
@@ -1520,6 +1570,9 @@ class FastReflex:
         self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
         self.explored = np.zeros((n, 2))
         self.renew = np.tile([0.0, -np.inf, 0.0], (n, 1))
+        # Each robot's last frontier found (reach_kept), kept while nothing reach reads changes: whoever writes the
+        # maps (grid, looked, counts) between decisions clears it (kept[:] = 0).
+        self.kept = np.zeros((n, 2, 5))
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
@@ -1554,6 +1607,6 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since, self.aim, self.faced, self.explored, self.renew)
+             self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept)
         self.flags[:2] = 1
         return self.command.copy()
