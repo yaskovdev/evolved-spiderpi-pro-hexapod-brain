@@ -12,6 +12,7 @@
 #   Y       --frontier-border
 #   Bn      fed above 0.n (--teach-explore-fed 0.n, --dark-fed 0.n ...; default 0.8)
 #   Un      hungry, it explores until it knows n plates (--teach-explore-until n, --dark-fed ... n; default 3)
+#   Xn      hungry, it explores only above 0.n (--teach-explore 0.n; default 0, the prefix's X0: at any battery)
 #   Cn[bm][r][wm]  --frontier-renew 60n 0.m (without b: 0.60); r: --frontier-reopen; wm: --frontier-renew-way 0.m
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, p, r, w are lower case).
 
@@ -52,9 +53,10 @@ teacher() {  # ARM: the teacher's flags
     if [[ -n ${BASH_REMATCH[4]} ]]; then extra="$extra --frontier-reopen"; fi
     if [[ -n ${BASH_REMATCH[6]} ]]; then extra="$extra --frontier-renew-way 0.${BASH_REMATCH[6]}"; fi
   fi
-  local fed=0.8 hungry=3
+  local fed=0.8 hungry=3 floor=0
   [[ $1 =~ B([0-9]+) ]] && fed=0.${BASH_REMATCH[1]}
   [[ $1 =~ U([0-9]+) ]] && hungry=${BASH_REMATCH[1]}
-  echo "--teach-explore 0 --teach-explore-until $hungry --teach-wait 0.3 --teach-explore-fed $fed --teach-explore-fed-until
+  [[ $1 =~ X([0-9]+) ]] && floor=0.${BASH_REMATCH[1]}
+  echo "--teach-explore $floor --teach-explore-until $hungry --teach-wait 0.3 --teach-explore-fed $fed --teach-explore-fed-until
   $until --dark-fed $fed $hungry --keep-relight --frontier-reach --camera-walls --camera-near$extra"
 }
