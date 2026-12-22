@@ -7,12 +7,13 @@
 #           only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -aARENA: alone it draws
 #           other noise than in score's batch (planner2d.score_batch), so its rows are not the full run's; a film is.
 #   films:  the film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT, nominal;
-#           FILM_WORLD=robust films the robust world, the name then ends in -robust.
+#           FILM_WORLD=robust films the robust world, the name then ends in -robust. MAP_AT="S..." also saves the
+#           robot's memory (map, cells looked at, walls faced) at the decisions nearest those seconds to runs/OUT, .npz.
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
-#        OUT=.. [FLEN=..] [FILM_WORLD=robust] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
+#        OUT=.. [FLEN=..] [FILM_WORLD=robust] [MAP_AT="S..."] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
 set -e
@@ -59,6 +60,7 @@ for x in "${xs[@]}"; do
       F="${SCORE/--threads 4/--threads 1}"
       cmd=(SPIDER_FLAT=$flat spider.planner2d film runs/exp93-memory/champion.npz $a - --trace runs/$OUT/$n.csv
            --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers 0 $world)
+      [[ -n $MAP_AT ]] && cmd+=(--maps runs/$OUT/$n.npz --map-at $MAP_AT)
       t=1 ;;
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5

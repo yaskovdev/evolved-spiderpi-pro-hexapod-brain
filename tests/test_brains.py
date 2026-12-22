@@ -102,10 +102,10 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     # one scored (exp101's death in flat 5's 2000004 lived 77 s longer in the film). Its trace is that episode too.
     env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
     args = ["--seconds", "120", "--fitness", "energy", "--episodes", "3"]
-    each, trace = tmp_path / "each.tsv", tmp_path / "trace.csv"
+    each, trace, maps = tmp_path / "each.tsv", tmp_path / "trace.csv", tmp_path / "maps.npz"
     for command in (["score", FLAT, *args, "--threads", "1", "--each", str(each)],
                     ["film", FLAT, "2000001", str(tmp_path / "film.gif"), *args, "--every", "30", "--trace",
-                     str(trace)]):
+                     str(trace), "--maps", str(maps), "--map-at", "1.2", "60"]):
         done = subprocess.run([sys.executable, "-m", "spider.planner2d", *command], cwd=ROOT, env=env,
                               capture_output=True, text=True)
         assert done.returncode == 0, done.stderr[-3000:]
@@ -135,6 +135,15 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     # What its memory held: no plate at the start; at the end the plate it lies at, held lit, no relight to wait for.
     assert set(steps[0]["held"]) == {"."} and steps[0]["lit_near"] == steps[0]["relight"] == ""
     assert "L" in end["held"] and float(end["lit_near"]) < 0.2 and end["relight"] == "0"
+    # Its memory at the decisions nearest the seconds asked for (--maps, experiment 190): the map grows as it walks,
+    # and it faces no walls' sides without --frontier-face or --glance.
+    from spider.planner2d import OBSTACLE
+    held = np.load(maps)
+    grid = round(2 * float(held["extent"]) / float(held["cell"]))
+    assert list(held["t"]) == pytest.approx([1.0, 60.0])
+    assert held["grid"].shape == held["looked"].shape == (2, grid, grid) and held["faced"].shape == (2, grid, 0)
+    assert 0 < (held["grid"][0] > OBSTACLE).sum() < (held["grid"][1] > OBSTACLE).sum()
+    assert 0 < (held["looked"][0] != 0).sum() < (held["looked"][1] != 0).sum()
     # Its figures (spider.trace_plot), the map with the meals at the arena's plates.
     for command in (["panels", str(tmp_path / "panels.png"), str(trace), "--seconds", "120"],
                     ["map", str(tmp_path / "map.png"), "worlds/flat.json", "2000001", str(trace)]):

@@ -980,28 +980,34 @@ class Aiming:
     picks (None: all), its aim (fast_reflex.step's: x, y, kind), what its memory then held of each tag's plate,
     TAG_LIMIT of each: the seconds till the relight it expects (0 once due, held lit; NaN: not known), then the
     plate's x and y, and last the gains it has learnt on the model's move (forward, left, turn), by which --walk-gain
-    prices its walks."""
+    prices its walks. With maps (seconds, a list), at the decision nearest each of those seconds it also appends to
+    the list that time and copies of what its memory held: the map (grid), the cells looked at and the walls' sides
+    faced (fast_reflex's faced; none without --frontier-face or --glance), each for the robots keep picks."""
 
-    def __init__(self, inner, aims, keep=None):
+    def __init__(self, inner, aims, keep=None, maps=None):
         self.inner, self.aims, self.copies = inner, aims, inner.copies
         self.keep = slice(None) if keep is None else keep
+        self.maps = maps
 
     def __call__(self, o):
         command = self.inner(o)
-        r, inner = self.keep, self.inner
-        wait = np.where(inner.known[r], np.maximum(inner.until[r] - float(o["time"]), 0.0), np.nan)
+        r, inner, t = self.keep, self.inner, float(o["time"])
+        wait = np.where(inner.known[r], np.maximum(inner.until[r] - t, 0.0), np.nan)
         gains = inner.gain_sums[r, 0] / inner.gain_sums[r, 1]
         self.aims.append(np.concatenate([inner.aim[r], wait, inner.food[r, :, 0], inner.food[r, :, 1], gains], axis=1))
+        if self.maps is not None and np.any(np.abs(np.asarray(self.maps[0], float) - t) <= forage2d.DECIDE / 2):
+            self.maps[1].append((t, inner.grid[r].copy(), inner.looked[r].copy(), inner.faced[r].copy()))
         return command
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None, body=None, agent=None, sight=False, keep=None, aims=None):
+        standoff=None, dock=None, body=None, agent=None, sight=False, keep=None, aims=None, maps=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
     agent (one made by the caller, e.g. spider.distil's recorder; params are then unused);
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
     forage2d.run; keep: forage2d.run's; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
-    args' (--pad, --rest, --charge); aims, a list: takes the reflex's aim (fast_reflex.step's) after each decision."""
+    args' (--pad, --rest, --charge); aims, a list: takes the reflex's aim (fast_reflex.step's) after each decision;
+    maps (seconds, a list), with aims: takes its memory's maps at those seconds (Aiming's)."""
     kind = getattr(args, "agent", "planner")
     if agent is None and getattr(args, "know_walls", False) and kind not in ("reflex", "hand"):
         raise NotImplementedError("the walls known from the start (--know-walls) are only the reflex's")
@@ -1038,7 +1044,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
     if aims is not None and hasattr(planner, "aim"):
-        planner = Aiming(planner, aims, keep)
+        planner = Aiming(planner, aims, keep, maps)
     return forage2d.run(None, 0, seeds, record=record, keep=keep, robust=robust, regrow=args.regrow, margin=args.margin,
                         foods=args.foods, heat=getattr(args, "heat", None) or "guess", life=args.life, seconds=args.seconds, agent=planner,
                         meal=hints * getattr(args, "meal", 0.0), near=hints * getattr(args, "near", 0.0),
@@ -1489,11 +1495,20 @@ def film(args):
     seeds, k = score_batch(args.seed, args.episodes, args.first)
     stats = {}
     aims = [] if args.trace else None
+    if args.maps and not args.trace:
+        raise ValueError("--maps needs --trace")
+    maps = (args.map_at or [], []) if args.maps else None
     fitness, track = run(model, params, seeds, args, record=True, robust=not args.nominal, device=args.device,
-                         stats=stats, sight=True, keep=slice(k, k + 1), aims=aims)
+                         stats=stats, sight=True, keep=slice(k, k + 1), aims=aims, maps=maps)
     track = {key: v[0] for key, v in track.items()}
     if args.trace:
         write_trace(track, args.trace, np.array(aims)[:, 0] if aims else None)
+    if maps is not None:
+        if not maps[1]:
+            raise ValueError(f"no decision near --map-at {args.map_at} in its {len(track['battery'])} steps")
+        cells = lambda i, kind: np.array([m[i][0] for m in maps[1]], kind).reshape(len(maps[1]), GRID, -1)
+        np.savez_compressed(args.maps, t=np.array([m[0] for m in maps[1]]), grid=cells(1, np.float32),
+                            looked=cells(2, np.float32), faced=cells(3, np.uint8), cell=CELL, extent=EXTENT)
     summary = (f"score {np.ravel(fitness)[k]:.6g}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
                f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
                f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
@@ -1869,6 +1884,12 @@ def main():
             s.add_argument("seed", type=int, help=f"the arena (score's are from {EPISODE_BASE})")
             s.add_argument("gif", help='"-": none (with --trace)')
             s.add_argument("--trace", metavar="CSV", help="also write its decisions there (write_trace)")
+            s.add_argument("--maps", metavar="NPZ",
+                           help="with --trace, also save there what its memory held at the decisions nearest --map-at "
+                                "(t, and GRID x GRID cells: grid, the map; looked; faced, fast_reflex's wall sides "
+                                "faced, a bit a side, none without --frontier-face or --glance; cell; extent: cell "
+                                "(i, j) spans x from i * cell - extent, y from j * cell - extent)")
+            s.add_argument("--map-at", type=float, nargs="+", metavar="SECONDS")
             s.add_argument("--nominal", action="store_true", help="the nominal world, not the robust one")
             s.add_argument("--every", type=float, default=3.0, help="simulated seconds per frame")
             s.add_argument("--fps", type=float, default=15.0)
