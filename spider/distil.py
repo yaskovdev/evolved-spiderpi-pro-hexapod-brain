@@ -312,6 +312,11 @@ def main():
                    help="the battery lasting the walk to and the wait at none of the plates held dark, the senses show "
                         "the nearest held dark this long or longer, which may have relit (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d's; experiment 164)")
+    p.add_argument("--dark-last", type=float, metavar="BATTERY",
+                   help="lying on a plate held dark whose relight the memory expects after the battery runs out, once "
+                        "the battery lasts the walk to the plate held dark expected to relight soonest with less than "
+                        "this to spare, the senses show that plate: a last walk (the digest teacher's and the pupil's, "
+                        "recorded for its scores; planner2d's; experiment 199)")
     p.add_argument("--lit-explore", type=float, metavar="BATTERY",
                    help="while a frontier is left that the battery reaches with this battery to spare, the senses do "
                         "not show the plates held lit, so that fed the teacher explores (the digest teacher's and the "

@@ -1636,6 +1636,55 @@ def test_dark_early_has_a_robot_that_lasts_no_wait_check_a_plate_held_dark_long_
         teacher(0.25, -1.0)
 
 
+def test_dark_last_has_a_robot_dying_on_its_plate_walk_last_to_the_plate_held_dark_expected_to_relight_soonest():
+    # Experiment 198: lying on the plate it emptied last, whose relight its memory expects after its battery runs
+    # out, the teacher died waiting, though the plate it would walk to last was lit on arrival in 23 of 25. Lying on
+    # plate 0 at 700 s, held dark till 1200 s, with plate 1 held dark till 900 s and 2.24 m away (fast_reflex.WALK, 50 s
+    # of lying a metre: 112 s), with --dark-last 0.05 (100 s of lying in a battery of 2000 s) it gets up at 0.08 (160
+    # s: 48 s to spare), and the senses show plate 1 as it walks there, till it lies down again. At 0.12 (128 s to
+    # spare), at 0.05 (short of the walk), lasting its own plate's wait, or its own plate relighting first, it lies on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_LAST
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight = hidden, None, True
+    assert args.life == 600
+
+    def seen(agent, now, pos, battery, lying):
+        agent({"time": now, "pos": [pos], "heading": [math.pi], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [float(lying)],
+               "charging": [0.0], "known": [[True, True]],
+               "truth": {"dock": np.array([[[2.0, 0.0], [0.0, 1.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}})
+        return agent
+
+    def teacher(battery, last, own=1200.0, other=900.0):
+        args.dark_last = last
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.until[0, 0], agent.until[0, 1] = own, other
+        agent.tutor[0, 0] = 10.0
+        agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        return seen(agent, 700.0, [2.0, 0.0], battery, True)
+
+    agent = teacher(0.08, 0.05)
+    assert agent.aim[0, 2] == AIM_LAST and agent.taught[0, 3] < 0
+    assert 4 * agent.sensed[0, 9] == pytest.approx(math.sqrt(5.0))
+    seen(agent, 701.0, [1.0, 0.5], 0.075, False)
+    assert agent.aim[0, 2] == AIM_LAST and 4 * agent.sensed[0, 9] == pytest.approx(math.sqrt(1.25))
+    seen(agent, 702.0, [0.0, 1.0], 0.07, True)
+    assert agent.aim[0, 2] != AIM_LAST
+    for battery, last, own, other in ((0.08, None, 1200.0, 900.0), (0.12, 0.05, 1200.0, 900.0),
+                                      (0.05, 0.05, 1200.0, 900.0), (0.08, 0.05, 800.0, 750.0),
+                                      (0.08, 0.05, 1200.0, 1300.0)):
+        agent = teacher(battery, last, own, other)
+        assert agent.aim[0, 2] != AIM_LAST and agent.taught[0, 3] > 0, (battery, last, own, other)
+    with pytest.raises(ValueError, match="dark-last"):
+        teacher(0.08, -0.05)
+
+
 def test_lit_explore_has_the_fed_teacher_explore_while_its_battery_reaches_a_frontier_with_some_to_spare():
     # Experiment 167: dying, the teacher knew a median 3 of its 6 to 7 plates, as fed it explored only once no plate it
     # knew was lit. With --lit-explore 0.7, while a frontier is left that its battery (2000 s of lying in a life of

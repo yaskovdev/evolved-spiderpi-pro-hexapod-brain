@@ -801,9 +801,9 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 
 # What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry;
 # with --dark-relight the cheapest to wait for), the frontier, the nearest plate held dark that may have relit
-# (--dark-early), or a wall to turn to (--glance).
-AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER, AIM_EARLY, AIM_GLANCE = 0, 1, 2, 3, 4, 5
-AIMS = ("none", "plate", "dark", "frontier", "early", "glance")  # their names (planner2d.write_trace)
+# (--dark-early), a wall to turn to (--glance), or the plate held dark of a last walk (--dark-last).
+AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER, AIM_EARLY, AIM_GLANCE, AIM_LAST = 0, 1, 2, 3, 4, 5, 6
+AIMS = ("none", "plate", "dark", "frontier", "early", "glance", "last")  # their names (planner2d.write_trace)
 # The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
 # 198 such walks in experiment 142's films was 8.1, quartiles 7.5 and 9.0 (spider.walk_cost; --dark-relight, see step).
 PACE = 8.0
@@ -1023,6 +1023,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if known[r, k]:
                 count += 1
         on_plate = with_sleep and asleep[r] > 0 and best < 0.25
+        own = nearest
         # With flags[31] at least 0 (--explore-patience): the metres walked for the frontier (its way's aim at the
         # last decision) since the memory last learnt a plate.
         if flags[31] >= 0:
@@ -1223,10 +1224,42 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         early = False
         lit_hidden = flags[34] >= 0 and far < np.inf and \
             battery[r] * flags[26] >= walk * far + flags[34] / 1000 * flags[26]
-        # The plates held lit; then (--dark-early), its battery lasting the walk to and the wait at none held dark,
-        # those held dark that may have relit; then, hungry, every plate held dark.
+        # With flags[48] at least 0 (--dark-last), lying on a plate it holds dark whose relight the memory expects
+        # after its battery runs out lying (flags[26] seconds of lying a whole battery), once its battery lasts the
+        # walk (WALK seconds of lying a metre, as the crow flies) to the plate held dark whose relight the memory
+        # expects soonest, sooner than its own, with less than flags[48] thousandths of a battery to spare, the senses
+        # show that plate, as no plate held lit is shown: the teacher gets up for a last walk rather than die waiting,
+        # and the plates have had the most time to relight (experiment 198: in 19 of 25 such deaths the robot lay on
+        # the plate it emptied last, and the one it would walk to was lit on arrival in 23). Up, the senses show it
+        # (the plate nearest the last decision's aim) till it lies down again or a plate held lit is shown.
+        last_to = -1
+        if flags[48] >= 0:
+            if aim[r, 2] == AIM_LAST and not (with_sleep and asleep[r] > 0):
+                gap = np.inf
+                for k in range(TAG_LIMIT):
+                    if known[r, k]:
+                        d = math.sqrt((aim[r, 0] - food[r, k, 0]) ** 2 + (aim[r, 1] - food[r, k, 1]) ** 2)
+                        if d < gap:
+                            last_to, gap = k, d
+            elif on_plate and until[r, own] > now and battery[r] * flags[26] < until[r, own] - now:
+                soonest = until[r, own]
+                for k in range(TAG_LIMIT):
+                    if known[r, k] and now < until[r, k] < soonest:
+                        last_to, soonest = k, until[r, k]
+                if last_to >= 0:
+                    spare = battery[r] * flags[26] - walk * math.sqrt(
+                        (px - food[r, last_to, 0]) ** 2 + (py - food[r, last_to, 1]) ** 2)
+                    if not 0.0 <= spare < flags[48] / 1000 * flags[26]:
+                        last_to = -1
+        last_walk = False
+        # The plates held lit; then (--dark-last) the last walk's; then (--dark-early), its battery lasting the walk
+        # to and the wait at none held dark, those held dark that may have relit; then, hungry, every plate held dark.
         for kind in range(3):
             if best < np.inf or (kind == 2 and not hungry):
+                break
+            if kind == 1 and last_to >= 0:
+                nearest, best = last_to, math.sqrt((px - food[r, last_to, 0]) ** 2 + (py - food[r, last_to, 1]) ** 2)
+                last_walk = True
                 break
             if kind == 1:
                 lasts_one = flags[33] < 0
@@ -1271,7 +1304,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
         if any_food > 0:
             aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
-            aim[r, 2] = AIM_PLATE if until[r, nearest] <= now else AIM_EARLY if early else AIM_DARK
+            aim[r, 2] = AIM_LAST if last_walk else AIM_PLATE if until[r, nearest] <= now else \
+                AIM_EARLY if early else AIM_DARK
         elif far < np.inf:
             aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_GLANCE if glancing else AIM_FRONTIER
         else:
@@ -1436,7 +1470,7 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None):
+                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1525,11 +1559,16 @@ class FastReflex:
         --explore-patience; experiment 153; None: never). early: the seconds (at least 0) after which a plate the
         memory holds dark may have relit: its battery lasting the walk to and the wait at none it holds dark, the
         senses show the nearest held dark that long or longer, hungry or not (see step; planner2d's --dark-early;
-        experiment 164; None: they never do). fallback: with free, once no frontier can be reached over the floor the
-        map holds free, the frontier is the one reached over the cells it does not hold free too (see reach; planner2d's
-        --frontier-fallback; experiment 166). lit_explore: with the frontier senses, the battery to spare (at least
-        0) over the walk to the frontier as the crow flies, with which, while a frontier is left, the senses do not
-        show the plates held lit: fed, the teacher explores (see step; planner2d's --lit-explore; experiment 167;
+        experiment 164; None: they never do). last: lying on a plate the memory holds dark whose relight it expects
+        after the battery runs out lying, once the battery lasts the walk to the plate held dark whose relight it
+        expects soonest (sooner than its own) with less than this to spare (a share of a battery, at least 0), the
+        senses show that plate, till the robot lies down again or a plate held lit is shown: the teacher's last walk
+        (see step; planner2d's --dark-last; experiment 199; None: never). fallback: with free, once no frontier can
+        be reached over the floor the map holds free, the frontier is the one reached over the cells it does not hold
+        free too (see reach; planner2d's --frontier-fallback; experiment 166). lit_explore: with the frontier senses,
+        the battery to spare (at least 0) over the walk to the frontier as the crow flies, with which, while a
+        frontier is left, the senses do not show the plates held lit: fed, the teacher explores (see step;
+        planner2d's --lit-explore; experiment 167;
         None: they always do). border: with reach, a block's cells not looked at beside a block looked at less than
         UNLOOKED of are frontier too, though their own block is looked at enough (see reach; planner2d's
         --frontier-border; issue 58). renew: with reach, (seconds, battery): with no frontier left to reach while
@@ -1616,6 +1655,9 @@ class FastReflex:
         if early is not None and not early >= 0:
             raise ValueError(f"the seconds after which a plate held dark may have relit (--dark-early) are at least "
                              f"0, not {early}")
+        if last is not None and not last >= 0:
+            raise ValueError(f"the battery to spare below which a last walk sets out (--dark-last) is at least 0, not "
+                             f"{last}")
         if patience is not None and (len(patience) != 2 or patience[0] < 0 or patience[1] < 0):
             raise ValueError(f"the explorer's patience (--explore-patience) is metres and plates, each at least 0, "
                              f"not {patience}")
@@ -1708,7 +1750,8 @@ class FastReflex:
                                -1 if face_way is None else round(1000 * face_way), int(look_near),
                                0 if walk_gain is None else round(1000 * walk_gain),
                                -1 if glance is None else round(glance), round(1000 * glance_every),
-                               -1 if look_reach is None else round(1000 * look_reach)],
+                               -1 if look_reach is None else round(1000 * look_reach),
+                               -1 if last is None else round(1000 * last)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
