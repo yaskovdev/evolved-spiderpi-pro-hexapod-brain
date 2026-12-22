@@ -580,10 +580,11 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # --teach-wait), whether its plate has charged it since it lay down and whether it was charging at the last decision;
 # for how many decisions after a charge stops it holds its call to get up made then (--teach-hold-rise; experiment 131)
 # and how many of those are left; the battery below which, lying on a plate, it gets up for no plate held lit FAR or
-# farther (below 0: never; --teach-stay; experiment 143) and whether it has lain on a plate since it lay down; and
+# farther (below 0: never; --teach-stay; experiment 143) and whether it has lain on a plate since it lay down;
 # whether the senses hid every plate held dark, as its battery lasts the wait at none (written by step before each
-# decision; --dark-lasts; experiment 152).
-TUTOR = 16
+# decision; --dark-lasts; experiment 152); and the battery above which it waits on a plate for it to relight when the
+# plate it would get up for lies 4 m or farther along its way (--teach-wait-far; experiment 183).
+TUTOR = 17
 NEVER = 2.0
 # The plate's distance sensed (x[9], a quarter of the metres) at its most: 4 m or farther, how far unknown.
 FAR = 1.0
@@ -632,7 +633,10 @@ def teach(x, at_path, at_sleep, state, out):
     (--teach-explore-fed: exploring fed once the first rule has stopped). With its battery above state[8]
     (--teach-wait), asleep on a plate that has charged it since it lay down, it gets up (to eat elsewhere or explore)
     only as a charge stops; else it waits there for the plate to relight, as the pupil of experiment 113 learnt to
-    (experiment 117's traces). With state[11] (--teach-hold-rise) it holds that call to get up, made as a charge stops,
+    (experiment 117's traces); with the plate it would get up for 4 m or farther along its way (the way's length
+    sensed at its cap) it waits only above state[16] (--teach-wait-far), so as to set out with the battery a long walk
+    needs (experiment 181's deaths walking from a dark plate woken at 0.3). With state[11] (--teach-hold-rise) it holds
+    that call to get up, made as a charge stops,
     for that many decisions more while the robot lies: driving, it acts the same (the robot gets up for two decisions,
     its commands not obeyed), but those decisions are taught as the stop is, not as a wait, and a pupil that lay on a
     little past the stop is told to get up (experiment 131). With its battery below state[13] (--teach-stay), asleep
@@ -659,7 +663,8 @@ def teach(x, at_path, at_sleep, state, out):
             state[9], state[12] = 1.0, 0.0
         held = state[12] > 0
         state[12] = max(state[12] - 1.0, 0.0)
-        wait = state[9] > 0 and not stopped and not held and x[2] > state[8]
+        far = food and x[at_path + 2] >= FAR
+        wait = state[9] > 0 and not stopped and not held and x[2] > (state[16] if far else state[8])
         if food and dist < ON_PLATE:
             state[14] = 1.0
         stay = state[14] > 0 and not charging and food and x[9] >= FAR and x[2] < state[13]
@@ -690,8 +695,9 @@ def teach(x, at_path, at_sleep, state, out):
     head(math.atan2(x[at_path], x[at_path + 1]), x, out)
 
 
-def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0, stay=None):
-    """The digest teachers' state (n x TUTOR, see teach) as an episode starts; None: never, or never stops."""
+def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0, stay=None, wait_far=None):
+    """The digest teachers' state (n x TUTOR, see teach) as an episode starts; None: never, or never stops (wait_far:
+    as wait)."""
     state = np.zeros((n, TUTOR))
     # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
     state[:, 1] = np.inf
@@ -702,6 +708,7 @@ def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None
     state[:, 8] = NEVER if wait is None else wait
     state[:, 11] = hold
     state[:, 13] = -NEVER if stay is None else stay
+    state[:, 16] = state[:, 8] if wait_far is None else wait_far
     return state
 
 
@@ -1331,7 +1338,8 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False):
+                 reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
+                 wait_far=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1574,7 +1582,8 @@ class FastReflex:
         self.noise = np.zeros((n, 3 + self.sleep))
         self.goal = np.full((n, 2), np.nan)
         self.aim = np.tile([np.nan, np.nan, AIM_NONE], (n, 1))
-        self.tutor = tutor_state(n, explore, until, fed, fed_until, wait, hold, stay) if tutor else np.zeros((n, 0))
+        self.tutor = (tutor_state(n, explore, until, fed, fed_until, wait, hold, stay, wait_far) if tutor
+                      else np.zeros((n, 0)))
         self.surface = np.zeros((n, 0), np.bool_)
         self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
         self.explored = np.zeros((n, 2))

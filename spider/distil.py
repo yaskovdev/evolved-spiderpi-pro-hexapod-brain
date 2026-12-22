@@ -225,6 +225,9 @@ def main():
                                                                  "exploring (planner2d score's; default: never)")
     p.add_argument("--teach-wait", type=float, help="the battery above which the digest teacher waits on a plate for "
                                                     "it to relight (planner2d score's; default: never)")
+    p.add_argument("--teach-wait-far", type=float, metavar="BATTERY",
+                   help="the battery above which the digest teacher waits so when the plate it would get up for lies "
+                        "4 m or farther along its way (planner2d score's; experiment 183; default: --teach-wait's)")
     p.add_argument("--teach-hold-rise", type=int, metavar="DECISIONS",
                    help="the digest teacher holds its call to get up, made as a charge stops, for that many decisions "
                         "more while the robot lies, so a pupil that lay on a little past the stop is told to get up "

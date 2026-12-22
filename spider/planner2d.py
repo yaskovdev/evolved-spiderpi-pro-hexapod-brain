@@ -741,7 +741,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        lit_price=getattr(args, "lit_afford_price", None),
                        renew_way=getattr(args, "frontier_renew_way", None),
                        face_until=getattr(args, "face_until", None),
-                       face_way=getattr(args, "face_way", None))
+                       face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -751,7 +751,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
-                renew_way=None, face_until=None, face_way=None, look_near=False):
+                renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -856,7 +856,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                           through=through, camera_margin=camera_margin, stay=stay, relight=relight, afford=afford,
                           reserve=reserve, lit_afford=lit_afford, lit_price=lit_price, dark_idle=dark_idle,
                           dark_hold=dark_hold, lasts=lasts, patience=patience, early=early, lit_explore=lit_explore,
-                          **way)
+                          wait_far=wait_far, **way)
     if device == "cpu":
         try:
             from spider.fast_reflex import FastReflex
@@ -2059,6 +2059,10 @@ def main():
                        help="with --teach: the battery above which the teacher, asleep on a plate that charged it, "
                             "waits for it to relight, getting up only as a charge stops (default: never; "
                             "fast_reflex.teach)")
+        s.add_argument("--teach-wait-far", type=float, default=None, metavar="BATTERY",
+                       help="with --teach-wait: the battery above which the teacher waits so when the plate it would "
+                            "get up for lies 4 m or farther along its way (default: --teach-wait's; fast_reflex.teach; "
+                            "experiment 183)")
         s.add_argument("--teach-hold-rise", type=int, default=None, metavar="DECISIONS",
                        help="with --teach-wait: the teacher holds its call to get up, made as a charge stops, for that "
                             "many decisions more while the robot lies; it acts the same (the robot gets up meanwhile), "

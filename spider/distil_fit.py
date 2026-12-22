@@ -13,14 +13,14 @@ charging inputs, as the teacher keeps it): a pupil with --sense-charged senses i
   SPIDER_FLAT=worlds/train python -m spider.distil_fit runs/exp123-PWK-s1 runs/exp118-PX-s1 [--episodes 32]
 
 With --events it also counts, for each driver, the lying down and getting up as events in an episode (experiment 131):
-the teacher's calls to get up while the robot lies (by kind: as a charge stops, after a charge with the battery at
-most --teach-wait's or above it, before any charge) and how often the driver got up at the call's first decision,
-how long it lay on from it after the ones it got up late from (till it asked to get up, died or the episode ended:
-alike whether the call holds, --teach-hold-rise, or not); the teacher's calls to lie down while it is up (on its
-plate, elsewhere) and how often the driver lay down; the driver's lie-downs where the teacher stays up and its rises
-where the teacher lies on; its lie-downs with no charge before it got up again; its time lying and getting up (it
-senses itself asleep then too, but its commands are not obeyed: it lies only till it first asks to get up); its
-deaths.
+the teacher's calls to get up while the robot lies (by kind: as a charge stops, after a charge with the battery at most
+--teach-wait's or above it (--teach-wait-far's where the plate lies far along its way), before any charge) and how
+often the driver got up at the call's first decision, how long it lay on from it after the ones it got up late from
+(till it asked to get up, died or the episode ended: alike whether the call holds, --teach-hold-rise, or not); the
+teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the driver lay down; the driver's
+lie-downs where the teacher stays up and its rises where the teacher lies on; its lie-downs with no charge before it
+got up again; its time lying and getting up (it senses itself asleep then too, but its commands are not obeyed: it lies
+only till it first asks to get up); its deaths.
 
 With --robust SHARE its episodes have that share of robust ones (world2d.Discs) instead of the run's (distil's
 --robust, by default 0.5): 0 for the nominal world alone and 1 for the robust one alone, as score has them, to see in
@@ -184,8 +184,10 @@ def lying(asleep, lies):
 def events(x, y, m, out, at_sleep, teacher_drives, wait):
     """The driver's (the teacher's, else the pupil's) lying down and getting up as events, each an episode's mean over
     the robots (see the module's --events). wait: the battery above which the teacher waits on a plate that has
-    charged it (--teach-wait; above 1: never)."""
+    charged it (--teach-wait; above 1: never), a number or one for each decision (robots x decisions:
+    --teach-wait-far's where the plate it would get up for lies far along its way)."""
     n = len(m)
+    wait = np.broadcast_to(wait, m.shape)
     asleep, awake = (x[..., at_sleep] > 0) & m, (x[..., at_sleep] <= 0) & m
     charging = (x[..., at_sleep + 1] > 0) & m
     charged = since(x[..., at_sleep] > 0, x[..., at_sleep + 1] > 0)
@@ -210,7 +212,7 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
                                                          for r in np.flatnonzero(~m[:, -1] & m.any(1)))}
     calls = {kind: [] for kind in RISES}
     for r, s, e in spells(down & ~told):
-        kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait)]
+        kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait[r, s])]
         # How long it lay on from the call's first decision, till it asked to get up (or died, or the episode ended).
         late = np.argmax(np.append(~down[r, s:] | ~lies[r, s:], True))
         calls[kind].append((late == 0, late * world2d.DECIDE))
@@ -296,6 +298,10 @@ def main():
                 show_stands(name, stands(x, y if share == 1.0 else out, m, at_sleep), len(m))
             if a.events:
                 wait = fast_reflex.NEVER if getattr(args, "teach_wait", None) is None else args.teach_wait
+                if getattr(args, "teach_wait_far", None) is not None:
+                    at_way = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + 2
+                    far = (x[..., 8] > 0) & (x[..., at_way] >= fast_reflex.FAR)
+                    wait = np.where(far, args.teach_wait_far, wait)
                 show(name, events(x, y, m, out, at_sleep, share == 1.0, wait), len(m))
 
 
