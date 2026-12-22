@@ -124,10 +124,12 @@ def draw(runs, done, counts, png, scores):
         error = [2 * scores[name, "both"][2] for name in others]
         ax.bar(range(len(others)), diff, yerr=error, capsize=4, color="tab:blue")
         ax.axhline(0, color="black", linewidth=0.8)
-        for i, (d, e) in enumerate(zip(diff, error)):
-            ax.text(i, max(d, 0) + e, f"{d:+.3f}\n± {e / 2:.3f}", ha="center", va="bottom", fontsize=8)
-        low, high = ax.get_ylim()
-        ax.set_ylim(low, high + 0.3 * (high - low))  # room above the bars for their numbers
+        tops = [max(d + e, 0) for d, e in zip(diff, error)]  # the error bar's top, or the zero line
+        for i, (d, e, t) in enumerate(zip(diff, error, tops)):
+            ax.text(i, t, f"{d:+.3f}\n± {e / 2:.3f}", ha="center", va="bottom", fontsize=8)
+        low = min([d - e for d, e in zip(diff, error)] + [0])
+        span = (max(tops) - low) or 1
+        ax.set_ylim(low - 0.05 * span, max(tops) + 0.3 * span)  # room above the bars for their numbers
         ax.set_xticks(range(len(others)), others, fontsize=8)
         ax.set_title(f"energy against {runs[0][0]}, both worlds", fontsize=10)
         ax.set_ylabel("paired by arena; bars: twice the error")
