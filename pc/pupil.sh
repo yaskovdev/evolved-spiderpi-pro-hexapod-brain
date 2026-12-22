@@ -62,7 +62,8 @@ for tag in ${TAGS-U}; do
     echo "deaths ${pupil}T-s$s flat $f: $d"
   done
   if [[ -n $CELLS ]]; then
-    EXP=$EXP BRAIN=$grafted NAME= AFTER=$id P=$PRIO bash pc/cells.sh $host "$group"
+    # FLATS (the deaths') must not narrow the cells: all 20, whatever FLATS was given.
+    EXP=$EXP BRAIN=$grafted NAME= AFTER=$id P=$PRIO FLATS= KS= bash pc/cells.sh $host "$group"
     echo "cells ${pupil}T-s$s: after $id"
   fi
 done
