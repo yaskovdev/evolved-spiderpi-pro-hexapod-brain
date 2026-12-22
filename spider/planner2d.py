@@ -969,9 +969,10 @@ def make_oracle(model, params, args):
 
 class Aiming:
     """A compiled reflex (spider/fast_reflex.py) that also appends to aims after each decision, for the robots keep
-    picks (None: all), its aim (fast_reflex.step's: x, y, kind) and what its memory then held of each tag's plate,
+    picks (None: all), its aim (fast_reflex.step's: x, y, kind), what its memory then held of each tag's plate,
     TAG_LIMIT of each: the seconds till the relight it expects (0 once due, held lit; NaN: not known), then the
-    plate's x and y."""
+    plate's x and y, and last the gains it has learnt on the model's move (forward, left, turn), by which --walk-gain
+    prices its walks."""
 
     def __init__(self, inner, aims, keep=None):
         self.inner, self.aims, self.copies = inner, aims, inner.copies
@@ -981,7 +982,8 @@ class Aiming:
         command = self.inner(o)
         r, inner = self.keep, self.inner
         wait = np.where(inner.known[r], np.maximum(inner.until[r] - float(o["time"]), 0.0), np.nan)
-        self.aims.append(np.concatenate([inner.aim[r], wait, inner.food[r, :, 0], inner.food[r, :, 1]], axis=1))
+        gains = inner.gain_sums[r, 0] / inner.gain_sums[r, 1]
+        self.aims.append(np.concatenate([inner.aim[r], wait, inner.food[r, :, 0], inner.food[r, :, 1], gains], axis=1))
         return command
 
 
@@ -1409,15 +1411,17 @@ def write_trace(track, path, aims=None):
     its offspring (batteries; with --fitness energy), whether it lies down and whether it charges (also with a full
     battery; a meal is the start of a charge), the seconds it touched and its blows (as score counts them, film2d.blows)
     since the last decision, every plate's state (1 dark, 0 lit) in plate order and, with --reserve, what each plate
-    holds (stock0, stock1, ...; batteries). With aims (decisions x 3 + 3 TAG_LIMIT, Aiming's; the compiled reflex's),
-    also what its way went for at that decision (aim: plate, dark, frontier or none: fast_reflex.AIM_*) and where
-    (aim_x, aim_y; empty for none): the way input's target, which the digest teacher follows (issue 55); and what its
-    memory held then (memory_cells): each tag's plate (held: L held lit, D held dark, . not known; a tag's plate is
+    holds (stock0, stock1, ...; batteries). With aims (decisions x 3 + 3 TAG_LIMIT + 3, Aiming's; the compiled
+    reflex's), also what its way went for at that decision (aim: plate, dark, frontier or none: fast_reflex.AIM_*) and
+    where (aim_x, aim_y; empty for none): the way input's target, which the digest teacher follows (issue 55); and what
+    its memory held then (memory_cells): each tag's plate (held: L held lit, D held dark, . not known; a tag's plate is
     the plate of that number, the last tag's the rest), the straight way to the nearest plate held lit (lit_near, m;
-    empty: none) and the seconds till the relight it expects at the nearest plate it knows (relight; 0: held lit;
-    empty: none known), where it lies when it waits. Last, the brain's command that drove it since the last decision
-    (turn, forward, side: -1 to 1 of full speed, before the world's gains; 0 while it lies, gets up or overheats): a
-    pupil that stands still where its teacher would walk shows there (experiment 154)."""
+    empty: none) and the seconds till the relight it expects at the nearest plate it knows (relight; 0: held lit; empty:
+    none known), where it lies when it waits. Then the brain's command that drove it since the last decision (turn,
+    forward, side: -1 to 1 of full speed, before the world's gains; 0 while it lies, gets up or overheats): a pupil that
+    stands still where its teacher would walk shows there (experiment 154). Last, with aims, the gains it had learnt on
+    the model's move (gain_forward, gain_left, gain_turn; 1 before it has learnt any), by which --walk-gain prices its
+    walks (experiment 186; about the square roots of the body's own: issue 59)."""
     from spider import film2d
     every = round(DECIDE / forage2d.DT)
     battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
@@ -1428,7 +1432,8 @@ def write_trace(track, path, aims=None):
     with open(path, "w") as out:
         out.write("t,x,y,heading,battery,offspring,asleep,charging,meals,touched,blows,dark" +
                   ("".join(f",stock{i}" for i in range(stock.shape[1])) if stock is not None else "") +
-                  (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + ",turn,forward,side\n")
+                  (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + ",turn,forward,side" +
+                  (",gain_forward,gain_left,gain_turn" if aims is not None else "") + "\n")
         for j, k in enumerate(range(every - 1, len(battery), every)):
             if battery[k] <= 0:
                 break
@@ -1440,7 +1445,8 @@ def write_trace(track, path, aims=None):
                       f"{''.join('1' if d else '0' for d in dark[k])}" +
                       ("".join(f",{v:.4f}" for v in stock[k]) if stock is not None else "") +
                       (aim_cells(aims[j]) + memory_cells(aims[j], track["pos"][k]) if aims is not None else "") +
-                      "".join(f",{v:.3f}" for v in track["command"][k][:3]) + "\n")
+                      "".join(f",{v:.3f}" for v in track["command"][k][:3]) +
+                      ("".join(f",{v:.4f}" for v in aims[j][-3:]) if aims is not None else "") + "\n")
 
 
 def aim_cells(aim):
@@ -1451,9 +1457,9 @@ def aim_cells(aim):
 
 
 def memory_cells(aim, pos):
-    """One decision's memory (Aiming's after the aim: each tag's wait, then its plate's x and y) as write_trace's held,
-    lit_near and relight cells, the robot at pos."""
-    wait, x, y = np.reshape(aim[3:], (3, -1))
+    """One decision's memory (Aiming's after the aim: each tag's wait, then its plate's x and y; the gains after) as
+    write_trace's held, lit_near and relight cells, the robot at pos."""
+    wait, x, y = np.reshape(aim[3:-3], (3, -1))
     known = ~np.isnan(wait)
     lit = known & (np.nan_to_num(wait, nan=1.0) == 0)
     held = "".join("L" if l else "D" if k else "." for k, l in zip(known, lit))

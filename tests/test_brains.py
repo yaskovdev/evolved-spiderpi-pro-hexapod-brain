@@ -126,6 +126,12 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     # The brain's command (experiment 154): it walked there, and lying it commands nothing.
     assert max(float(step["forward"]) for step in steps) > 0
     assert all(float(step[c]) == 0 for step in steps if step["asleep"] == "1" for c in ("turn", "forward", "side"))
+    # The gains it learns on the model's move, by which --walk-gain prices its walks (experiment 186): none before it
+    # has moved, then on the way to its body's own (the robust world's turn gain here).
+    from spider import world2d
+    body_turn = world2d.robust_sensor([2000001])[0][5]
+    assert all(float(steps[0][c]) == 1 for c in ("gain_forward", "gain_left", "gain_turn"))
+    assert float(steps[-1]["gain_turn"]) < 1 - (1 - body_turn) / 3 < 1
     # What its memory held: no plate at the start; at the end the plate it lies at, held lit, no relight to wait for.
     assert set(steps[0]["held"]) == {"."} and steps[0]["lit_near"] == steps[0]["relight"] == ""
     assert "L" in end["held"] and float(end["lit_near"]) < 0.2 and end["relight"] == "0"
