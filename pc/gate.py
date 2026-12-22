@@ -47,8 +47,10 @@ DEFAULT = {"spider.planner2d evolve": 4, "spider.planner2d": 0, "spider.distil":
 IDLE = {"spider.population_mean"}
 # The memory in GB a module's run holds at its peak when it does not say (-m), for the big ones; the others count by
 # what they hold. Measured on 21.12: spider.deaths' 64 episodes of 6 hours in a flat 5 GB 20 min in (pc2), still
-# growing; spider.distil's 8 rounds 2 GB in round 1 and 3 GB in round 4 on pc2, 6.4 GB in round 4 on the Mac.
-MEMORY = {"spider.deaths": 8, "spider.distil": 8}
+# growing; spider.distil's 8 rounds 2 GB in round 1 and 3 GB in round 4 on pc2, 6.4 GB in round 4 on the Mac. On 22.12
+# eleven such deaths runs on pc2 peaked at 2.8 to 5.4 GB (flat 5 the most, near its end), while 8 GB each kept a third
+# of pc2's threads idle.
+MEMORY = {"spider.deaths": 6, "spider.distil": 8}
 # The machine's memory the runs may hold when ~/.spider-memory does not say.
 SHARE = 0.75
 # Where pueue is when it is not on the PATH (a pueue task's may lack it): the PCs', the Mac's.
