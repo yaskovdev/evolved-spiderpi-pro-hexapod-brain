@@ -98,8 +98,14 @@ def job(args):
     return args if args and args[0].startswith("spider.") else ["spider.evolve", "--gpu", *args]
 
 
+def profiled(command):
+    """The module spider.profile runs (its args after OUT.prof), else the command itself."""
+    return command[2:] if command[0] == "spider.profile" and len(command) > 2 else command
+
+
 def need(command):
     """The threads a command (a module and its args) takes, 0 for every core."""
+    command = profiled(command)
     flags = {}
     for i, arg in enumerate(command):
         name, eq, value = arg.partition("=")
@@ -116,6 +122,7 @@ def need(command):
 
 def peak(command):
     """The memory in GB a command (a module and its args) holds at its peak, 0 for not known."""
+    command = profiled(command)
     return MEMORY.get(" ".join(command[:2]), MEMORY.get(command[0], 0))
 
 

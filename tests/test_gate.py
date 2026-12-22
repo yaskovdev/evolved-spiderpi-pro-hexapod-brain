@@ -21,9 +21,15 @@ import gate  # noqa: E402
     (["spider.planner2d", "evolve", "--run", "runs/x"], 4),
     (["spider.distil", "--threads=2", "--processes", "3"], 6),
     (["--run", "runs/walk"], 1),
+    (["spider.profile", "runs/x.prof", "spider.planner2d", "evolve", "--run", "runs/x"], 4),
 ])
 def test_threads_are_read_from_the_args(args, threads):
     assert gate.need(gate.job(args)) == threads
+
+
+def test_a_profiled_run_holds_its_module_s_peak():
+    assert gate.peak(gate.job(["spider.profile", "runs/x.prof", "spider.deaths", "runs/x"])) == \
+        gate.MEMORY["spider.deaths"]
 
 
 @pytest.fixture
