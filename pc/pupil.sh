@@ -1,8 +1,10 @@
 #!/bin/bash
 # Queue the pupil of the hand-made teacher's ARM (letters as in pc/teacher_flags.sh; it must start with M, the explorer
-# fed) on HOST from the Mac (pc/submit.sh), as exp165 and exp169: distilled as exp144's over 21600 s from exp130's
-# --init with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS (default U: distil
-# --skip-lying-motion; Ut: that and --skip-rising-sleep, exp191; "-": without; "U -": both), with distil --robust
+# fed) on HOST from the Mac (pc/submit.sh), as exp165 and exp169: distilled as exp144's over 21600 s from the pupils'
+# start brain (gaits/pupil-start.npz: exp130's --init, runs/exp93-evolve-from-pupil-s1, lost on 22.12 and recovered to
+# within 0.003 a weight) with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS
+# (default U: distil --skip-lying-motion; Ut: that and --skip-rising-sleep, exp191; "-": without; "U -": both), with
+# distil --robust
 # ROBUST (default 0.5, distil's own: with U, exp179's R1 lost to it; unless 0.5, the name ends in R and its digits:
 # R1, R75); each grafted with exp93-memory's forgetting (...T), then its distil_fit --events --dock in each world
 # (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default
@@ -17,7 +19,7 @@ set -e
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
 host=$1 group=$2 arm=$3
-[[ -n $EXP && -n $arm ]] || { sed -n 2,15p pc/pupil.sh >&2; exit 1; }
+[[ -n $EXP && -n $arm ]] || { sed -n 2,17p pc/pupil.sh >&2; exit 1; }
 [[ $arm == M* ]] || { echo "ARM must start with M (the explorer fed): $arm" >&2; exit 1; }
 FIT=fit${EXP#exp}
 PRIO=${P:-0}
@@ -42,7 +44,7 @@ for tag in ${TAGS-U}; do
   [[ $tag == Ut ]] && skip="--skip-lying-motion --skip-rising-sleep"
   run=runs/$EXP-$pupil-s$s grafted=runs/$EXP-${pupil}T-s$s
   id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-$pupil-s$s -o $run.txt SPIDER_FLAT=worlds/train spider.distil \
-    --teacher digest --like runs/exp93-memory --init runs/exp93-evolve-from-pupil-s1/champion.npz --plates-known \
+    --teacher digest --like runs/exp93-memory --init gaits/pupil-start.npz --plates-known \
     --sense-charged --holdout 16 --threads 6 --seconds 21600 --know-chargers 0.5 --dark-after 4 --dark-when-emptied \
     --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1 $WORLD $(teacher $arm) $skip \
     --robust $ROBUST --seed $s --run $run)
