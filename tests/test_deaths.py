@@ -245,6 +245,27 @@ def test_compare_pairs_each_run_s_deaths_with_the_first_run_s_in_the_same_arenas
     assert against["b", "nominal"] == ({}, {}) and counts["b", "nominal"] == {"astray": 1}
 
 
+def test_paired_counts_the_arenas_where_only_one_of_two_runs_dies(tmp_path):
+    # Experiment 190: the deaths paired by arena, whose error is the square root of the arenas where only one run dies.
+    from spider import deaths_compare
+
+    def run(name, classes):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("world\tseed\tclass\n" + "".join(f"{w}\t{s}\t{c}\n" for (w, s), c in classes.items()))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", {("robust", "0"): "lives", ("robust", "1"): "lives", ("robust", "2"): "stuck",
+                      ("nominal", "0"): "astray"})
+    other = run("b", {("robust", "0"): "asleep", ("robust", "1"): "astray", ("robust", "2"): "lives",
+                      ("nominal", "0"): "astray"})
+    assert deaths_compare.paired([first, other], ["1"]) == {"b": (2, 1)}
+    assert deaths_compare.paired([first, other], ["1"], lambda f, k: k[0] == "nominal") == {"b": (0, 0)}
+    assert deaths_compare.net(2, 1) == "+1 ± 1.7"
+    assert deaths_compare.paired([first, ("c", ",".join([other[1]] * 2))], ["1"]) == {"c": None}
+
+
 def test_energy_pairs_each_run_s_score_with_the_first_run_s_in_the_same_arenas(tmp_path):
     from spider import deaths_compare
 
@@ -357,6 +378,7 @@ def test_not_slow_tells_deaths_and_energy_over_the_arenas_where_the_robot_is_not
     assert got["arenas"] == 2
     assert got["a"][0] == {"astray": 1} and got["b"][0] == {"stuck": 1}
     assert got["b"][1] == pytest.approx((2.25, 0.75, 0.25))
+    assert got["b"][2] == (1, 1) and got["a"][2] is None
 
 
 def test_cut_counts_the_deaths_with_a_frontier_only_over_floor_the_map_did_not_hold_free(tmp_path):

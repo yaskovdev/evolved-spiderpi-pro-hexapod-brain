@@ -13,8 +13,10 @@ and their energy is their mean in each arena (experiment 165), and the deaths wh
 live are told only between single runs. The robust world's deaths are told by the band of the arena's forward gain too
 (BANDS; experiment 187: knowing every plate saves nearly every death but the slow robots'), and over the arenas where
 the robot is not slow (the robust world's from the second band up, and the nominal world's) each run's deaths and its
-energy paired with the first's (experiment 188). --png draws the deaths by class, a bar a run, and each run's energy
-against the first's in both worlds, with twice its error:
+energy paired with the first's (experiment 188). The deaths paired by arena with the first run's, in each world, in
+both and where the robot is not slow, are the arenas where a run dies and the first lives less those where it lives
+and the first dies, with the square root of their sum for its error (McNemar's; experiment 190). --png draws the
+deaths by class, a bar a run, and each run's energy against the first's in both worlds, with twice its error:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
@@ -82,6 +84,30 @@ def compare(runs, flats):
                 Counter(o["class"] for r, o in mine if o["class"] != "lives" and r["class"] == "lives")) \
                 if single else None
     return done, counts, against
+
+
+def paired(runs, done, keep=None):
+    """For each single run against a single first run, over the arenas where keep(flat, (world, seed)) holds (every
+    arena if None): those where it dies and the first lives, and those where it lives and the first dies. Their
+    difference is the difference in deaths, and the square root of their sum its standard error: the arenas where both
+    die or both live tell nothing of which dies more. None for a run of several DIRs."""
+    done, data = gather(runs, done)
+    first = data[runs[0][0]]
+    out = {}
+    for name, p in runs[1:]:
+        if len(members(p)) > 1 or len(members(runs[0][1])) > 1:
+            out[name] = None
+            continue
+        pairs = [(data[name][f][0][k]["class"] == "lives", o["class"] == "lives") for f in done
+                 for k, o in first[f][0].items() if keep is None or keep(f, k)]
+        out[name] = (sum(not mine and theirs for mine, theirs in pairs),
+                     sum(mine and not theirs for mine, theirs in pairs))
+    return out
+
+
+def net(dies, lives):
+    """The deaths paired by arena, from paired()'s counts: their difference, ± the square root of their sum."""
+    return f"{dies - lives:+d} ± {math.sqrt(dies + lives):.1f}"
 
 
 def energy(runs, done, kept=False, only=None):
@@ -192,16 +218,18 @@ def bands(runs, done):
 def not_slow(runs, done):
     """Over the arenas where the robot is not slow (the robust world's from the second band of forward gain up, and
     the nominal world's; experiment 187: below, it dies about as often knowing every plate): how many arenas, each
-    run's deaths there by class (added up over its DIRs), and its energy there as energy() tells it in both worlds."""
+    run's deaths there by class (added up over its DIRs), its energy there as energy() tells it in both worlds, and its
+    deaths there paired with the first's as paired() tells them (None for the first run)."""
     done, data = gather(runs, done)
     first = data[runs[0][0]]
     band = banding([(f, k) for f in done for k in first[f][0] if k[0] == "robust"])
     keys = {fk for fk, i in band.items() if i} | {(f, k) for f in done for k in first[f][0] if k[0] != "robust"}
     scores = energy(runs, done, only=keys)
+    pairs = paired(runs, done, lambda f, k: (f, k) in keys)
     out = {"arenas": len(keys)}
     for name, _ in runs:
         deaths = Counter(rows[k]["class"] for f, k in keys for rows in data[name][f] if rows[k]["class"] != "lives")
-        out[name] = deaths, scores.get((name, "both"))
+        out[name] = deaths, scores.get((name, "both")), pairs.get(name)
     return out
 
 
@@ -274,6 +302,15 @@ def main():
                   + (f" over {several} runs" if several > 1 else "")
                   + (f"; where {runs[0][0]} lives {line(against[name, world][0])}; lives where {runs[0][0]} dies "
                      f"{line(against[name, world][1])}" if i and against[name, world] else ""))
+    tables = {world: paired(runs, done, lambda f, k, world=world: k[0] == world) for world in WORLDS}
+    tables["both"] = paired(runs, done)
+    if any(tables["both"].values()):
+        print(f"deaths paired by arena with {runs[0][0]} (where it dies and {runs[0][0]} lives, less where it lives "
+              f"and {runs[0][0]} dies, ± the square root of their sum):")
+        for name, _ in runs[1:]:
+            if tables["both"][name]:
+                print(f"  {name:<{width}} " + "; ".join(f"{world} {net(*tables[world][name])}"
+                                                       for world in WORLDS + ("both",)))
     severed = cut(runs, done)
     if any(severed[name] for name, _ in runs):
         print("cut off (issue 58: no frontier over the floor held free, one over floor not held free):")
@@ -291,8 +328,10 @@ def main():
     fast = not_slow(runs, done)
     print(f"not slow (robust at {BANDS[1]:g} and above, and nominal; {fast['arenas']} arenas):")
     for i, (name, _) in enumerate(runs):
-        deaths, score = fast[name]
+        deaths, score, pair = fast[name]
         text = f"  {name:<{width}} dies {line(deaths)}"
+        if pair:
+            text += f", {net(*pair)} paired with {runs[0][0]}"
         if score:
             text += f", energy {score[0]:.3f}"
             if i:
