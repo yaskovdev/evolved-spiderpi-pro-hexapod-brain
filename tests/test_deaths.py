@@ -309,6 +309,33 @@ def test_bands_tell_the_robust_world_s_deaths_by_the_arena_s_forward_gain(tmp_pa
     assert [deaths_compare.band_name(i) for i in range(3)] == ["below 0.7", "0.7 to 1", "1 and above"]
 
 
+def test_not_slow_tells_deaths_and_energy_over_the_arenas_where_the_robot_is_not_slow(tmp_path):
+    # Experiment 188: exploring's mends are judged where the robot is not slow: the robust world's arenas at forward
+    # gain 0.7 and above, and the nominal world's, whatever its seed's gain (experiment 187).
+    from spider import deaths_compare
+    from spider.world2d import robust_sensor
+
+    seeds = list(range(2000100, 2000300))
+    gains = robust_sensor(seeds)[:, 6]
+    slow, fast = (next(s for s, g in zip(seeds, gains) if test(g)) for test in (lambda g: g < 0.7, lambda g: g >= 1))
+
+    def run(name, rows):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("world\tseed\tclass\tfitness\n" + "".join(f"{w}\t{s}\t{c}\t{e}\n" for w, s, c, e in rows))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", [("robust", slow, "asleep", 0.0), ("robust", fast, "astray", 1.0),
+                      ("nominal", slow, "lives", 2.0)])
+    other = run("b", [("robust", slow, "lives", 9.0), ("robust", fast, "lives", 2.0),
+                      ("nominal", slow, "stuck", 2.5)])
+    got = deaths_compare.not_slow([first, other], ["1"])
+    assert got["arenas"] == 2
+    assert got["a"][0] == {"astray": 1} and got["b"][0] == {"stuck": 1}
+    assert got["b"][1] == pytest.approx((2.25, 0.75, 0.25))
+
+
 def test_cut_counts_the_deaths_with_a_frontier_only_over_floor_the_map_did_not_hold_free(tmp_path):
     # Issue 58: with --frontier-free a band of cells looked at but never held free sealed a doorway, and the robot died
     # with no frontier left over the floor held free (frontier inf) while one over any floor was (frontier_loose).

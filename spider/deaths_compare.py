@@ -11,8 +11,10 @@ STORE, also the energy with the chargers' store kept (issue 54) in both worlds. 
 the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
 and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
 live are told only between single runs. The robust world's deaths are told by the band of the arena's forward gain too
-(BANDS; experiment 187: knowing every plate saves nearly every death but the slow robots'). --png draws the deaths by class, a bar a run, and each run's energy against the
-first's in both worlds, with twice its error:
+(BANDS; experiment 187: knowing every plate saves nearly every death but the slow robots'), and over the arenas where
+the robot is not slow (the robust world's from the second band up, and the nominal world's) each run's deaths and its
+energy paired with the first's (experiment 188). --png draws the deaths by class, a bar a run, and each run's energy
+against the first's in both worlds, with twice its error:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
@@ -82,11 +84,12 @@ def compare(runs, flats):
     return done, counts, against
 
 
-def energy(runs, done, kept=False):
+def energy(runs, done, kept=False, only=None):
     """For each run and world ("both" for the two together): its mean energy score over the flats done, and the mean
     and standard error of its differences from the first run's in the same arenas (flat, world and seed); a run of
     several DIRs scores their mean in each arena. With kept, the energy with the chargers' store kept (issue 54): the
-    fitness plus the store left as the life ended less the store at the start (STORE); None if a row lacks them."""
+    fitness plus the store left as the life ended less the store at the start (STORE); None if a row lacks them. With
+    only, a set of (flat, (world, seed)), over those arenas alone (a world with none of them is left out)."""
     done, data = gather(runs, done)
     first = data[runs[0][0]]
     out = {}
@@ -100,8 +103,10 @@ def energy(runs, done, kept=False):
 
     for name, _ in runs:
         for world in WORLDS + ("both",):
-            pairs = [(score(data[name][f], k), score(first[f], k))
-                     for f in done for k in first[f][0] if world in ("both", k[0])]
+            pairs = [(score(data[name][f], k), score(first[f], k)) for f in done for k in first[f][0]
+                     if world in ("both", k[0]) and (only is None or (f, k) in only)]
+            if not pairs:
+                continue
             diffs = [a - b for a, b in pairs]
             error = statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else math.nan
             out[name, world] = statistics.fmean(a for a, _ in pairs), statistics.fmean(diffs), error
@@ -160,22 +165,43 @@ def band_name(i):
         else f"{BANDS[i]:g} to {BANDS[i + 1]:g}"
 
 
+def banding(keys):
+    """Each robust arena's band of forward gain, an index into BANDS (from its seed), by its (flat, (world, seed))."""
+    from spider.world2d import robust_sensor
+
+    seeds = sorted({int(k[1]) for _, k in keys})
+    gain = dict(zip(seeds, robust_sensor(seeds)[:, 6])) if seeds else {}  # the row's turn, forward and side gains: 5-7
+    return {(f, k): sum(gain[int(k[1])] >= low for low in BANDS[1:]) for f, k in keys}
+
+
 def bands(runs, done):
     """For each run and band of the robust world's forward gain (BANDS, from each arena's seed): its deaths there by
     class (added up over its DIRs), and for each band how many arenas it holds."""
-    from spider.world2d import robust_sensor
-
     done, data = gather(runs, done)
     first = data[runs[0][0]]
-    keys = [(f, k) for f in done for k in first[f][0] if k[0] == "robust"]
-    seeds = sorted({int(k[1]) for _, k in keys})
-    gain = dict(zip(seeds, robust_sensor(seeds)[:, 6])) if seeds else {}  # the row's turn, forward and side gains: 5-7
-    band = {(f, k): sum(gain[int(k[1])] >= low for low in BANDS[1:]) for f, k in keys}
+    band = banding([(f, k) for f in done for k in first[f][0] if k[0] == "robust"])
+    keys = list(band)
     out = {"arenas": Counter(band.values())}
     for name, _ in runs:
         for i in range(len(BANDS)):
             out[name, i] = Counter(rows[k]["class"] for f, k in keys if band[f, k] == i for rows in data[name][f]
                                    if rows[k]["class"] != "lives")
+    return out
+
+
+def not_slow(runs, done):
+    """Over the arenas where the robot is not slow (the robust world's from the second band of forward gain up, and
+    the nominal world's; experiment 187: below, it dies about as often knowing every plate): how many arenas, each
+    run's deaths there by class (added up over its DIRs), and its energy there as energy() tells it in both worlds."""
+    done, data = gather(runs, done)
+    first = data[runs[0][0]]
+    band = banding([(f, k) for f in done for k in first[f][0] if k[0] == "robust"])
+    keys = {fk for fk, i in band.items() if i} | {(f, k) for f in done for k in first[f][0] if k[0] != "robust"}
+    scores = energy(runs, done, only=keys)
+    out = {"arenas": len(keys)}
+    for name, _ in runs:
+        deaths = Counter(rows[k]["class"] for f, k in keys for rows in data[name][f] if rows[k]["class"] != "lives")
+        out[name] = deaths, scores.get((name, "both"))
     return out
 
 
@@ -262,6 +288,16 @@ def main():
     for name, _ in runs:
         print(f"  {name:<{width}} " + "; ".join(f"{band_name(i)} ({banded['arenas'][i]}) {line(banded[name, i]).strip()}"
                                                for i in range(len(BANDS))))
+    fast = not_slow(runs, done)
+    print(f"not slow (robust at {BANDS[1]:g} and above, and nominal; {fast['arenas']} arenas):")
+    for i, (name, _) in enumerate(runs):
+        deaths, score = fast[name]
+        text = f"  {name:<{width}} dies {line(deaths)}"
+        if score:
+            text += f", energy {score[0]:.3f}"
+            if i:
+                text += f", {score[1]:+.3f} ± {score[2]:.3f} paired with {runs[0][0]}"
+        print(text)
     scores = energy(runs, done)
     for world in WORLDS + ("both",):
         print(f"energy, {world}:")
