@@ -1685,6 +1685,93 @@ def test_dark_last_has_a_robot_dying_on_its_plate_walk_last_to_the_plate_held_da
         teacher(0.08, -0.05)
 
 
+def test_dark_last_relight_has_the_last_walk_take_each_plate_to_relight_its_shortest_dark_time_after_found_dark():
+    # Experiment 202: of 17 deaths asleep, the plate the robot lay on would have relit in time in 12, but 13 set out
+    # on a last walk by the memory's wait (1200 s at a first miss, 1620 s at a second: the world's longest dark time).
+    # With --dark-last-relight 600 the last walk takes each plate held dark to relight 600 s after the memory found it
+    # dark. Lying on plate 0 at 700 s, found dark at 400 s, with plate 1 2.24 m away (fast_reflex.WALK, 50 s of lying a
+    # metre: 112 s) found dark at 0 s, with --dark-last 0.2 (400 s of lying in a battery of 2000 s: 288 s to spare) it
+    # gets up by the memory (plate 0 held dark till 1600 s, plate 1 till 1200 s), but with 600 it lies on, its own
+    # plate expected at 1000 s, within its battery. Plate 1 found dark a second time at 100 s (held till 1720 s, after
+    # its own), at 0.08 (160 s: 48 s to spare of --dark-last 0.05) it lies on by the memory, but with 600 it walks
+    # there, expected at 700 s, before its own.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_LAST
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight = hidden, None, True
+
+    def teacher(battery, last, relight, misses):
+        args.dark_last, args.dark_last_relight = last, relight
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.regrow[0], agent.growth[0] = 1200.0 / math.exp(0.3), 0.3
+        agent.misses[0, 0], agent.misses[0, 1] = 1.0, misses
+        agent.until[0, 0] = 400.0 + 1200.0
+        agent.until[0, 1] = (0.0 if misses == 1 else 100.0) + agent.regrow[0] * math.exp(0.3 * misses)
+        agent.tutor[0, 0] = 10.0
+        agent.looked[0], agent.counts[0] = 1.0, planner2d.BLOCK * planner2d.BLOCK
+        agent({"time": 700.0, "pos": [[2.0, 0.0]], "heading": [math.pi], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [1.0],
+               "charging": [0.0], "known": [[True, True]],
+               "truth": {"dock": np.array([[[2.0, 0.0], [0.0, 1.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}})
+        return agent
+
+    def walks(agent):
+        return agent.aim[0, 2] == AIM_LAST and agent.taught[0, 3] < 0
+
+    def lies(agent):
+        return agent.aim[0, 2] != AIM_LAST and agent.taught[0, 3] > 0
+
+    assert walks(teacher(0.2, 0.2, None, 1))
+    assert lies(teacher(0.2, 0.2, 600.0, 1))
+    assert lies(teacher(0.08, 0.05, None, 2))
+    agent = teacher(0.08, 0.05, 600.0, 2)
+    assert walks(agent) and 4 * agent.sensed[0, 9] == pytest.approx(math.sqrt(5.0))
+    with pytest.raises(ValueError, match="dark-last-relight"):
+        teacher(0.08, None, 600.0, 2)
+
+
+def test_dark_reserve_any_has_a_robot_holding_no_plate_lit_turn_back_to_wait_at_any_count_of_plates_known():
+    # Experiment 202's films: 11 of 17 deaths asleep got up from a plate that had just run out under them to explore,
+    # knowing fewer plates than it explores hungry until, or fed, and came back to a plate held dark with less battery
+    # than its wait. With --dark-reserve-any 0.05, holding no plate lit, below the walk (fast_reflex.WALK, 50 s of
+    # lying a metre) to the nearest plate held dark, 2 m ahead (100 s), and the wait there (1000 - 16 s on arrival)
+    # plus 0.05 of its battery (2000 s of lying): 0.592, the senses show that plate though it knows only that one, so
+    # that at 0.55 the teacher makes for it rather than the frontier; at 0.65, without the flag, or holding a plate lit
+    # (hidden by --lit-explore 0 while a frontier is left), it explores on.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import AIM_DARK, AIM_FRONTIER
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed, args.keep_relight, args.lit_explore = hidden, None, True, 0.0
+
+    def teacher(battery, reserve, lit=False):
+        args.dark_reserve_any = reserve
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.until[0, 0] = 1000.0
+        agent.tutor[0, 0] = 10.0
+        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [0.0],
+               "charging": [0.0], "known": [[True, lit]],
+               "truth": {"dock": np.array([[[2.0, 0.0], [0.0, 3.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}})
+        return agent
+
+    assert teacher(0.55, None).aim[0, 2] == AIM_FRONTIER
+    assert teacher(0.55, 0.05).aim[0, 2] == AIM_DARK
+    assert teacher(0.65, 0.05).aim[0, 2] == AIM_FRONTIER
+    assert teacher(0.55, 0.05, lit=True).aim[0, 2] == AIM_FRONTIER
+    with pytest.raises(ValueError, match="dark-reserve-any"):
+        teacher(0.55, -0.05)
+
+
 def test_lit_explore_has_the_fed_teacher_explore_while_its_battery_reaches_a_frontier_with_some_to_spare():
     # Experiment 167: dying, the teacher knew a median 3 of its 6 to 7 plates, as fed it explored only once no plate it
     # knew was lit. With --lit-explore 0.7, while a frontier is left that its battery (2000 s of lying in a life of

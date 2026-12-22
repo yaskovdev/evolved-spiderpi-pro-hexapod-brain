@@ -3,7 +3,7 @@
 # fed) on HOST from the Mac (pc/submit.sh), as exp165 and exp169: distilled as exp144's over 21600 s from the pupils'
 # start brain (gaits/pupil-start.npz: exp130's --init, runs/exp93-evolve-from-pupil-s1, lost on 22.12 and recovered to
 # within 0.003 a weight) with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS
-# (default U: distil --skip-lying-motion; Ut: that and --skip-rising-sleep, exp191; "-": without; "U -": both), with
+# (default Ut: distil --skip-lying-motion and --skip-rising-sleep, exp191; U: the first only; "-": without), with
 # distil --robust
 # ROBUST (default 0.5, distil's own: with U, exp179's R1 lost to it; unless 0.5, the name ends in R and its digits:
 # R1, R75); each grafted with exp93-memory's forgetting (...T), then its distil_fit --events --dock in each world
@@ -13,7 +13,7 @@
 # FUSED=1 trains with distil --fused-rnn --torch-threads 1 (issue 61: the training about 3 times as fast on pc2, but
 # not the same pupil's bits; the pupils before 22.12 without). P: the pueue priority (default 0). DRY=1 prints the
 # pc/submit.sh commands (the tasks after the distil then wait on id 0). The pupil's films: pc/pupil_films.sh.
-# Usage: EXP=.. [S=1] [TAGS=U] [ROBUST=0.5] [FLATS=..] [CELLS=1] [FUSED=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..]
+# Usage: EXP=.. [S=1] [TAGS=Ut] [ROBUST=0.5] [FLATS=..] [CELLS=1] [FUSED=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..]
 #        [DRY=1] pc/pupil.sh HOST GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60
 set -e
@@ -39,7 +39,7 @@ submit() {  # pc/submit.sh's arguments: prints the task's id
   [[ -n $id ]] || { echo "no task id: $out" >&2; return 1; }
   echo "$id"
 }
-for tag in ${TAGS-U}; do
+for tag in ${TAGS-Ut}; do
   [[ $tag == - ]] && tag=""
   pupil=PWF8DKCRSM${arm#M}$tag$r
   skip=""

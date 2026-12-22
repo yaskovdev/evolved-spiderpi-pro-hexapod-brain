@@ -29,8 +29,12 @@
 #   en      --dark-last 0.n: lying on a plate held dark whose relight the memory expects after its battery runs
 #           out, it gets up as the battery only just lasts the walk (0.n to spare) to the plate held dark expected to
 #           relight soonest (experiment 199)
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, l, n, p,
-# r, s, u, v, w are lower case).
+#   entm    (after en) --dark-last-relight m: the last walk takes each plate held dark to relight m seconds after the
+#           memory found it dark, rather than at the memory's wait (experiment 203)
+#   hn      --dark-reserve-any 0.n: holding no plate lit, hungry also below the walk to the nearest plate held dark and
+#           the wait there plus 0.n, at any count of plates known (experiment 203)
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h, l, n,
+# p, r, s, t, u, v, w are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -72,6 +76,8 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 =~ c([0-9]+) ]] && extra="$extra --pan ${BASH_REMATCH[1]}"
   [[ $1 =~ l([0-9]+) ]] && extra="$extra --look-reach $((10#${BASH_REMATCH[1]} / 10)).$((10#${BASH_REMATCH[1]} % 10))"
   [[ $1 =~ e([0-9]+) ]] && extra="$extra --dark-last 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ e[0-9]+t([0-9]+) ]] && extra="$extra --dark-last-relight ${BASH_REMATCH[1]}"
+  [[ $1 =~ h([0-9]+) ]] && extra="$extra --dark-reserve-any 0.${BASH_REMATCH[1]}"
   if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
     extra="$extra --glance ${BASH_REMATCH[1]}"
     if [[ -n ${BASH_REMATCH[3]} ]]; then

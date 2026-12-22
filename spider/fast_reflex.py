@@ -75,6 +75,15 @@ def evidence(v):
     return 0 if v < 0.0 else 1 if v == 0.0 else 2 if v <= OBSTACLE else 3
 
 
+@njit(cache=True, inline="always")
+def relight_at(until, misses, regrow, growth, after):
+    """When a plate the memory holds dark until until relights: then (after below 0), or after s from when the memory
+    found it dark (the hold it then set, regrow times e to growth times its misses, before until)."""
+    if after < 0:
+        return until
+    return until - regrow * math.exp(min(growth * misses, GROWTH_LIMIT)) + after
+
+
 @njit(cache=True)
 def cone(g, ox, oy, cos_h, sin_h, reading, touched, t_count, old=None):
     """An echo at range reading from the sonar at (ox, oy) facing (cos_h, sin_h) in one robot's map g, by its cone
@@ -1047,6 +1056,22 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             hungry = battery[r] * 1000 < flags[11] or (battery[r] < line and count >= flags[14])
         else:
             hungry = battery[r] * 1000 < flags[11] or (battery[r] * 1000 < flags[13] and count >= flags[14])
+        # With flags[50] at least 0 (--dark-reserve-any), holding no plate lit, below the battery the walk to the
+        # nearest plate held dark and the wait there take (as --dark-reserve's line) plus flags[50] thousandths of a
+        # battery, it is hungry at any count of plates known: exploring as a plate empties, it goes back in time to
+        # wait for one to relight, rather than explore its battery away below any wait (experiment 202's films: 11
+        # of 17 deaths asleep got up to explore as their plate emptied, which would have relit in time).
+        if flags[50] >= 0 and not hungry:
+            line, near_dark, lit = np.inf, np.inf, False
+            for k in range(TAG_LIMIT):
+                if known[r, k] and until[r, k] <= now:
+                    lit = True
+                elif known[r, k]:
+                    d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
+                    if d < near_dark:
+                        near_dark = d
+                        line = (walk * d + max(until[r, k] - now - pace * d, 0.0)) / flags[26] + flags[50] / 1000
+            hungry = not lit and battery[r] < line
         hidden = w_out.shape[2] - 1
         inputs = w_in.shape[2] - hidden
         x = np.zeros(inputs + hidden)
@@ -1231,7 +1256,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # show that plate, as no plate held lit is shown: the teacher gets up for a last walk rather than die waiting,
         # and the plates have had the most time to relight (experiment 198: in 19 of 25 such deaths the robot lay on
         # the plate it emptied last, and the one it would walk to was lit on arrival in 23). Up, the senses show it
-        # (the plate nearest the last decision's aim) till it lies down again or a plate held lit is shown.
+        # (the plate nearest the last decision's aim) till it lies down again or a plate held lit is shown. With
+        # flags[49] at least 0 (--dark-last-relight), the last walk takes each plate held dark (its own, whether to set
+        # out at all, and those it may walk to) to relight flags[49] s after the memory found it dark, the world's
+        # shortest dark time, rather than at the memory's wait, its longest (experiment 202's rule).
         last_to = -1
         if flags[48] >= 0:
             if aim[r, 2] == AIM_LAST and not (with_sleep and asleep[r] > 0):
@@ -1241,11 +1269,14 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         d = math.sqrt((aim[r, 0] - food[r, k, 0]) ** 2 + (aim[r, 1] - food[r, k, 1]) ** 2)
                         if d < gap:
                             last_to, gap = k, d
-            elif on_plate and until[r, own] > now and battery[r] * flags[26] < until[r, own] - now:
-                soonest = until[r, own]
+            elif on_plate and until[r, own] > now and battery[r] * flags[26] < relight_at(
+                    until[r, own], misses[r, own], regrow[r], growth[r], flags[49]) - now:
+                soonest = relight_at(until[r, own], misses[r, own], regrow[r], growth[r], flags[49])
                 for k in range(TAG_LIMIT):
-                    if known[r, k] and now < until[r, k] < soonest:
-                        last_to, soonest = k, until[r, k]
+                    if known[r, k] and now < until[r, k]:
+                        relit = relight_at(until[r, k], misses[r, k], regrow[r], growth[r], flags[49])
+                        if relit < soonest:
+                            last_to, soonest = k, relit
                 if last_to >= 0:
                     spare = battery[r] * flags[26] - walk * math.sqrt(
                         (px - food[r, last_to, 0]) ** 2 + (py - food[r, last_to, 1]) ** 2)
@@ -1470,7 +1501,8 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None):
+                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None,
+                 last_relight=None, reserve_any=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1525,7 +1557,11 @@ class FastReflex:
         --dark-afford; experiment 145). reserve: with dark_fed, the battery to spare (at least 0) over what the walk to
         the nearest plate held dark and the wait there for its relight take, below which the senses show the plates
         held dark (rather than below dark_fed's battery) and above which the teacher explores fed (rather than above
-        fed; see step; planner2d's --dark-reserve; experiment 148; None: dark_fed's and fed). lit_afford: the battery
+        fed; see step; planner2d's --dark-reserve; experiment 148; None: dark_fed's and fed). reserve_any: the battery
+        to spare (at least 0) over what the walk to the nearest plate held dark and the wait there for its relight
+        take, below which, while it holds no plate lit, the senses show the plates held dark too, at any count of
+        plates known: the teacher stops exploring in time to go back and wait there (see step; planner2d's
+        --dark-reserve-any; experiment 203; None: never). lit_afford: the battery
         to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
         not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). lit_price: with
         lit_afford, the seconds of lying (above 0) a metre of that walk costs as the crow flies (planner2d's
@@ -1563,7 +1599,10 @@ class FastReflex:
         after the battery runs out lying, once the battery lasts the walk to the plate held dark whose relight it
         expects soonest (sooner than its own) with less than this to spare (a share of a battery, at least 0), the
         senses show that plate, till the robot lies down again or a plate held lit is shown: the teacher's last walk
-        (see step; planner2d's --dark-last; experiment 199; None: never). fallback: with free, once no frontier can
+        (see step; planner2d's --dark-last; experiment 199; None: never). last_relight: with last, the seconds (at
+        least 0) after the memory found a plate dark at which the last walk takes it to relight, its own (whether to
+        set out at all) and those it may walk to, rather than at the memory's wait (see step; planner2d's
+        --dark-last-relight; experiment 203; None: the memory's). fallback: with free, once no frontier can
         be reached over the floor the map holds free, the frontier is the one reached over the cells it does not hold
         free too (see reach; planner2d's --frontier-fallback; experiment 166). lit_explore: with the frontier senses,
         the battery to spare (at least 0) over the walk to the frontier as the crow flies, with which, while a
@@ -1658,6 +1697,12 @@ class FastReflex:
         if last is not None and not last >= 0:
             raise ValueError(f"the battery to spare below which a last walk sets out (--dark-last) is at least 0, not "
                              f"{last}")
+        if last_relight is not None and not (last is not None and last_relight >= 0):
+            raise ValueError(f"the seconds after a miss at which the last walk takes a plate to relight "
+                             f"(--dark-last-relight) are the last walk's (--dark-last), at least 0, not {last_relight}")
+        if reserve_any is not None and not reserve_any >= 0:
+            raise ValueError(f"the battery to spare over the walk to the nearest plate held dark and the wait there, "
+                             f"at any count of plates known (--dark-reserve-any), is at least 0, not {reserve_any}")
         if patience is not None and (len(patience) != 2 or patience[0] < 0 or patience[1] < 0):
             raise ValueError(f"the explorer's patience (--explore-patience) is metres and plates, each at least 0, "
                              f"not {patience}")
@@ -1751,7 +1796,9 @@ class FastReflex:
                                0 if walk_gain is None else round(1000 * walk_gain),
                                -1 if glance is None else round(glance), round(1000 * glance_every),
                                -1 if look_reach is None else round(1000 * look_reach),
-                               -1 if last is None else round(1000 * last)],
+                               -1 if last is None else round(1000 * last),
+                               -1 if last_relight is None else round(last_relight),
+                               -1 if reserve_any is None else round(1000 * reserve_any)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
