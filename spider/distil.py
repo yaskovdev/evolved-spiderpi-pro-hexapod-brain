@@ -71,7 +71,7 @@ def episodes(model, params, rules, seeds, share, args, rng):
                            through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
                            camera_margin=float(getattr(args, "camera_margin", 0.0) or 0.0),
                            look_near=bool(getattr(args, "look_near", False)),
-                           look_reach=getattr(args, "look_reach", None))
+                           look_reach=getattr(args, "look_reach", None), pan=getattr(args, "pan", None))
     pupil.lead[:] = rng.random(len(seeds)) < share
     recorder = Recorder(pupil, oracle.Oracle(seen_only=args.teacher == "oracle-seen", sleep=args.sleep)
                         if args.teacher in ("oracle", "oracle-seen") else None)
@@ -372,6 +372,10 @@ def main():
     p.add_argument("--look-reach", type=float, metavar="METRES",
                    help="its look, the walls it faces and its glances go no farther than this (the digest teacher's "
                         "and the pupil's, recorded for its scores; planner2d evolve's; experiment 194)")
+    p.add_argument("--pan", type=float, default=None, metavar="DEGREES",
+                   help="awake and away from the plates it knows, the camera turns this far to the left and to the "
+                        "right in turn, looking ahead between (the digest teacher's and the pupil's, recorded for its "
+                        "scores; planner2d evolve's; experiment 193)")
     p.add_argument("--camera-walls", action="store_true", default=None,
                    help="the camera also gives how far the walls are across its field, put in the map (the digest "
                         "teacher's and the pupil's, recorded for its scores; planner2d evolve's)")

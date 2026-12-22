@@ -23,7 +23,7 @@
 #   an[sm]  --glance n: while it knows fewer than n plates, it turns to face the walls it passed; sm: --glance-every
 #           m/10 metres (experiment 190)
 #   cn      --pan n: awake and farther than 1 m from the plates it knows, its camera turns n degrees to the left and
-#           to the right in turn, looking ahead between (experiment 193; the teacher's runs only: no pupil pans)
+#           to the right in turn, looking ahead between (experiment 193; a pupil's distil takes it too, and its scores)
 #   ln      --look-reach n/10: the brain takes the tags to be read within n/10 metres, and its look, the walls it
 #           faces and its glances go no farther (experiment 194; with TAGS=r..., the reading the world gives)
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, f, g, l, n, p, r,
