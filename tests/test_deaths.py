@@ -90,6 +90,28 @@ def test_a_death_tells_the_plate_it_last_woke_by_and_whether_that_plate_was_lit(
     assert abs(row["woke_plate"] - 0.05) < 1e-9 and row["woke_lit"] == "no"
 
 
+def test_lifelong_totals_run_to_the_death_or_to_the_end():
+    from spider import forage2d
+    n = 50
+    pos = np.zeros((n, 2))
+    pos[20:, 0] = np.arange(n - 20) * 0.05
+    asleep = np.zeros(n, bool)
+    asleep[:20] = True
+    touched = np.zeros(n, bool)
+    touched[40:] = True
+    ate = np.zeros(n, bool)
+    ate[[5, 45]] = True
+    t = {"battery": np.full(n, 0.5), "pos": pos, "asleep": asleep, "touched": touched, "ate": ate}
+    whole = deaths.lifelong(t)
+    assert whole["meals"] == 2 and abs(whole["walked_life"] - 29 * 0.05) < 1e-9
+    assert whole["asleep_life"] == 20 * forage2d.DT and whole["touching_life"] == 10 * forage2d.DT
+    # Dead at step 35: 14 of its 29 steps walked, its second meal and its touching yet to come.
+    t["battery"] = np.where(np.arange(n) < 35, 0.5, 0.0)
+    dead = deaths.lifelong(t)
+    assert dead["meals"] == 1 and abs(dead["walked_life"] - 14 * 0.05) < 1e-9
+    assert dead["asleep_life"] == 20 * forage2d.DT and dead["touching_life"] == 0.0
+
+
 def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind_a_post():
     from spider import forage2d, world2d
     every = round(world2d.DECIDE / forage2d.DT)

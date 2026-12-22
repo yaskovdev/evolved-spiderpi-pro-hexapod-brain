@@ -20,13 +20,14 @@ its map still held a frontier there (frontier_left): a robot that lies down with
 lying it looks at nothing new (experiment 159's films).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
---each); OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory
-first knew it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's
-tag looked (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while
-so held and not yet known (missed, s); map_diag's PNG of each death's way from its last wake (its map's cells when
-it died, the plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as OUT/WORLD-SEED.npz
-(grid, looked, counts, pos, heading, flags, time; and the truth: the posts' centres and radii, the plates' docks and
-gone), to look into offline:
+--each, and in every row its whole life's meals, metres walked and seconds asleep and touching: lifelong);
+OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory first knew
+it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's tag looked
+(floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while so held and
+not yet known (missed, s); map_diag's PNG of each death's way from its last wake (its map's cells when it died, the
+plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as OUT/WORLD-SEED.npz (grid, looked,
+counts, pos, heading, flags, time; and the truth: the posts' centres and radii, the plates' docks and gone), to look
+into offline:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -46,7 +47,8 @@ CLASSES = ("asleep", "out of reach", "stuck", "astray")
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
-           "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake", "frontier", "frontier_loose")
+           "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake", "frontier", "frontier_loose",
+           "walked_life", "asleep_life", "touching_life")
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -249,6 +251,18 @@ def sight(t, tags, normals, centres, radii, wake, end):
     return ok.any(axis=1).sum() * world2d.DECIDE, plates, (t["seen"][s] > 0).sum() * world2d.DECIDE
 
 
+def lifelong(t):
+    """An arena's totals over its whole life, to its death or the end (forage2d's light track of it): its meals, how
+    far it walked (m), how long it lay asleep and touched (s). The energy is what its charges gave less what walking,
+    lying and touching took: where one brain gathers less than another and neither dies (experiment 170's flat 7)."""
+    alive = t["battery"] > 0
+    end = len(alive) if alive.all() else int(np.argmin(alive))
+    return {"meals": int(t["ate"][:end].sum()),
+            "walked_life": float(np.linalg.norm(np.diff(t["pos"][:end], axis=0), axis=1).sum()),
+            "asleep_life": float(t["asleep"][:end].sum()) * forage2d.DT,
+            "touching_life": float(t["touched"][:end].sum()) * forage2d.DT}
+
+
 def death(t, docks, pad, half, centres, radii, life):
     """An arena's death from its last wake (forage2d's light track of it), or None if it lives."""
     battery, pos, touched, asleep, gone = t["battery"], t["pos"], t["touched"], t["asleep"].astype(bool), t["gone"]
@@ -319,7 +333,7 @@ def deaths(args, out):
                 docks, half = np.asarray(truth["dock"])[k], float(truth["half"][k])
                 centres, radii = map_diag.seen["centres"][k], map_diag.seen["radii"][k]
                 row = {"world": world, "seed": seed, "fitness": f"{np.ravel(fitness)[k]:.6g}",
-                       "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives"}
+                       "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives", **lifelong(t)}
                 times = known_at.get("times")
                 floor, missed = known_at.get("floor"), known_at.get("missed")
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):
