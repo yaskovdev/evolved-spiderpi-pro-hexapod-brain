@@ -741,7 +741,9 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        lit_price=getattr(args, "lit_afford_price", None), walk_gain=getattr(args, "walk_gain", None),
                        renew_way=getattr(args, "frontier_renew_way", None),
                        face_until=getattr(args, "face_until", None),
-                       face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None))
+                       face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None),
+                       glance=getattr(args, "glance", None),
+                       glance_every=float(getattr(args, "glance_every", 0.0) or 0.0))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -751,7 +753,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
-                renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None, walk_gain=None):
+                renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None, walk_gain=None,
+                glance=None, glance_every=0.0):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -814,12 +817,16 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     face_price metres dearer than its way (inf: only once no floor frontier is left), and with face_until only while
     its memory knows fewer than face_until plates (experiment 178; None: at any count), and with face_way only while
     its battery spares that (0 to 1) over the walk to the viewpoint and on to the nearest plate its memory knows,
-    lit or dark (fast_reflex.step; experiment 180; None: at any battery). dark_hold: the seconds its memory
-    holds a plate dark at its first miss (fast_reflex.FastReflex; experiment 152; None: the brain's own; only the
-    compiled one). lasts: with the plates held dark sensed and the frontier, the battery to spare over the walk to a
-    plate held dark and the wait there for its relight, without which, while a frontier is left, its senses do not
-    show that plate and, teaching, the teacher explores once they show none (fast_reflex.step; experiment 152; None:
-    they always do; only the compiled one). patience: (metres, plates): once its memory knows that many plates,
+    lit or dark (fast_reflex.step; experiment 180; None: at any battery). glance: with reach, while its memory
+    knows fewer than glance plates, awake, it turns on the spot to the side of a wall its camera has not faced that
+    the least turn faces, the digest teacher turning only (fast_reflex.glance; experiment 190; None: never), once it
+    has walked glance_every metres or more since its last sweep of glances ended (0: whenever one is left; only the
+    compiled one). dark_hold: the seconds its memory holds a plate dark at its first miss (fast_reflex.FastReflex;
+    experiment 152; None: the brain's own; only the compiled one). lasts: with the plates held dark sensed and the
+    frontier, the battery to spare over the walk to a plate held dark and the wait there for its relight, without
+    which, while a frontier is left, its senses do not show that plate and, teaching, the teacher explores once they
+    show none (fast_reflex.step; experiment 152; None: they always do; only the compiled one). patience: (metres,
+    plates): once its memory knows that many plates,
     after more than that many metres walked for the frontier since it last learnt a plate, its frontier senses go
     quiet, as when none is left, until it learns another (fast_reflex.step; experiment 153; None: never; only the
     compiled one). early: the seconds after which a plate its memory holds dark may have relit: its battery lasting
@@ -841,7 +848,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     quiet, as it does with none held lit (fast_reflex.step; experiment 175; None: never)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
            "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way,
-           "face_until": face_until, "face_way": face_way, "look_near": look_near, "walk_gain": walk_gain}
+           "face_until": face_until, "face_way": face_way, "look_near": look_near, "walk_gain": walk_gain,
+           "glance": glance, "glance_every": glance_every}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -925,10 +933,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
     if reach or free or face or fallback or border or renew is not None or renew_way is not None \
-            or face_until is not None or face_way is not None:
+            or face_until is not None or face_way is not None or glance is not None:
         raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face, "
                                   "--face-until, --face-way, --frontier-fallback, --frontier-border, "
-                                  "--frontier-renew, --frontier-renew-way) is only the compiled reflex's "
+                                  "--frontier-renew, --frontier-renew-way, --glance) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
@@ -1113,7 +1121,7 @@ def evolve(args):
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
                              ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None),
                              ("face_until", None), ("face_way", None), ("look_near", False),
-                             ("walk_gain", None)):
+                             ("walk_gain", None), ("glance", None), ("glance_every", 0.0)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1255,7 +1263,7 @@ def settings(brain, args):
                          ("frontier_fallback", False), ("lit_explore", None), ("frontier_border", False),
                          ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
                          ("frontier_renew_way", None), ("face_until", None), ("face_way", None),
-                         ("look_near", False), ("walk_gain", None)):
+                         ("look_near", False), ("walk_gain", None), ("glance", None), ("glance_every", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1706,6 +1714,14 @@ def main():
                         "flies; else the floor frontier alone is sought (default: at any battery, so that woken on a "
                         "dark plate it walked from viewpoint to viewpoint until its battery ran out, experiment 178; "
                         "experiment 180)")
+    e.add_argument("--glance", type=int, default=None, metavar="PLATES",
+                   help="reflex, with --frontier-reach: while its memory knows fewer than this many plates, awake, it "
+                        "turns on the spot to the side of a wall its camera has not faced that the least turn faces "
+                        "(the digest teacher turning only), before it walks on: plates on the walls it passed went "
+                        "unseen, the camera looking ahead (fast_reflex.glance; default: never; experiments 189, 190)")
+    e.add_argument("--glance-every", type=float, default=0.0, metavar="METRES",
+                   help="reflex, with --glance: a sweep of glances starts only once it has walked this many metres "
+                        "since the last one ended (default 0: whenever a side is left to face; experiment 190)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1976,6 +1992,13 @@ def main():
                        help="reflex, with --frontier-face: a viewpoint is frontier only while its battery spares this "
                             "over the walk to it and on to the nearest plate its memory knows (evolve's --face-way; "
                             "default: the run's; experiment 180)")
+        s.add_argument("--glance", type=int, default=None, metavar="PLATES",
+                       help="reflex, with --frontier-reach: while its memory knows fewer than this many plates, it "
+                            "turns to face the walls it passed (evolve's --glance; default: the run's; experiment "
+                            "190)")
+        s.add_argument("--glance-every", type=float, default=None, metavar="METRES",
+                       help="reflex, with --glance: the metres walked between sweeps of glances (evolve's "
+                            "--glance-every; default: the run's; experiment 190)")
         s.add_argument("--occlude", action="store_true", default=None,
                        help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
                             "(evolve's --occlude; default: the run's)")

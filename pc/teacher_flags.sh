@@ -20,8 +20,10 @@
 #           lit lies 4 m or farther along its way (else above --teach-wait's 0.3; experiment 183)
 #   gn      --walk-gain 0.n: each robot prices its walks at its own pace, by the square of 0.n over its forward gain
 #           learnt (experiment 186)
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, f, g, n, p, r, u, v, w
-# are lower case).
+#   an[sm]  --glance n: while it knows fewer than n plates, it turns to face the walls it passed; sm: --glance-every
+#           m/10 metres (experiment 190)
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, f, g, n, p, r, s, u,
+# v, w are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -60,6 +62,12 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 == *n* ]] && extra="$extra --look-near"
   [[ $1 =~ f([0-9]+) ]] && extra="$extra --teach-wait-far 0.${BASH_REMATCH[1]}"
   [[ $1 =~ g([0-9]+) ]] && extra="$extra --walk-gain 0.${BASH_REMATCH[1]}"
+  if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
+    extra="$extra --glance ${BASH_REMATCH[1]}"
+    if [[ -n ${BASH_REMATCH[3]} ]]; then
+      extra="$extra --glance-every $((10#${BASH_REMATCH[3]} / 10)).$((10#${BASH_REMATCH[3]} % 10))"
+    fi
+  fi
   if [[ $1 =~ C([0-9]+)(b([0-9]+))?(r?)(w([0-9]+))? ]]; then
     extra="$extra --frontier-renew $((BASH_REMATCH[1] * 60)) 0.${BASH_REMATCH[3]:-60}"
     if [[ -n ${BASH_REMATCH[4]} ]]; then extra="$extra --frontier-reopen"; fi

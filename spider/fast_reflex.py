@@ -477,6 +477,49 @@ def unfaced_wall(g, faced, ui, uj, side):
     return -1
 
 
+# The glance (--glance, experiment 190): standing where it is, the robot turns on the spot to face a wall its camera has
+# not faced. Experiment 189 counted the deaths with a plate's tag passed by in which the robot had stood where a turn
+# on the spot would have read it (spider.deaths' placed). GLANCE_RAYS camera directions, 360 degrees round in order of
+# the turn to them, the eye turned with the robot; the way's target is GLANCE_AT (m) along the one chosen, so that the
+# way's inputs say which way to turn.
+GLANCE_RAYS = 72
+GLANCE_AT = 0.3
+
+
+@njit(cache=True)
+def glance(g, faced, px, py, hd):
+    """The turn (rad, the least of all) after which the camera, from the robot at (px, py), faces a wall's side not
+    faced (see FACE_RAYS): GLANCE_RAYS directions, each ray from the eye turned with the robot over the map g to the
+    first cell it holds as an obstacle within REACH, that cell with an obstacle next to it along the wall (a wall, not
+    a speck, as unfaced_wall's), the side the ray meets at most SLANT off its normal and the cell before it no
+    obstacle (mark_faced's rule). Such a side within FIELD/2 of the heading hd (the middle of the camera's field),
+    which face_walls has not marked faced, it gives up (marks faced), as a viewpoint's (see step). inf: none."""
+    least = math.cos(SLANT)
+    for q in range(GLANCE_RAYS):
+        turn = ((q + 1) // 2) * (2 * math.pi / GLANCE_RAYS) * (1 if q % 2 == 1 else -1)
+        a = hd + turn
+        ca, sa = math.cos(a), math.sin(a)
+        ex, ey = px + CAMERA_X * ca, py + CAMERA_X * sa
+        for s in range(CAMERA_STEPS):
+            d = s * (CELL / 2)
+            k, inside = cell(ex + d * ca, ey + d * sa)
+            if not inside:
+                break
+            if g[k] > OBSTACLE:
+                i, j = k // GRID, k % GRID
+                for side in range(4 if s > 0 else 0):
+                    if ca * SIDE_I[side] + sa * SIDE_J[side] > least and faced[k] & (1 << side) == 0 \
+                            and not obstacle(g, i - SIDE_I[side], j - SIDE_J[side]) \
+                            and (obstacle(g, i + SIDE_J[side], j + SIDE_I[side])
+                                 or obstacle(g, i - SIDE_J[side], j - SIDE_I[side])):
+                        if abs(turn) < FIELD / 2:
+                            faced[k] |= 1 << side
+                        else:
+                            return turn
+                break
+    return np.inf
+
+
 @njit(cache=True, parallel=True)
 def paths(grid, pos, heading, goal, has):
     """path_inputs for every robot (for planner2d.Reflex)."""
@@ -748,10 +791,10 @@ def model_move(x, w1, b1, w2, b2, w3, b3, x_mean, x_std, y_mean, y_std):
 
 
 # What a robot's way goes for (step's aim): nothing, the nearest plate it holds lit, the nearest it holds dark (hungry;
-# with --dark-relight the cheapest to wait for), the frontier, or the nearest plate held dark that may have relit
-# (--dark-early).
-AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER, AIM_EARLY = 0, 1, 2, 3, 4
-AIMS = ("none", "plate", "dark", "frontier", "early")  # their names (planner2d.write_trace)
+# with --dark-relight the cheapest to wait for), the frontier, the nearest plate held dark that may have relit
+# (--dark-early), or a wall to turn to (--glance).
+AIM_NONE, AIM_PLATE, AIM_DARK, AIM_FRONTIER, AIM_EARLY, AIM_GLANCE = 0, 1, 2, 3, 4, 5
+AIMS = ("none", "plate", "dark", "frontier", "early", "glance")  # their names (planner2d.write_trace)
 # The seconds a metre as the crow flies takes the robot to walk to a plate, turns and detours included: the median of
 # 198 such walks in experiment 142's films was 8.1, quartiles 7.5 and 9.0 (spider.walk_cost; --dark-relight, see step).
 PACE = 8.0
@@ -779,9 +822,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     the frontier each robot went for (NaN: none; spider.map_diag). since (n): whether its plate has charged it since
     it lay down, kept from decision to decision (with flags[17] its last input). aim (n x 3) takes where each robot's
     way goes and why (AIM_*; NaN: nowhere): the way input's target, which the digest teacher follows (planner2d film's
-    --trace). faced (n x GRID * GRID with flags[28], else n x 0): the sides of the map's obstacles each robot has
-    faced (see FACE_RAYS). explored (n x 2): with flags[31] (--explore-patience), the metres each robot has walked
-    for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision. renew
+    --trace). faced (n x GRID * GRID with flags[28] or flags[45], else n x 0): the sides of the map's obstacles each
+    robot has faced (see FACE_RAYS). explored (n x 3): with flags[31] (--explore-patience), the metres each robot has
+    walked for the frontier since its memory last learnt a plate, and how many plates it knew at the last decision;
+    with flags[45] (--glance), the metres it has walked since its last sweep of glances ended (inf: none yet). renew
     (n x 3): with flags[36] at least 0 (--frontier-renew), how many plates each robot's flat has, as its owner would
     tell it, when (s) it last forgot the floor it had looked at (-inf: never), and whether the frontier it has since
     is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept)."""
@@ -969,6 +1013,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             if count > explored[r, 1]:
                 explored[r, 0] = 0.0
             explored[r, 1] = count
+        if flags[45] >= 1 and has_expected:
+            explored[r, 2] += math.sqrt((px - last_pos[r, 0]) ** 2 + (py - last_pos[r, 1]) ** 2)
         if flags[24] >= 0:
             line, near_dark = np.inf, np.inf
             for k in range(TAG_LIMIT):
@@ -996,6 +1042,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 danger = max(danger, max(grid[r, k], 0.0) / LIMIT if inside else 1.0)
             x[13 + q] = danger
         near, far, gx, gy = 0, np.inf, 0.0, 0.0
+        glancing, turn_to = False, 0.0
         view = np.full(2, -1, np.int64)
         if frontier:
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
@@ -1039,7 +1086,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 border = flags[35] == 1
                 price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                 viewpoints = flags[28] == 1 and (flags[41] < 0 or count < flags[41])
-                if flags[28] == 1:
+                if flags[28] == 1 or flags[45] >= 1:
                     face_walls(grid[r], faced[r], ex, ey, hd)
                 # With flags[36] at least 0 (--frontier-renew): once no frontier can be reached while its memory
                 # knows fewer plates than its flat has (renew[r, 0]) and its battery is at least flags[37]
@@ -1133,6 +1180,21 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         back = min(back, math.sqrt((gx - food[r, k, 0]) ** 2 + (gy - food[r, k, 1]) ** 2))
                 if battery[r] * flags[26] < walk * (far + back) + flags[40] / 1000 * flags[26]:
                     far = np.inf
+            # With flags[45] at least 1 (--glance), while its memory knows fewer than flags[45] plates, awake, and
+            # once it has walked flags[46] thousandths of a metre or more since its last sweep of glances ended, it
+            # turns on the spot to the side of a wall not faced the least turn faces (glance), floor frontier or none:
+            # the way's target is GLANCE_AT along that direction, and the digest teacher turns only (see below). With
+            # none left, the sweep ends. Lying, it does not get up to glance: it waits for its plate.
+            if flags[45] >= 1 and count < flags[45] and not (with_sleep and asleep[r] > 0) \
+                    and explored[r, 2] * 1000 >= flags[46]:
+                turn_to = glance(grid[r], faced[r], px, py, hd)
+                if turn_to < np.inf:
+                    glancing = True
+                    view[0], view[1] = -1, -1
+                    gx, gy = px + GLANCE_AT * math.cos(hd + turn_to), py + GLANCE_AT * math.sin(hd + turn_to)
+                    far = GLANCE_AT
+                else:
+                    explored[r, 2] = 0.0
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
@@ -1193,7 +1255,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
             aim[r, 2] = AIM_PLATE if until[r, nearest] <= now else AIM_EARLY if early else AIM_DARK
         elif far < np.inf:
-            aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_FRONTIER
+            aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_GLANCE if glancing else AIM_FRONTIER
         else:
             aim[r, 0], aim[r, 1], aim[r, 2] = np.nan, np.nan, AIM_NONE
         stopped = 1.0 - overheated[r]
@@ -1216,8 +1278,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
             if not has and frontier and far < np.inf:
                 tx, ty, has = gx, gy, True
-            path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]), flags[9],
-                        float(flags[10]))
+            if glancing and any_food == 0:
+                x[17 + 4 * frontier], x[18 + 4 * frontier] = math.sin(turn_to), math.cos(turn_to)
+                x[19 + 4 * frontier] = GLANCE_AT / 4
+            else:
+                path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]), flags[9],
+                            float(flags[10]))
         if with_near and any_food > 0:
             at = 17 + 4 * frontier + 3 * with_path
             # The plate's frame: out from the tag's wall (the way the robot docked faces back), and along the wall.
@@ -1250,6 +1316,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             tutor[r, 4] = plates
             tutor[r, 15] = 1.0 if too_long and best == np.inf else 0.0
             teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
+            # Glancing, it turns on the spot: the way's target is no place to walk to.
+            if glancing and any_food == 0:
+                taught[r, 1], taught[r, 2] = 0.0, 0.0
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
@@ -1349,7 +1418,7 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None, walk_gain=None):
+                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1416,7 +1485,11 @@ class FastReflex:
         face_until only while the memory knows fewer than face_until plates (planner2d's --face-until; experiment 178;
         None: at any count), and with face_way only while the battery spares, by face_way (0 to 1), the walk to the
         viewpoint and on to the plate the memory knows nearest it, lit or dark, as the crow flies: else the floor
-        frontier alone is sought (see step; planner2d's --face-way; experiment 180; None: any battery). dark_hold: the
+        frontier alone is sought (see step; planner2d's --face-way; experiment 180; None: any battery). glance: with
+        reach, while the memory knows fewer than glance plates (at least 1), awake, it turns on the spot to the side
+        of a wall the camera has not faced that the least turn faces, and the digest teacher turns only (see glance
+        and step; planner2d's --glance; experiment 190; None: never), once it has walked glance_every metres or more
+        since its last sweep of glances ended (planner2d's --glance-every; 0: whenever one is left). dark_hold: the
         seconds (above 0) the memory holds a plate dark at its first miss, each miss more still the brain's growth
         times longer (see step; planner2d's --dark-hold; experiment 152; None: the brain's own). lasts: with the plates
         held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
@@ -1476,6 +1549,12 @@ class FastReflex:
         if face_way is not None and not (face and 0 <= face_way <= 1):
             raise ValueError(f"the way spared to a viewpoint (--face-way) is the faced-wall frontier's "
                              f"(--frontier-face), with a battery of 0 to 1, not {face_way}")
+        if glance is not None and not (reach and not hand and glance >= 1):
+            raise ValueError(f"the glance (--glance) is the frontier along the way's (--frontier-reach), not the hand "
+                             f"rules', while fewer than at least 1 plate are known, not {glance}")
+        if glance_every < 0 or (glance_every > 0 and glance is None):
+            raise ValueError(f"the metres walked between sweeps of glances (--glance-every) are the glance's "
+                             f"(--glance), at least 0, not {glance_every}")
         if depth < 0 or (depth > 0 and not occlude):
             raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
                              f"least 0, not {depth}")
@@ -1535,6 +1614,8 @@ class FastReflex:
                              "senses")
         if face and not self.frontier:
             raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
+        if glance is not None and not self.frontier:
+            raise ValueError("the glance (--glance) comes with the frontier senses")
         if patience is not None and not self.frontier:
             raise ValueError("the explorer's patience (--explore-patience) comes with the frontier senses")
         if lit_explore is not None and not (lit_explore >= 0 and self.frontier):
@@ -1591,7 +1672,8 @@ class FastReflex:
                                -1 if renew_way is None else round(1000 * renew_way),
                                -1 if face_until is None else round(face_until),
                                -1 if face_way is None else round(1000 * face_way), int(look_near),
-                               0 if walk_gain is None else round(1000 * walk_gain)],
+                               0 if walk_gain is None else round(1000 * walk_gain),
+                               -1 if glance is None else round(glance), round(1000 * glance_every)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
@@ -1601,8 +1683,9 @@ class FastReflex:
         self.tutor = (tutor_state(n, explore, until, fed, fed_until, wait, hold, stay, wait_far) if tutor
                       else np.zeros((n, 0)))
         self.surface = np.zeros((n, 0), np.bool_)
-        self.faced = np.zeros((n, GRID * GRID if face else 0), np.uint8)
-        self.explored = np.zeros((n, 2))
+        self.faced = np.zeros((n, GRID * GRID if face or glance is not None else 0), np.uint8)
+        self.explored = np.zeros((n, 3))
+        self.explored[:, 2] = np.inf
         self.renew = np.tile([0.0, -np.inf, 0.0], (n, 1))
         # Each robot's last frontier found (reach_kept), kept while nothing reach reads changes: whoever writes the
         # maps (grid, looked, counts) between decisions clears it (kept[:] = 0).

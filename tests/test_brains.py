@@ -838,13 +838,18 @@ def ring_reflex(known, unlooked=(), **options):
     agent.grid[0] = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
     agent.looked[0] = looked.ravel()
     agent.counts[0] = looked.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
-    agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
-           "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
-           "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
-           "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
-                     "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
-                     "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
+    agent(ring_seen(known))
     return agent
+
+
+def ring_seen(known, time=0.0):
+    """What the robot in ring_reflex's ring senses at time, standing at its centre facing along +x."""
+    return {"time": time, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+            "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+            "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
+            "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
+                      "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
+                      "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}}
 
 
 def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
@@ -880,6 +885,62 @@ def test_face_way_keeps_the_viewpoints_only_while_the_battery_spares_the_walk_on
         ring_reflex([], face=False, face_price=0.0, face_way=0.1)
     with pytest.raises(ValueError, match="face-way"):
         ring_reflex([], face_way=1.5)
+
+
+def test_glance_turns_on_the_spot_to_the_walls_the_camera_has_not_faced():
+    # Experiment 189: the robot died having passed plates whose walls its camera, looking ahead, never faced. In the
+    # ring, knowing no plate, the camera has faced the wall within its field at the first step: with --glance the way's
+    # target lies GLANCE_AT off along the least turn to a side not faced, just past the field, and the digest teacher
+    # turns there on the spot; knowing as many plates as --glance, it does not glance.
+    from spider.fast_reflex import AIM_GLANCE, FIELD, GLANCE_AT
+    agent = ring_reflex([False, False], glance=4, teach=True)
+    turn = math.atan2(agent.goal[0, 1], agent.goal[0, 0])
+    assert agent.aim[0, 2] == AIM_GLANCE and np.hypot(*agent.goal[0]) == pytest.approx(GLANCE_AT)
+    assert FIELD < abs(turn) < FIELD + np.radians(10)
+    assert np.sign(agent.taught[0, 0]) == np.sign(turn) and agent.taught[0, 1] == agent.taught[0, 2] == 0.0
+    assert ring_reflex([True, True], glance=2, teach=True).aim[0, 2] != AIM_GLANCE
+    with pytest.raises(ValueError, match="glance"):
+        ring_reflex([], glance=0)
+    with pytest.raises(ValueError, match="glance"):
+        ring_reflex([], reach=False, free=False, face=False, face_price=0.0, glance=4)
+    with pytest.raises(ValueError, match="glance-every"):
+        ring_reflex([], glance_every=1.0)
+
+
+def test_a_sweep_of_glances_faces_the_walls_round_and_ends():
+    # Turning as glance says and facing the walls each time, the robot in the ring faces them all round, turning one
+    # way, less than a full turn in all, after which no glance is left from any heading.
+    from spider.fast_reflex import CAMERA_X, CELL, EXTENT, GRID, LIMIT, face_walls, glance
+    x = (np.arange(GRID) + 0.5) * CELL - EXTENT
+    ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+    g = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
+    faced = np.zeros(GRID * GRID, np.uint8)
+    hd, turns = 0.0, []
+    for _ in range(20):
+        face_walls(g, faced, CAMERA_X * math.cos(hd), CAMERA_X * math.sin(hd), hd)
+        turn = glance(g, faced, 0.0, 0.0, hd)
+        if turn == np.inf:
+            break
+        turns.append(turn)
+        hd += turn
+    assert turn == np.inf and 3 <= len(turns) <= 10
+    assert all(np.sign(turns) == np.sign(turns[0])) and abs(sum(turns)) < 2 * np.pi
+    assert all(glance(g, faced.copy(), 0.0, 0.0, h) == np.inf for h in np.linspace(-np.pi, np.pi, 13))
+
+
+def test_glance_every_waits_for_the_metres_walked_since_the_last_sweep():
+    # A sweep ends once no side is left to face; with --glance-every the next starts only once the robot has walked
+    # that far since, without it as soon as a side not faced turns up.
+    from spider.fast_reflex import AIM_GLANCE
+    for every, again in ((1.0, False), (0.0, True)):
+        agent = ring_reflex([False, False], glance=4, glance_every=every)
+        assert agent.aim[0, 2] == AIM_GLANCE and agent.explored[0, 2] == np.inf
+        agent.faced[0] = 15
+        agent(ring_seen([False, False], 1.0))
+        assert agent.aim[0, 2] != AIM_GLANCE and agent.explored[0, 2] == 0.0
+        agent.faced[0] = 0
+        agent(ring_seen([False, False], 2.0))
+        assert (agent.aim[0, 2] == AIM_GLANCE) == again
 
 
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():

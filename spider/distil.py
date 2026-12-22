@@ -331,6 +331,13 @@ def main():
                    help="with --frontier-face, a viewpoint is frontier only while the battery spares this over the "
                         "walk to it and on to the nearest plate known (the digest teacher's and the pupil's, recorded "
                         "for its scores; planner2d evolve's; experiment 180)")
+    p.add_argument("--glance", type=int, default=None, metavar="PLATES",
+                   help="with --frontier-reach, while fewer than this many plates are known, it turns to face the "
+                        "walls it passed (the digest teacher's and the pupil's, recorded for its scores; planner2d "
+                        "evolve's; experiment 190)")
+    p.add_argument("--glance-every", type=float, default=None, metavar="METRES",
+                   help="with --glance, the metres walked between sweeps of glances (the digest teacher's and the "
+                        "pupil's, recorded for its scores; planner2d evolve's; experiment 190)")
     p.add_argument("--occlude", action="store_true", default=None,
                    help="the camera's look stops at what the map holds as an obstacle (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's)")
