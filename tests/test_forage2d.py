@@ -94,6 +94,21 @@ def test_the_tags_a_flat_lacks_are_absent(monkeypatch):
         assert np.array_equal(together[:, i], episodes([seed], count, None, WalkThenStop(False))[:, 0]), seed
 
 
+def test_the_store_as_a_life_ends_leaves_out_the_refill_after_the_robot_s_death():
+    # Issue 54: a robot's chargers go on refilling after it dies, so "left" (at the end) holds more than the store as
+    # its life ended; for a robot that lives to the end the two are alike.
+    def store(life):
+        stats = {}
+        forage2d.run(None, 0, [2000001], agent=WalkThenStop(False), sleep=True, pad=0.15, seconds=60.0, life=life,
+                     margin=0.06, foods=4, reserve=0.5, energy=True, stats=stats)
+        return {k: float(np.ravel(stats[k])[0]) for k in ("end", "stocked", "left_life", "left")}
+
+    dies, lives = store(20.0), store(6000.0)
+    assert dies["end"] == 0.0 and dies["left_life"] < dies["left"] - 1e-3
+    assert lives["end"] > 0.0 and lives["left_life"] == lives["left"]
+    assert dies["stocked"] == lives["stocked"] > 0.0
+
+
 def test_a_record_takes_about_its_own_size_in_memory():
     # Each step's arrays kept in lists and stacked at the end held the record twice and more at once: spider.deaths'
     # 64 episodes of 6 hours in a flat took 9.7 GB (2026-12-21).

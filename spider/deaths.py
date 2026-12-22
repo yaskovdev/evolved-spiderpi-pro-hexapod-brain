@@ -20,7 +20,7 @@ its map still held a frontier there (frontier_left): a robot that lies down with
 lying it looks at nothing new (experiment 159's films).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
---each, and in every row its whole life's meals, metres walked (lifelong) and LIFE_STATS);
+--each, and in every row its whole life's meals, metres walked (lifelong), LIFE_STATS and STORE);
 OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory first knew
 it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's tag looked
 (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while so held and
@@ -49,11 +49,14 @@ CLASSES = ("asleep", "out of reach", "stuck", "astray")
 # price), what was left in the chargers' store at the end (issue 54), the time asleep, the share of the floor looked
 # at, and the touching awake and the blows' weight that are priced.
 LIFE_STATS = ("taken", "spent", "left", "asleep", "seen", "contact_awake", "hits")
+# The chargers' store at the start and as the life ended, its death or the end (forage2d.run's stats): the fitness plus
+# the second less the first is the energy with the chargers' store kept (issue 54).
+STORE = ("stocked", "left_life")
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
            "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake", "frontier", "frontier_loose",
-           "walked_life") + LIFE_STATS
+           "walked_life") + LIFE_STATS + STORE
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -336,7 +339,7 @@ def deaths(args, out):
                 centres, radii = map_diag.seen["centres"][k], map_diag.seen["radii"][k]
                 row = {"world": world, "seed": seed, "fitness": f"{np.ravel(fitness)[k]:.6g}",
                        "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives", **lifelong(t),
-                       **{key: float(np.ravel(stats[key])[k]) for key in LIFE_STATS if key in stats}}
+                       **{key: float(np.ravel(stats[key])[k]) for key in LIFE_STATS + STORE if key in stats}}
                 times = known_at.get("times")
                 floor, missed = known_at.get("floor"), known_at.get("missed")
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):

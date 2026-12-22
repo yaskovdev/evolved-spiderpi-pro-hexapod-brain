@@ -590,7 +590,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     "wasted", the refill lost while chargers were full, "wasted_before", the part of it lost at chargers the robot had
     not charged at yet, and "left", what they hold at the end (batteries): what they held at the start and their refill
     is what was taken, wasted and left, so with energy, fitness + left counts a charge alike whether the robot has
-    taken it by the end or it still waits in its charger.
+    taken it by the end or it still waits in its charger. A robot that dies leaves its chargers refilling until the
+    end, so stats also gets "stocked", what they held at the start, and "left_life", what they held as its life ended
+    (at its death, or the end): fitness + left_life - stocked is the energy with the chargers' store kept (issue 54).
     body: makes the robot's body instead of world2d.Discs, called as Discs is (spider/body3d.py: the six-legged
     robot in MuJoCo); the world around it stays this one.
     apart: no tag in sight from another's plate (see world).
@@ -719,6 +721,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                  (b, 1)) * ~absent
         # The refill lost while a plate was full (all of it, and the part before the robot first charged there).
         wasted, wasted_before, eaten = np.zeros(n), np.zeros(n), np.zeros((n, foods), bool)
+        stocked, left_life = stock.sum(axis=1), np.zeros(n)
     darks = np.zeros(n)
     eating = np.zeros(n)
     docked = np.zeros(n, bool)
@@ -916,6 +919,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             overheated = np.where(overheated, temperature > cooled, temperature >= hot)
             command[overheated] = 0.0
         lived += alive * DT
+        if reserve is not None and (dying := alive & (battery <= 0)).any():
+            left_life[dying] = stock[dying].sum(axis=1)
         alive &= battery > 0
         if record:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
@@ -956,6 +961,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if sight is not None:
             seen_share, fresh_share = sight.stats()
             stats["seen"], stats["fresh"] = seen_share.reshape(b, s), fresh_share.reshape(b, s)
+        if reserve is not None:
+            stats["stocked"] = stocked.reshape(b, s)
+            stats["left_life"] = np.where(alive, stock.sum(axis=1), left_life).reshape(b, s)
     if record:
         return fitness, {key: value for key, value in track.items() if value is not None}
     return fitness

@@ -4,7 +4,8 @@ it lives, by class; then each run's mean energy score (the fitness column) and i
 paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164); then, over
 the arenas where a run and the first both live, how much of that difference they hold and where it went: the
 differences in the whole-life columns both runs have (meals, metres walked, energy taken and spent, the chargers' store
-left, time asleep, floor seen, touching and blows; experiment 170's flat 7). Each run is NAME=DIR with {f} in DIR for
+left, time asleep, floor seen, touching and blows; experiment 170's flat 7); in runs whose rows have spider.deaths'
+STORE, also the energy with the chargers' store kept (issue 54) in both worlds. Each run is NAME=DIR with {f} in DIR for
 the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
 and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
 live are told only between single runs. --png draws the deaths by class, a bar a run, and each run's energy against the
@@ -20,7 +21,7 @@ import os
 import statistics
 from collections import Counter
 
-from spider.deaths import CLASSES, LIFE_STATS
+from spider.deaths import CLASSES, LIFE_STATS, STORE
 
 WORLDS = ("robust", "nominal")
 # deaths.tsv's columns of an arena's whole life (spider.deaths' lifelong and LIFE_STATS), in runs since 2026-12-22.
@@ -72,16 +73,21 @@ def compare(runs, flats):
     return done, counts, against
 
 
-def energy(runs, done):
+def energy(runs, done, kept=False):
     """For each run and world ("both" for the two together): its mean energy score over the flats done, and the mean
     and standard error of its differences from the first run's in the same arenas (flat, world and seed); a run of
-    several DIRs scores their mean in each arena."""
+    several DIRs scores their mean in each arena. With kept, the energy with the chargers' store kept (issue 54): the
+    fitness plus the store left as the life ended less the store at the start (STORE); None if a row lacks them."""
     done, data = gather(runs, done)
     first = data[runs[0][0]]
     out = {}
+    if kept and not all(r.get(c) for name, _ in runs for f in done for rows in data[name][f] for r in rows.values()
+                        for c in STORE):
+        return None
 
     def score(rows, k):
-        return statistics.fmean(float(r[k]["fitness"]) for r in rows)
+        return statistics.fmean(float(r[k]["fitness"]) + (float(r[k]["left_life"]) - float(r[k]["stocked"])
+                                                          if kept else 0.0) for r in rows)
 
     for name, _ in runs:
         for world in WORLDS + ("both",):
@@ -191,6 +197,12 @@ def main():
         print(f"energy, {world}:")
         for i, (name, _) in enumerate(runs):
             mean, diff, error = scores[name, world]
+            print(f"  {name:<{width}} {mean:.3f}" + (f", {diff:+.3f} ± {error:.3f} paired with {runs[0][0]}" if i else ""))
+    kept = energy(runs, done, kept=True)
+    if kept:
+        print("energy with the chargers' store kept (issue 54), both worlds:")
+        for i, (name, _) in enumerate(runs):
+            mean, diff, error = kept[name, "both"]
             print(f"  {name:<{width}} {mean:.3f}" + (f", {diff:+.3f} ± {error:.3f} paired with {runs[0][0]}" if i else ""))
     lives = both_live(runs, done)
     if any(lives.values()):

@@ -196,7 +196,8 @@ def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
     rows = list(csv.DictReader((tmp_path / "deaths.tsv").open(), delimiter="\t"))
     assert sum(row["world"] == "nominal" and row["class"] != "lives" for row in rows) == 2
     # Every row, the living too, has its whole life's columns (those score's stats give without --fitness energy).
-    assert all(row[c] for row in rows for c in ("meals", "walked_life", "seen", "contact_awake", "hits"))
+    assert all(row[c] for row in rows for c in ("meals", "walked_life", "seen", "contact_awake", "hits", "stocked",
+                                                "left_life"))
     plates = list(csv.DictReader((tmp_path / "plates.tsv").open(), delimiter="\t"))
     assert {(row["world"], row["seed"]) for row in plates} == {(row["world"], row["seed"]) for row in rows}
 
@@ -239,6 +240,26 @@ def test_energy_pairs_each_run_s_score_with_the_first_run_s_in_the_same_arenas(t
     assert (mean, diff) == (4.5, 1.5) and abs(error - 0.5) < 1e-12
     mean, diff, error = scores["b", "both"]
     assert (mean, diff) == (3.5, 1.0) and abs(error - (2 / 3) ** 0.5 / 2) < 1e-12
+
+
+def test_energy_with_the_store_kept_adds_what_the_plates_held_as_each_life_ended(tmp_path):
+    from spider import deaths_compare
+
+    def run(name, rows, columns=("stocked", "left_life")):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("\t".join(("world", "seed", "class", "fitness") + columns) + "\n"
+                    + "".join("\t".join(map(str, row)) + "\n" for row in rows))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", [("robust", 0, "lives", 5.0, 2.0, 1.0), ("nominal", 0, "astray", 1.0, 2.0, 1.5)])
+    # In robust it takes 1 less and leaves it in the plates: a tie with the store kept, 1 behind without.
+    other = run("b", [("robust", 0, "lives", 4.0, 2.0, 2.0), ("nominal", 0, "lives", 3.0, 2.0, 0.5)])
+    mean, diff, error = deaths_compare.energy([first, other], ["1"], kept=True)["b", "both"]
+    assert (mean, diff) == (2.75, 0.5) and abs(error - 0.5) < 1e-12
+    old = run("c", [("robust", 0, "lives", 4.0), ("nominal", 0, "lives", 3.0)], ())
+    assert deaths_compare.energy([first, old], ["1"], kept=True) is None
 
 
 def test_both_live_says_how_much_of_the_energy_difference_the_arenas_both_live_in_hold_and_where_it_went(tmp_path):
