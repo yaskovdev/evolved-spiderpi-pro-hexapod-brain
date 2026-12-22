@@ -9,6 +9,7 @@
 #   films:  the film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT, nominal;
 #           FILM_WORLD=robust films the robust world, the name then ends in -robust. MAP_AT="S..." also saves the
 #           robot's memory (map, cells looked at, walls faced) at the decisions nearest those seconds to runs/OUT, .npz.
+#           TAGS as in deaths, the name then has -TAGS before -aARENA.
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
@@ -21,7 +22,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,16p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,19p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -56,9 +57,9 @@ for x in "${xs[@]}"; do
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.deaths runs/$OUT/$d runs/exp93-memory/champion.npz --teach
            $(teacher $arm) $S --seconds $LEN --know-chargers $KNOW) ;;
     films)
-      n=$OUT-X0U3WF8DKCR$arm-$f-a$a$suffix
+      n=$OUT-X0U3WF8DKCR$arm-$f${TAGS:+-$TAGS}-a$a$suffix
       F="${SCORE/--threads 4/--threads 1}"
-      cmd=(SPIDER_FLAT=$flat spider.planner2d film runs/exp93-memory/champion.npz $a - --trace runs/$OUT/$n.csv
+      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.planner2d film runs/exp93-memory/champion.npz $a - --trace runs/$OUT/$n.csv
            --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers 0 $world)
       [[ -n $MAP_AT ]] && cmd+=(--maps runs/$OUT/$n.npz --map-at $MAP_AT)
       t=1 ;;
