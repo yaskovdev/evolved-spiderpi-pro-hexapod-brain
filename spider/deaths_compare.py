@@ -1,11 +1,12 @@
 """Compares runs of spider.deaths (experiment 159): for each world, each run's deaths by class over the flats that every
 run has, and, against the first run, the arenas where a run dies and the first lives, and those where the first dies and
-it lives, by class, and the deaths cut off from what the robot had not looked at (cut; issue 58); then each run's mean
-energy score (the fitness column) and its difference from the first run's, paired by arena (flat, world and seed), with
-its standard error, in each world and in both (experiment 164); then, over the arenas where a run and the first both
-live, how much of that difference they hold and where it went: the differences in the whole-life columns both runs have
-(meals, metres walked, energy taken and spent, the chargers' store left, time asleep, floor seen, touching and blows;
-experiment 170's flat 7); in runs whose rows have spider.deaths'
+it lives, by class, and the deaths cut off from what the robot had not looked at (cut; issue 58), and of those the
+sealed, with less than SEALED of the floor seen (experiment 181; the rest died in a flat looked over); then each run's
+mean energy score (the fitness column) and its difference from the first run's, paired by arena (flat, world and seed),
+with its standard error, in each world and in both (experiment 164); then, over the arenas where a run and the first
+both live, how much of that difference they hold and where it went: the differences in the whole-life columns both runs
+have (meals, metres walked, energy taken and spent, the chargers' store left, time asleep, floor seen, touching and
+blows; experiment 170's flat 7); in runs whose rows have spider.deaths'
 STORE, also the energy with the chargers' store kept (issue 54) in both worlds. Each run is NAME=DIR with {f} in DIR for
 the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
 and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
@@ -27,6 +28,9 @@ from spider.deaths import CLASSES, LIFE_STATS, STORE
 WORLDS = ("robust", "nominal")
 # deaths.tsv's columns of an arena's whole life (spider.deaths' lifelong and LIFE_STATS), in runs since 2026-12-22.
 LIFE = ("meals", "walked_life") + LIFE_STATS
+# A death cut off with less of the floor seen than this had a part of its flat sealed off (experiment 181: a band of
+# cells looked at through a doorway but never held free); with more, it had looked over its flat and not read a tag.
+SEALED = 0.95
 
 
 def load(path):
@@ -128,7 +132,8 @@ def cut(runs, done):
     """For each run and world: its deaths cut off from what it had not looked at (issue 58), by class: no frontier left
     over the floor its map held free (deaths.tsv's frontier inf) while one over floor it did not hold free was
     (frontier_loose finite), as when the band of cells looked at through a doorway but never held free sealed it
-    (experiment 181); None for a run whose deaths lack the columns (a brain without the frontier)."""
+    (experiment 181); None for a run whose deaths lack the columns (a brain without the frontier). If its deaths have
+    the floor seen (seen), also (run, world, "sealed"): those of them with less than SEALED of the floor seen."""
     done, data = gather(runs, done)
     out = {}
     for name, _ in runs:
@@ -137,8 +142,11 @@ def cut(runs, done):
             out[name] = None
             continue
         for world in WORLDS:
-            out[name, world] = Counter(r["class"] for r in rows if r["world"] == world and r["frontier"] == "inf"
-                                       and r["frontier_loose"] != "inf")
+            severed = [r for r in rows
+                       if r["world"] == world and r["frontier"] == "inf" and r["frontier_loose"] != "inf"]
+            out[name, world] = Counter(r["class"] for r in severed)
+            if all(r.get("seen") for r in rows):
+                out[name, world, "sealed"] = Counter(r["class"] for r in severed if float(r["seen"]) < SEALED)
         out[name] = True
     return out
 
@@ -218,6 +226,9 @@ def main():
         for name, _ in runs:
             if severed[name]:
                 print(f"  {name:<{width}} " + "; ".join(f"{world} {line(severed[name, world])}" for world in WORLDS))
+            if (name, WORLDS[0], "sealed") in severed:
+                print(f"  {'':<{width}} sealed (under {SEALED:.0%} of the floor seen): "
+                      + "; ".join(f"{world} {line(severed[name, world, 'sealed'])}" for world in WORLDS))
     scores = energy(runs, done)
     for world in WORLDS + ("both",):
         print(f"energy, {world}:")

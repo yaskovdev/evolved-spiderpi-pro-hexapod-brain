@@ -299,13 +299,18 @@ def test_cut_counts_the_deaths_with_a_frontier_only_over_floor_the_map_did_not_h
                     + "".join("\t".join(map(str, row)) + "\n" for row in rows))
         return name, str(tmp_path / name / "{f}")
 
-    first = run("a", [("robust", 0, "asleep", "inf", 2.5), ("robust", 1, "asleep", "inf", "inf"),
-                      ("robust", 2, "astray", 1.0, 1.0), ("nominal", 0, "astray", "inf", 0.7),
-                      ("nominal", 1, "lives", "inf", 3.0)])
+    # Of those, the sealed had less than SEALED of the floor seen; the rest had looked over the flat (experiment 181).
+    rows = [("robust", 0, "asleep", "inf", 2.5, 0.99), ("robust", 1, "asleep", "inf", "inf", 0.5),
+            ("robust", 2, "astray", 1.0, 1.0, 0.4), ("nominal", 0, "astray", "inf", 0.7, 0.6),
+            ("nominal", 1, "lives", "inf", 3.0, 0.3)]
+    first = run("a", rows, ("frontier", "frontier_loose", "seen"))
     old = run("b", [("robust", s, "lives") for s in range(3)] + [("nominal", s, "astray") for s in range(2)], ())
-    severed = deaths_compare.cut([first, old], ["1"])
+    unseen = run("c", [row[:-1] for row in rows])
+    severed = deaths_compare.cut([first, old, unseen], ["1"])
     assert severed["a", "robust"] == {"asleep": 1} and severed["a", "nominal"] == {"astray": 1}
+    assert severed["a", "robust", "sealed"] == {} and severed["a", "nominal", "sealed"] == {"astray": 1}
     assert severed["b"] is None
+    assert severed["c", "nominal"] == {"astray": 1} and ("c", "nominal", "sealed") not in severed
 
 
 def test_the_figure_draws_energy_against_the_first_run_only_when_there_is_another_run(tmp_path):
