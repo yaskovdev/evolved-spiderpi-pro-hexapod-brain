@@ -18,8 +18,10 @@
 #   n       --look-near: a camera ray at its near limit looks no farther (experiment 181)
 #   fn      --teach-wait-far 0.n: lying on a dark plate, it waits for it to relight only above 0.n when the plate held
 #           lit lies 4 m or farther along its way (else above --teach-wait's 0.3; experiment 183)
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, f, n, p, r, u, v, w are
-# lower case).
+#   gn      --walk-gain 0.n: each robot prices its walks at its own pace, by the square of 0.n over its forward gain
+#           learnt (experiment 186)
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, f, g, n, p, r, u, v, w
+# are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -57,6 +59,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 == *Y* ]] && extra="$extra --frontier-border"
   [[ $1 == *n* ]] && extra="$extra --look-near"
   [[ $1 =~ f([0-9]+) ]] && extra="$extra --teach-wait-far 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ g([0-9]+) ]] && extra="$extra --walk-gain 0.${BASH_REMATCH[1]}"
   if [[ $1 =~ C([0-9]+)(b([0-9]+))?(r?)(w([0-9]+))? ]]; then
     extra="$extra --frontier-renew $((BASH_REMATCH[1] * 60)) 0.${BASH_REMATCH[3]:-60}"
     if [[ -n ${BASH_REMATCH[4]} ]]; then extra="$extra --frontier-reopen"; fi

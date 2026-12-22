@@ -262,6 +262,10 @@ def main():
                    help="with --lit-afford, the seconds of lying a metre of that walk costs as the crow flies (the "
                         "digest teacher's and the pupil's, recorded for its scores; planner2d's; experiment 172; "
                         "default: fast_reflex.WALK)")
+    p.add_argument("--walk-gain", type=float, metavar="GAIN",
+                   help="each robot prices its walks at its own pace, by the square of this over its forward gain "
+                        "learnt (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "
+                        "experiment 186; default: at fast_reflex.WALK and PACE)")
     p.add_argument("--dark-idle", action="store_true", default=None,
                    help="with the frontier senses, once no frontier is left the senses show the plates held dark at "
                         "any battery (the digest teacher's and the pupil's, recorded for its scores; planner2d's; "

@@ -738,7 +738,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        border=bool(getattr(args, "frontier_border", False)),
                        renew=getattr(args, "frontier_renew", None),
                        reopen=bool(getattr(args, "frontier_reopen", False)),
-                       lit_price=getattr(args, "lit_afford_price", None),
+                       lit_price=getattr(args, "lit_afford_price", None), walk_gain=getattr(args, "walk_gain", None),
                        renew_way=getattr(args, "frontier_renew_way", None),
                        face_until=getattr(args, "face_until", None),
                        face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None))
@@ -751,7 +751,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
-                renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None):
+                renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None, walk_gain=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -804,6 +804,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     lit_afford: the battery to spare over a walk to a plate held lit, lying on a plate it knows, without which its
     senses do not show that plate (fast_reflex.step; experiment 148; None: they always do; only the compiled one),
     lit_price seconds of lying a metre of that walk as the crow flies (experiment 172; None: fast_reflex.WALK).
+    walk_gain: the forward gain the gains learn in the world whose walks set fast_reflex.WALK and PACE: each robot
+    prices its walks at its own pace, WALK, PACE and the prices a metre of relight and lit_price times the square of
+    walk_gain over its forward gain learnt (fast_reflex.step; experiment 186; None: at WALK and PACE; only the
+    compiled one).
     dark_idle: with the frontier sensed, once none is left its senses show the plates held dark at any battery
     (fast_reflex.step; experiment 149; only the compiled one). face: with reach, the camera faces the map's walls and
     a viewpoint of a wall's side not faced is frontier too (fast_reflex.FACE_RAYS; issue 53; only the compiled one),
@@ -837,7 +841,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     quiet, as it does with none held lit (fast_reflex.step; experiment 175; None: never)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
            "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way,
-           "face_until": face_until, "face_way": face_way, "look_near": look_near}
+           "face_until": face_until, "face_way": face_way, "look_near": look_near, "walk_gain": walk_gain}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -935,6 +939,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if camera_margin:
         raise NotImplementedError("the camera's margin (--camera-margin) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
+    if walk_gain is not None:
+        raise NotImplementedError("the walks priced at the robot's own pace (--walk-gain) are only the compiled "
+                                  "reflex's (spider/fast_reflex.py)")
     if look_near:
         raise NotImplementedError("the look stopped at the camera's near limit (--look-near) is only the compiled "
                                   "reflex's (spider/fast_reflex.py)")
@@ -1103,7 +1110,8 @@ def evolve(args):
                              ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False),
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
                              ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None),
-                             ("face_until", None), ("face_way", None), ("look_near", False)):
+                             ("face_until", None), ("face_way", None), ("look_near", False),
+                             ("walk_gain", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1245,7 +1253,7 @@ def settings(brain, args):
                          ("frontier_fallback", False), ("lit_explore", None), ("frontier_border", False),
                          ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
                          ("frontier_renew_way", None), ("face_until", None), ("face_way", None),
-                         ("look_near", False)):
+                         ("look_near", False), ("walk_gain", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1728,6 +1736,12 @@ def main():
     e.add_argument("--lit-afford-price", type=float, default=None, metavar="SECONDS",
                    help="reflex, with --lit-afford: the seconds of lying a metre of that walk costs as the crow flies "
                         "(default: fast_reflex.WALK; spider.distil records it; experiment 172)")
+    e.add_argument("--walk-gain", type=float, default=None, metavar="GAIN",
+                   help="reflex: each robot prices its walks at its own pace, fast_reflex.WALK and PACE (and the "
+                        "prices a metre of --dark-relight and --lit-afford-price) times the square of this over its "
+                        "forward gain as its gains have learnt it, which is about the square root of the body's: this "
+                        "is the gain learnt in the world whose walks set WALK and PACE (0.83, the nominal world's with "
+                        "--real; spider.distil records it; experiment 186; default: every robot at WALK and PACE)")
     e.add_argument("--lit-explore", type=float, default=None, metavar="BATTERY",
                    help="reflex, with the frontier senses: while a frontier is left that its battery reaches (fast_"
                         "reflex.WALK seconds of lying a metre, as the crow flies) with this battery to spare, its "
@@ -2002,6 +2016,9 @@ def main():
         s.add_argument("--lit-afford-price", type=float, default=None, metavar="SECONDS",
                        help="reflex, with --lit-afford: the seconds of lying a metre of that walk costs (evolve's "
                             "--lit-afford-price; default: the run's; experiment 172)")
+        s.add_argument("--walk-gain", type=float, default=None, metavar="GAIN",
+                       help="reflex: each robot prices its walks at its own pace, by the square of this over its "
+                            "forward gain learnt (evolve's --walk-gain; default: the run's; experiment 186)")
         s.add_argument("--dark-idle", action="store_true", default=None,
                        help="reflex: once no frontier is left, its senses show the plates held dark at any battery "
                             "(evolve's --dark-idle; default: the run's; experiment 149)")

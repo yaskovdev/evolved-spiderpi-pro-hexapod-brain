@@ -1302,16 +1302,20 @@ def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_
     # 300 s) is shown (at the distance sense's cap, 4 m) unless, with --lit-afford 0.05 (100 s of 2000 more), its
     # battery lasts less: at 0.19 (380 s) the senses show its own plate instead (hungry, --dark-fed), at 0.25 (500 s)
     # the lit one; awake, or lying off a plate, always the lit one. Priced at 75 s a metre (--lit-afford-price,
-    # experiment 172) the walk takes 550 s: at 0.25 its own plate, at 0.28 (560 s) the lit one.
+    # experiment 172) the walk takes 550 s: at 0.25 its own plate, at 0.28 (560 s) the lit one. So it does for a robot
+    # whose gains learnt a forward gain 1.5 ** 0.5 times below --walk-gain's (experiment 186), and at 75 s a metre the
+    # walk takes 775 s: at 0.38 (760 s) its own plate, at 0.39 (780 s) the lit one; at --walk-gain's own, as WALK.
     from argparse import Namespace
     from spider import planner2d
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
     model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
 
-    def distance_sensed(battery, lit_afford, asleep=True, at=0.0, lit_price=None):
+    def distance_sensed(battery, lit_afford, asleep=True, at=0.0, lit_price=None, walk_gain=None, slower=1.0):
         agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
-                                      dark_fed=(0.9, 1), lit_afford=lit_afford, lit_price=lit_price)
+                                      dark_fed=(0.9, 1), lit_afford=lit_afford, lit_price=lit_price,
+                                      walk_gain=walk_gain)
         agent.until[0, 0] = 1000.0
+        agent.gain_sums[0, 0, 0] = agent.gain_sums[0, 1, 0] * 0.83 / slower ** 0.5
         agent({"time": 0.0, "pos": [[at, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
                "reading": [2.0], "battery": [battery], "seen": [False], "bearing": [0.0], "distance": [0.0],
                "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [float(asleep)],
@@ -1329,6 +1333,14 @@ def test_lit_afford_hides_a_lit_plate_the_battery_lasts_no_walk_to_from_a_robot_
     assert distance_sensed(0.28, 0.05, lit_price=75.0) == pytest.approx(4.0)
     with pytest.raises(ValueError, match="lit-afford-price"):
         distance_sensed(0.28, None, lit_price=75.0)
+    assert distance_sensed(0.19, 0.05, walk_gain=0.83) == pytest.approx(0.0)
+    assert distance_sensed(0.25, 0.05, walk_gain=0.83) == pytest.approx(4.0)
+    assert distance_sensed(0.25, 0.05, walk_gain=0.83, slower=1.5) == pytest.approx(0.0)
+    assert distance_sensed(0.28, 0.05, walk_gain=0.83, slower=1.5) == pytest.approx(4.0)
+    assert distance_sensed(0.38, 0.05, lit_price=75.0, walk_gain=0.83, slower=1.5) == pytest.approx(0.0)
+    assert distance_sensed(0.39, 0.05, lit_price=75.0, walk_gain=0.83, slower=1.5) == pytest.approx(4.0)
+    with pytest.raises(ValueError, match="walk-gain"):
+        distance_sensed(0.28, 0.05, walk_gain=0.0)
 
 
 def test_dark_idle_shows_a_fed_robot_its_dark_plate_once_no_frontier_is_left():

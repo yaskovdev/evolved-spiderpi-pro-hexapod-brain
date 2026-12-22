@@ -817,6 +817,16 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         grid[r, k] += OCCUPIED
                         touched[t_count] = k
                         t_count += 1
+        # With flags[44] above 0 (--walk-gain) a robot prices its walks at its own pace: WALK and PACE, and the
+        # prices a metre of flags[22] and flags[39], times the square of flags[44] thousandths over its forward gain
+        # as its gains have learnt it. What the gains learn is about the square root of the body's own gain (the
+        # move expected already holds the gain learnt), so the square is how much slower it walks than the robots
+        # of flags[44]'s gain, those whose walks set WALK and PACE (experiment 142's films, nominal). Experiment 186:
+        # in the robust world the slowest robots, half as fast, died in 27 of their 30 arena-worlds in the ten flats.
+        price = 1.0
+        if flags[44] > 0:
+            price = (flags[44] / 1000 / max(gain_sums[r, 0, 0] / gain_sums[r, 1, 0], 0.1)) ** 2
+        walk, pace = WALK * price, PACE * price
         # The sonar: free along the ray up to the echo, occupied at it (with the cone, flags[5], across the cone);
         # without an echo nothing.
         ox, oy = px + SONAR_X * cos_h, py + SONAR_X * sin_h
@@ -966,7 +976,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
                     if d < near_dark:
                         near_dark = d
-                        line = (WALK * d + max(until[r, k] - now - PACE * d, 0.0)) / flags[26] + flags[24] / 1000
+                        line = (walk * d + max(until[r, k] - now - pace * d, 0.0)) / flags[26] + flags[24] / 1000
             if tutor.shape[1] > 0:
                 tutor[r, 6] = line
             hungry = battery[r] * 1000 < flags[11] or (battery[r] < line and count >= flags[14])
@@ -1075,7 +1085,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         if known[r, k]:
                             back = min(back, math.sqrt((vx - food[r, k, 0]) ** 2 + (vy - food[r, k, 1]) ** 2))
                     if back < np.inf and battery[r] * flags[26] < \
-                            WALK * (math.sqrt((vx - px) ** 2 + (vy - py) ** 2) + back) + flags[42] / 1000 * flags[26]:
+                            walk * (math.sqrt((vx - px) ** 2 + (vy - py) ** 2) + back) + flags[42] / 1000 * flags[26]:
                         view[0], view[1] = -1, -1
                         found = reach_kept(kept[r], grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0,
                                            flags[9], float(flags[10]), flags[16] >= 2, border)
@@ -1121,7 +1131,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 for k in range(TAG_LIMIT):
                     if known[r, k] and until[r, k] <= now:
                         back = min(back, math.sqrt((gx - food[r, k, 0]) ** 2 + (gy - food[r, k, 1]) ** 2))
-                if battery[r] * flags[26] < WALK * (far + back) + flags[40] / 1000 * flags[26]:
+                if battery[r] * flags[26] < walk * (far + back) + flags[40] / 1000 * flags[26]:
                     far = np.inf
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
@@ -1132,7 +1142,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         too_long = False
         early = False
         lit_hidden = flags[34] >= 0 and far < np.inf and \
-            battery[r] * flags[26] >= WALK * far + flags[34] / 1000 * flags[26]
+            battery[r] * flags[26] >= walk * far + flags[34] / 1000 * flags[26]
         # The plates held lit; then (--dark-early), its battery lasting the walk to and the wait at none held dark,
         # those held dark that may have relit; then, hungry, every plate held dark.
         for kind in range(3):
@@ -1143,7 +1153,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 for k in range(TAG_LIMIT):
                     if known[r, k] and until[r, k] > now:
                         d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
-                        if battery[r] * flags[26] >= WALK * d + max(until[r, k] - now - PACE * d, 0.0):
+                        if battery[r] * flags[26] >= walk * d + max(until[r, k] - now - pace * d, 0.0):
                             lasts_one = True
                 if lasts_one:
                     continue
@@ -1157,16 +1167,16 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                     continue
                 d = math.sqrt((px - food[r, k, 0]) ** 2 + (py - food[r, k, 1]) ** 2)
                 if flags[25] >= 0 and on_plate and (until[r, k] <= now or kind == 1) and d >= 0.25 \
-                        and battery[r] * flags[26] < (flags[39] / 1000 if flags[39] > 0 else WALK) * d + \
+                        and battery[r] * flags[26] < (flags[39] / 1000 * price if flags[39] > 0 else walk) * d + \
                         flags[25] / 1000 * flags[26]:
                     continue
                 if flags[30] >= 0 and kind == 2 and far < np.inf and until[r, k] > now and battery[r] * flags[26] < \
-                        WALK * d + max(until[r, k] - now - PACE * d, 0.0) + flags[30] / 1000 * flags[26]:
+                        walk * d + max(until[r, k] - now - pace * d, 0.0) + flags[30] / 1000 * flags[26]:
                     too_long = True
                     continue
                 cost = d
                 if kind == 2 and flags[22] > 0:
-                    cost = flags[22] / 1000 * d + max(until[r, k] - now - PACE * d, 0.0)
+                    cost = flags[22] / 1000 * price * d + max(until[r, k] - now - pace * d, 0.0)
                     if flags[23] > 0 and cost <= battery[r] * flags[23]:
                         cost = d - 1e9
                 if cost < least:
@@ -1339,7 +1349,7 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None):
+                 wait_far=None, walk_gain=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1395,7 +1405,10 @@ class FastReflex:
         to spare (at least 0) over a walk to a plate held lit, lying on a plate it knows, without which the senses do
         not show that plate (see step; planner2d's --lit-afford; experiment 148; None: they always do). lit_price: with
         lit_afford, the seconds of lying (above 0) a metre of that walk costs as the crow flies (planner2d's
-        --lit-afford-price; experiment 172; None: WALK). dark_idle:
+        --lit-afford-price; experiment 172; None: WALK). walk_gain: the forward gain its gains learn in the world
+        whose walks set WALK and PACE (above 0): each robot prices its walks at its own pace, WALK, PACE and the
+        prices a metre of relight and lit_price times the square of walk_gain over its forward gain learnt (see step;
+        planner2d's --walk-gain; experiment 186; None: at WALK and PACE). dark_idle:
         with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
         planner2d's --dark-idle; experiment 149). face: with reach, the camera faces the map's walls, and a viewpoint
         of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53), face_price
@@ -1487,6 +1500,8 @@ class FastReflex:
         if lit_afford is not None and lit_afford < 0:
             raise ValueError(f"the battery to spare over a walk to a plate held lit (--lit-afford) is at least 0, not "
                              f"{lit_afford}")
+        if walk_gain is not None and not walk_gain > 0:
+            raise ValueError(f"the forward gain the walks' prices are for (--walk-gain) is above 0, not {walk_gain}")
         if lit_price is not None and not (lit_afford is not None and lit_price > 0):
             raise ValueError(f"the price of a metre walked to a plate held lit (--lit-afford-price) is --lit-afford's, "
                              f"above 0 s of lying, not {lit_price}")
@@ -1575,7 +1590,8 @@ class FastReflex:
                                0 if lit_price is None else round(1000 * lit_price),
                                -1 if renew_way is None else round(1000 * renew_way),
                                -1 if face_until is None else round(face_until),
-                               -1 if face_way is None else round(1000 * face_way), int(look_near)],
+                               -1 if face_way is None else round(1000 * face_way), int(look_near),
+                               0 if walk_gain is None else round(1000 * walk_gain)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
