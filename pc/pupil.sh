@@ -9,7 +9,7 @@
 # cells after the graft (pc/cells.sh, to runs/EXP). With TEACHER_HOST, the teacher's own spider.deaths there in
 # TEACHER_FLATS (default FLATS) to runs/EXPd too.
 # P: the pueue priority (default 0). DRY=1 prints the pc/submit.sh commands (the tasks after the distil then wait on
-# id 0).
+# id 0). The pupil's films: pc/pupil_films.sh.
 # Usage: EXP=.. [S=1] [TAGS=U] [ROBUST=0.5] [FLATS=..] [CELLS=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..] [DRY=1]
 #        pc/pupil.sh HOST GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60
