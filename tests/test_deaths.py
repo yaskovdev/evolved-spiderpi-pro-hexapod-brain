@@ -286,6 +286,29 @@ def test_both_live_says_how_much_of_the_energy_difference_the_arenas_both_live_i
     assert deaths_compare.both_live([first, ("c", ",".join([other[1]] * 2))], ["1"]) == {"c": None}
 
 
+def test_bands_tell_the_robust_world_s_deaths_by_the_arena_s_forward_gain(tmp_path):
+    # Experiment 187: knowing every plate from the start saves nearly every death but the slow robots' (below 0.7).
+    from spider import deaths_compare
+    from spider.world2d import robust_sensor
+
+    seeds = list(range(2000100, 2000300))
+    gains = robust_sensor(seeds)[:, 6]
+    slow, mid, fast, faster = (next(s for s, g in zip(seeds, gains) if test(g)) for test in
+                               (lambda g: g < 0.7, lambda g: 0.7 <= g < 1, lambda g: g >= 1, lambda g: g >= 1.1))
+    path = tmp_path / "a" / "1"
+    path.mkdir(parents=True)
+    rows = [("robust", slow, "asleep"), ("robust", mid, "lives"), ("robust", fast, "astray"),
+            ("robust", faster, "lives"), ("nominal", slow, "astray")]
+    with open(path / "deaths.tsv", "w") as f:
+        f.write("world\tseed\tclass\n" + "".join(f"{w}\t{s}\t{c}\n" for w, s, c in rows))
+    first = "a", str(tmp_path / "a" / "{f}")
+    banded = deaths_compare.bands([first, ("b", ",".join([first[1]] * 2))], ["1"])
+    assert banded["arenas"] == {0: 1, 1: 1, 2: 2}
+    assert banded["a", 0] == {"asleep": 1} and banded["a", 1] == {} and banded["a", 2] == {"astray": 1}
+    assert banded["b", 0] == {"asleep": 2}
+    assert [deaths_compare.band_name(i) for i in range(3)] == ["below 0.7", "0.7 to 1", "1 and above"]
+
+
 def test_cut_counts_the_deaths_with_a_frontier_only_over_floor_the_map_did_not_hold_free(tmp_path):
     # Issue 58: with --frontier-free a band of cells looked at but never held free sealed a doorway, and the robot died
     # with no frontier left over the floor held free (frontier inf) while one over any floor was (frontier_loose).

@@ -10,7 +10,8 @@ blows; experiment 170's flat 7); in runs whose rows have spider.deaths'
 STORE, also the energy with the chargers' store kept (issue 54) in both worlds. Each run is NAME=DIR with {f} in DIR for
 the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
 and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
-live are told only between single runs. --png draws the deaths by class, a bar a run, and each run's energy against the
+live are told only between single runs. The robust world's deaths are told by the band of the arena's forward gain too
+(BANDS; experiment 187: knowing every plate saves nearly every death but the slow robots'). --png draws the deaths by class, a bar a run, and each run's energy against the
 first's in both worlds, with twice its error:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
@@ -31,6 +32,9 @@ LIFE = ("meals", "walked_life") + LIFE_STATS
 # A death cut off with less of the floor seen than this had a part of its flat sealed off (experiment 181: a band of
 # cells looked at through a doorway but never held free); with more, it had looked over its flat and not read a tag.
 SEALED = 0.95
+# Bands of the robust world's forward gain, the arena's (spider.world2d.robust_sensor; 1 is the real robot on the
+# parquet), by their lower bounds: below 0.7 the robot dies about as often knowing every plate (experiment 187).
+BANDS = (0.0, 0.7, 1.0)
 
 
 def load(path):
@@ -151,6 +155,30 @@ def cut(runs, done):
     return out
 
 
+def band_name(i):
+    return f"below {BANDS[1]:g}" if i == 0 else f"{BANDS[i]:g} and above" if i == len(BANDS) - 1 \
+        else f"{BANDS[i]:g} to {BANDS[i + 1]:g}"
+
+
+def bands(runs, done):
+    """For each run and band of the robust world's forward gain (BANDS, from each arena's seed): its deaths there by
+    class (added up over its DIRs), and for each band how many arenas it holds."""
+    from spider.world2d import robust_sensor
+
+    done, data = gather(runs, done)
+    first = data[runs[0][0]]
+    keys = [(f, k) for f in done for k in first[f][0] if k[0] == "robust"]
+    seeds = sorted({int(k[1]) for _, k in keys})
+    gain = dict(zip(seeds, robust_sensor(seeds)[:, 6])) if seeds else {}  # the row's turn, forward and side gains: 5-7
+    band = {(f, k): sum(gain[int(k[1])] >= low for low in BANDS[1:]) for f, k in keys}
+    out = {"arenas": Counter(band.values())}
+    for name, _ in runs:
+        for i in range(len(BANDS)):
+            out[name, i] = Counter(rows[k]["class"] for f, k in keys if band[f, k] == i for rows in data[name][f]
+                                   if rows[k]["class"] != "lives")
+    return out
+
+
 def line(counter):
     return f"{sum(counter.values()):3d} (" + ", ".join(f"{c} {counter[c]}" for c in CLASSES) + ")"
 
@@ -229,6 +257,11 @@ def main():
             if (name, WORLDS[0], "sealed") in severed:
                 print(f"  {'':<{width}} sealed (under {SEALED:.0%} of the floor seen): "
                       + "; ".join(f"{world} {line(severed[name, world, 'sealed'])}" for world in WORLDS))
+    banded = bands(runs, done)
+    print("robust, by the arena's forward gain (1 is the real robot on the parquet; arenas in brackets):")
+    for name, _ in runs:
+        print(f"  {name:<{width}} " + "; ".join(f"{band_name(i)} ({banded['arenas'][i]}) {line(banded[name, i]).strip()}"
+                                               for i in range(len(BANDS))))
     scores = energy(runs, done)
     for world in WORLDS + ("both",):
         print(f"energy, {world}:")
