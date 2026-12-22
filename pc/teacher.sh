@@ -3,12 +3,13 @@
 # runs/OUT:
 #   deaths: spider.deaths of each ARM:FLAT over LEN s (default 21600) to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
-#           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), the name then ends in -TAGS.
+#           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), the name then ends in -TAGS. With ARENA (as 133)
+#           only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -aARENA.
 #   films:  the nominal film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT.
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
-# Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT...
+# Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
@@ -34,11 +35,12 @@ for x in "${xs[@]}"; do
   [[ $f == home ]] && flat=worlds/flat.json
   case $mode in
     deaths)
-      n=$OUT-X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}
-      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.deaths runs/$OUT/X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}
-           runs/exp93-memory/champion.npz --teach
-           $(teacher $arm) $SCORE --seconds $LEN --know-chargers $KNOW)
-      t=4 ;;
+      d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}${a:+-a$a}
+      n=$OUT-$d
+      S=$SCORE t=4
+      if [[ -n $a ]]; then S="${S/--threads 4/--threads 1}"; S="${S/--episodes 64/--episodes 1}"; S="${S/--first 100/--first $a}"; t=1; fi
+      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.deaths runs/$OUT/$d runs/exp93-memory/champion.npz --teach
+           $(teacher $arm) $S --seconds $LEN --know-chargers $KNOW) ;;
     films)
       n=$OUT-X0U3WF8DKCR$arm-$f-a$a
       F="${SCORE/--threads 4/--threads 1}"
