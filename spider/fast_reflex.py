@@ -961,9 +961,12 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # flags[29] thousandths of a metre dearer (-1: only once no floor frontier is left; --face-price):
             # within VIEW_AT of it the target is that side's cell, to face it; and facing it (within half the field)
             # with that side still not faced, as when the map holds another obstacle before it, it gives that side up.
+            # With flags[41] at least 1 (--face-until) the viewpoints are frontier only while the memory knows fewer
+            # than flags[41] plates (experiments 151 to 157: knowing every plate, it walked on to them for hours).
             if flags[16] >= 1:
                 border = flags[35] == 1
                 price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
+                viewpoints = flags[28] == 1 and (flags[41] < 0 or count < flags[41])
                 if flags[28] == 1:
                     face_walls(grid[r], faced[r], ex, ey, hd)
                 # With flags[36] at least 0 (--frontier-renew): once no frontier can be reached while its memory
@@ -976,7 +979,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 # (experiment 171: where it died so, an unknown plate's tag was never in sight since it woke).
                 found = -1
                 for again in range(2):
-                    if flags[28] == 1:
+                    if viewpoints:
                         found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
                                       float(flags[10]), flags[16] >= 2, faced[r], view, price, border)
                         if found < 0 and flags[16] == 3:
@@ -1252,7 +1255,7 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False, lit_price=None, renew_way=None):
+                 reopen=False, lit_price=None, renew_way=None, face_until=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1310,7 +1313,9 @@ class FastReflex:
         with the frontier sensed, once none is left the senses show the plates held dark at any battery (see step;
         planner2d's --dark-idle; experiment 149). face: with reach, the camera faces the map's walls, and a viewpoint
         of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53), face_price
-        metres dearer than its way (inf: only once no floor frontier is left; planner2d's --face-price). dark_hold: the
+        metres dearer than its way (inf: only once no floor frontier is left; planner2d's --face-price), and with
+        face_until only while the memory knows fewer than face_until plates (planner2d's --face-until; experiment 178;
+        None: at any count). dark_hold: the
         seconds (above 0) the memory holds a plate dark at its first miss, each miss more still the brain's growth
         times longer (see step; planner2d's --dark-hold; experiment 152; None: the brain's own). lasts: with the plates
         held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
@@ -1364,6 +1369,9 @@ class FastReflex:
         if face_price < 0 or (face_price > 0 and not face):
             raise ValueError(f"the viewpoints' price (--face-price) is the faced-wall frontier's (--frontier-face), "
                              f"at least 0, not {face_price}")
+        if face_until is not None and not (face and face_until >= 1):
+            raise ValueError(f"the plates the viewpoints are sought until (--face-until) are the faced-wall "
+                             f"frontier's (--frontier-face), at least 1, not {face_until}")
         if depth < 0 or (depth > 0 and not occlude):
             raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
                              f"least 0, not {depth}")
@@ -1474,7 +1482,8 @@ class FastReflex:
                                -1 if renew is None else round(renew[0]),
                                0 if renew is None else round(1000 * renew[1]), int(reopen),
                                0 if lit_price is None else round(1000 * lit_price),
-                               -1 if renew_way is None else round(1000 * renew_way)],
+                               -1 if renew_way is None else round(1000 * renew_way),
+                               -1 if face_until is None else round(face_until)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

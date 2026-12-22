@@ -719,6 +719,46 @@ def test_face_price_puts_the_floor_frontier_before_the_viewpoints():
     assert frontier(np.inf, np.ones((GRID, GRID))) == own
 
 
+def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
+    # Experiments 151 to 157: knowing every plate, the teacher facing the walls walked on to the viewpoints for hours.
+    # Free floor within 1.1 m, all of it looked at, walled round out to 1.3 m: only viewpoints are frontier (the wall
+    # behind the robot is not faced). With --face-until 2 it senses one knowing 1 plate and none knowing 2; without
+    # it, one knowing 2 as well.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, LIMIT
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    x = (np.arange(GRID) + 0.5) * CELL - EXTENT
+    ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+
+    def make(until):
+        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, face=True,
+                                     face_price=np.inf, face_until=until)
+
+    def sensed(until, known):
+        agent = make(until)
+        agent.grid[0] = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
+        agent.looked[0] = (ring < 1.1).astype(float).ravel()
+        agent.counts[0] = agent.looked[0].reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
+               "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
+                         "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
+                         "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
+        return float(agent.sensed[0, 17])
+
+    assert sensed(2, [True, False]) == 1.0
+    assert sensed(2, [True, True]) == 0.0
+    assert sensed(None, [True, True]) == 1.0
+    with pytest.raises(ValueError, match="face-until"):
+        planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, face_until=2)
+    with pytest.raises(ValueError, match="face-until"):
+        make(0)
+
+
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
     # Experiment 138: the occluded look stopped at a wall's first cell, so the far half of a block on the wall stayed
     # unlooked, frontier until the explorer walked up to it. A wall across the map 0.6 m ahead: the look passes it

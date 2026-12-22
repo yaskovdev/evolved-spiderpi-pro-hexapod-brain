@@ -738,7 +738,8 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        renew=getattr(args, "frontier_renew", None),
                        reopen=bool(getattr(args, "frontier_reopen", False)),
                        lit_price=getattr(args, "lit_afford_price", None),
-                       renew_way=getattr(args, "frontier_renew_way", None))
+                       renew_way=getattr(args, "frontier_renew_way", None),
+                       face_until=getattr(args, "face_until", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -748,7 +749,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
-                renew_way=None):
+                renew_way=None, face_until=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -802,7 +803,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     dark_idle: with the frontier sensed, once none is left its senses show the plates held dark at any battery
     (fast_reflex.step; experiment 149; only the compiled one). face: with reach, the camera faces the map's walls and
     a viewpoint of a wall's side not faced is frontier too (fast_reflex.FACE_RAYS; issue 53; only the compiled one),
-    face_price metres dearer than its way (inf: only once no floor frontier is left). dark_hold: the seconds its memory
+    face_price metres dearer than its way (inf: only once no floor frontier is left), and with face_until only while
+    its memory knows fewer than face_until plates (experiment 178; None: at any count). dark_hold: the seconds its memory
     holds a plate dark at its first miss (fast_reflex.FastReflex; experiment 152; None: the brain's own; only the
     compiled one). lasts: with the plates held dark sensed and the frontier, the battery to spare over the walk to a
     plate held dark and the wait there for its relight, without which, while a frontier is left, its senses do not
@@ -828,7 +830,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     renewed frontier and on to the plate held lit nearest it, as the crow flies, without which that frontier goes
     quiet, as it does with none held lit (fast_reflex.step; experiment 175; None: never)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
-           "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way}
+           "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way,
+           "face_until": face_until}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -911,10 +914,11 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
-    if reach or free or face or fallback or border or renew is not None or renew_way is not None:
+    if reach or free or face or fallback or border or renew is not None or renew_way is not None \
+            or face_until is not None:
         raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face, "
-                                  "--frontier-fallback, --frontier-border, --frontier-renew, --frontier-renew-way) is "
-                                  "only the compiled reflex's (spider/fast_reflex.py)")
+                                  "--face-until, --frontier-fallback, --frontier-border, --frontier-renew, "
+                                  "--frontier-renew-way) is only the compiled reflex's (spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -1088,7 +1092,8 @@ def evolve(args):
                              ("face_price", 0.0), ("dark_hold", None), ("dark_lasts", None),
                              ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False),
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
-                             ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None)):
+                             ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None),
+                             ("face_until", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1229,7 +1234,7 @@ def settings(brain, args):
                          ("dark_hold", None), ("dark_lasts", None), ("explore_patience", None), ("dark_early", None),
                          ("frontier_fallback", False), ("lit_explore", None), ("frontier_border", False),
                          ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
-                         ("frontier_renew_way", None)):
+                         ("frontier_renew_way", None), ("face_until", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1660,6 +1665,10 @@ def main():
                    help="reflex, with --frontier-face: a viewpoint costs this many metres more than its way, so the "
                         "floor frontier into rooms not yet seen comes before the walls near those seen (inf: a "
                         "viewpoint only once no floor frontier is left; default 0; experiment 151)")
+    e.add_argument("--face-until", type=int, default=None, metavar="PLATES",
+                   help="reflex, with --frontier-face: the viewpoints are frontier only while its memory knows fewer "
+                        "than this many plates (default: at any count, so that knowing every plate it walked on to "
+                        "them for hours, experiments 151 to 157; experiment 178)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -1917,6 +1926,9 @@ def main():
         s.add_argument("--face-price", type=float, default=None,
                        help="reflex, with --frontier-face: a viewpoint's price in metres over its way (evolve's "
                             "--face-price; inf: only once no floor frontier is left; default: the run's)")
+        s.add_argument("--face-until", type=int, default=None, metavar="PLATES",
+                       help="reflex, with --frontier-face: the viewpoints are frontier only while its memory knows "
+                            "fewer than this many plates (evolve's --face-until; default: the run's; experiment 178)")
         s.add_argument("--occlude", action="store_true", default=None,
                        help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
                             "(evolve's --occlude; default: the run's)")

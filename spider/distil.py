@@ -315,6 +315,10 @@ def main():
                    help="with --frontier-face, a viewpoint's price in metres over its way (the digest teacher's and "
                         "the pupil's, recorded for its scores; planner2d evolve's; inf: only once no floor frontier "
                         "is left)")
+    p.add_argument("--face-until", type=int, default=None, metavar="PLATES",
+                   help="with --frontier-face, the viewpoints are frontier only while fewer than this many plates are "
+                        "known (the digest teacher's and the pupil's, recorded for its scores; planner2d evolve's; "
+                        "experiment 178)")
     p.add_argument("--occlude", action="store_true", default=None,
                    help="the camera's look stops at what the map holds as an obstacle (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's)")
