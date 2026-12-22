@@ -498,27 +498,33 @@ def main():
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")
-    (out / "rounds.csv").write_text("round,share,loss_epochs,test,seconds\n")
+    (out / "rounds.csv").write_text("round,share,loss_epochs,test,seconds,episodes_s,training_s,test_s\n")
     for k in range(args.rounds):
         start = time.time()
         share = 0.5 ** k
         seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
         data.append(shared(model, params, rules, seeds, share, args, rng))
+        collected = time.time()
         params = train(params, data, inputs, args)
+        trained = time.time()
         test = float(planner2d.run(model, params, TEST_SEEDS, args, robust=args.robust).mean())
         if test > best:
             best = test
             np.savez(out / "champion.npz", params=params, generation=k, test=test)
         np.savez(out / f"round{k}.npz", params=params, generation=k, test=test)
+        split = (collected - start, trained - collected, time.time() - trained)
         with open(out / "rounds.csv", "a") as f:
-            f.write(f"{k},{share:.4f},{args.epochs},{test:.4f},{time.time() - start:.1f}\n")
-        print(f"round {k}: rules' share {share:.3f}, test {test:.3f} ({time.time() - start:.0f} s)", flush=True)
+            f.write(f"{k},{share:.4f},{args.epochs},{test:.4f},{time.time() - start:.1f},"
+                    + ",".join(f"{s:.1f}" for s in split) + "\n")
+        print(f"round {k}: rules' share {share:.3f}, test {test:.3f} ({time.time() - start:.0f} s: episodes "
+              f"{split[0]:.0f}, training {split[1]:.0f}, test {split[2]:.0f})", flush=True)
         if args.holdout:
+            held = time.time()
             other = [shared(model, params, rules, rng.integers(0, 2 ** 31, args.holdout).tolist(), 1.0, args, rng)]
             fits = {"trained": fit(params, data, inputs, args), "held_out": fit(params, other, inputs, args)}
             (out / f"fit{k}.json").write_text(json.dumps(fits, indent=2))
-            print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items()),
-                  flush=True)
+            print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items())
+                  + f" ({time.time() - held:.0f} s)", flush=True)
     print(f"Best test {best:.4f}, champion in {out}/champion.npz")
 
 
