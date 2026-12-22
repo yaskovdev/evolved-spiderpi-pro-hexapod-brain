@@ -28,6 +28,12 @@ xs=()
 for x in "$@"; do
   if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done; else xs+=("$x"); fi
 done
+# All checked before any is queued: in "$A{v10:1,v40:1}" bash expands the braces first, and the arms come out empty.
+for x in "${xs[@]}"; do
+  IFS=: read -r arm f a <<< "$x"
+  [[ -n $arm && ($f == home || -f worlds/train/$f.json) ]] ||
+    { echo "not ARM:FLAT (an empty arm or no such flat): $x" >&2; exit 1; }
+done
 [[ $mode == cells ]] && { ys=(); for x in "${xs[@]}"; do for k in ${KS:-0 05}; do ys+=("$x:$k"); done; done; xs=("${ys[@]}"); }
 for x in "${xs[@]}"; do
   IFS=: read -r arm f a <<< "$x"
