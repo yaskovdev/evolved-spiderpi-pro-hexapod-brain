@@ -484,6 +484,9 @@ def unfaced_wall(g, faced, ui, uj, side):
 # way's inputs say which way to turn.
 GLANCE_RAYS = 72
 GLANCE_AT = 0.3
+# With a pan (FastReflex's pan), the camera looks ahead within PAN_NEAR (m) of a plate the memory knows: making for
+# it, lying on it or finding it dark (step's tag unseen there), the robot faces the plate's tag.
+PAN_NEAR = 1.0
 
 
 @njit(cache=True)
@@ -808,7 +811,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          alive, grid, looked, counts, food, known, until, misses, unseen, charged, regrow, growth, gain_sums, previous,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
-         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept):
+         with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept,
+         pan):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -828,13 +832,18 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     with flags[45] (--glance), the metres it has walked since its last sweep of glances ended (inf: none yet). renew
     (n x 3): with flags[36] at least 0 (--frontier-renew), how many plates each robot's flat has, as its owner would
     tell it, when (s) it last forgot the floor it had looked at (-inf: never), and whether the frontier it has since
-    is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept)."""
+    is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept). pan (n): the
+    camera's turn off the body's heading as it looked (forage2d.PAN_LIMIT): the camera's rays, its look, the walls
+    it faces and a tag's absence at a plate go by it, while bearing is off the body's heading."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
     for r in prange(n):
         px, py, hd = pos[r, 0], pos[r, 1], heading[r]
         cos_h, sin_h = math.cos(hd), math.sin(hd)
+        # The camera looks off the body's heading by its pan (forage2d.PAN_LIMIT; FastReflex's pan).
+        cam = hd + pan[r] if pan[r] != 0.0 else hd
+        cos_c, sin_c = math.cos(cam), math.sin(cam)
         touched = np.empty(TOUCHED + CONE_CELLS * flags[5] + walls.shape[1] * (CAMERA_STEPS + 1), np.int64)
         old = np.empty(len(touched))
         t_count = 0
@@ -893,9 +902,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 touched[t_count] = k
                 t_count += 1
         # The camera as a range finder (camera_ray), along each of its rays; flags[21]: --camera-margin, in thousandths.
-        ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
+        ex, ey = px + CAMERA_X * cos_c, py + CAMERA_X * sin_c
         for ray in range(walls.shape[1]):
-            a = hd - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
+            a = cam - FIELD + ray * (2 * FIELD / max(walls.shape[1] - 1, 1))
             # With camera_near (flags[4]), a ray at the near limit (forage2d.wall_bound) says only that something is
             # that near or nearer.
             if flags[4] == 1 and walls.shape[1] == forage2d.WALL_RAYS \
@@ -925,8 +934,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 break
         # The food: a tag seen is remembered with its pose; one eaten or found missing is gone for a while.
         if which[r] >= 0:
-            ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
-            angle = hd + bearing[r]
+            ex, ey = px + CAMERA_X * cos_c, py + CAMERA_X * sin_c
+            angle = hd + bearing[r]  # the bearing is off the body's heading
             k = min(which[r], TAG_LIMIT - 1)
             food[r, k, 0] = ex + distance[r] * math.cos(angle) + approach * normal[r, 0]
             food[r, k, 1] = ey + distance[r] * math.sin(angle) + approach * normal[r, 1]
@@ -941,7 +950,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 nearest, best = k, d
         # Food eaten is gone for a while, unless the world's food never runs out (a dock: flags[2] 0).
         ate = has_battery and flags[2] == 1 and battery_now[r] > battery[r] + 0.01
-        there = best < 0.25 and abs(wrap(hd - food[r, nearest, 2])) < 0.3 and which[r] < 0
+        there = best < 0.25 and abs(wrap(cam - food[r, nearest, 2])) < 0.3 and which[r] < 0
         # The camera misses a lit tag now and then (forage2d.MISS, BLINK): the plate is found dark only once its tag
         # has gone unseen there at flags[7] decisions in a row (unseen: how many so far; issue 50).
         unseen[r] = unseen[r] + 1.0 if there else 0.0
@@ -1045,7 +1054,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         glancing, turn_to = False, 0.0
         view = np.full(2, -1, np.int64)
         if frontier:
-            ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
+            ex, ey = px + CAMERA_X * cos_c, py + CAMERA_X * sin_c
             # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2; flags[19]: --occlude-known;
             # flags[20]: --occlude-wall, in steps of CELL / 2. With flags[21] (--camera-margin) a camera ray that reads
             # no wall looks only as far as camera_ray takes the floor free along it. With flags[43] (--look-near) and
@@ -1060,10 +1069,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         limits[ray] = walls[r, ray] / (1 + flags[21] / 1000) - CELL
                     elif flags[43] == 1 and flags[4] == 1 and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
                         limits[ray] = walls[r, ray]
-                fresh = look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1,
+                fresh = look(grid[r], looked[r], counts[r], ex, ey, cam, flags[3] == 1, flags[18], flags[19] == 1,
                              flags[20], limits)
             else:
-                fresh = look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1,
+                fresh = look(grid[r], looked[r], counts[r], ex, ey, cam, flags[3] == 1, flags[18], flags[19] == 1,
                              flags[20])
             if fresh > 0:
                 kept[r, :, 0] = 0.0
@@ -1087,7 +1096,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                 viewpoints = flags[28] == 1 and (flags[41] < 0 or count < flags[41])
                 if flags[28] == 1 or flags[45] >= 1:
-                    face_walls(grid[r], faced[r], ex, ey, hd)
+                    face_walls(grid[r], faced[r], ex, ey, cam)
                 # With flags[36] at least 0 (--frontier-renew): once no frontier can be reached while its memory
                 # knows fewer plates than its flat has (renew[r, 0]) and its battery is at least flags[37]
                 # thousandths, it forgets the floor it has looked at, at most once every flags[36] s, and looks at it
@@ -1418,7 +1427,7 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0):
+                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1489,7 +1498,10 @@ class FastReflex:
         reach, while the memory knows fewer than glance plates (at least 1), awake, it turns on the spot to the side
         of a wall the camera has not faced that the least turn faces, and the digest teacher turns only (see glance
         and step; planner2d's --glance; experiment 190; None: never), once it has walked glance_every metres or more
-        since its last sweep of glances ended (planner2d's --glance-every; 0: whenever one is left). dark_hold: the
+        since its last sweep of glances ended (planner2d's --glance-every; 0: whenever one is left). pan: the
+        degrees (at most forage2d.PAN_LIMIT) the camera turns off the body's heading, to the left and to the right
+        in turn, looking ahead between (panned; planner2d's --pan; experiment 193; None: it looks ahead): the
+        commands get a fifth column, the camera's turn for its next look. dark_hold: the
         seconds (above 0) the memory holds a plate dark at its first miss, each miss more still the brain's growth
         times longer (see step; planner2d's --dark-hold; experiment 152; None: the brain's own). lasts: with the plates
         held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
@@ -1616,6 +1628,13 @@ class FastReflex:
             raise ValueError("the faced-wall frontier (--frontier-face) comes with the frontier senses")
         if glance is not None and not self.frontier:
             raise ValueError("the glance (--glance) comes with the frontier senses")
+        if pan is not None and not (0 < pan <= math.degrees(forage2d.PAN_LIMIT) + 1e-9 and self.sleep
+                                    and glance is None):
+            raise ValueError(f"the camera's pan (--pan) is above 0 and at most "
+                             f"{math.degrees(forage2d.PAN_LIMIT):.0f} degrees, with the sleep senses (its turn follows "
+                             f"the wish to lie) and without the glance (which turns the body to the walls for the "
+                             f"camera looking ahead), not {pan}")
+        self.pan = 0.0 if pan is None else math.radians(pan)
         if patience is not None and not self.frontier:
             raise ValueError("the explorer's patience (--explore-patience) comes with the frontier senses")
         if lit_explore is not None and not (lit_explore >= 0 and self.frontier):
@@ -1724,6 +1743,21 @@ class FastReflex:
              self.sleep, f("asleep") if "asleep" in o else np.zeros(len(self.h)),
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
-             self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept)
+             self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept,
+             f("pan") if "pan" in o else np.zeros(len(self.h)))
         self.flags[:2] = 1
+        if self.pan > 0:
+            return np.concatenate([self.command, self.panned(o)[:, None]], axis=1)
         return self.command.copy()
+
+    def panned(self, o):
+        """The camera's turn off the body's heading for the next look (see pan): ahead, to the left, ahead and to the
+        right in turn, a decision each, while awake and farther than PAN_NEAR from every plate the memory knows;
+        else ahead."""
+        sweep = (0.0, 1.0, 0.0, -1.0)[(round(float(o["time"]) / world2d.DECIDE) + 1) % 4]
+        if sweep == 0.0:
+            return np.zeros(len(self.h))
+        d = np.linalg.norm(self.food[:, :, :2] - np.asarray(o["pos"], float)[:, None], axis=2)
+        near = (self.known & (d < PAN_NEAR)).any(axis=1)
+        lying = (self.command[:, 3] > 0) | (np.asarray(o.get("asleep", np.zeros(len(self.h))), float) > 0)
+        return np.where(near | lying, 0.0, sweep * self.pan)

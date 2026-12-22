@@ -743,7 +743,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        face_until=getattr(args, "face_until", None),
                        face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None),
                        glance=getattr(args, "glance", None),
-                       glance_every=float(getattr(args, "glance_every", 0.0) or 0.0))
+                       glance_every=float(getattr(args, "glance_every", 0.0) or 0.0), pan=getattr(args, "pan", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -754,7 +754,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
                 renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None, walk_gain=None,
-                glance=None, glance_every=0.0):
+                glance=None, glance_every=0.0, pan=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -821,6 +821,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     knows fewer than glance plates, awake, it turns on the spot to the side of a wall its camera has not faced that
     the least turn faces, the digest teacher turning only (fast_reflex.glance; experiment 190; None: never), once it
     has walked glance_every metres or more since its last sweep of glances ended (0: whenever one is left; only the
+    compiled one). pan: the degrees its camera turns off its heading, to the left and to the right in turn, looking
+    ahead between (fast_reflex.FastReflex; forage2d.PAN_LIMIT; experiment 193; None: it looks ahead; only the
     compiled one). dark_hold: the seconds its memory holds a plate dark at its first miss (fast_reflex.FastReflex;
     experiment 152; None: the brain's own; only the compiled one). lasts: with the plates held dark sensed and the
     frontier, the battery to spare over the walk to a plate held dark and the wait there for its relight, without
@@ -849,7 +851,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
            "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way,
            "face_until": face_until, "face_way": face_way, "look_near": look_near, "walk_gain": walk_gain,
-           "glance": glance, "glance_every": glance_every}
+           "glance": glance, "glance_every": glance_every, "pan": pan}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -938,6 +940,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                                   "--face-until, --face-way, --frontier-fallback, --frontier-border, "
                                   "--frontier-renew, --frontier-renew-way, --glance) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
+    if pan is not None:
+        raise NotImplementedError("the camera's pan (--pan) is only the compiled reflex's (spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -1127,7 +1131,7 @@ def evolve(args):
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
                              ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None),
                              ("face_until", None), ("face_way", None), ("look_near", False),
-                             ("walk_gain", None), ("glance", None), ("glance_every", 0.0)):
+                             ("walk_gain", None), ("glance", None), ("glance_every", 0.0), ("pan", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1269,7 +1273,8 @@ def settings(brain, args):
                          ("frontier_fallback", False), ("lit_explore", None), ("frontier_border", False),
                          ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
                          ("frontier_renew_way", None), ("face_until", None), ("face_way", None),
-                         ("look_near", False), ("walk_gain", None), ("glance", None), ("glance_every", None)):
+                         ("look_near", False), ("walk_gain", None), ("glance", None), ("glance_every", None),
+                         ("pan", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1435,7 +1440,8 @@ def write_trace(track, path, aims=None):
     forward, side: -1 to 1 of full speed, before the world's gains; 0 while it lies, gets up or overheats): a pupil that
     stands still where its teacher would walk shows there (experiment 154). Last, with aims, the gains it had learnt on
     the model's move (gain_forward, gain_left, gain_turn; 1 before it has learnt any), by which --walk-gain prices its
-    walks (experiment 186; about the square roots of the body's own: issue 59)."""
+    walks (experiment 186; about the square roots of the body's own: issue 59). With a camera turned (--pan), last
+    the camera's turn off the heading as it last looked (pan, radians; experiment 193)."""
     from spider import film2d
     every = round(DECIDE / forage2d.DT)
     battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
@@ -1447,7 +1453,8 @@ def write_trace(track, path, aims=None):
         out.write("t,x,y,heading,battery,offspring,asleep,charging,meals,touched,blows,dark" +
                   ("".join(f",stock{i}" for i in range(stock.shape[1])) if stock is not None else "") +
                   (",aim,aim_x,aim_y,held,lit_near,relight" if aims is not None else "") + ",turn,forward,side" +
-                  (",gain_forward,gain_left,gain_turn" if aims is not None else "") + "\n")
+                  (",gain_forward,gain_left,gain_turn" if aims is not None else "") +
+                  (",pan" if "pan" in track else "") + "\n")
         for j, k in enumerate(range(every - 1, len(battery), every)):
             if battery[k] <= 0:
                 break
@@ -1460,7 +1467,8 @@ def write_trace(track, path, aims=None):
                       ("".join(f",{v:.4f}" for v in stock[k]) if stock is not None else "") +
                       (aim_cells(aims[j]) + memory_cells(aims[j], track["pos"][k]) if aims is not None else "") +
                       "".join(f",{v:.3f}" for v in track["command"][k][:3]) +
-                      ("".join(f",{v:.4f}" for v in aims[j][-3:]) if aims is not None else "") + "\n")
+                      ("".join(f",{v:.4f}" for v in aims[j][-3:]) if aims is not None else "") +
+                      (f",{track['pan'][k]:.3f}" if "pan" in track else "") + "\n")
 
 
 def aim_cells(aim):
@@ -1737,6 +1745,12 @@ def main():
     e.add_argument("--glance-every", type=float, default=0.0, metavar="METRES",
                    help="reflex, with --glance: a sweep of glances starts only once it has walked this many metres "
                         "since the last one ended (default 0: whenever a side is left to face; experiment 190)")
+    e.add_argument("--pan", type=float, default=None, metavar="DEGREES",
+                   help="reflex: awake and farther than 1 m from every plate its memory knows, its camera turns this "
+                        "many degrees (at most 38, the arm's measured turn) off its heading, to the left and to the "
+                        "right in turn, looking ahead between, a decision each: plates on the walls it walked along "
+                        "went unseen, the camera looking ahead (fast_reflex.FastReflex; default: it looks ahead; "
+                        "experiment 193)")
     e.add_argument("--dark-below", type=float, default=None,
                    help="reflex: with its battery below this and no plate its memory holds lit, its senses show the "
                         "plates the memory holds dark, as the explorer teacher's (--teach-explore), with which that "
@@ -2020,6 +2034,9 @@ def main():
         s.add_argument("--glance-every", type=float, default=None, metavar="METRES",
                        help="reflex, with --glance: the metres walked between sweeps of glances (evolve's "
                             "--glance-every; default: the run's; experiment 190)")
+        s.add_argument("--pan", type=float, default=None, metavar="DEGREES",
+                       help="reflex: its camera turns this many degrees off its heading, to the left and to the "
+                            "right in turn (evolve's --pan; default: the run's; experiment 193)")
         s.add_argument("--occlude", action="store_true", default=None,
                        help="reflex with --frontier: the camera's look stops at what its map holds as an obstacle "
                             "(evolve's --occlude; default: the run's)")

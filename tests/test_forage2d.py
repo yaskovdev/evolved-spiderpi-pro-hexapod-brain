@@ -109,6 +109,50 @@ def test_the_store_as_a_life_ends_leaves_out_the_refill_after_the_robot_s_death(
     assert dies["stocked"] == lives["stocked"] > 0.0
 
 
+def test_the_camera_turned_reads_a_tag_aside_with_its_bearing_off_the_body():
+    # Experiment 193: a tag 60 degrees off the heading, facing the robot 1.5 m away, lies outside the field of the camera
+    # looking ahead and inside it with the camera turned PAN_LIMIT; the bearing it gives is off the body's heading.
+    from types import SimpleNamespace
+    side = np.radians(60.0)
+    tags = 1.5 * np.array([[[np.cos(side), np.sin(side)]]])
+    discs = SimpleNamespace(pos=np.zeros((1, 2)), heading=np.zeros(1), centres=np.zeros((1, 1, 2)),
+                            radii=np.zeros((1, 1)))
+    never_missed = SimpleNamespace(random=lambda shape: np.ones(shape))
+    ahead, turned = (forage2d.camera(discs, tags, -tags / 1.5, np.zeros((1, 1), bool), never_missed, pan)
+                     for pan in (None, np.array([forage2d.PAN_LIMIT])))
+    eye = forage2d.CAMERA_X * np.array([np.cos(forage2d.PAN_LIMIT), np.sin(forage2d.PAN_LIMIT)])
+    assert not ahead[0][0] and turned[0][0]
+    assert np.isclose(turned[1][0], np.arctan2(*(tags[0, 0] - eye)[::-1]))
+
+
+class Panning(WalkThenStop):
+    """WalkThenStop pressing on, turning its camera by a fifth column of commands; keeping the turns it is told the
+    camera looked by."""
+
+    def __init__(self, turn):
+        super().__init__(False)
+        self.turn, self.looked = turn, []
+
+    def __call__(self, o):
+        self.looked.append(np.array(o["pan"]))
+        command = super().__call__(o)
+        return np.concatenate([command, np.full((len(command), 1), self.turn)], axis=1)
+
+
+def test_a_fifth_command_turns_the_camera_for_the_next_look_within_the_arm_s_reach():
+    # Experiment 193: the arm's base turns the camera at most PAN_LIMIT either way; the observation says by how much the
+    # camera looked, and the record keeps it.
+    agent = Panning(-1.0)
+    _, track = forage2d.run(None, 0, [2000001], record=True, agent=agent, sleep=True, pad=0.15, seconds=5.0,
+                            life=600.0, margin=0.06)
+    assert agent.looked[0].tolist() == [0.0] and len(agent.looked) > 2
+    assert all(looked.tolist() == [-forage2d.PAN_LIMIT] for looked in agent.looked[1:])
+    assert np.isclose(track["pan"][0, -1], -forage2d.PAN_LIMIT)
+    _, track = forage2d.run(None, 0, [2000001], record=True, agent=WalkThenStop(False), sleep=True, pad=0.15,
+                            seconds=5.0, life=600.0, margin=0.06)
+    assert "pan" not in track
+
+
 def test_a_record_takes_about_its_own_size_in_memory():
     # Each step's arrays kept in lists and stacked at the end held the record twice and more at once: spider.deaths'
     # 64 episodes of 6 hours in a flat took 9.7 GB (2026-12-21).

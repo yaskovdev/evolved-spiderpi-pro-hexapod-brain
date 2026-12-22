@@ -952,6 +952,36 @@ def test_glance_every_waits_for_the_metres_walked_since_the_last_sweep():
         assert (agent.aim[0, 2] == AIM_GLANCE) == again
 
 
+def test_pan_turns_the_camera_to_either_side_in_turn_away_from_the_plates_known():
+    # Experiment 193: looking ahead, the camera passed the plates on the walls beside the robot's way (experiment 189).
+    # With --pan the commands get a fifth column, the camera's turn for its next look: ahead, right, ahead, left, a
+    # decision each, while awake and farther than PAN_NEAR from every plate the memory knows; else ahead. The walls the
+    # camera faces turn with it.
+    from spider import world2d
+    from spider.fast_reflex import CAMERA_X, CELL, EXTENT, FIELD, GRID, PAN_NEAR
+    pan = math.radians(38.0)
+    agent = ring_reflex([True, False], pan=38.0, teach=True)
+    turns = [agent(ring_seen([True, False], k * world2d.DECIDE))[0, 4] for k in (1, 2, 3, 4)]
+    assert turns == pytest.approx([0.0, -pan, 0.0, pan])
+    o = ring_seen([True, False], 4 * world2d.DECIDE)
+    assert np.linalg.norm(agent.food[0, 0, :2] - [-2.5, 0.0]) < PAN_NEAR
+    assert agent.panned(o | {"pos": [[-2.5, 0.0]]})[0] == 0.0
+    assert agent.panned(o | {"asleep": [1.0]})[0] == 0.0
+    assert ring_reflex([True, False], teach=True)(ring_seen([True, False], 1.0)).shape == (1, 4)
+    widest = {}
+    for turn in (0.0, pan):
+        agent = ring_reflex([False, False])
+        agent.faced[0] = 0
+        agent(ring_seen([False, False], 1.0) | {"pan": [turn]})
+        i, j = np.divmod(np.flatnonzero(agent.faced[0]), GRID)
+        widest[turn] = np.arctan2((j + 0.5) * CELL - EXTENT, (i + 0.5) * CELL - EXTENT - CAMERA_X).max()
+    assert widest[0.0] < FIELD + math.radians(10) < FIELD + pan - math.radians(10) < widest[pan]
+    with pytest.raises(ValueError, match="pan"):
+        ring_reflex([], pan=40.0)
+    with pytest.raises(ValueError, match="pan"):
+        ring_reflex([], pan=38.0, glance=4)
+
+
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():
     # Experiment 138: the occluded look stopped at a wall's first cell, so the far half of a block on the wall stayed
     # unlooked, frontier until the explorer walked up to it. A wall across the map 0.6 m ahead: the look passes it

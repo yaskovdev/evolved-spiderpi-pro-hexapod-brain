@@ -59,6 +59,10 @@ DOCK = 0.42
 CAMERA_X = 0.1
 # Half the camera's horizontal field of view (robot/tag_camera.py FOV, measured on the robot 2026-12-12).
 FIELD = math.radians(73.0 / 2)
+# The arm's base (servo 21) turns the camera at most this far either way of the body's heading, freely at rest and in
+# the camera's walking pose (wiki Robot-sessions, 2026-12-13): a brain whose commands have a fifth column turns the
+# camera by it (radians) for its next look (run; fast_reflex's --pan, experiment 193).
+PAN_LIMIT = math.radians(38.0)
 # A tag is read within REACH (m) and at most SLANT off its face: assumed, not measured (wiki Flat-world), and the robot
 # holds its detector to it (robot/live_brain.py). SPIDER_TAG_REACH (m) and SPIDER_TAG_SLANT (degrees) change the
 # reading for a diagnostic (experiment 173): what reading the tags farther or more slantwise would be worth. The
@@ -292,19 +296,22 @@ def roaming(seed, share=0.5):
     return bool(np.random.default_rng([seed, 47]).random() < share)
 
 
-def camera(discs, tags, normals, gone, rng):
-    """The nearest tag each disc's camera sees: whether, its bearing (radians) and distance (m), and which (-1 none)."""
+def camera(discs, tags, normals, gone, rng, pan=None):
+    """The nearest tag each disc's camera sees: whether, its bearing (radians, off the body's heading) and distance
+    (m), and which (-1 none). pan: the camera's turn off the body's heading (radians, one a disc; None: none)."""
+    heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
     if world2d.fast2d is not None:
         chance = rng.random(gone.shape)
-        return world2d.fast2d.camera(discs.pos, np.asarray(discs.heading, float), discs.centres, discs.radii, tags,
-                                     normals, gone, chance, CAMERA_X, FIELD, REACH, SLANT, MISS,
-                                     *world2d.grid_of(discs))
+        seen, bearing, distance, which = world2d.fast2d.camera(
+            discs.pos, heading, discs.centres, discs.radii, tags, normals, gone, chance, CAMERA_X, FIELD, REACH, SLANT,
+            MISS, *world2d.grid_of(discs))
+        return seen, bearing if pan is None else bearing + pan, distance, which
     n = len(discs.pos)
-    forward = np.stack([np.cos(discs.heading), np.sin(discs.heading)], -1)
+    forward = np.stack([np.cos(heading), np.sin(heading)], -1)
     eye = discs.pos + CAMERA_X * forward
     v = tags - eye[:, None]
     distance = np.linalg.norm(v, axis=2)
-    bearing = (np.arctan2(v[..., 1], v[..., 0]) - discs.heading[:, None] + math.pi) % (2 * math.pi) - math.pi
+    bearing = (np.arctan2(v[..., 1], v[..., 0]) - heading[:, None] + math.pi) % (2 * math.pi) - math.pi
     facing = -np.einsum("nfk,nfk->nf", v, normals) / np.maximum(distance, 1e-9)
     seen = (np.abs(bearing) < FIELD) & (distance < REACH) & (facing > math.cos(SLANT)) & ~gone
     seen &= rng.random(seen.shape) > MISS
@@ -320,7 +327,8 @@ def camera(discs, tags, normals, gone, rng):
     nearest = np.where(seen, distance, np.inf).argmin(axis=1)
     rows = np.arange(n)
     which = np.where(seen[rows, nearest], nearest, -1)
-    return which >= 0, bearing[rows, nearest], distance[rows, nearest], which
+    bearing = bearing[rows, nearest]
+    return which >= 0, bearing if pan is None else bearing + pan, distance[rows, nearest], which
 
 
 class ForagerBrain:
@@ -429,12 +437,13 @@ class CameraErrors:
         return np.where((true < WALL_REACH) & ~missed, true * (1 + error), WALL_REACH)
 
 
-def wall_ranges(discs, rng, near=False, measured=None):
+def wall_ranges(discs, rng, near=False, measured=None, pan=None):
     """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none);
     with near, no nearer than WALL_NEAR (see wall_bound); with measured (a CameraErrors), off as the real camera's
-    measured errors (see MEASURED_BIAS), else by WALL_NOISE."""
+    measured errors (see MEASURED_BIAS), else by WALL_NOISE. pan: the camera's turn off the body's heading (radians,
+    one a robot; None: none)."""
     n = len(discs.pos)
-    heading = np.asarray(discs.heading, float)
+    heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
     if world2d.fast2d is not None:
         # The normal numbers ray by ray as the loop below draws them (a Generator's draws do not depend on the batch).
         z = rng.normal(size=(WALL_RAYS, n))
@@ -503,8 +512,8 @@ class Sight:
         self.fresh = np.zeros(n)
         self.time = np.zeros(n)
 
-    def look(self, discs, now, alive):
-        heading = np.asarray(discs.heading, float)
+    def look(self, discs, now, alive, pan=None):
+        heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
         if world2d.fast2d is not None:
             world2d.fast2d.look(discs.pos, heading, np.asarray(discs.half, float), discs.centres, discs.radii,
                                 np.asarray(alive), self.floor, self.last, float(now), FIELD, SIGHT_RAYS, TAG_REACH,
@@ -632,7 +641,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
     brains (params and hidden are then ignored): it is called every decision with what the robot senses (a dict, see
-    below) and returns the commands; its copies says how many times over the seeds are run."""
+    below) and returns the commands (turn, forward, sideways, its wish to lie with sleep, and a fifth column, if any,
+    the camera's turn off the body's heading for its next look: PAN_LIMIT); its copies says how many times over the
+    seeds are run."""
     if energy and (not sleep or reserve is None or meal or near or explore):
         raise ValueError("energy needs sleep and reserve (else a charger never runs dry), and no hints: they are not "
                          "energy")
@@ -767,12 +778,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     # (spider.deaths' 64 episodes of 6 hours in a flat: 9.7 GB, 2026-12-21).
     track = dict.fromkeys(("pos", "heading", "range", "touched", "battery", "seen", "ate", "temperature", "overheated",
                            "gone", "tags", "centres", "radii", "command", "impact", "asleep", "charging", "offspring",
-                           "stock"))
+                           "stock", "pan"))
     steps = round(seconds / DT)
     every = round(DECIDE / DT)
     sight = Sight(discs) if sight and stats is not None else None
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
+    # The camera's turn off the body's heading (PAN_LIMIT), as the agent's last commands set it (None: never turned),
+    # and as the camera last looked (the record's).
+    pan = looked = None
     for step in range(steps):
         for i, which in removals.get(step, []):
             gone[np.arange(i, n, s)[:, None], which] = np.inf
@@ -787,14 +801,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 discs.radii = radii
         ate = np.zeros(n, bool)
         if camera_lag:
-            views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]
+            views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng, pan)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
-            walls = wall_ranges(discs, rng, camera_near, measured) if camera_walls else None
-            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark, rng)
+            walls = wall_ranges(discs, rng, camera_near, measured, pan) if camera_walls else None
+            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark,
+                                                                                 rng, pan)
+            looked = pan
             close += alive * seen * (distance < NEAR) * DECIDE
             if sight is not None:
-                sight.look(discs, step * DT, alive)
+                sight.look(discs, step * DT, alive, pan)
             if explore:
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
@@ -866,6 +882,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
+                    # The camera's turn off the body's heading as it looked (radians): the bearing above is the body's.
+                    pan=np.zeros(n) if pan is None else pan.copy(),
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
@@ -879,6 +897,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still,
                                relit=REAPPEAR * refill[1] if reserve is not None else np.inf))), float)
+                if command.shape[1] > 4:
+                    pan = np.clip(command[:, 4], -PAN_LIMIT, PAN_LIMIT)
             bumped[:] = False
             if sleep:
                 wish = command[:, 3] > 0 if command.shape[1] > 3 else np.zeros(n, bool)
@@ -944,7 +964,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0), charging,
-                                          offspring, stock if reserve is not None else None)):
+                                          offspring, stock if reserve is not None else None,
+                                          None if looked is None else looked.astype(np.float32))):
                 # Score's light record leaves out what only a film or its trace uses.
                 if value is not None and (record != "light" or key not in ("centres", "radii", "charging", "offspring",
                                                                            "stock")):

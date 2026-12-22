@@ -233,6 +233,8 @@ def sight(t, tags, normals, centres, radii, wake, end):
     if not len(s):
         return 0.0, "-", 0.0
     h = t["heading"][s]
+    if "pan" in t:  # the camera turned off the body's heading (forage2d.PAN_LIMIT)
+        h = h + t["pan"][s]
     eye = t["pos"][s] + forage2d.CAMERA_X * np.stack([np.cos(h), np.sin(h)], -1)
     v = tags[None] - eye[:, None]
     distance = np.linalg.norm(v, axis=2)
@@ -272,6 +274,8 @@ def placed(t, tags, normals, centres, radii, until):
     every = round(world2d.DECIDE / forage2d.DT)
     s = np.arange(0, len(t["pos"]), every)
     time, pos, h = s * forage2d.DT, t["pos"][s], t["heading"][s]
+    if "pan" in t:  # the camera turned off the body's heading (forage2d.PAN_LIMIT)
+        h = h + t["pan"][s]
     can = (t["gone"][s] <= 0) & ~t["asleep"][s].astype(bool)[:, None] & (time[:, None] < until[None])
     toward = tags[None] - pos[:, None]
     toward /= np.maximum(np.linalg.norm(toward, axis=2), 1e-9)[..., None]

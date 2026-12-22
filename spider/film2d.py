@@ -119,12 +119,14 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
             d.line((bx - r, by - r, bx + r, by + r), fill="#b71c1c", width=2)
             d.line((bx - r, by + r, bx + r, by - r), fill="#b71c1c", width=2)
         (px, py), heading = xy(track["pos"][k]), track["heading"][k]
+        # The camera looks off the body's heading by its pan, if it turns (forage2d.PAN_LIMIT).
+        look = heading + track["pan"][k] if "pan" in track else heading
         alive = track["battery"][k] > 0
         seen = bool(track["seen"][k])
         reach = forage2d.REACH * scale
         wedge = [(px, py)]
         for a in np.linspace(-forage2d.FIELD, forage2d.FIELD, 9):
-            u = np.array([math.cos(heading + a), math.sin(heading + a)])
+            u = np.array([math.cos(look + a), math.sin(look + a)])
             # The ray stops at the walls.
             room = (half - np.sign(u) * track["pos"][k]) / np.maximum(np.abs(u), 1e-9)
             length = min(reach, room.min() * scale)

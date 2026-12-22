@@ -22,8 +22,10 @@
 #           learnt (experiment 186)
 #   an[sm]  --glance n: while it knows fewer than n plates, it turns to face the walls it passed; sm: --glance-every
 #           m/10 metres (experiment 190)
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, f, g, n, p, r, s, u,
-# v, w are lower case).
+#   cn      --pan n: awake and farther than 1 m from the plates it knows, its camera turns n degrees to the left and
+#           to the right in turn, looking ahead between (experiment 193; the teacher's runs only: no pupil pans)
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, f, g, n, p, r, s,
+# u, v, w are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -62,6 +64,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 == *n* ]] && extra="$extra --look-near"
   [[ $1 =~ f([0-9]+) ]] && extra="$extra --teach-wait-far 0.${BASH_REMATCH[1]}"
   [[ $1 =~ g([0-9]+) ]] && extra="$extra --walk-gain 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ c([0-9]+) ]] && extra="$extra --pan ${BASH_REMATCH[1]}"
   if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
     extra="$extra --glance ${BASH_REMATCH[1]}"
     if [[ -n ${BASH_REMATCH[3]} ]]; then
