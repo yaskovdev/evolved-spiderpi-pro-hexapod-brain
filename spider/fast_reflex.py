@@ -1027,6 +1027,17 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # while the battery is below flags[37] thousandths, and once the memory knows every plate of the flat.
             if renew[r, 2] == 1.0 and (battery[r] * 1000 < flags[37] or count >= renew[r, 0]):
                 far = np.inf
+            # With flags[40] at least 0 (--frontier-renew-way) it goes quiet too unless the battery spares the walk to
+            # it and on to the plate held lit nearest it, as the crow flies, with flags[40] thousandths of a battery
+            # to spare: with none held lit it is quiet, and the robot waits by its plate (experiment 171: followed
+            # with none held lit, the renewed frontier left it astray, or without the battery to wait).
+            if renew[r, 2] == 1.0 and flags[40] >= 0 and far < np.inf:
+                back = np.inf
+                for k in range(TAG_LIMIT):
+                    if known[r, k] and until[r, k] <= now:
+                        back = min(back, math.sqrt((gx - food[r, k, 0]) ** 2 + (gy - food[r, k, 1]) ** 2))
+                if battery[r] * flags[26] < WALK * (far + back) + flags[40] / 1000 * flags[26]:
+                    far = np.inf
             if far < np.inf:
                 way = wrap(math.atan2(gy - py, gx - px) - hd)
                 x[17], x[18], x[19], x[20] = 1.0, min(far, 4.0) / 4, math.sin(way), math.cos(way)
@@ -1241,7 +1252,7 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False, lit_price=None):
+                 reopen=False, lit_price=None, renew_way=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1324,7 +1335,10 @@ class FastReflex:
         most once every seconds; the frontier it then has goes quiet while its battery is below battery and once it
         knows every plate (see step; planner2d's --frontier-renew; experiment 171; None: it never does). reopen:
         with renew, it forgets only how much of each block it has looked at, not the floor itself (see step;
-        planner2d's --frontier-reopen; experiment 171)."""
+        planner2d's --frontier-reopen; experiment 171). renew_way: with renew, the battery to spare (0 to 1) over the
+        walk to the renewed frontier and on to the plate held lit nearest it, as the crow flies, without which that
+        frontier goes quiet, as it does with none held lit (see step; planner2d's --frontier-renew-way; experiment
+        175; None: it never does)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
         if free and not reach:
@@ -1338,6 +1352,9 @@ class FastReflex:
                              f"(--frontier-reach), at least 0 s apart and with a battery of 0 to 1, not {renew}")
         if reopen and renew is None:
             raise ValueError("the frontier reopened (--frontier-reopen) is the frontier renewed (--frontier-renew)")
+        if renew_way is not None and not (renew is not None and 0 <= renew_way <= 1):
+            raise ValueError("the way spared to the renewed frontier (--frontier-renew-way) is the frontier renewed's "
+                             f"(--frontier-renew), with a battery of 0 to 1, not {renew_way}")
         if fallback and not free:
             raise ValueError("the frontier's fallback (--frontier-fallback) is the frontier over the free floor's "
                              "(--frontier-free)")
@@ -1456,7 +1473,8 @@ class FastReflex:
                                -1 if lit_explore is None else round(1000 * lit_explore), int(border),
                                -1 if renew is None else round(renew[0]),
                                0 if renew is None else round(1000 * renew[1]), int(reopen),
-                               0 if lit_price is None else round(1000 * lit_price)],
+                               0 if lit_price is None else round(1000 * lit_price),
+                               -1 if renew_way is None else round(1000 * renew_way)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

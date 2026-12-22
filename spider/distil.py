@@ -304,6 +304,10 @@ def main():
                    help="with --frontier-renew, only the blocks' counts are forgotten, not the floor looked at (the "
                         "digest teacher's and the pupil's, recorded for its scores; planner2d evolve's; experiment "
                         "171)")
+    p.add_argument("--frontier-renew-way", type=float, default=None, metavar="BATTERY",
+                   help="with --frontier-renew, the renewed frontier goes quiet unless the battery spares the walk to "
+                        "it and on to the plate held lit nearest it with this to spare (the digest teacher's and the "
+                        "pupil's, recorded for its scores; planner2d evolve's; experiment 175)")
     p.add_argument("--frontier-face", action="store_true", default=None,
                    help="a viewpoint of a wall not yet faced is frontier too (the digest teacher's and the pupil's, "
                         "recorded for its scores; planner2d evolve's; issue 53)")

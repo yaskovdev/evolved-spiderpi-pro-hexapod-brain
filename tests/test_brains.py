@@ -592,18 +592,20 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
     # has 2 plates: knowing 1, with half a battery or more, it forgets the floor looked at and senses a frontier near
     # it, at most once a minute, the frontier quiet below half a battery and once it knows both; knowing both it does
     # not forget. Reopened (--frontier-reopen), it forgets only the blocks' counts: the floor looked at stays so, and
-    # the cells not looked at in the blocks looked at enough, just past it, are frontier again.
+    # the cells not looked at in the blocks looked at enough, just past it, are frontier again. With --frontier-renew-
+    # way (experiment 175) the renewed frontier is quiet with no plate held lit, and with the known plate held lit it
+    # is sensed only while the battery spares the walk to it and on to that plate, as the crow flies, with 0.3 to spare.
     from argparse import Namespace
     from spider import planner2d
-    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID
+    from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, WALK
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
     model, hidden = planner2d.Model(args.model, "cpu"), 4
     params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
     x = (np.arange(GRID) + 0.5) * CELL - EXTENT
     ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
 
-    def frontier(agent, known, now, battery=0.7, looked=True):
-        agent.until[0, :2] = 1e4
+    def frontier(agent, known, now, battery=0.7, looked=True, until=1e4):
+        agent.until[0, :2] = until
         agent.grid[0] = np.where(ring < 1.1, -1.0, 0.0).ravel()
         if looked:
             agent.looked[0] = (ring < 1.1).astype(float).ravel()
@@ -616,9 +618,9 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
                          "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
         return float(agent.sensed[0, 17]), float(agent.sensed[0, 18]) * 4
 
-    def make(renew=None, reopen=False):
+    def make(renew=None, reopen=False, way=None):
         return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, renew=renew,
-                                     reopen=reopen)
+                                     reopen=reopen, renew_way=way)
 
     assert frontier(make(), [True, False], 0.0)[0] == 0.0
     assert frontier(make((60.0, 0.5)), [True, True], 0.0)[0] == 0.0
@@ -636,10 +638,23 @@ def test_frontier_renew_forgets_the_floor_looked_at_while_its_flat_has_plates_it
     sensed, far = frontier(agent, [True, False], 0.0)
     assert sensed == 1.0 and 1.1 < far < 1.3 and agent.looked[0][(ring < 1.1).ravel()].all()
     assert agent.counts[0].sum() == 0.0 and agent.renew[0].tolist() == [2.0, 0.0, 1.0]
+    agent = make((60.0, 0.0), way=0.3)
+    assert frontier(agent, [True, False], 0.0)[0] == 0.0 and agent.renew[0, 2] == 1.0
+    sensed, far = frontier(agent, [True, False], 1.0, looked=False, until=0.0)
+    gx, gy = far * agent.sensed[0, 20], far * agent.sensed[0, 19]
+    need = WALK * (far + math.hypot(gx + 3.0, gy)) / agent.flags[26] + 0.3
+    assert sensed == 1.0 and 0.32 < need < 0.6
+    assert frontier(agent, [True, False], 2.0, looked=False)[0] == 0.0 and agent.renew[0, 2] == 1.0
+    assert frontier(agent, [True, False], 3.0, battery=need + 0.005, looked=False, until=0.0)[0] == 1.0
+    assert frontier(agent, [True, False], 4.0, battery=need - 0.005, looked=False, until=0.0)[0] == 0.0
     with pytest.raises(ValueError, match="frontier-renew"):
         planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, renew=(60.0, 0.5))
     with pytest.raises(ValueError, match="frontier-reopen"):
         planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, reopen=True)
+    with pytest.raises(ValueError, match="frontier-renew-way"):
+        make(way=0.3)
+    with pytest.raises(ValueError, match="frontier-renew-way"):
+        make((60.0, 0.0), way=1.5)
 
 
 def test_frontier_face_goes_to_face_the_walls_the_camera_has_not():

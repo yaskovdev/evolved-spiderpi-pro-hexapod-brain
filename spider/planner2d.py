@@ -737,7 +737,8 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        border=bool(getattr(args, "frontier_border", False)),
                        renew=getattr(args, "frontier_renew", None),
                        reopen=bool(getattr(args, "frontier_reopen", False)),
-                       lit_price=getattr(args, "lit_afford_price", None))
+                       lit_price=getattr(args, "lit_afford_price", None),
+                       renew_way=getattr(args, "frontier_renew_way", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -746,7 +747,8 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 keep_relight=False, reach=False, charged=False, hold=0, free=False, depth=0.0, known=False,
                 through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None, lit_afford=None,
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
-                fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None):
+                fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
+                renew_way=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -822,9 +824,11 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     least battery, it forgets the floor it has looked at and looks at it all again, at most once every seconds; the
     frontier it then has goes quiet below battery and once every plate is known (fast_reflex.step; experiment 171;
     None: never; only the compiled one). reopen: with renew, it forgets only how much of each block it has looked at,
-    not the floor (fast_reflex.step; experiment 171)."""
+    not the floor (fast_reflex.step; experiment 171). renew_way: with renew, the battery to spare over the walk to the
+    renewed frontier and on to the plate held lit nearest it, as the crow flies, without which that frontier goes
+    quiet, as it does with none held lit (fast_reflex.step; experiment 175; None: never)."""
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
-           "fallback": fallback, "border": border, "renew": renew, "reopen": reopen}
+           "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -907,10 +911,10 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if turn:
         raise NotImplementedError("the frontier's turn cost (--frontier-turn) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
-    if reach or free or face or fallback or border or renew is not None:
+    if reach or free or face or fallback or border or renew is not None or renew_way is not None:
         raise NotImplementedError("the frontier along the way (--frontier-reach, --frontier-free, --frontier-face, "
-                                  "--frontier-fallback, --frontier-border, --frontier-renew) is only the compiled "
-                                  "reflex's (spider/fast_reflex.py)")
+                                  "--frontier-fallback, --frontier-border, --frontier-renew, --frontier-renew-way) is "
+                                  "only the compiled reflex's (spider/fast_reflex.py)")
     if charged:
         raise NotImplementedError("the charge since lying down (--sense-charged) is only the compiled reflex's "
                                   "(spider/fast_reflex.py)")
@@ -1084,7 +1088,7 @@ def evolve(args):
                              ("face_price", 0.0), ("dark_hold", None), ("dark_lasts", None),
                              ("explore_patience", None), ("dark_early", None), ("frontier_fallback", False),
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
-                             ("frontier_reopen", False), ("lit_afford_price", None)):
+                             ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1224,7 +1228,8 @@ def settings(brain, args):
                          ("lit_afford", None), ("dark_idle", False), ("frontier_face", False), ("face_price", 0.0),
                          ("dark_hold", None), ("dark_lasts", None), ("explore_patience", None), ("dark_early", None),
                          ("frontier_fallback", False), ("lit_explore", None), ("frontier_border", False),
-                         ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None)):
+                         ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
+                         ("frontier_renew_way", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1640,6 +1645,11 @@ def main():
                    help="reflex, with --frontier-renew: it forgets only how much of each block it has looked at, not "
                         "the floor, so the cells not looked at in blocks looked at enough are frontier again "
                         "(experiment 171)")
+    e.add_argument("--frontier-renew-way", type=float, default=None, metavar="BATTERY",
+                   help="reflex, with --frontier-renew: the renewed frontier goes quiet too unless the battery spares "
+                        "the walk to it and on to the plate held lit nearest it (fast_reflex.WALK seconds of lying a "
+                        "metre, as the crow flies) with this battery to spare; with none held lit it is quiet, and the "
+                        "robot waits by its plate (fast_reflex.step; experiment 175)")
     e.add_argument("--frontier-face", action="store_true",
                    help="reflex, with --frontier-reach: the camera faces the walls its map holds, and a viewpoint from "
                         "which a wall's side not yet faced (within the camera's reach and slant at which it reads a "
@@ -1897,6 +1907,10 @@ def main():
         s.add_argument("--frontier-reopen", action="store_true", default=None,
                        help="reflex: with --frontier-renew, only the blocks' counts are forgotten, not the floor looked "
                             "at (evolve's --frontier-reopen; default: the run's; experiment 171)")
+        s.add_argument("--frontier-renew-way", type=float, default=None, metavar="BATTERY",
+                       help="reflex: with --frontier-renew, the renewed frontier goes quiet unless the battery spares "
+                            "the walk to it and on to the plate held lit nearest it with this to spare (evolve's "
+                            "--frontier-renew-way; default: the run's; experiment 175)")
         s.add_argument("--frontier-face", action="store_true", default=None,
                        help="reflex: a viewpoint of a wall not yet faced is frontier too (evolve's --frontier-face; "
                             "default: the run's; issue 53)")
