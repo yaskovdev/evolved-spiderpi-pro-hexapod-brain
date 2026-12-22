@@ -5,12 +5,13 @@
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
 #           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), the name then ends in -TAGS. With ARENA (as 133)
 #           only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -aARENA.
-#   films:  the nominal film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT.
+#   films:  the film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT, nominal;
+#           FILM_WORLD=robust films the robust world, the name then ends in -robust.
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
-#        OUT=.. [FLEN=..] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
+#        OUT=.. [FLEN=..] [FILM_WORLD=robust] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
 set -e
@@ -18,8 +19,13 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,14p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,15p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
+case ${FILM_WORLD:-nominal} in
+  nominal) world=--nominal suffix= ;;
+  robust) world= suffix=-robust ;;
+  *) echo "FILM_WORLD is nominal or robust, not $FILM_WORLD" >&2; exit 1 ;;
+esac
 mode=$1 host=$2 group=$3; shift 3
 tags=()
 [[ $TAGS =~ r([0-9.]+) ]] && tags+=(SPIDER_TAG_REACH=${BASH_REMATCH[1]})
@@ -48,10 +54,10 @@ for x in "${xs[@]}"; do
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.deaths runs/$OUT/$d runs/exp93-memory/champion.npz --teach
            $(teacher $arm) $S --seconds $LEN --know-chargers $KNOW) ;;
     films)
-      n=$OUT-X0U3WF8DKCR$arm-$f-a$a
+      n=$OUT-X0U3WF8DKCR$arm-$f-a$a$suffix
       F="${SCORE/--threads 4/--threads 1}"
       cmd=(SPIDER_FLAT=$flat spider.planner2d film runs/exp93-memory/champion.npz $a - --trace runs/$OUT/$n.csv
-           --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers 0 --nominal)
+           --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers 0 $world)
       t=1 ;;
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
