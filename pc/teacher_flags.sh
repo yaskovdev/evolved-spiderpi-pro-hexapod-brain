@@ -1,0 +1,60 @@
+# Sourced by pc/teacher.sh and pc/pupil.sh: the hand-made teacher's flags from an arm's letters, and the flags of the
+# world its runs are scored in (experiments 150 to 175). Runs are named X0U3WF8DKCR<arm> (a fixed prefix, exp150's);
+# the teacher since exp170 is the arm MIFOD5KG35B50L05Z60U4P. Letters (n, m: digits; 0.n: a share of a battery):
+#   MI      (leading) fed, it explores until it knows every plate (--teach-explore-fed-until inf; else 4)
+#   F       --frontier-free            O     --occlude                  Dn    --occlude-depth 0.n
+#   K       --occlude-known            Tn    --occlude-wall 0.n         Gn    --camera-margin 0.n
+#   Sn      --teach-stay 0.n           En    --dark-relight n           EnA   --dark-afford
+#   Nn      --dark-reserve 0.n         Ln    --lit-afford 0.n           Lnpm  --lit-afford-price m
+#   P       --dark-idle                W     --frontier-face            Wn    --face-price n (WI: inf)
+#   Hn      --dark-hold n              Vn    --dark-lasts 0.n           Qn    --explore-patience n 3
+#   Jn      --dark-early n             R     --frontier-fallback        Zn    --lit-explore 0.n
+#   Y       --frontier-border
+#   Bn      fed above 0.n (--teach-explore-fed 0.n, --dark-fed 0.n ...; default 0.8)
+#   Un      hungry, it explores until it knows n plates (--teach-explore-until n, --dark-fed ... n; default 3)
+#   Cn[bm][r][wm]  --frontier-renew 60n 0.m (without b: 0.60); r: --frontier-reopen; wm: --frontier-renew-way 0.m
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, p, r, w are lower case).
+
+WORLD="--charger-area 12 --touch-awake --camera-measured"
+SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
+  --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 1200 2400 --threads 4 --episodes 64
+  --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1
+  --camera-walls --camera-near --frontier-reach $WORLD"
+
+teacher() {  # ARM: the teacher's flags
+  local until=4 extra=""
+  [[ $1 == MI* ]] && until=inf
+  [[ $1 == *F* ]] && extra="$extra --frontier-free"
+  [[ $1 == *O* ]] && extra="$extra --occlude"
+  [[ $1 =~ D([0-9]+) ]] && extra="$extra --occlude-depth 0.${BASH_REMATCH[1]}"
+  [[ $1 == *K* ]] && extra="$extra --occlude-known"
+  [[ $1 =~ T([0-9]+) ]] && extra="$extra --occlude-wall 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ G([0-9]+) ]] && extra="$extra --camera-margin 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ S([0-9]+) ]] && extra="$extra --teach-stay 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ E([0-9]+) ]] && extra="$extra --dark-relight ${BASH_REMATCH[1]}"
+  [[ $1 =~ E[0-9]+A ]] && extra="$extra --dark-afford"
+  [[ $1 =~ N([0-9]+) ]] && extra="$extra --dark-reserve 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ L([0-9]+) ]] && extra="$extra --lit-afford 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ L[0-9]+p([0-9]+) ]] && extra="$extra --lit-afford-price ${BASH_REMATCH[1]}"
+  [[ $1 == *P* ]] && extra="$extra --dark-idle"
+  [[ $1 == *W* ]] && extra="$extra --frontier-face"
+  [[ $1 =~ W([0-9]+) ]] && extra="$extra --face-price ${BASH_REMATCH[1]}"
+  [[ $1 == *WI* ]] && extra="$extra --face-price inf"
+  [[ $1 =~ H([0-9]+) ]] && extra="$extra --dark-hold ${BASH_REMATCH[1]}"
+  [[ $1 =~ V([0-9]+) ]] && extra="$extra --dark-lasts 0.${BASH_REMATCH[1]}"
+  [[ $1 =~ Q([0-9]+) ]] && extra="$extra --explore-patience ${BASH_REMATCH[1]} 3"
+  [[ $1 =~ J([0-9]+) ]] && extra="$extra --dark-early ${BASH_REMATCH[1]}"
+  [[ $1 == *R* ]] && extra="$extra --frontier-fallback"
+  [[ $1 =~ Z([0-9]+) ]] && extra="$extra --lit-explore 0.${BASH_REMATCH[1]}"
+  [[ $1 == *Y* ]] && extra="$extra --frontier-border"
+  if [[ $1 =~ C([0-9]+)(b([0-9]+))?(r?)(w([0-9]+))? ]]; then
+    extra="$extra --frontier-renew $((BASH_REMATCH[1] * 60)) 0.${BASH_REMATCH[3]:-60}"
+    if [[ -n ${BASH_REMATCH[4]} ]]; then extra="$extra --frontier-reopen"; fi
+    if [[ -n ${BASH_REMATCH[6]} ]]; then extra="$extra --frontier-renew-way 0.${BASH_REMATCH[6]}"; fi
+  fi
+  local fed=0.8 hungry=3
+  [[ $1 =~ B([0-9]+) ]] && fed=0.${BASH_REMATCH[1]}
+  [[ $1 =~ U([0-9]+) ]] && hungry=${BASH_REMATCH[1]}
+  echo "--teach-explore 0 --teach-explore-until $hungry --teach-wait 0.3 --teach-explore-fed $fed --teach-explore-fed-until
+  $until --dark-fed $fed $hungry --keep-relight --frontier-reach --camera-walls --camera-near$extra"
+}
