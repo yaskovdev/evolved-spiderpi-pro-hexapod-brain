@@ -4,10 +4,12 @@
 # --init with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS (default U: distil
 # --skip-lying-motion; "-": without; "U -": both); each grafted with exp93-memory's forgetting (...T), then its
 # distil_fit --events --dock in each world (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at
-# k0 over 6 hours in FLATS (default "1 3 4 5") to runs/EXPd. With TEACHER_HOST, the teacher's own spider.deaths there in
-# TEACHER_FLATS (default FLATS) to runs/EXPd too. P: the pueue priority (default 0). DRY=1 prints the pc/submit.sh
-# commands (the tasks after the distil then wait on id 0).
-# Usage: EXP=.. [S=1] [TAGS=U] [FLATS=..] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..] [DRY=1] pc/pupil.sh HOST GROUP ARM
+# k0 over 6 hours in FLATS (default "1 3 4 5") to runs/EXPd; CELLS=1 adds its 20 cells after the graft (pc/cells.sh, to
+# runs/EXP). With TEACHER_HOST, the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too.
+# P: the pueue priority (default 0). DRY=1 prints the pc/submit.sh commands (the tasks after the distil then wait on
+# id 0).
+# Usage: EXP=.. [S=1] [TAGS=U] [FLATS=..] [CELLS=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..] [DRY=1] pc/pupil.sh HOST
+#        GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60
 set -e
 cd "$(dirname "$0")/.."
@@ -54,6 +56,10 @@ for tag in ${TAGS-U}; do
       spider.deaths runs/${EXP}d/${pupil}T-s$s-$f-k0 $grafted/champion.npz $SCORE --seconds 21600 --know-chargers 0)
     echo "deaths ${pupil}T-s$s flat $f: $d"
   done
+  if [[ -n $CELLS ]]; then
+    EXP=$EXP BRAIN=$grafted NAME= AFTER=$id P=$PRIO bash pc/cells.sh $host "$group"
+    echo "cells ${pupil}T-s$s: after $id"
+  fi
 done
 [[ -n "$TEACHER_HOST" ]] || exit 0
 for f in ${TEACHER_FLATS:-$FLATS}; do
