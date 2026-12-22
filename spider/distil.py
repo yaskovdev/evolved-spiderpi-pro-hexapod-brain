@@ -29,8 +29,8 @@ from spider.world2d import TEST_SEEDS
 
 
 # What --like does not take from the run: the run's own bookkeeping and evolution's settings.
-LOCAL = {"command", "run", "init", "seed", "threads", "episodes", "generations", "population", "sigma", "device",
-         "agent", "model"}
+LOCAL = {"command", "run", "init", "seed", "threads", "torch_threads", "episodes", "generations", "population", "sigma",
+         "device", "agent", "model"}
 
 
 class Recorder:
@@ -120,6 +120,25 @@ def unpack(params, inputs, hidden, outputs=3):
             params[k:k + outputs * (hidden + 1)].reshape(outputs, hidden + 1))
 
 
+def window_loss(w_in, w_out, x, h, y, m, taught, fused=False):
+    """The squared error of the taught commands y over windows x (windows x decisions x inputs) from the hidden states
+    h the network had at their starts, each decision's weighted by m: the network run decision by decision, or with
+    fused by torch's own bias-free tanh RNN (nn.RNN's kernel) over each window in one call, the same but for float
+    rounding and about twice as fast (2.5 times on pc2; issue 61)."""
+    inputs = x.shape[-1]
+    if fused:
+        # rnn_tanh(input, hx, weights, has_biases, layers, dropout, train, bidirectional, batch_first)
+        states = torch.rnn_tanh(x, h[None], [w_in[:, :inputs], w_in[:, inputs:]], False, 1, 0.0, True, False, True)[0]
+        out = torch.tanh(states @ w_out[:, 1:].T + w_out[:, 0])
+        return (((out - y) ** 2 * taught).sum(-1) * m).sum()
+    state, loss = h, 0.0
+    for s in range(x.shape[1]):
+        state = torch.tanh(torch.cat([x[:, s], state], -1) @ w_in.T)
+        out = torch.tanh(torch.cat([torch.ones(len(x), 1), state], -1) @ w_out.T)
+        loss = loss + (((out - y[:, s]) ** 2 * taught[:, s]).sum(-1) * m[:, s]).sum()
+    return loss
+
+
 def train(params, data, inputs, args):
     """Fits the network to the rules' commands: truncated back-propagation through time over windows of args.window
     decisions, each starting from the hidden state the network had there."""
@@ -168,17 +187,13 @@ def train(params, data, inputs, args):
     keep = m.sum(1) > 0
     x, y, m, h, taught = x[keep], y[keep], m[keep], h[keep], taught[keep]
     optimiser = torch.optim.Adam([w_in, w_out], lr=args.lr)
+    fused = getattr(args, "fused_rnn", False)
     for epoch in range(args.epochs):
         order = torch.randperm(len(x))
         total = 0.0
         for b in range(0, len(x), args.batch):
             i = order[b:b + args.batch]
-            state, loss = h[i], 0.0
-            for s in range(args.window):
-                state = torch.tanh(torch.cat([x[i, s], state], -1) @ w_in.T)
-                out = torch.tanh(torch.cat([torch.ones(len(i), 1), state], -1) @ w_out.T)
-                loss = loss + (((out - y[i, s]) ** 2 * taught[i, s]).sum(-1) * m[i, s]).sum()
-            loss = loss / m[i].sum().clamp(min=1)
+            loss = window_loss(w_in, w_out, x[i], h[i], y[i], m[i], taught[i], fused) / m[i].sum().clamp(min=1)
             optimiser.zero_grad()
             loss.backward()
             optimiser.step()
@@ -445,6 +460,13 @@ def main():
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--torch-threads", type=int,
+                   help="torch's threads, for the training and the fit (default --threads: on a busy PC with Linux "
+                        "each spins a core through the small steps and slows them down; issue 61)")
+    p.add_argument("--fused-rnn", action="store_true",
+                   help="train each window with torch's own tanh RNN in one call instead of decision by decision: the "
+                        "same loss but for float rounding (so not the same pupil's bits), about twice as fast (issue "
+                        "61)")
     p.add_argument("--processes", type=int, default=1,
                    help="processes to run a round's episodes in (each with --threads numba threads)")
     p.add_argument("--holdout", type=int, default=0,
@@ -466,7 +488,7 @@ def main():
     # pupil is tested, scored and evolved with them too (planner2d's --dark-below; experiment 116).
     args.dark_below = args.teach_explore if args.teacher == "digest" else None
     (out / "args.json").write_text(json.dumps(vars(args), indent=2))
-    torch.set_num_threads(args.threads)
+    torch.set_num_threads(args.torch_threads or args.threads)
     import numba
     numba.set_num_threads(min(args.threads, numba.config.NUMBA_NUM_THREADS))
     rng = np.random.default_rng(args.seed)

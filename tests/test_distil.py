@@ -108,3 +108,28 @@ def test_distil_weighs_the_awake_decisions_by_the_lit_plate_by_dock_weight():
     args.dock_weight = 1.0
     assert (distil.fit(trained(10.0, [far, near]), [near], inputs, args)[0] <
             distil.fit(trained(1.0, [far, near]), [near], inputs, args)[0])
+
+
+def test_the_fused_rnn_gives_the_loops_loss_and_gradients():
+    # Issue 61: torch's tanh RNN over the whole window in one call is the decision-by-decision loop but for float
+    # rounding, the windows' starting hidden states, the untaught commands and the weights included.
+    rng = np.random.default_rng(3)
+    inputs, hidden, outputs, windows, window = 7, 5, 4, 6, 9
+    x = torch.tensor(rng.normal(0, 1, (windows, window, inputs)).astype(np.float32))
+    h = torch.tensor(rng.normal(0, 0.5, (windows, hidden)).astype(np.float32))
+    y = torch.tensor(rng.uniform(-1, 1, (windows, window, outputs)).astype(np.float32))
+    m = torch.tensor(rng.uniform(0, 3, (windows, window)).astype(np.float32))
+    taught = torch.tensor((rng.random((windows, window, outputs)) < 0.7).astype(np.float32))
+    weights = (rng.normal(0, 0.5, (hidden, inputs + hidden)).astype(np.float32),
+               rng.normal(0, 0.5, (outputs, hidden + 1)).astype(np.float32))
+
+    def loss_and_gradients(fused):
+        w_in, w_out = (torch.tensor(w, requires_grad=True) for w in weights)
+        loss = distil.window_loss(w_in, w_out, x, h, y, m, taught, fused)
+        loss.backward()
+        return loss.item(), w_in.grad.numpy(), w_out.grad.numpy()
+
+    loop, fused = loss_and_gradients(False), loss_and_gradients(True)
+    assert np.isclose(fused[0], loop[0], rtol=1e-6)
+    for a, b in zip(fused[1:], loop[1:]):
+        assert np.allclose(a, b, rtol=1e-5, atol=1e-6) and np.abs(b).max() > 0.01
