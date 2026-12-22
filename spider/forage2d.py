@@ -297,7 +297,8 @@ def camera(discs, tags, normals, gone, rng):
     if world2d.fast2d is not None:
         chance = rng.random(gone.shape)
         return world2d.fast2d.camera(discs.pos, np.asarray(discs.heading, float), discs.centres, discs.radii, tags,
-                                     normals, gone, chance, CAMERA_X, FIELD, REACH, SLANT, MISS)
+                                     normals, gone, chance, CAMERA_X, FIELD, REACH, SLANT, MISS,
+                                     *world2d.grid_of(discs))
     n = len(discs.pos)
     forward = np.stack([np.cos(discs.heading), np.sin(discs.heading)], -1)
     eye = discs.pos + CAMERA_X * forward
@@ -447,7 +448,7 @@ def wall_ranges(discs, rng, near=False, measured=None):
             error, miss, extent, miss_below = measured.error, measured.miss, measured.extent, measured.miss_below
         out = world2d.fast2d.walls(discs.pos, heading, discs.half, discs.centres, discs.radii, WALL_ANGLES, z,
                                    WALL_NOISE, WALL_REACH, cos, sin, error, miss, extent, MEASURED_CELL, MEASURED_BIAS,
-                                   MEASURED_PLACE, MEASURED_FRAME, MEASURED_SURE, miss_below)
+                                   MEASURED_PLACE, MEASURED_FRAME, MEASURED_SURE, miss_below, *world2d.grid_of(discs))
         out = np.clip(out, 0.02, WALL_REACH)
         return np.maximum(out, WALL_NEAR) if near else out
     out = np.empty((n, WALL_RAYS))
@@ -507,7 +508,7 @@ class Sight:
         if world2d.fast2d is not None:
             world2d.fast2d.look(discs.pos, heading, np.asarray(discs.half, float), discs.centres, discs.radii,
                                 np.asarray(alive), self.floor, self.last, float(now), FIELD, SIGHT_RAYS, TAG_REACH,
-                                SIGHT_CELL, self.edge, FRESH, self.fresh, self.time)
+                                SIGHT_CELL, self.edge, FRESH, self.fresh, self.time, *world2d.grid_of(discs))
             return
         n = len(discs.pos)
         rows = np.arange(n)
@@ -781,7 +782,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             tags[i::s, k] = at
         for i, up in raising.get(step, []):
             if len(up):  # --plate-clear may have taken every post of the barrier away
-                discs.radii[i::s, -len(up):] = up * BARRIER_POST
+                radii = discs.radii.copy()
+                radii[i::s, -len(up):] = up * BARRIER_POST
+                discs.radii = radii
         ate = np.zeros(n, bool)
         if camera_lag:
             views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng)])[-(lag_steps + 2):]

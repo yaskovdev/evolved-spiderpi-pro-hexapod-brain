@@ -139,7 +139,8 @@ def test_wall_ranges_in_one_kernel_match_the_rays_one_by_one():
     def ray_by_ray(rng, near, measured):
         out = np.empty((n, forage2d.WALL_RAYS))
         for k, a in enumerate(np.linspace(-forage2d.FIELD, forage2d.FIELD, forage2d.WALL_RAYS)):
-            best = fast2d.sonar(discs.pos, discs.heading + a, discs.half, discs.centres, discs.radii, np.zeros(n))
+            best = fast2d.sonar(discs.pos, discs.heading + a, discs.half, discs.centres, discs.radii, np.zeros(n),
+                                *fast2d.grid(discs.half, discs.centres, discs.radii, None))
             if measured is None:
                 out[:, k] = np.where(best < forage2d.WALL_REACH,
                                      best * (1 + forage2d.WALL_NOISE * rng.normal(size=n)), forage2d.WALL_REACH)
@@ -157,3 +158,64 @@ def test_wall_ranges_in_one_kernel_match_the_rays_one_by_one():
             assert np.array_equal(got, ray_by_ray(single, near, measured))
             assert fused.random() == single.random()
             assert (got < forage2d.WALL_REACH).mean() > 0.3
+
+
+def test_the_posts_grid_gives_the_same_bits_as_every_post():
+    # The kernels look only at the posts in the grid's cells a disc or a ray passes over: they must give what looking
+    # at every post (a grid of one cell) gives, to the bit, with robots on a post's edge (or the margin's) to the
+    # rounding, posts of no radius and posts beyond the walls.
+    from types import SimpleNamespace
+
+    from spider import fast2d, world2d
+    n, m, f = 96, 300, 12
+    rng = np.random.default_rng(7)
+    half = np.repeat(rng.uniform(2.5, 5.0, n // 2), 2)
+    centres = np.repeat(rng.uniform(-1, 1, (n // 2, m, 2)), 2, axis=0) * (half[:, None, None] + 0.5)
+    radii = np.repeat(rng.uniform(0.02, 0.3, (n // 2, m)) * (rng.random((n // 2, m)) < 0.9), 2, axis=0)
+    pos = rng.uniform(-1, 1, (n, 2)) * (half[:, None] - world2d.RADIUS)
+    for i in range(0, n, 3):
+        k = int(np.argmax(radii[i]))
+        a = rng.uniform(-np.pi, np.pi)
+        gap = world2d.RADIUS + radii[i, k] + (0.05 if i % 2 else 0.0) + rng.choice([-1e-12, 0.0, 1e-12, 1e-7])
+        pos[i] = centres[i, k] + gap * np.array([np.cos(a), np.sin(a)])
+    heading = rng.uniform(-np.pi, np.pi, n)
+    fine, whole = fast2d.grid(half, centres, radii), fast2d.grid(half, centres, radii, None)
+    assert fine[5] > 10 and whole[5] == 1 and fine[2].max() == n // 2 - 1
+
+    commands = rng.uniform(-1, 1, (30, n, 3))
+    commands[0] = 0.0  # the first step leaves every robot where it is, on the edges
+    for margin in (0.0, 0.05):
+        runs = []
+        for g in (fine, whole):
+            velocity, head, at, impact, steps = np.zeros((n, 3)), heading.copy(), pos.copy(), np.zeros(n), []
+            for command in commands:
+                touched = fast2d.move(command, velocity, head, at, np.ones((n, 3)), np.zeros((n, 3)), np.full(n, 0.3),
+                                      np.zeros((n, 2)), half, centres, radii, margin, impact, *g)
+                steps.append(np.concatenate([touched, at.ravel(), impact, head, velocity.ravel()]))
+            runs.append(np.array(steps))
+        assert np.array_equal(*runs)
+        assert 0 < runs[0][0, :n].sum() < n
+
+    spread = rng.uniform(0, 0.3, n)
+    assert np.array_equal(*(fast2d.sonar(pos, heading, half, centres, radii, spread, *g) for g in (fine, whole)))
+
+    def discs(g, radii=radii):
+        return SimpleNamespace(pos=pos, heading=heading, half=half, centres=centres, radii=radii, grid=g)
+
+    for measured in (None, forage2d.CameraErrors(list(range(8)), half)):
+        assert np.array_equal(*(forage2d.wall_ranges(discs(g), np.random.default_rng(1), True, measured)
+                                for g in (fine, whole)))
+    bearing = heading[:, None] + rng.uniform(-0.6, 0.6, (n, f))
+    tags = pos[:, None] + rng.uniform(0.1, 2.2, (n, f, 1)) * np.stack([np.cos(bearing), np.sin(bearing)], -1)
+    turn = bearing + np.pi + rng.uniform(-1.2, 1.2, (n, f))
+    normals = np.stack([np.cos(turn), np.sin(turn)], -1)
+    seen = [forage2d.camera(discs(g, r), tags, normals, np.zeros((n, f)), np.random.default_rng(2))
+            for g, r in ((fine, radii), (whole, radii), (None, np.zeros_like(radii)))]
+    assert all(np.array_equal(a, b) for a, b in zip(seen[0], seen[1]))
+    assert (seen[0][3] != seen[2][3]).sum() > 10  # posts hid some tags
+    lasts = []
+    for g in (fine, whole):
+        sight = forage2d.Sight(discs(g))
+        sight.look(discs(g), 5.0, np.ones(n, bool))
+        lasts.append(np.concatenate([sight.last.ravel(), sight.fresh, sight.time]))
+    assert np.array_equal(*lasts)

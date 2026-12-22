@@ -104,21 +104,37 @@ def arenas(seeds):
     return np.array(half), np.array(centres), np.array(radii)
 
 
-def sonar(pos, heading, half, centres, radii, rng, sensor=None):
+def sonar(pos, heading, half, centres, radii, rng, sensor=None, grid=None):
     """
     The range (m) the sonar reads: the nearest of its rays' hits on a wall or an obstacle, with noise. sensor, if given,
-    is each episode's own sonar (see robust_sensor) instead of the nominal one.
+    is each episode's own sonar (see robust_sensor) instead of the nominal one; grid, the posts' (fast2d.grid) if built.
     """
     if sensor is None:
         sensor = {"spread": np.full(len(pos), SONAR_RAYS[-1]), "noise": SONAR_NOISE, "dropout": SONAR_DROPOUT,
                   "blind": 0.0, "reach": SONAR_MAX}
     if fast2d is not None:
-        best = fast2d.sonar(pos, heading, half, centres, radii, np.broadcast_to(sensor["spread"], len(pos)).astype(float))
+        grid = fast2d.grid(half, centres, radii) if grid is None else grid
+        spread = np.broadcast_to(sensor["spread"], len(pos)).astype(float)
+        best = fast2d.sonar(pos, heading, half, centres, radii, spread, *grid)
     else:
         best = nearest_hit(pos, heading, half, centres, radii, sensor["spread"])
     reading = best + rng.normal(0, 1, len(pos)) * sensor["noise"]
     lost = (rng.random(len(pos)) < sensor["dropout"]) | (best < sensor["blind"]) | (best > sensor["reach"])
     return np.clip(np.where(lost, SONAR_MAX, reading), 0.02, SONAR_MAX)
+
+
+def fixed(a):
+    """A read-only copy of a."""
+    a = np.array(a)
+    a.flags.writeable = False
+    return a
+
+
+def grid_of(discs):
+    """The posts' grid of discs for the fast kernels: its own (Discs.grid), else one built now (holding the arenas too
+    if discs has their half sides)."""
+    grid = getattr(discs, "grid", None)
+    return fast2d.grid(getattr(discs, "half", 0.0), discs.centres, discs.radii) if grid is None else grid
 
 
 def nearest_hit(pos, heading, half, centres, radii, spread):
@@ -199,8 +215,33 @@ class Discs:
         self.velocity = np.zeros((n, 3))
         self.margin = margin
 
+    # The posts are fixed between changes: a change sets them anew (radii = ...), which the posts' grid follows, and
+    # they cannot change in place.
+    @property
+    def centres(self):
+        return self._centres
+
+    @centres.setter
+    def centres(self, value):
+        self._centres, self._grid = fixed(value), None
+
+    @property
+    def radii(self):
+        return self._radii
+
+    @radii.setter
+    def radii(self, value):
+        self._radii, self._grid = fixed(value), None
+
+    @property
+    def grid(self):
+        """The posts' grid the fast kernels take (fast2d.grid; None without numba)."""
+        if getattr(self, "_grid", None) is None and fast2d is not None:
+            self._grid = fast2d.grid(self.half, self.centres, self.radii)
+        return getattr(self, "_grid", None)
+
     def sense(self):
-        return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor)
+        return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor, self.grid)
 
     def move(self, command):
         """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something.
@@ -212,7 +253,7 @@ class Discs:
             return fast2d.move(np.ascontiguousarray(command, float), self.velocity, self.heading, self.pos,
                                np.ascontiguousarray(self.gains, float), np.ascontiguousarray(self.drift, float), lag,
                                self.skew,
-                               self.half, self.centres, self.radii, float(self.margin), self.impact)
+                               self.half, self.centres, self.radii, float(self.margin), self.impact, *self.grid)
         turn, forward, side = command.T
         target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
         lean = self.skew[:, 0] * np.abs(turn) + self.skew[:, 1] * np.maximum(forward, 0.0)
