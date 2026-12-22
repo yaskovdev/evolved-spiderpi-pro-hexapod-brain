@@ -1,5 +1,5 @@
 # Sourced by pc/teacher.sh and pc/pupil.sh: the hand-made teacher's flags from an arm's letters, and the flags of the
-# world its runs are scored in (experiments 150 to 178). Runs are named X0U3WF8DKCR<arm> (a fixed prefix, exp150's);
+# world its runs are scored in (experiments 150 to 180). Runs are named X0U3WF8DKCR<arm> (a fixed prefix, exp150's);
 # the teacher since exp170 is the arm MIFOD5KG35B50L05Z60U4P. Letters (n, m: digits; 0.n: a share of a battery):
 #   MI      (leading) fed, it explores until it knows every plate (--teach-explore-fed-until inf; else 4)
 #   F       --frontier-free            O     --occlude                  Dn    --occlude-depth 0.n
@@ -10,11 +10,13 @@
 #   Hn      --dark-hold n              Vn    --dark-lasts 0.n           Qn    --explore-patience n 3
 #   Jn      --dark-early n             R     --frontier-fallback        Zn    --lit-explore 0.n
 #   Y       --frontier-border          Wum   (after W, Wn or WI) --face-until m
+#   Wvn     (after W, Wn or WI, and um if any) --face-way 0.n: a viewpoint only while the battery spares 0.n more
 #   Bn      fed above 0.n (--teach-explore-fed 0.n, --dark-fed 0.n ...; default 0.8)
 #   Un      hungry, it explores until it knows n plates (--teach-explore-until n, --dark-fed ... n; default 3)
 #   Xn      hungry, it explores only above 0.n (--teach-explore 0.n; default 0, the prefix's X0: at any battery)
 #   Cn[bm][r][wm]  --frontier-renew 60n 0.m (without b: 0.60); r: --frontier-reopen; wm: --frontier-renew-way 0.m
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, p, r, u, w are lower case).
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, p, r, u, v, w are
+# lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -42,6 +44,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 =~ W([0-9]+) ]] && extra="$extra --face-price ${BASH_REMATCH[1]}"
   [[ $1 == *WI* ]] && extra="$extra --face-price inf"
   [[ $1 =~ W(I|[0-9]+)?u([0-9]+) ]] && extra="$extra --face-until ${BASH_REMATCH[2]}"
+  [[ $1 =~ W(I|[0-9]+)?(u[0-9]+)?v([0-9]+) ]] && extra="$extra --face-way 0.${BASH_REMATCH[3]}"
   [[ $1 =~ H([0-9]+) ]] && extra="$extra --dark-hold ${BASH_REMATCH[1]}"
   [[ $1 =~ V([0-9]+) ]] && extra="$extra --dark-lasts 0.${BASH_REMATCH[1]}"
   [[ $1 =~ Q([0-9]+) ]] && extra="$extra --explore-patience ${BASH_REMATCH[1]} 3"

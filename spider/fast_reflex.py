@@ -1000,6 +1000,25 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                         looked[r, :] = 0.0
                     counts[r, :] = 0.0
                     renew[r, 1], renew[r, 2] = now, 1.0
+                # With flags[42] at least 0 (--face-way) a viewpoint is frontier only while the battery spares the walk
+                # to it and on to the plate the memory knows nearest it, lit or dark, as the crow flies, with flags[42]
+                # thousandths of a battery to spare; else the floor frontier is sought alone. Knowing no plate, the
+                # robot has none to go back to, and the viewpoints stay (experiment 178: woken on a dark plate, it
+                # walked from viewpoint to viewpoint until its battery ran out).
+                if found >= 0 and view[0] >= 0 and flags[42] >= 0:
+                    vx, vy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
+                    back = np.inf
+                    for k in range(TAG_LIMIT):
+                        if known[r, k]:
+                            back = min(back, math.sqrt((vx - food[r, k, 0]) ** 2 + (vy - food[r, k, 1]) ** 2))
+                    if back < np.inf and battery[r] * flags[26] < \
+                            WALK * (math.sqrt((vx - px) ** 2 + (vy - py) ** 2) + back) + flags[42] / 1000 * flags[26]:
+                        view[0], view[1] = -1, -1
+                        found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                      float(flags[10]), flags[16] >= 2, border=border)
+                        if found < 0 and flags[16] == 3:
+                            found = reach(grid[r], looked[r], counts[r], px, py, hd, flags[12] / 1000.0, flags[9],
+                                          float(flags[10]), False, border=border)
                 if found >= 0:
                     gx, gy = (found // GRID + 0.5) * CELL - EXTENT, (found % GRID + 0.5) * CELL - EXTENT
                     near = (found // GRID) // BLOCK * BLOCKS + (found % GRID) // BLOCK
@@ -1255,7 +1274,7 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False, lit_price=None, renew_way=None, face_until=None):
+                 reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1315,7 +1334,9 @@ class FastReflex:
         of a wall's side not faced is frontier too (see FACE_RAYS; planner2d's --frontier-face; issue 53), face_price
         metres dearer than its way (inf: only once no floor frontier is left; planner2d's --face-price), and with
         face_until only while the memory knows fewer than face_until plates (planner2d's --face-until; experiment 178;
-        None: at any count). dark_hold: the
+        None: at any count), and with face_way only while the battery spares, by face_way (0 to 1), the walk to the
+        viewpoint and on to the plate the memory knows nearest it, lit or dark, as the crow flies: else the floor
+        frontier alone is sought (see step; planner2d's --face-way; experiment 180; None: any battery). dark_hold: the
         seconds (above 0) the memory holds a plate dark at its first miss, each miss more still the brain's growth
         times longer (see step; planner2d's --dark-hold; experiment 152; None: the brain's own). lasts: with the plates
         held dark sensed (explore or dark_fed) and the frontier, the battery to spare (at least 0) over the walk to a
@@ -1372,6 +1393,9 @@ class FastReflex:
         if face_until is not None and not (face and face_until >= 1):
             raise ValueError(f"the plates the viewpoints are sought until (--face-until) are the faced-wall "
                              f"frontier's (--frontier-face), at least 1, not {face_until}")
+        if face_way is not None and not (face and 0 <= face_way <= 1):
+            raise ValueError(f"the way spared to a viewpoint (--face-way) is the faced-wall frontier's "
+                             f"(--frontier-face), with a battery of 0 to 1, not {face_way}")
         if depth < 0 or (depth > 0 and not occlude):
             raise ValueError(f"the look's depth past a wall (--occlude-depth) is the occluded look's (--occlude), at "
                              f"least 0, not {depth}")
@@ -1483,7 +1507,8 @@ class FastReflex:
                                0 if renew is None else round(1000 * renew[1]), int(reopen),
                                0 if lit_price is None else round(1000 * lit_price),
                                -1 if renew_way is None else round(1000 * renew_way),
-                               -1 if face_until is None else round(face_until)],
+                               -1 if face_until is None else round(face_until),
+                               -1 if face_way is None else round(1000 * face_way)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

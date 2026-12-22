@@ -719,44 +719,68 @@ def test_face_price_puts_the_floor_frontier_before_the_viewpoints():
     assert frontier(np.inf, np.ones((GRID, GRID))) == own
 
 
-def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
-    # Experiments 151 to 157: knowing every plate, the teacher facing the walls walked on to the viewpoints for hours.
-    # Free floor within 1.1 m, all of it looked at, walled round out to 1.3 m: only viewpoints are frontier (the wall
-    # behind the robot is not faced). With --face-until 2 it senses one knowing 1 plate and none knowing 2; without
-    # it, one knowing 2 as well.
+def ring_reflex(known, unlooked=(), **options):
+    """A reflex facing the walls (planner2d.make_reflex's options) after its first step at the centre of a ring: free
+    floor within 1.1 m, all of it looked at but the blocks unlooked (their first cells), walled round out to 1.3 m (the
+    wall behind it is not faced); the plates 3 m behind it and ahead, known as known says; its battery 0.7."""
     from argparse import Namespace
     from spider import planner2d
     from spider.fast_reflex import BLOCK, BLOCKS, CELL, EXTENT, GRID, LIMIT
     args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
-    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    hidden = 4
     params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    agent = planner2d.make_reflex(planner2d.Model(args.model, "cpu"), params, 1, args.life, hidden=hidden,
+                                  **{"reach": True, "free": True, "face": True, "face_price": np.inf} | options)
     x = (np.arange(GRID) + 0.5) * CELL - EXTENT
     ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+    looked = (ring < 1.1).astype(float)
+    for i, j in unlooked:
+        looked[i:i + BLOCK, j:j + BLOCK] = 0.0
+    agent.grid[0] = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
+    agent.looked[0] = looked.ravel()
+    agent.counts[0] = looked.reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
+    agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+           "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+           "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
+           "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
+                     "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
+                     "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
+    return agent
 
-    def make(until):
-        return planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True, face=True,
-                                     face_price=np.inf, face_until=until)
 
-    def sensed(until, known):
-        agent = make(until)
-        agent.grid[0] = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
-        agent.looked[0] = (ring < 1.1).astype(float).ravel()
-        agent.counts[0] = agent.looked[0].reshape(BLOCKS, BLOCK, BLOCKS, BLOCK).sum(axis=(1, 3)).ravel()
-        agent({"time": 0.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
-               "reading": [0.5], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
-               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "known": [known],
-               "truth": {"dock": np.array([[[-3.0, 0.0], [3.0, 0.0]]]),
-                         "tags": np.array([[[-3.4, 0.0], [3.4, 0.0]]]),
-                         "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}})
-        return float(agent.sensed[0, 17])
-
-    assert sensed(2, [True, False]) == 1.0
-    assert sensed(2, [True, True]) == 0.0
-    assert sensed(None, [True, True]) == 1.0
+def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
+    # Experiments 151 to 157: knowing every plate, the teacher facing the walls walked on to the viewpoints for hours.
+    # In the ring only viewpoints are frontier. With --face-until 2 it senses one knowing 1 plate and none knowing 2;
+    # without it, one knowing 2 as well.
+    assert ring_reflex([True, False], face_until=2).sensed[0, 17] == 1.0
+    assert ring_reflex([True, True], face_until=2).sensed[0, 17] == 0.0
+    assert ring_reflex([True, True]).sensed[0, 17] == 1.0
     with pytest.raises(ValueError, match="face-until"):
-        planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, face_until=2)
+        ring_reflex([], face=False, face_price=0.0, face_until=2)
     with pytest.raises(ValueError, match="face-until"):
-        make(0)
+        ring_reflex([], face_until=0)
+
+
+def test_face_way_keeps_the_viewpoints_only_while_the_battery_spares_the_walk_on_to_a_known_plate():
+    # Experiment 178: woken on a dark plate, the teacher facing the walls walked from viewpoint to viewpoint until its
+    # battery ran out. In the ring, the plate behind known, the battery spares the walk (under 4 m) with --face-way 0
+    # and never with 1, and no floor frontier is left; knowing no plate, it has none to walk on to. At a price of 0
+    # its own cell, a viewpoint of the wall beside it, wins over a block not looked at behind it, the one it makes for
+    # once gated.
+    from spider.fast_reflex import BLOCK, CELL, EXTENT, GRID, WALK
+    c = GRID // 2
+    block = ((c - 6) // BLOCK * BLOCK, c // BLOCK * BLOCK)
+    assert 0.7 * ring_reflex([], face_way=0.0).flags[26] > WALK * 4
+    assert ring_reflex([True, False], face_way=0.0).sensed[0, 17] == 1.0
+    assert ring_reflex([True, False], face_way=1.0).sensed[0, 17] == 0.0
+    assert ring_reflex([False, False], face_way=1.0).sensed[0, 17] == 1.0
+    assert np.hypot(*ring_reflex([True, False], [block], face_price=0.0, face_way=0.0).goal[0]) > 1.0
+    goal = ring_reflex([True, False], [block], face_price=0.0, face_way=1.0).goal[0]
+    assert all(0 <= (goal + EXTENT) // CELL - block) and all((goal + EXTENT) // CELL - block < BLOCK)
+    with pytest.raises(ValueError, match="face-way"):
+        ring_reflex([], face=False, face_price=0.0, face_way=0.1)
+    with pytest.raises(ValueError, match="face-way"):
+        ring_reflex([], face_way=1.5)
 
 
 def test_occlude_depth_looks_past_the_wall_as_far_as_asked():

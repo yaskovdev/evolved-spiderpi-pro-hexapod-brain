@@ -319,6 +319,10 @@ def main():
                    help="with --frontier-face, the viewpoints are frontier only while fewer than this many plates are "
                         "known (the digest teacher's and the pupil's, recorded for its scores; planner2d evolve's; "
                         "experiment 178)")
+    p.add_argument("--face-way", type=float, default=None, metavar="BATTERY",
+                   help="with --frontier-face, a viewpoint is frontier only while the battery spares this over the "
+                        "walk to it and on to the nearest plate known (the digest teacher's and the pupil's, recorded "
+                        "for its scores; planner2d evolve's; experiment 180)")
     p.add_argument("--occlude", action="store_true", default=None,
                    help="the camera's look stops at what the map holds as an obstacle (the digest teacher's and the "
                         "pupil's, recorded for its scores; planner2d evolve's)")
