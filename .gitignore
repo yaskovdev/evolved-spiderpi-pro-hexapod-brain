@@ -1,7 +1,9 @@
-.venv/
+# .venv and runs with no slash: a worktree's are links to the main tree's (pc/same_bits.sh), and a committed link
+# deletes the main trees' own directories on checkout (22.12.2026: every run lost).
+.venv
 __pycache__/
 *.png
 spiderpi_pro.xml
-runs/
+runs
 robot/sessions/
 robot/models/
