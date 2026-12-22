@@ -14,7 +14,7 @@ claw camera as a range finder as the brain would get it (forage2d's camera walls
 place at measured distances from walls and things, and walking; robot/camera_ranges.py compares the rays with the
 truth on the Mac. With --tags, how far and how slantwise the claw camera reads a tag (forage2d's REACH and SLANT, wiki
 experiment 173): it films 4 s treading in place at measured distances and angles off a tag's face, and walking to it;
-robot/tag_reach.py reads the films on the Mac.
+robot/tag_reach.py reads the films on the Mac. robot/print_tag.py makes the tag's page to print (A4, 16 cm).
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the

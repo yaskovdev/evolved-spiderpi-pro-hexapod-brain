@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "robot"))
+import print_tag  # noqa: E402
 import tag_camera  # noqa: E402
 import tag_reach  # noqa: E402
 from spider.forage2d import CAMERA_X  # noqa: E402
@@ -55,3 +56,22 @@ def test_reads_a_sessions_films(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "   0°  1.00 (1.00)            -\n  75°            -  0.00 (0.00)\n" in out
     assert "scale 1: 0° 1 m, 75° none" in out and "0-1 s     2  1.00  1.00   1.47" in out
+
+
+def test_the_printed_page_reads_as_its_tag_at_its_size():
+    """robot/print_tag.py's page with its rectangles filled at 2 px a mm: the detector reads the tag's id (a page drawn
+    upside down reads none), the black square is 160 mm across, its centre 110 mm above the page's bottom edge, and
+    the cross-reference table points at each object."""
+    data, k = print_tag.pdf(5, 160), 2
+    page = np.full((297 * k, 210 * k), 255, np.uint8)
+    for line in data.split(b"stream\n")[1].split(b"endstream")[0].decode().splitlines():
+        if line.endswith(" re"):
+            x, y, w, h = (float(v) / print_tag.PT * k for v in line.split()[:4])
+            page[round(297 * k - y - h):round(297 * k - y), round(x):round(x + w)] = 0
+    _, detect = tag_camera.detector()
+    assert [i for i, _ in detect(page)] == [5]
+    rows, cols = np.where(page == 0)
+    assert (cols.max() + 1 - cols.min()) / k == 160 and (rows.max() + 1 - rows.min()) / k == 160
+    assert 297 - (rows.min() + rows.max() + 1) / 2 / k == 110
+    table = data.split(b"xref\n")[1].split(b"trailer")[0].split(b"\n")[2:7]
+    assert all(data[int(e[:10]):].startswith(b"%d 0 obj" % i) for i, e in enumerate(table, 1))
