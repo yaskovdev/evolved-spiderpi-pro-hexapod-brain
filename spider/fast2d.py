@@ -94,6 +94,58 @@ def sonar(pos, heading, half, centres, radii, spread):
     return best
 
 
+@njit(**JIT)
+def field_at(field, s, x, y, extent, cell):
+    """forage2d.CameraErrors.at for one point (x, y) of seed s's field, step for step."""
+    u0, u1 = (x + extent) / cell, (y + extent) / cell
+    top = field.shape[1] - 2
+    i0, i1 = min(max(int(math.floor(u0)), 0), top), min(max(int(math.floor(u1)), 0), top)
+    f0, f1 = min(max(u0 - i0, 0.0), 1.0), min(max(u1 - i1, 0.0), 1.0)
+    w0, w1, w2, w3 = (1 - f0) * (1 - f1), f0 * (1 - f1), (1 - f0) * f1, f0 * f1
+    v = (w0 * field[s, i0, i1] + w1 * field[s, i0 + 1, i1] + w2 * field[s, i0, i1 + 1]
+         + w3 * field[s, i0 + 1, i1 + 1])
+    return v / math.sqrt(w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3)
+
+
+@njit(**PARALLEL)
+def walls(pos, heading, half, centres, radii, angles, z, noise, reach, cos, sin, error, miss, extent, cell, bias,
+          place, frame, sure, miss_below):
+    """forage2d.wall_ranges before its clip, all rays in one loop: each ray (angles off the heading) as sonar's
+    with no spread, off by noise of it, with z (rays x n) the normal numbers drawn for it; given CameraErrors' fields
+    error and miss (else empty), as CameraErrors.read at the hit, whose cos and sin (rays x n) are numpy's."""
+    n, m, rays = len(pos), centres.shape[1], len(angles)
+    out = np.empty((n, rays))
+    for i in prange(n):
+        for q in range(rays):
+            h = heading[i] + angles[q]
+            ox = pos[i, 0] + SONAR_X * math.cos(h)
+            oy = pos[i, 1] + SONAR_X * math.sin(h)
+            origin = (ox, oy)
+            d = (math.cos(h), math.sin(h))
+            best = SONAR_MAX
+            for axis in range(2):
+                t = (np.sign(d[axis]) * half[i] - origin[axis]) / d[axis]
+                best = min(best, t if t > 0 else SONAR_MAX)
+            for k in range(m):
+                px, py = ox - centres[i, k, 0], oy - centres[i, k, 1]
+                b = d[0] * px + d[1] * py
+                r = radii[i, k]
+                disc = b * b - ((px * px + py * py) - r * r)
+                t = -b - math.sqrt(max(disc, 0.0))
+                if disc > 0 and t > 0 and r > 0:
+                    best = min(best, t)
+            if error.shape[0] == 0:
+                out[i, q] = best * (1 + noise * z[q, i]) if best < reach else reach
+                continue
+            along = min(best, reach)
+            hx, hy = pos[i, 0] + along * cos[q, i], pos[i, 1] + along * sin[q, i]
+            s = i % error.shape[0]
+            off = bias + place * field_at(error, s, hx, hy, extent, cell) + frame * z[q, i]
+            missed = best >= sure and field_at(miss, s, hx, hy, extent, cell) < miss_below
+            out[i, q] = best * (1 + off) if best < reach and not missed else reach
+    return out
+
+
 @njit(**PARALLEL)
 def camera(pos, heading, centres, radii, tags, normals, gone, chance, camera_x, field, reach, slant, miss):
     """forage2d.camera with chance (n x tags) the uniform numbers it draws for missed sightings."""

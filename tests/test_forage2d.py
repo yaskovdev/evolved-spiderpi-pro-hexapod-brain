@@ -122,3 +122,38 @@ def test_a_record_takes_about_its_own_size_in_memory():
         tracemalloc.stop()
     size = sum(v.nbytes for v in track.values())
     assert peak < 1.3 * size, (peak, size)
+
+
+def test_wall_ranges_in_one_kernel_match_the_rays_one_by_one():
+    # The camera's rays were once a numba sonar call each, with numpy's noise between: the kernel doing all of them
+    # must give the same bits and draw the same random numbers.
+    from types import SimpleNamespace
+
+    from spider import fast2d
+    n, m = 64, 400
+    rng = np.random.default_rng(5)
+    radii = rng.uniform(0.02, 0.3, (n, m)) * (rng.random((n, m)) < 0.9)
+    discs = SimpleNamespace(pos=rng.uniform(-4.5, 4.5, (n, 2)), heading=rng.uniform(-np.pi, np.pi, n),
+                            half=np.full(n, 5.0), centres=rng.uniform(-5, 5, (n, m, 2)), radii=radii)
+
+    def ray_by_ray(rng, near, measured):
+        out = np.empty((n, forage2d.WALL_RAYS))
+        for k, a in enumerate(np.linspace(-forage2d.FIELD, forage2d.FIELD, forage2d.WALL_RAYS)):
+            best = fast2d.sonar(discs.pos, discs.heading + a, discs.half, discs.centres, discs.radii, np.zeros(n))
+            if measured is None:
+                out[:, k] = np.where(best < forage2d.WALL_REACH,
+                                     best * (1 + forage2d.WALL_NOISE * rng.normal(size=n)), forage2d.WALL_REACH)
+            else:
+                hit = discs.pos + np.minimum(best, forage2d.WALL_REACH)[:, None] * np.stack(
+                    [np.cos(discs.heading + a), np.sin(discs.heading + a)], 1)
+                out[:, k] = measured.read(best, hit, rng)
+        out = np.clip(out, 0.02, forage2d.WALL_REACH)
+        return np.maximum(out, forage2d.WALL_NEAR) if near else out
+
+    for measured in (None, forage2d.CameraErrors(list(range(8)), discs.half)):
+        for near in (False, True):
+            fused, single = np.random.default_rng(1), np.random.default_rng(1)
+            got = forage2d.wall_ranges(discs, fused, near, measured)
+            assert np.array_equal(got, ray_by_ray(single, near, measured))
+            assert fused.random() == single.random()
+            assert (got < forage2d.WALL_REACH).mean() > 0.3

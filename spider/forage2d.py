@@ -364,6 +364,7 @@ def from_wanderer(brain, hidden, inputs=INPUTS):
 # the real camera can tell them, e.g. by where the floor meets the wall): WALL_RAYS rays across its FIELD, each the
 # distance to the nearest wall or obstacle up to WALL_REACH (m; beyond: WALL_REACH, nothing), off by WALL_NOISE of it.
 WALL_RAYS = 7
+WALL_ANGLES = np.linspace(-FIELD, FIELD, WALL_RAYS)
 WALL_REACH = TAG_REACH
 WALL_NOISE = 0.05
 # The real camera cannot see the floor near the robot (robot session of 2026-12-13, the arm at 550:91:450 standing):
@@ -433,11 +434,25 @@ def wall_ranges(discs, rng, near=False, measured=None):
     measured errors (see MEASURED_BIAS), else by WALL_NOISE."""
     n = len(discs.pos)
     heading = np.asarray(discs.heading, float)
+    if world2d.fast2d is not None:
+        # The normal numbers ray by ray as the loop below draws them (a Generator's draws do not depend on the batch).
+        z = rng.normal(size=(WALL_RAYS, n))
+        if measured is None:
+            cos = sin = np.zeros((0, 0))
+            error = miss = np.zeros((0, 0, 0))
+            extent = miss_below = 0.0
+        else:
+            cos = np.array([np.cos(heading + a) for a in WALL_ANGLES])
+            sin = np.array([np.sin(heading + a) for a in WALL_ANGLES])
+            error, miss, extent, miss_below = measured.error, measured.miss, measured.extent, measured.miss_below
+        out = world2d.fast2d.walls(discs.pos, heading, discs.half, discs.centres, discs.radii, WALL_ANGLES, z,
+                                   WALL_NOISE, WALL_REACH, cos, sin, error, miss, extent, MEASURED_CELL, MEASURED_BIAS,
+                                   MEASURED_PLACE, MEASURED_FRAME, MEASURED_SURE, miss_below)
+        out = np.clip(out, 0.02, WALL_REACH)
+        return np.maximum(out, WALL_NEAR) if near else out
     out = np.empty((n, WALL_RAYS))
-    for k, a in enumerate(np.linspace(-FIELD, FIELD, WALL_RAYS)):
-        best = world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n)) \
-            if world2d.fast2d is None else world2d.fast2d.sonar(discs.pos, heading + a, discs.half, discs.centres,
-                                                                discs.radii, np.zeros(n))
+    for k, a in enumerate(WALL_ANGLES):
+        best = world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n))
         if measured is None:
             out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
         else:
