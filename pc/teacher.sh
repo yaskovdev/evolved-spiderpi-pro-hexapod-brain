@@ -4,7 +4,8 @@
 #   deaths: spider.deaths of each ARM:FLAT over LEN s (default 21600) to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
 #           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), the name then ends in -TAGS. With ARENA (as 133)
-#           only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -aARENA.
+#           only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -aARENA: alone it draws
+#           other noise than in score's batch (planner2d.score_batch), so its rows are not the full run's; a film is.
 #   films:  the film (trace) of each ARM:FLAT:ARENA over FLEN s (default 1800) to runs/OUT, nominal;
 #           FILM_WORLD=robust films the robust world, the name then ends in -robust.
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
@@ -19,7 +20,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,15p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,16p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;

@@ -5,8 +5,9 @@
 # threads, default 2), once by the code in OLD and once by the code in NEW (directories: this repo, a git worktree or
 # a clone; .venv and runs get linked in from this repo where missing), waits for both, compares their deaths.tsv,
 # plates.tsv and death maps (npz) and prints how long each ran. Into OUT (default /tmp/same-bits: OUT/old, OUT/new and
-# their output OUT/old.txt, OUT/new.txt). Exits 1 if anything differs. Edit in a worktree, as the Mac's runs read this
-# tree: git worktree add /tmp/wt-x -b x; (edit, test there); pc/same_bits.sh . /tmp/wt-x
+# their output OUT/old.txt, OUT/new.txt). Exits 1 if anything differs (but a death map's flags may grow: the options
+# added since, off). Edit in a worktree, as the Mac's runs read this tree: git worktree add /tmp/wt-x -b x; (edit, test
+# there); pc/same_bits.sh . /tmp/wt-x
 # Usage: [OUT=..] [THREADS=..] [P=..] pc/same_bits.sh OLD NEW [ARM:FLAT [SECONDS]]
 set -e
 [[ $# -ge 2 && -d $1 && -d $2 ]] || { sed -n 2,10p "$0" >&2; exit 1; }
@@ -37,14 +38,32 @@ same=1
 for f in deaths.tsv plates.tsv; do
   cmp -s "$OUT/old/$f" "$OUT/new/$f" && echo "$f the same" || { echo "$f DIFFERS"; same=0; }
 done
-maps=0
-for f in "$OUT"/old/*.npz; do
-  [[ -e $f ]] || continue
-  maps=$((maps + 1))
-  cmp -s "$f" "$OUT/new/${f##*/}" || { echo "${f##*/} DIFFERS"; same=0; }
-done
-[[ $(find "$OUT/new" -name '*.npz' | wc -l) -eq $maps ]] || { echo "the death maps' count differs"; same=0; }
-echo "death maps: $maps"
+# The death maps array by array, bit for bit; but flags may grow: an option added since appends its own, off.
+.venv/bin/python - "$OUT/old" "$OUT/new" <<'PY' || same=0
+import pathlib, sys
+import numpy as np
+old, new = map(pathlib.Path, sys.argv[1:3])
+names = sorted(p.name for p in old.glob("*.npz"))
+if names != sorted(p.name for p in new.glob("*.npz")):
+    sys.exit(print(f"the death maps differ: {len(names)} old, {len(list(new.glob('*.npz')))} new") or 1)
+bad, grown = 0, set()
+for name in names:
+    a, b = np.load(old / name), np.load(new / name)
+    for k in sorted(set(a.files) | set(b.files)):
+        if k not in a.files or k not in b.files:
+            print(f"{name}: {k} only in the {'new' if k in b.files else 'old'} one")
+            bad = 1
+            continue
+        x, y = a[k], b[k]
+        if k == "flags" and x.ndim == y.ndim == 1 and x.dtype == y.dtype and len(y) > len(x) \
+                and x.tobytes() == y[:len(x)].tobytes():
+            grown.add((len(x), len(y)))
+        elif x.shape != y.shape or x.dtype != y.dtype or x.tobytes() != y.tobytes():
+            print(f"{name}: {k} DIFFERS")
+            bad = 1
+print(f"death maps: {len(names)}" + "".join(f"; flags grew from {m} to {n}, the old the same" for m, n in sorted(grown)))
+sys.exit(bad)
+PY
 pueue status --json | python3 -c '
 import json, os, sys
 tasks = json.load(sys.stdin)["tasks"]
