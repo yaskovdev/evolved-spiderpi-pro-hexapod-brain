@@ -23,11 +23,13 @@ It writes OUT/deaths.tsv, a row an arena and world (those that live too, with sc
 --each, and in every row its whole life's meals, metres walked (lifelong), LIFE_STATS and STORE);
 OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory first knew
 it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's tag looked
-(floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while so held and
-not yet known (missed, s); map_diag's PNG of each death's way from its last wake (its map's cells when it died, the
-plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as OUT/WORLD-SEED.npz (grid, looked,
-counts, pos, heading, flags, time; and the truth: the posts' centres and radii, the plates' docks and gone), to look
-into offline:
+(floor_at, s; inf: never; its frontier no longer leads there, issue 53), how long the plate was lit while so held and
+not yet known (missed, s), and how long before its memory knew it, its death or the end it stood, awake and the plate
+lit, where a turn would have brought the tag into the camera's sight (placed, s; placed_at, the first time, s), and how
+long the tag was in its sight (faced, s; experiment 189); map_diag's PNG of each death's way from its last wake (its
+map's cells when it died, the plates as at its death) as OUT/WORLD-SEED.png; and a fast_reflex brain's map then as
+OUT/WORLD-SEED.npz (grid, looked, counts, pos, heading, flags, time; and the truth: the posts' centres and radii, the
+plates' docks and gone), to look into offline:
 
     SPIDER_FLAT=worlds/train/5.json python -m spider.deaths runs/exp105/5 runs/exp93-memory/champion.npz --teach
         --episodes 16 --first 0 --reserve 0.5 --apart --gap 1 --sleep --real --seconds 1800 ...
@@ -64,7 +66,7 @@ at_death = {}
 # tag looked (the blocks plate_sight.OUT out, so that its frontier no longer leads there; issue 53), and "missed", the
 # s the plate was lit while so held and its memory did not yet know it.
 known_at = {}
-PLATE_COLUMNS = ("world", "seed", "plate", "way", "known_at", "floor_at", "missed")
+PLATE_COLUMNS = ("world", "seed", "plate", "way", "known_at", "floor_at", "missed", "placed", "placed_at", "faced")
 
 
 class Mourner(map_diag.Spy):
@@ -248,6 +250,54 @@ def sight(t, tags, normals, centres, radii, wake, end):
     return ok.any(axis=1).sum() * world2d.DECIDE, plates, (t["seen"][s] > 0).sum() * world2d.DECIDE
 
 
+def clear(eye, v, centres, radii):
+    """Whether each line of sight from eye along v (to its tag) passes no post (as forage2d.camera)."""
+    free = np.ones(len(eye), bool)
+    for at in range(0, len(eye), 1024):
+        e, w = eye[at:at + 1024], v[at:at + 1024]
+        tt = np.clip(np.einsum("mpk,mk->mp", centres[None] - e[:, None], w) / np.maximum((w * w).sum(1), 1e-9)[:, None],
+                     0, 1)
+        free[at:at + 1024] = ~(np.linalg.norm(e[:, None] + tt[..., None] * w[:, None] - centres, axis=2)
+                               < radii).any(axis=1)
+    return free
+
+
+def placed(t, tags, normals, centres, radii, until):
+    """Each plate's tag as the robot passed it by (experiment 189), at its decisions awake with the plate lit, from the
+    start to until (s, a plate each: when its memory first knew the plate, its death or the end): the seconds its
+    camera, turned to the tag where the robot stood, would have had the tag within REACH and SLANT off its face and not
+    behind a post (sight's test without the field), the first such decision (s; inf: never), and the seconds the tag
+    was in the camera's sight as the robot was heading (sight's test as it is). A tag never read yet placed was a turn
+    away."""
+    every = round(world2d.DECIDE / forage2d.DT)
+    s = np.arange(0, len(t["pos"]), every)
+    time, pos, h = s * forage2d.DT, t["pos"][s], t["heading"][s]
+    can = (t["gone"][s] <= 0) & ~t["asleep"][s].astype(bool)[:, None] & (time[:, None] < until[None])
+    toward = tags[None] - pos[:, None]
+    toward /= np.maximum(np.linalg.norm(toward, axis=2), 1e-9)[..., None]
+    head = np.stack([np.cos(h), np.sin(h)], -1)
+    real = radii > 0
+    out = np.zeros((3, len(tags)))
+    for f, (tag, normal) in enumerate(zip(tags, normals)):
+        # Only a post within REACH and its radius of the tag can stand on a line of sight to it.
+        near = real & (np.linalg.norm(centres - tag, axis=1) < forage2d.REACH + radii)
+        counted = []
+        for eye in (pos + forage2d.CAMERA_X * toward[:, f], pos + forage2d.CAMERA_X * head):
+            v = tag - eye
+            distance = np.linalg.norm(v, axis=1)
+            ok = can[:, f] & (distance < forage2d.REACH) & (-v @ normal / np.maximum(distance, 1e-9)
+                                                             > math.cos(forage2d.SLANT))
+            if len(counted):
+                bearing = (np.arctan2(v[:, 1], v[:, 0]) - h + math.pi) % (2 * math.pi) - math.pi
+                ok &= np.abs(bearing) < forage2d.FIELD
+            i = np.flatnonzero(ok)
+            ok[i] = clear(eye[i], v[i], centres[near], radii[near])
+            counted.append(ok)
+        out[:, f] = (counted[0].sum() * world2d.DECIDE, time[counted[0]][0] if counted[0].any() else np.inf,
+                     counted[1].sum() * world2d.DECIDE)
+    return out
+
+
 def lifelong(t):
     """An arena's meals and metres walked over its whole life, to its death or the end (forage2d's light track of
     it): with LIFE_STATS, where a brain gathers less energy than another and neither dies (experiment 170's flat 7)."""
@@ -331,12 +381,17 @@ def deaths(args, out):
                        **{key: float(np.ravel(stats[key])[k]) for key in LIFE_STATS + STORE if key in stats}}
                 times = known_at.get("times")
                 floor, missed = known_at.get("floor"), known_at.get("missed")
+                slots = np.minimum(np.arange(len(docks)), fast_reflex.TAG_LIMIT - 1)
+                knew = np.full(len(docks), np.inf) if times is None else times[k, slots]
+                alive = t["battery"] > 0
+                until = np.minimum(knew, (len(alive) if alive.all() else int(np.argmin(alive))) * forage2d.DT)
+                passed = placed(t, np.asarray(truth["tags"])[k], np.asarray(truth["normals"])[k], centres, radii,
+                                until)
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):
-                    slot = min(p, fast_reflex.TAG_LIMIT - 1)
-                    plate_rows.append({"world": world, "seed": seed, "plate": p, "way": way,
-                                       "known_at": np.inf if times is None else times[k, slot],
+                    plate_rows.append({"world": world, "seed": seed, "plate": p, "way": way, "known_at": knew[p],
                                        "floor_at": np.inf if floor is None else floor[k, p],
-                                       "missed": np.nan if missed is None else missed[k, p]})
+                                       "missed": np.nan if missed is None else missed[k, p],
+                                       **dict(zip(("placed", "placed_at", "faced"), passed[:, p]))})
                 got = death(t, docks, pad, half, centres, radii, args.life)
                 if got is not None:
                     more, wake, end = got

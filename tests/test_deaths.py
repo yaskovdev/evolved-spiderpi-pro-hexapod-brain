@@ -127,6 +127,28 @@ def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind
     assert plates == "0" and abs(looked - 2 * world2d.DECIDE) < 1e-9
 
 
+def test_placed_counts_where_a_turn_would_bring_a_lit_tag_into_the_camera_s_sight():
+    from spider import forage2d, world2d
+    every = round(world2d.DECIDE / forage2d.DT)
+    n = 6 * every
+    # It stands at the origin facing +x; asleep from its sixth decision.
+    t = {"pos": np.zeros((n, 2)), "heading": np.zeros(n), "gone": np.zeros((n, 5)), "asleep": np.zeros(n, bool)}
+    t["asleep"][5 * every:] = True
+    # Tag 0 beside it, facing it: a turn away; 1 ahead, facing it; 2 beside it behind a post; 3 behind it, its face
+    # turned 70 degrees away; 4 beside it out of reach.
+    tags = np.array([[0.0, 1.5], [1.5, 0.0], [0.0, -1.5], [-1.5, 0.0], [0.0, 2.5]])
+    a = np.radians(70.0)
+    normals = np.array([[0.0, -1.0], [-1.0, 0.0], [0.0, 1.0], [np.cos(a), np.sin(a)], [0.0, -1.0]])
+    posts, radii = np.array([[0.0, -0.8], [5.0, 5.0]]), np.array([0.1, 0.0])
+    # Tag 0 dark at its first two decisions and its fifth; tag 1 known from 3 s.
+    t["gone"][:2 * every, 0] = t["gone"][4 * every:5 * every, 0] = 100.0
+    until = np.array([np.inf, 3.0, np.inf, np.inf, np.inf]) * world2d.DECIDE
+    placed, placed_at, faced = deaths.placed(t, tags, normals, posts, radii, until)
+    assert placed.tolist() == [2 * world2d.DECIDE, 3 * world2d.DECIDE, 0, 0, 0]
+    assert placed_at.tolist() == [2 * world2d.DECIDE, 0, np.inf, np.inf, np.inf]
+    assert faced.tolist() == [0, 3 * world2d.DECIDE, 0, 0, 0]
+
+
 class _Brain:
     """A brain whose memory learns plate 3 for robot 1 at its decision at 2 s."""
 
@@ -200,6 +222,7 @@ def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
                                                 "left_life"))
     plates = list(csv.DictReader((tmp_path / "plates.tsv").open(), delimiter="\t"))
     assert {(row["world"], row["seed"]) for row in plates} == {(row["world"], row["seed"]) for row in rows}
+    assert all(float(row["placed"]) >= 0 and float(row["faced"]) >= 0 and row["placed_at"] for row in plates)
 
 
 def test_compare_pairs_each_run_s_deaths_with_the_first_run_s_in_the_same_arenas(tmp_path):
