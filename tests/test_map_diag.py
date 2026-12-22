@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from spider import fast_reflex, map_diag
+from spider import blind_why, fast_reflex, forage2d, map_diag
 
 
 def test_how_far_past_the_outline_a_point_lies():
@@ -37,3 +37,19 @@ def test_what_lies_past_the_outline_is_counted_in_the_outer_wall_near_it_and_bey
     in_wall, near, beyond = map_diag.past_bands([-0.1, 0.1, 0.16, 0.3, 0.5, 0.7], [1, 2, 4, 8, 16, 32])
     assert (in_wall, near, beyond) == (6, 24, 32)
     assert map_diag.past_bands([0.1, 0.7]) == (1, 0, 1)
+
+
+def test_a_blind_cell_is_put_down_to_the_reading_of_the_ray_nearest_its_bearing():
+    # The robot at the origin facing along x; the cell about 1 m ahead of the camera's eye, on the middle ray.
+    cell = fast_reflex.cell(forage2d.CAMERA_X + 1.0, 0.0)[0]
+    middle = forage2d.WALL_RAYS // 2
+
+    def why(reading):
+        walls = np.full(forage2d.WALL_RAYS, forage2d.WALL_REACH)
+        walls[middle] = reading
+        return blind_why.kind(cell, (0.0, (0.0, 0.0, 0.0), walls))[0]
+
+    assert why(forage2d.WALL_NEAR[middle]) == "bound (near limit)"
+    assert why(forage2d.WALL_REACH) == "none read"
+    assert why(1.5) == "wall read: margin band before it"
+    assert why(0.8) == "wall read: past it"
