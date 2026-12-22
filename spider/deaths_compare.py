@@ -1,10 +1,11 @@
 """Compares runs of spider.deaths (experiment 159): for each world, each run's deaths by class over the flats that every
 run has, and, against the first run, the arenas where a run dies and the first lives, and those where the first dies and
-it lives, by class; then each run's mean energy score (the fitness column) and its difference from the first run's,
-paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164); then, over
-the arenas where a run and the first both live, how much of that difference they hold and where it went: the
-differences in the whole-life columns both runs have (meals, metres walked, energy taken and spent, the chargers' store
-left, time asleep, floor seen, touching and blows; experiment 170's flat 7); in runs whose rows have spider.deaths'
+it lives, by class, and the deaths cut off from what the robot had not looked at (cut; issue 58); then each run's mean
+energy score (the fitness column) and its difference from the first run's, paired by arena (flat, world and seed), with
+its standard error, in each world and in both (experiment 164); then, over the arenas where a run and the first both
+live, how much of that difference they hold and where it went: the differences in the whole-life columns both runs have
+(meals, metres walked, energy taken and spent, the chargers' store left, time asleep, floor seen, touching and blows;
+experiment 170's flat 7); in runs whose rows have spider.deaths'
 STORE, also the energy with the chargers' store kept (issue 54) in both worlds. Each run is NAME=DIR with {f} in DIR for
 the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
 and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
@@ -123,6 +124,25 @@ def both_live(runs, done):
     return out
 
 
+def cut(runs, done):
+    """For each run and world: its deaths cut off from what it had not looked at (issue 58), by class: no frontier left
+    over the floor its map held free (deaths.tsv's frontier inf) while one over floor it did not hold free was
+    (frontier_loose finite), as when the band of cells looked at through a doorway but never held free sealed it
+    (experiment 181); None for a run whose deaths lack the columns (a brain without the frontier)."""
+    done, data = gather(runs, done)
+    out = {}
+    for name, _ in runs:
+        rows = [r for f in done for d in data[name][f] for r in d.values() if r["class"] != "lives"]
+        if not all(r.get("frontier") and r.get("frontier_loose") for r in rows):
+            out[name] = None
+            continue
+        for world in WORLDS:
+            out[name, world] = Counter(r["class"] for r in rows if r["world"] == world and r["frontier"] == "inf"
+                                       and r["frontier_loose"] != "inf")
+        out[name] = True
+    return out
+
+
 def line(counter):
     return f"{sum(counter.values()):3d} (" + ", ".join(f"{c} {counter[c]}" for c in CLASSES) + ")"
 
@@ -192,6 +212,12 @@ def main():
                   + (f" over {several} runs" if several > 1 else "")
                   + (f"; where {runs[0][0]} lives {line(against[name, world][0])}; lives where {runs[0][0]} dies "
                      f"{line(against[name, world][1])}" if i and against[name, world] else ""))
+    severed = cut(runs, done)
+    if any(severed[name] for name, _ in runs):
+        print("cut off (issue 58: no frontier over the floor held free, one over floor not held free):")
+        for name, _ in runs:
+            if severed[name]:
+                print(f"  {name:<{width}} " + "; ".join(f"{world} {line(severed[name, world])}" for world in WORLDS))
     scores = energy(runs, done)
     for world in WORLDS + ("both",):
         print(f"energy, {world}:")

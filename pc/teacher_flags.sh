@@ -15,7 +15,8 @@
 #   Un      hungry, it explores until it knows n plates (--teach-explore-until n, --dark-fed ... n; default 3)
 #   Xn      hungry, it explores only above 0.n (--teach-explore 0.n; default 0, the prefix's X0: at any battery)
 #   Cn[bm][r][wm]  --frontier-renew 60n 0.m (without b: 0.60); r: --frontier-reopen; wm: --frontier-renew-way 0.m
-# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, p, r, u, v, w are
+#   n       --look-near: a camera ray at its near limit looks no farther (experiment 181)
+# A letter matches anywhere in the arm, so a capital must not stand in it for anything else (b, n, p, r, u, v, w are
 # lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
@@ -52,6 +53,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 == *R* ]] && extra="$extra --frontier-fallback"
   [[ $1 =~ Z([0-9]+) ]] && extra="$extra --lit-explore 0.${BASH_REMATCH[1]}"
   [[ $1 == *Y* ]] && extra="$extra --frontier-border"
+  [[ $1 == *n* ]] && extra="$extra --look-near"
   if [[ $1 =~ C([0-9]+)(b([0-9]+))?(r?)(w([0-9]+))? ]]; then
     extra="$extra --frontier-renew $((BASH_REMATCH[1] * 60)) 0.${BASH_REMATCH[3]:-60}"
     if [[ -n ${BASH_REMATCH[4]} ]]; then extra="$extra --frontier-reopen"; fi

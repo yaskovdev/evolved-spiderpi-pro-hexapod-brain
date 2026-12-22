@@ -379,8 +379,9 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, 
     wall stayed frontier, reached over the floor the camera's readings too far had mapped behind it (experiment 141).
     With limits (m, one for each ray), a ray goes no farther than its own: with --camera-margin a ray that reads no wall
     looks only as far as the map takes the floor free along it (camera_ray), else the unlooked floor beyond would not
-    border the floor held free, and with --frontier-free no frontier could be reached (issue 57). Returns how many cells
-    it looked at for the first time."""
+    border the floor held free, and with --frontier-free no frontier could be reached (issue 57); with --look-near a ray
+    at the camera's near limit looks no farther than it (experiment 181). Returns how many cells it looked at for the
+    first time."""
     fresh = 0
     for ray in range(7):
         a = hd - FIELD + ray * (2 * FIELD / 6)
@@ -983,12 +984,18 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             ex, ey = px + CAMERA_X * cos_h, py + CAMERA_X * sin_h
             # flags[3]: --occlude; flags[18]: --occlude-depth, in steps of CELL / 2; flags[19]: --occlude-known;
             # flags[20]: --occlude-wall, in steps of CELL / 2. With flags[21] (--camera-margin) a camera ray that reads
-            # no wall looks only as far as camera_ray takes the floor free along it.
-            if flags[21] > 0 and walls.shape[1] == 7:
+            # no wall looks only as far as camera_ray takes the floor free along it. With flags[43] (--look-near) and
+            # the camera's near limit (flags[4]), a ray at that limit, which says only that something is that near or
+            # nearer and marks nothing in the map, looks no farther: it looked on through what stood there, which the
+            # map did not hold, out to TAG_REACH, and at a doorway the next room's floor, never held free, was
+            # looked at, so that with --frontier-free no frontier led there (experiment 181).
+            if (flags[21] > 0 or flags[43] == 1) and walls.shape[1] == 7:
                 limits = np.full(7, np.inf)
                 for ray in range(7):
-                    if walls[r, ray] >= forage2d.WALL_REACH - 0.01:
+                    if flags[21] > 0 and walls[r, ray] >= forage2d.WALL_REACH - 0.01:
                         limits[ray] = walls[r, ray] / (1 + flags[21] / 1000) - CELL
+                    elif flags[43] == 1 and flags[4] == 1 and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
+                        limits[ray] = walls[r, ray]
                 fresh = look(grid[r], looked[r], counts[r], ex, ey, hd, flags[3] == 1, flags[18], flags[19] == 1,
                              flags[20], limits)
             else:
@@ -1324,7 +1331,7 @@ class FastReflex:
                  through=0.0, camera_margin=0.0, stay=None, relight=0.0, afford=False, reserve=None,
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
-                 reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None):
+                 reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1365,12 +1372,14 @@ class FastReflex:
         thickness (see look; planner2d's --occlude-wall; experiment 142; 0: none). camera_margin: the camera's
         reading over 1 + this is as far as the map takes the floor free along its ray (see camera_ray; planner2d's
         --camera-margin; issue 57; 0: up to a cell short of the reading), and a ray that reads no wall looks only that
-        far (see look). stay: with tutor, the battery below which the teacher, lying on a plate, gets up for no plate
-        held lit FAR or farther (see teach; --teach-stay; experiment 143; None: never). relight: with the plates held
-        dark sensed (explore or dark_fed), the seconds of lying a metre walked to one is worth: the senses show the one
-        cheapest to eat from, the walk and the wait left on arrival, not the nearest (see step; planner2d's
-        --dark-relight; experiment 145; 0: the nearest). afford: with relight, of those plates the senses show the
-        nearest whose cost its battery lasts lying, the cheapest only if it lasts none (see step; planner2d's
+        far (see look). look_near: with the world's camera near limit (forage2d.wall_bound), a ray at that limit looks
+        no farther (see step; planner2d's --look-near; experiment 181). stay: with tutor, the battery below which the
+        teacher, lying on a plate, gets up for no plate held lit FAR or farther (see teach; --teach-stay; experiment
+        143; None: never). relight: with the plates held dark sensed (explore or dark_fed), the seconds of lying a
+        metre walked to one is worth: the senses show the one cheapest to eat from, the walk and the wait left on
+        arrival, not the nearest (see step; planner2d's --dark-relight; experiment 145; 0: the nearest). afford: with
+        relight, of those plates the senses show the nearest whose cost its battery lasts lying, the cheapest only if
+        it lasts none (see step; planner2d's
         --dark-afford; experiment 145). reserve: with dark_fed, the battery to spare (at least 0) over what the walk to
         the nearest plate held dark and the wait there for its relight take, below which the senses show the plates
         held dark (rather than below dark_fed's battery) and above which the teacher explores fed (rather than above
@@ -1558,7 +1567,7 @@ class FastReflex:
                                0 if lit_price is None else round(1000 * lit_price),
                                -1 if renew_way is None else round(1000 * renew_way),
                                -1 if face_until is None else round(face_until),
-                               -1 if face_way is None else round(1000 * face_way)],
+                               -1 if face_way is None else round(1000 * face_way), int(look_near)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

@@ -286,6 +286,28 @@ def test_both_live_says_how_much_of_the_energy_difference_the_arenas_both_live_i
     assert deaths_compare.both_live([first, ("c", ",".join([other[1]] * 2))], ["1"]) == {"c": None}
 
 
+def test_cut_counts_the_deaths_with_a_frontier_only_over_floor_the_map_did_not_hold_free(tmp_path):
+    # Issue 58: with --frontier-free a band of cells looked at but never held free sealed a doorway, and the robot died
+    # with no frontier left over the floor held free (frontier inf) while one over any floor was (frontier_loose).
+    from spider import deaths_compare
+
+    def run(name, rows, columns=("frontier", "frontier_loose")):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("\t".join(("world", "seed", "class") + columns) + "\n"
+                    + "".join("\t".join(map(str, row)) + "\n" for row in rows))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", [("robust", 0, "asleep", "inf", 2.5), ("robust", 1, "asleep", "inf", "inf"),
+                      ("robust", 2, "astray", 1.0, 1.0), ("nominal", 0, "astray", "inf", 0.7),
+                      ("nominal", 1, "lives", "inf", 3.0)])
+    old = run("b", [("robust", s, "lives") for s in range(3)] + [("nominal", s, "astray") for s in range(2)], ())
+    severed = deaths_compare.cut([first, old], ["1"])
+    assert severed["a", "robust"] == {"asleep": 1} and severed["a", "nominal"] == {"astray": 1}
+    assert severed["b"] is None
+
+
 def test_the_figure_draws_energy_against_the_first_run_only_when_there_is_another_run(tmp_path):
     import matplotlib
     matplotlib.use("Agg")
