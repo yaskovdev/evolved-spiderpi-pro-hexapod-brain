@@ -186,6 +186,33 @@ def test_numba_imported_before_spider_still_caches_apart():
     own, used = done.stdout.split()
     assert "numba-flat-" in own and used.startswith(own)
 
+
+def test_the_numba_cache_is_kept_while_only_modules_numba_cannot_read_change(tmp_path):
+    # The cache was keyed on every module, so a change to a tool (deaths, distil) compiled everything anew: 172 of a
+    # deaths run's 1360 s. numba reads only the modules that define its functions and those they import.
+    import spider
+    files = {"__init__.py": "",
+             "step.py": "from numba import njit\nfrom spider.walls import W\n\n\n@njit(cache=True)\ndef f(x):\n"
+                        "    from . import late\n    return x + W\n",
+             "walls.py": "import spider.floor\nW = 1\n",
+             "floor.py": "import spider\nF = spider.door.D\n",
+             "door.py": "from .shelf import S\nD = 2\n",
+             "shelf.py": "from spider import (\n    rug,\n)\nS = 3\n",
+             "rug.py": "",
+             "late.py": "",
+             "tool.py": "from spider import step\n"}
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    key = spider.numba_key(str(tmp_path))
+    (tmp_path / "tool.py").write_text("from spider import step, walls\n")
+    assert spider.numba_key(str(tmp_path)) == key
+    for name in set(files) - {"tool.py"}:
+        (tmp_path / name).write_text(files[name] + "# changed\n")
+        assert spider.numba_key(str(tmp_path)) != key, name
+        (tmp_path / name).write_text(files[name])
+    assert spider.numba_key(str(tmp_path)) == key
+
+
 def test_a_launch_records_no_numba_cache_dir(tmp_path):
     # launches.txt took spider's mark of its cache dir for a world setting. A command copied from it set the mark by
     # hand, so a run of another version fell back to numba's default cache, which every map size shares.
