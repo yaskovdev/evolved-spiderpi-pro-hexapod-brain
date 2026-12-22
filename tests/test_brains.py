@@ -1123,6 +1123,46 @@ def test_look_near_stops_a_ray_at_the_cameras_near_limit(margin):
     assert np.array_equal(looked(False, near=False)[0], looked(True, near=False)[0])
 
 
+def test_look_reach_keeps_the_look_and_the_walls_faced_within_it():
+    # Experiment 192: with the tags read within 1.5 m (SPIDER_TAG_REACH) the look still marked the floor looked at out
+    # to TAG_REACH, and a plate's tag between went unread with no frontier left by it. With look_reach the look goes no
+    # farther, nor do the walls it faces and its glances; at TAG_REACH it changes nothing.
+    from argparse import Namespace
+    from spider import planner2d
+    from spider.fast_reflex import CAMERA_X, CELL, EXTENT, GRID, LIMIT, face_walls, glance
+    from spider.forage2d import TAG_REACH, WALL_REACH
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+
+    def looked(look_reach):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=hidden, reach=True, free=True,
+                                      look_near=True, look_reach=look_reach)
+        agent({"time": 0.0, "pos": [np.zeros(2)], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.7], "seen": [False], "bearing": [0.0], "distance": [1.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42,
+               "walls": [np.full(7, WALL_REACH)], "walls_near": True})
+        k = np.flatnonzero(agent.looked[0])
+        return k, np.hypot(-EXTENT + (k // GRID + 0.5) * CELL - CAMERA_X, -EXTENT + (k % GRID + 0.5) * CELL)
+
+    k, d = looked(None)
+    assert d.max() > TAG_REACH - 2 * CELL
+    assert np.array_equal(looked(TAG_REACH)[0], k)
+    assert 1.5 - 2 * CELL < looked(1.5)[1].max() < 1.5 + CELL
+    with pytest.raises(ValueError, match="look-reach"):
+        looked(TAG_REACH + 0.5)
+    # The walls of a ring 1.1 m round the robot: faced and glanced at within TAG_REACH, not within 0.5 m.
+    x = (np.arange(GRID) + 0.5) * CELL - EXTENT
+    ring = np.maximum(np.abs(x)[:, None], np.abs(x)[None, :])
+    g = np.where(ring < 1.1, -1.0, np.where(ring < 1.3, LIMIT, 0.0)).ravel()
+    faced = {}
+    for reach in (np.inf, TAG_REACH, 0.5):
+        faced[reach] = np.zeros(GRID * GRID, np.uint8)
+        face_walls(g, faced[reach], CAMERA_X, 0.0, 0.0, reach)
+        assert (glance(g, np.zeros(GRID * GRID, np.uint8), 0.0, 0.0, 0.0, reach) < np.inf) == (reach > 1)
+    assert faced[np.inf].any() and np.array_equal(faced[np.inf], faced[TAG_REACH]) and not faced[0.5].any()
+
+
 def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     # Issue 50: the camera misses a lit tag now and then (forage2d.MISS, BLINK), and one decision on a plate, facing
     # it, with its tag out of sight held the plate dark for 15 minutes or more. With dark_after 4 it takes 4 such

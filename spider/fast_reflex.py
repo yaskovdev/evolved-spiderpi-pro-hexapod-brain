@@ -380,7 +380,8 @@ def look(g, looked, counts, ex, ey, hd, occlude, depth, known=False, through=0, 
     With limits (m, one for each ray), a ray goes no farther than its own: with --camera-margin a ray that reads no wall
     looks only as far as the map takes the floor free along it (camera_ray), else the unlooked floor beyond would not
     border the floor held free, and with --frontier-free no frontier could be reached (issue 57); with --look-near a ray
-    at the camera's near limit looks no farther than it (experiment 181). Returns how many cells it looked at for the
+    at the camera's near limit looks no farther than it (experiment 181); with --look-reach no ray looks farther than
+    the reach the brain takes the tags to be read within (experiment 194). Returns how many cells it looked at for the
     first time."""
     fresh = 0
     for ray in range(7):
@@ -433,18 +434,20 @@ def mark_faced(g, faced, i, j, side):
 
 
 @njit(cache=True)
-def face_walls(g, faced, ex, ey, hd):
+def face_walls(g, faced, ex, ey, hd, reach=np.inf):
     """The faced-wall frontier's look (--frontier-face): FACE_RAYS camera rays from (ex, ey) across the field round the
-    heading hd, over the map g, each to the first cell it holds as an obstacle within REACH, mark that cell's sides the
-    ray meets at most SLANT off their normals faced (see FACE_RAYS), and the same sides of its obstacle neighbours along
-    the wall, which the rays' gaps may skip (at REACH and SLANT they meet the wall 0.14 m apart). A ray from a camera
-    inside an obstacle marks nothing."""
+    heading hd, over the map g, each to the first cell it holds as an obstacle within forage2d.TAG_REACH (and short of
+    reach, --look-reach), mark that cell's sides the ray meets at most SLANT off their normals faced (see FACE_RAYS),
+    and the same sides of its obstacle neighbours along the wall, which the rays' gaps may skip (at TAG_REACH and SLANT
+    they meet the wall 0.14 m apart). A ray from a camera inside an obstacle marks nothing."""
     least = math.cos(SLANT)
     for ray in range(FACE_RAYS):
         a = hd - FIELD + ray * (2 * FIELD / (FACE_RAYS - 1))
         ca, sa = math.cos(a), math.sin(a)
         for q in range(CAMERA_STEPS):
             d = q * (CELL / 2)
+            if d >= reach:
+                break
             k, inside = cell(ex + d * ca, ey + d * sa)
             if not inside:
                 break
@@ -490,13 +493,14 @@ PAN_NEAR = 1.0
 
 
 @njit(cache=True)
-def glance(g, faced, px, py, hd):
+def glance(g, faced, px, py, hd, reach=np.inf):
     """The turn (rad, the least of all) after which the camera, from the robot at (px, py), faces a wall's side not
     faced (see FACE_RAYS): GLANCE_RAYS directions, each ray from the eye turned with the robot over the map g to the
-    first cell it holds as an obstacle within REACH, that cell with an obstacle next to it along the wall (a wall, not
-    a speck, as unfaced_wall's), the side the ray meets at most SLANT off its normal and the cell before it no
-    obstacle (mark_faced's rule). Such a side within FIELD/2 of the heading hd (the middle of the camera's field),
-    which face_walls has not marked faced, it gives up (marks faced), as a viewpoint's (see step). inf: none."""
+    first cell it holds as an obstacle within forage2d.TAG_REACH (and short of reach, --look-reach), that cell with an
+    obstacle next to it along the wall (a wall, not a speck, as unfaced_wall's), the side the ray meets at most SLANT
+    off its normal and the cell before it no obstacle (mark_faced's rule). Such a side within FIELD/2 of the heading hd
+    (the middle of the camera's field), which face_walls has not marked faced, it gives up (marks faced), as a
+    viewpoint's (see step). inf: none."""
     least = math.cos(SLANT)
     for q in range(GLANCE_RAYS):
         turn = ((q + 1) // 2) * (2 * math.pi / GLANCE_RAYS) * (1 if q % 2 == 1 else -1)
@@ -505,6 +509,8 @@ def glance(g, faced, px, py, hd):
         ex, ey = px + CAMERA_X * ca, py + CAMERA_X * sa
         for s in range(CAMERA_STEPS):
             d = s * (CELL / 2)
+            if d >= reach:
+                break
             k, inside = cell(ex + d * ca, ey + d * sa)
             if not inside:
                 break
@@ -837,6 +843,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     it faces and a tag's absence at a plate go by it, while bearing is off the body's heading."""
     n = len(pos)
     has_expected, has_battery = flags[0] == 1, flags[1] == 1
+    # flags[47] above 0 (--look-reach): the thousandths of a metre within which the brain takes the camera to read the
+    # tags; its look, the walls it faces and its glances go no farther (experiment 194). Else forage2d.TAG_REACH.
+    assumed = flags[47] / 1000.0 if flags[47] > 0 else np.inf
     blocks = (np.arange(BLOCKS) + 0.5) * BLOCK * CELL - EXTENT
     for r in prange(n):
         px, py, hd = pos[r, 0], pos[r, 1], heading[r]
@@ -1062,13 +1071,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # nearer and marks nothing in the map, looks no farther: it looked on through what stood there, which the
             # map did not hold, out to TAG_REACH, and at a doorway the next room's floor, never held free, was
             # looked at, so that with --frontier-free no frontier led there (experiment 181).
-            if (flags[21] > 0 or flags[43] == 1) and walls.shape[1] == 7:
-                limits = np.full(7, np.inf)
-                for ray in range(7):
+            if ((flags[21] > 0 or flags[43] == 1) and walls.shape[1] == 7) or assumed < np.inf:
+                limits = np.full(7, assumed)
+                for ray in range(7 if walls.shape[1] == 7 else 0):
                     if flags[21] > 0 and walls[r, ray] >= forage2d.WALL_REACH - 0.01:
-                        limits[ray] = walls[r, ray] / (1 + flags[21] / 1000) - CELL
+                        limits[ray] = min(assumed, walls[r, ray] / (1 + flags[21] / 1000) - CELL)
                     elif flags[43] == 1 and flags[4] == 1 and walls[r, ray] <= forage2d.WALL_NEAR[ray] + 1e-9:
-                        limits[ray] = walls[r, ray]
+                        limits[ray] = min(assumed, walls[r, ray])
                 fresh = look(grid[r], looked[r], counts[r], ex, ey, cam, flags[3] == 1, flags[18], flags[19] == 1,
                              flags[20], limits)
             else:
@@ -1096,7 +1105,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 price = flags[29] / 1000.0 if flags[29] >= 0 else np.inf
                 viewpoints = flags[28] == 1 and (flags[41] < 0 or count < flags[41])
                 if flags[28] == 1 or flags[45] >= 1:
-                    face_walls(grid[r], faced[r], ex, ey, cam)
+                    face_walls(grid[r], faced[r], ex, ey, cam, assumed)
                 # With flags[36] at least 0 (--frontier-renew): once no frontier can be reached while its memory
                 # knows fewer plates than its flat has (renew[r, 0]) and its battery is at least flags[37]
                 # thousandths, it forgets the floor it has looked at, at most once every flags[36] s, and looks at it
@@ -1196,7 +1205,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             # none left, the sweep ends. Lying, it does not get up to glance: it waits for its plate.
             if flags[45] >= 1 and count < flags[45] and not (with_sleep and asleep[r] > 0) \
                     and explored[r, 2] * 1000 >= flags[46]:
-                turn_to = glance(grid[r], faced[r], px, py, hd)
+                turn_to = glance(grid[r], faced[r], px, py, hd, assumed)
                 if turn_to < np.inf:
                     glancing = True
                     view[0], view[1] = -1, -1
@@ -1427,7 +1436,7 @@ class FastReflex:
                  lit_afford=None, dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None,
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
-                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None):
+                 wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1469,8 +1478,11 @@ class FastReflex:
         reading over 1 + this is as far as the map takes the floor free along its ray (see camera_ray; planner2d's
         --camera-margin; issue 57; 0: up to a cell short of the reading), and a ray that reads no wall looks only that
         far (see look). look_near: with the world's camera near limit (forage2d.wall_bound), a ray at that limit looks
-        no farther (see step; planner2d's --look-near; experiment 181). stay: with tutor, the battery below which the
-        teacher, lying on a plate, gets up for no plate held lit FAR or farther (see teach; --teach-stay; experiment
+        no farther (see step; planner2d's --look-near; experiment 181). look_reach: the metres (above 0, at most
+        forage2d.TAG_REACH) within which the brain takes the camera to read the tags: its look, the walls it faces and
+        its glances go no farther, as a tag farther off goes unread when the camera reads less far (SPIDER_TAG_REACH;
+        see step; planner2d's --look-reach; experiment 194; None: TAG_REACH). stay: with tutor, the battery below which
+        the teacher, lying on a plate, gets up for no plate held lit FAR or farther (see teach; --teach-stay; experiment
         143; None: never). relight: with the plates held dark sensed (explore or dark_fed), the seconds of lying a
         metre walked to one is worth: the senses show the one cheapest to eat from, the walk and the wait left on
         arrival, not the nearest (see step; planner2d's --dark-relight; experiment 145; 0: the nearest). afford: with
@@ -1578,6 +1590,9 @@ class FastReflex:
                              f"knows (--occlude-known), at least 0 and at most its depth, not {through}")
         if camera_margin < 0:
             raise ValueError(f"the camera's margin (--camera-margin) is at least 0, not {camera_margin}")
+        if look_reach is not None and not 0 < look_reach <= forage2d.TAG_REACH:
+            raise ValueError(f"the reach the brain takes the tags to be read within (--look-reach) is above 0 and at "
+                             f"most the look's own, {forage2d.TAG_REACH} m (forage2d.TAG_REACH), not {look_reach}")
         if relight < 0 or (relight > 0 and explore is None and dark_fed is None):
             raise ValueError(f"the plate held dark cheapest to eat from (--dark-relight) is shown by the senses that "
                              f"show the plates held dark (--dark-below, --dark-fed), at least 0, not {relight}")
@@ -1692,7 +1707,8 @@ class FastReflex:
                                -1 if face_until is None else round(face_until),
                                -1 if face_way is None else round(1000 * face_way), int(look_near),
                                0 if walk_gain is None else round(1000 * walk_gain),
-                               -1 if glance is None else round(glance), round(1000 * glance_every)],
+                               -1 if glance is None else round(glance), round(1000 * glance_every),
+                               -1 if look_reach is None else round(1000 * look_reach)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

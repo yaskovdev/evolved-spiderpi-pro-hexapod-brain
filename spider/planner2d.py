@@ -743,7 +743,8 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        face_until=getattr(args, "face_until", None),
                        face_way=getattr(args, "face_way", None), wait_far=getattr(args, "teach_wait_far", None),
                        glance=getattr(args, "glance", None),
-                       glance_every=float(getattr(args, "glance_every", 0.0) or 0.0), pan=getattr(args, "pan", None))
+                       glance_every=float(getattr(args, "glance_every", 0.0) or 0.0), pan=getattr(args, "pan", None),
+                       look_reach=getattr(args, "look_reach", None))
 
 
 def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=False, teach=False, cone=False,
@@ -754,7 +755,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
                 dark_idle=False, face=False, face_price=0.0, dark_hold=None, lasts=None, patience=None, early=None,
                 fallback=False, lit_explore=None, border=False, renew=None, reopen=False, lit_price=None,
                 renew_way=None, face_until=None, face_way=None, look_near=False, wait_far=None, walk_gain=None,
-                glance=None, glance_every=0.0, pan=None):
+                glance=None, glance_every=0.0, pan=None, look_reach=None):
     """A Reflex (of hidden units, if known; else read from the params' number); on the CPU the compiled one
     (spider/fast_reflex.py) when numba is installed. RULES params are the hand-written baseline's (experiment 8), which
     only the compiled one has. occlude: see Reflex.nearest_frontier. teach: the digest teacher (issue 42,
@@ -794,10 +795,12 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     camera's reading over 1 + this is as far as its map takes the floor free, and a ray that reads no wall looks only
     that far (fast_reflex.camera_ray, fast_reflex.look; issue 57; only the compiled one, like the camera's walls).
     look_near: with the world's camera near limit (--camera-near), a ray at that limit looks no farther
-    (fast_reflex.step; experiment 181; only the compiled one). stay: with teach, the battery below which the teacher,
-    lying on a plate, gets up for no plate held lit 4 m or farther (fast_reflex.teach; experiment 143; None: never).
-    relight: with dark or dark_fed (or, teaching, explore), the seconds of lying a metre walked is worth: of the
-    plates held dark its senses show the one cheapest to eat from,
+    (fast_reflex.step; experiment 181; only the compiled one). look_reach: the metres (at most forage2d.TAG_REACH)
+    within which the brain takes the camera to read the tags: its look, the walls it faces and its glances go no
+    farther (fast_reflex.step; experiment 194; None: TAG_REACH; only the compiled one). stay: with teach, the battery
+    below which the teacher, lying on a plate, gets up for no plate held lit 4 m or farther (fast_reflex.teach;
+    experiment 143; None: never). relight: with dark or dark_fed (or, teaching, explore), the seconds of lying a metre
+    walked is worth: of the plates held dark its senses show the one cheapest to eat from,
     the walk and the wait left on arrival, not the nearest (fast_reflex.step; experiment 145; 0: the nearest; only the
     compiled one). afford: with relight, the nearest of them whose cost its battery lasts lying, the cheapest only if
     it lasts none (fast_reflex.step; experiment 145; only the compiled one). reserve: with dark_fed, the battery to
@@ -851,7 +854,7 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     way = {"unknown": unknown, "turn": turn, "reach": reach, "free": free, "face": face, "face_price": face_price,
            "fallback": fallback, "border": border, "renew": renew, "reopen": reopen, "renew_way": renew_way,
            "face_until": face_until, "face_way": face_way, "look_near": look_near, "walk_gain": walk_gain,
-           "glance": glance, "glance_every": glance_every, "pan": pan}
+           "glance": glance, "glance_every": glance_every, "pan": pan, "look_reach": look_reach}
     if margin is not None:
         way["margin"] = margin
     if teach and dark is not None and dark != explore:
@@ -957,6 +960,9 @@ def make_reflex(model, params, copies, life, device="cpu", hidden=None, occlude=
     if look_near:
         raise NotImplementedError("the look stopped at the camera's near limit (--look-near) is only the compiled "
                                   "reflex's (spider/fast_reflex.py)")
+    if look_reach is not None:
+        raise NotImplementedError("the look kept within the tags' reach the brain takes (--look-reach) is only the "
+                                  "compiled reflex's (spider/fast_reflex.py)")
     return Reflex(model, params, copies, life, device, hidden, occlude)
 
 
@@ -1131,7 +1137,8 @@ def evolve(args):
                              ("lit_explore", None), ("frontier_border", False), ("frontier_renew", None),
                              ("frontier_reopen", False), ("lit_afford_price", None), ("frontier_renew_way", None),
                              ("face_until", None), ("face_way", None), ("look_near", False),
-                             ("walk_gain", None), ("glance", None), ("glance_every", 0.0), ("pan", None)):
+                             ("walk_gain", None), ("glance", None), ("glance_every", 0.0), ("pan", None),
+                             ("look_reach", None)):
             setattr(args, key, saved.get(key, default))
         if args.budget is not None:
             rows = (out / "price.csv").read_text().split()[1:]
@@ -1274,7 +1281,7 @@ def settings(brain, args):
                          ("frontier_renew", None), ("frontier_reopen", False), ("lit_afford_price", None),
                          ("frontier_renew_way", None), ("face_until", None), ("face_way", None),
                          ("look_near", False), ("walk_gain", None), ("glance", None), ("glance_every", None),
-                         ("pan", None)):
+                         ("pan", None), ("look_reach", None)):
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
     if saved and saved.get("extent", 2.8) != EXTENT:
@@ -1649,6 +1656,10 @@ def main():
                         "unless the map holds it, out to the tags' reach, and the next room's floor looked at through "
                         "a doorway's jamb, never held free, leads no frontier there with --frontier-free "
                         "(experiment 181)")
+    e.add_argument("--look-reach", type=float, default=None, metavar="METRES",
+                   help="reflex: the reach within which the brain takes the camera to read the tags: its look, the "
+                        "walls it faces and its glances go no farther, as a tag farther off goes unread when the "
+                        "camera reads less far (SPIDER_TAG_REACH; experiment 194; default: forage2d.TAG_REACH)")
     e.add_argument("--sonar-cone", action="store_true",
                    help="reflex (and oracle-sonar-map): its map takes the sonar's echo across the sonar's cone, not "
                         "only on its centre line, which closed doorways (fast_reflex.cone, issue 48)")
@@ -2055,6 +2066,9 @@ def main():
         s.add_argument("--look-near", action="store_true", default=None,
                        help="reflex, with --camera-near: a camera ray at its near limit looks no farther (evolve's "
                             "--look-near; default: the run's; experiment 181)")
+        s.add_argument("--look-reach", type=float, default=None, metavar="METRES",
+                       help="reflex: its look, the walls it faces and its glances go no farther than this (evolve's "
+                            "--look-reach; default: the run's; experiment 194)")
         s.add_argument("--dark-below", type=float, default=None,
                        help="reflex: hungry below this battery, its senses show the plates its memory holds dark "
                             "(evolve's --dark-below; default: the run's)")
