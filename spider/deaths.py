@@ -20,7 +20,7 @@ its map still held a frontier there (frontier_left): a robot that lies down with
 lying it looks at nothing new (experiment 159's films).
 
 It writes OUT/deaths.tsv, a row an arena and world (those that live too, with score's fitness to check against its
---each, and in every row its whole life's meals, metres walked and seconds asleep and touching: lifelong);
+--each, and in every row its whole life's meals, metres walked (lifelong) and LIFE_STATS);
 OUT/plates.tsv, a row a plate, arena and world: the plate's true way from the start, when the robot's memory first knew
 it (s; inf: never; what it explores, experiment 147), when its map first held the floor before the plate's tag looked
 (floor_at, s; inf: never; its frontier no longer leads there, issue 53) and how long the plate was lit while so held and
@@ -44,11 +44,16 @@ from spider import fast_reflex, forage2d, map_diag, oracle, planner2d, plate_sig
 STUCK_SPAN = 300.0
 STUCK_SHARE = 0.25
 CLASSES = ("asleep", "out of reach", "stuck", "astray")
+# What score's stats (forage2d.run's, as in its --each tables) tell of each arena's whole life, in every row: the
+# energy taken from the chargers and spent (batteries; the energy is taken - spent less the touching and blows'
+# price), what was left in the chargers' store at the end (issue 54), the time asleep, the share of the floor looked
+# at, and the touching awake and the blows' weight that are priced.
+LIFE_STATS = ("taken", "spent", "left", "asleep", "seen", "contact_awake", "hits")
 COLUMNS = ("world", "seed", "fitness", "lived", "class", "meals", "last_meal", "wake", "battery", "reach", "lit",
            "way", "walked", "touching", "blows", "stuck_share", "nearest_lit", "slept_at", "slept_plate", "slept_lit",
            "goal", "goal_lit", "goal_straight", "goal_way", "own_way", "crossed", "best", "best_way", "in_sight",
            "in_sight_plates", "saw", "woke_plate", "woke_lit", "goal_from_wake", "frontier", "frontier_loose",
-           "walked_life", "asleep_life", "touching_life")
+           "walked_life") + LIFE_STATS
 # Each robot's brain as it was at its first decision dead (a robot the batch numbers k): when, where it stood (its
 # brain's pose), its map and its memory of the plates.
 at_death = {}
@@ -252,15 +257,12 @@ def sight(t, tags, normals, centres, radii, wake, end):
 
 
 def lifelong(t):
-    """An arena's totals over its whole life, to its death or the end (forage2d's light track of it): its meals, how
-    far it walked (m), how long it lay asleep and touched (s). The energy is what its charges gave less what walking,
-    lying and touching took: where one brain gathers less than another and neither dies (experiment 170's flat 7)."""
+    """An arena's meals and metres walked over its whole life, to its death or the end (forage2d's light track of
+    it): with LIFE_STATS, where a brain gathers less energy than another and neither dies (experiment 170's flat 7)."""
     alive = t["battery"] > 0
     end = len(alive) if alive.all() else int(np.argmin(alive))
     return {"meals": int(t["ate"][:end].sum()),
-            "walked_life": float(np.linalg.norm(np.diff(t["pos"][:end], axis=0), axis=1).sum()),
-            "asleep_life": float(t["asleep"][:end].sum()) * forage2d.DT,
-            "touching_life": float(t["touched"][:end].sum()) * forage2d.DT}
+            "walked_life": float(np.linalg.norm(np.diff(t["pos"][:end], axis=0), axis=1).sum())}
 
 
 def death(t, docks, pad, half, centres, radii, life):
@@ -333,7 +335,8 @@ def deaths(args, out):
                 docks, half = np.asarray(truth["dock"])[k], float(truth["half"][k])
                 centres, radii = map_diag.seen["centres"][k], map_diag.seen["radii"][k]
                 row = {"world": world, "seed": seed, "fitness": f"{np.ravel(fitness)[k]:.6g}",
-                       "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives", **lifelong(t)}
+                       "lived": (t["battery"] > 0).sum() * forage2d.DT, "class": "lives", **lifelong(t),
+                       **{key: float(np.ravel(stats[key])[k]) for key in LIFE_STATS if key in stats}}
                 times = known_at.get("times")
                 floor, missed = known_at.get("floor"), known_at.get("missed")
                 for p, way in enumerate(way_lengths(half, centres, radii, t["pos"][0], docks, pad)):

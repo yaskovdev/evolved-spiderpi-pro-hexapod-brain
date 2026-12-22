@@ -1,11 +1,14 @@
 """Compares runs of spider.deaths (experiment 159): for each world, each run's deaths by class over the flats that every
 run has, and, against the first run, the arenas where a run dies and the first lives, and those where the first dies and
 it lives, by class; then each run's mean energy score (the fitness column) and its difference from the first run's,
-paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164). Each run
-is NAME=DIR with {f} in DIR for the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas),
-taken as one: their deaths add up and their energy is their mean in each arena (experiment 165), and the deaths where
-the first run lives are told only between single runs. --png draws the deaths by class, a bar a run, and each run's
-energy against the first's in both worlds, with twice its error:
+paired by arena (flat, world and seed), with its standard error, in each world and in both (experiment 164); then, over
+the arenas where a run and the first both live, how much of that difference they hold and where it went: the
+differences in the whole-life columns both runs have (meals, metres walked, energy taken and spent, the chargers' store
+left, time asleep, floor seen, touching and blows; experiment 170's flat 7). Each run is NAME=DIR with {f} in DIR for
+the flat; DIR may be several, comma-separated (a pupil's seeds, on the same arenas), taken as one: their deaths add up
+and their energy is their mean in each arena (experiment 165), and the deaths where the first run lives and where both
+live are told only between single runs. --png draws the deaths by class, a bar a run, and each run's energy against the
+first's in both worlds, with twice its error:
 
     python -m spider.deaths_compare exp144=runs/exp154/PWF8DKCRSMIFOD5KG35T-s1-{f}-k0 \\
         exp159=runs/exp159d/PWF8DKCRSMIFOD5KG35UT-s1-{f}-k0 --flats 1 3 4 5 --png images/exp159-deaths.png
@@ -17,9 +20,11 @@ import os
 import statistics
 from collections import Counter
 
-from spider.deaths import CLASSES
+from spider.deaths import CLASSES, LIFE_STATS
 
 WORLDS = ("robust", "nominal")
+# deaths.tsv's columns of an arena's whole life (spider.deaths' lifelong and LIFE_STATS), in runs since 2026-12-22.
+LIFE = ("meals", "walked_life") + LIFE_STATS
 
 
 def load(path):
@@ -85,6 +90,30 @@ def energy(runs, done):
             diffs = [a - b for a, b in pairs]
             error = statistics.stdev(diffs) / math.sqrt(len(diffs)) if len(diffs) > 1 else math.nan
             out[name, world] = statistics.fmean(a for a, _ in pairs), statistics.fmean(diffs), error
+    return out
+
+
+def both_live(runs, done):
+    """For each single run after a single first one, over the arenas (both worlds) where both live: how many of how
+    many, how much of its mean energy difference from the first run's they hold, and in each of deaths.tsv's whole-life
+    columns (LIFE) that both runs have in all of them, the mean and standard error of its difference from the first's:
+    where the energy went. None for a run of several DIRs, or after a first run of several."""
+    done, data = gather(runs, done)
+    first = data[runs[0][0]]
+    out = {}
+    for name, p in runs[1:]:
+        if len(members(p)) > 1 or len(members(runs[0][1])) > 1:
+            out[name] = None
+            continue
+        pairs = [(data[name][f][0][k], first[f][0][k]) for f in done for k in first[f][0]]
+        both = [(r, o) for r, o in pairs if r["class"] == "lives" and o["class"] == "lives"]
+        held = sum(float(r["fitness"]) - float(o["fitness"]) for r, o in both) / len(pairs)
+        columns = {}
+        for c in LIFE:
+            diffs = [float(r[c]) - float(o[c]) for r, o in both if r.get(c) and o.get(c)]
+            if len(diffs) == len(both) > 1:
+                columns[c] = statistics.fmean(diffs), statistics.stdev(diffs) / math.sqrt(len(diffs))
+        out[name] = len(both), len(pairs), held, columns
     return out
 
 
@@ -163,6 +192,14 @@ def main():
         for i, (name, _) in enumerate(runs):
             mean, diff, error = scores[name, world]
             print(f"  {name:<{width}} {mean:.3f}" + (f", {diff:+.3f} ± {error:.3f} paired with {runs[0][0]}" if i else ""))
+    lives = both_live(runs, done)
+    if any(lives.values()):
+        print(f"where both live, against {runs[0][0]} (both worlds):")
+    for name, got in lives.items():
+        if got:
+            n, of, held, columns = got
+            print(f"  {name:<{width}} {n} of {of} arenas, holding {held:+.3f} of its energy difference"
+                  + "".join(f"; {c} {mean:+.4g} ± {error:.2g}" for c, (mean, error) in columns.items()))
     if args.png:
         draw(runs, done, counts, args.png, scores)
 

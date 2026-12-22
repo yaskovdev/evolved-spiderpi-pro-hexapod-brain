@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from spider import deaths
 
@@ -91,25 +92,16 @@ def test_a_death_tells_the_plate_it_last_woke_by_and_whether_that_plate_was_lit(
 
 
 def test_lifelong_totals_run_to_the_death_or_to_the_end():
-    from spider import forage2d
     n = 50
     pos = np.zeros((n, 2))
     pos[20:, 0] = np.arange(n - 20) * 0.05
-    asleep = np.zeros(n, bool)
-    asleep[:20] = True
-    touched = np.zeros(n, bool)
-    touched[40:] = True
     ate = np.zeros(n, bool)
     ate[[5, 45]] = True
-    t = {"battery": np.full(n, 0.5), "pos": pos, "asleep": asleep, "touched": touched, "ate": ate}
-    whole = deaths.lifelong(t)
-    assert whole["meals"] == 2 and abs(whole["walked_life"] - 29 * 0.05) < 1e-9
-    assert whole["asleep_life"] == 20 * forage2d.DT and whole["touching_life"] == 10 * forage2d.DT
-    # Dead at step 35: 14 of its 29 steps walked, its second meal and its touching yet to come.
+    t = {"battery": np.full(n, 0.5), "pos": pos, "ate": ate}
+    assert deaths.lifelong(t) == {"meals": 2, "walked_life": pytest.approx(29 * 0.05)}
+    # Dead at step 35: 14 of its 29 steps walked, its second meal yet to come.
     t["battery"] = np.where(np.arange(n) < 35, 0.5, 0.0)
-    dead = deaths.lifelong(t)
-    assert dead["meals"] == 1 and abs(dead["walked_life"] - 14 * 0.05) < 1e-9
-    assert dead["asleep_life"] == 20 * forage2d.DT and dead["touching_life"] == 0.0
+    assert deaths.lifelong(t) == {"meals": 1, "walked_life": pytest.approx(14 * 0.05)}
 
 
 def test_sight_counts_a_lit_tag_in_the_camera_s_field_reach_and_slant_not_behind_a_post():
@@ -203,6 +195,8 @@ def test_deaths_sorts_a_death_in_each_arena_and_writes_their_plates(tmp_path):
     assert done.returncode == 0, done.stderr[-3000:]
     rows = list(csv.DictReader((tmp_path / "deaths.tsv").open(), delimiter="\t"))
     assert sum(row["world"] == "nominal" and row["class"] != "lives" for row in rows) == 2
+    # Every row, the living too, has its whole life's columns (those score's stats give without --fitness energy).
+    assert all(row[c] for row in rows for c in ("meals", "walked_life", "seen", "contact_awake", "hits"))
     plates = list(csv.DictReader((tmp_path / "plates.tsv").open(), delimiter="\t"))
     assert {(row["world"], row["seed"]) for row in plates} == {(row["world"], row["seed"]) for row in rows}
 
@@ -245,6 +239,30 @@ def test_energy_pairs_each_run_s_score_with_the_first_run_s_in_the_same_arenas(t
     assert (mean, diff) == (4.5, 1.5) and abs(error - 0.5) < 1e-12
     mean, diff, error = scores["b", "both"]
     assert (mean, diff) == (3.5, 1.0) and abs(error - (2 / 3) ** 0.5 / 2) < 1e-12
+
+
+def test_both_live_says_how_much_of_the_energy_difference_the_arenas_both_live_in_hold_and_where_it_went(tmp_path):
+    from spider import deaths_compare
+
+    def run(name, rows, columns):
+        path = tmp_path / name / "1"
+        path.mkdir(parents=True)
+        with open(path / "deaths.tsv", "w") as f:
+            f.write("\t".join(("world", "seed", "class", "fitness") + columns) + "\n"
+                    + "".join("\t".join(map(str, row)) + "\n" for row in rows))
+        return name, str(tmp_path / name / "{f}")
+
+    first = run("a", [("robust", 0, "lives", 5.0, 10.0, 1.0), ("robust", 1, "lives", 6.0, 20.0, 1.0),
+                      ("nominal", 0, "lives", 7.0, 30.0, 1.0), ("nominal", 1, "stuck", 0.0, 5.0, 0.5)],
+                ("walked_life", "taken"))
+    # Walking 4 and 8 m more where both live, it gathers 1 less in each; where either dies, the difference is not held.
+    other = run("b", [("robust", 0, "lives", 4.0, 14.0), ("robust", 1, "lives", 5.0, 28.0),
+                      ("nominal", 0, "astray", 1.0, 2.0), ("nominal", 1, "lives", 3.0, 9.0)], ("walked_life",))
+    lives = deaths_compare.both_live([first, other], ["1"])
+    n, of, held, columns = lives["b"]
+    assert (n, of, held) == (2, 4, -0.5)
+    assert columns == {"walked_life": pytest.approx((6.0, 2.0))}
+    assert deaths_compare.both_live([first, ("c", ",".join([other[1]] * 2))], ["1"]) == {"c": None}
 
 
 def test_the_figure_draws_energy_against_the_first_run_only_when_there_is_another_run(tmp_path):
