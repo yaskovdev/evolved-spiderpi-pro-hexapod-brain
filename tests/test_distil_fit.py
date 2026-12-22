@@ -70,6 +70,8 @@ def test_distil_fit_counts_the_lying_down_and_getting_up_as_events():
     got = distil_fit.events(x, y, m, out, 10, False, 0.3)
     assert (got["lie-downs"], got["rises"], got["meals"], got["stops"], got["dry"]) == (2, 2, 1, 1, 1)
     assert (got["awake"], got["charging"], got["after"], got["before"], got["getting up"]) == (5, 2, 3, 1, 4)
+    # Of the four decisions getting up (6, 7, 12, 13) the teacher calls to lie on at 7 and 13.
+    assert got["told to lie getting up"] == 0.5
     assert (got["lie-downs where it stays up"], got["  near its plate"], got["rises where it lies on"]) == (1, 1, 1)
     # Late as the charge stopped, it lay on 2 s from the call; before any charge, it got up with the teacher.
     assert got["rise"] == {"as a charge stops": [(False, 2)], "after a charge, battery at most the wait": [],

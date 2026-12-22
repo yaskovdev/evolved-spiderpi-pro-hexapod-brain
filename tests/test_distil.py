@@ -54,6 +54,36 @@ def test_distil_leaves_the_motion_untaught_where_the_robot_senses_itself_asleep_
     assert not np.allclose(motion_rows(1), before)
 
 
+def test_distil_leaves_the_sleep_untaught_only_at_the_decisions_of_getting_up():
+    # Getting up, the robot senses itself asleep for two decisions (forage2d's WAKE), its wish to lie not obeyed: with
+    # --skip-rising-sleep the teacher's sleep there teaches nothing; its call to get up before them does, and so does
+    # the sleep of a robot that dies lying.
+    at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(8)
+    params = rng.normal(0, 0.3, hidden * (inputs + hidden) + 4 * (hidden + 1)).astype(np.float32)
+    args = argparse.Namespace(hidden=hidden, sleep=1, window=5, plate_weight=1.0, lr=0.01, epochs=3, batch=8,
+                              near_plate=False, forgetting=False, skip_rising_sleep=True)
+    x = rng.normal(0, 1, (4, 10, inputs)).astype(np.float32)
+    # It lies till decision 5, calls to get up there, gets up at 6 and 7 and senses itself awake from 8.
+    x[..., at_sleep] = np.r_[np.ones(8), 0, 0]
+    y = rng.uniform(-1, 1, (4, 10, 4)).astype(np.float32)
+    alive = np.ones((4, 10), bool)
+
+    def trained(flip, counted=alive):
+        flipped = y.copy()
+        flipped[:, flip, 3] *= -1
+        torch.manual_seed(0)
+        return distil.train(params, [(x, np.zeros((4, 10, hidden), np.float32), flipped, counted)], inputs, args)
+
+    assert np.array_equal(trained([6, 7]), trained([]))
+    assert not np.array_equal(trained([5]), trained([]))
+    dead = alive.copy()
+    dead[:, 8:] = False
+    assert not np.array_equal(trained([6, 7], dead), trained([], dead))
+    args.skip_rising_sleep = False
+    assert not np.array_equal(trained([6, 7]), trained([]))
+
+
 def test_distil_weighs_the_awake_decisions_by_the_lit_plate_by_dock_weight():
     at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
     inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(7)

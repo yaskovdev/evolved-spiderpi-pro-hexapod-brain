@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from spider import fast_reflex, forage2d, oracle, planner2d, provenance
+from spider import fast_reflex, forage2d, oracle, planner2d, provenance, world2d
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
 
@@ -125,6 +125,7 @@ def train(params, data, inputs, args):
     w_in, w_out = (torch.tensor(w, dtype=torch.float32, requires_grad=True)
                    for w in unpack(params, inputs, args.hidden, 3 + args.sleep))
     x, h, y, m = (torch.tensor(np.concatenate([d[i] for d in data])) for i in range(4))
+    counted = m
     t = x.shape[1] // args.window * args.window
     windows = lambda a: a[:, :t].reshape(a.shape[0] * (t // args.window), args.window, *a.shape[2:])
     # Decisions within 1 m of the remembered plate (x[8] any food, x[9] its distance/4) weigh args.plate_weight times
@@ -151,6 +152,16 @@ def train(params, data, inputs, args):
         rising = torch.zeros_like(asleep)
         rising[:, :-1] = asleep[:, :-1] & ~asleep[:, 1:]
         taught[..., :3] *= (~asleep | rising).float()[..., None]
+    # Getting up, the robot senses itself asleep for the decisions its WAKE s take, the last before it senses itself
+    # awake, and its wish to lie is not obeyed then (forage2d); so with --skip-rising-sleep the sleep is not taught
+    # there. There the teacher that called to get up as a charge stopped says "lie on", as in its waits, with nearly the
+    # stop's inputs: two calls to lie on against each call to get up (experiments 131 and 185).
+    if getattr(args, "skip_rising_sleep", False):
+        asleep, woken = x[..., at_sleep] > 0, (x[..., at_sleep] <= 0) & counted
+        rising = torch.zeros_like(asleep)
+        for k in range(1, round(forage2d.WAKE / world2d.DECIDE) + 1):
+            rising[:, :-k] |= asleep[:, :-k] & woken[:, k:]
+        taught[..., 3] *= (~rising).float()
     x, y, m, taught = windows(x), windows(y), windows(m), windows(taught)
     h = h[:, :t:args.window].reshape(-1, args.hidden)
     keep = m.sum(1) > 0
@@ -415,6 +426,9 @@ def main():
     p.add_argument("--skip-asleep-motion", action="store_true",
                    help="with --sleep: leave the motion commands untaught where the robot senses itself asleep but for "
                         "the last decision of getting up (the robot does not move then; experiment 162)")
+    p.add_argument("--skip-rising-sleep", action="store_true",
+                   help="with --sleep: leave the sleep untaught at the decisions of getting up, where the robot senses "
+                        "itself asleep but its wish to lie is not obeyed (experiment 191)")
     p.add_argument("--rounds", type=int, default=8)
     p.add_argument("--episodes", type=int, default=64, help="episodes every round")
     p.add_argument("--epochs", type=int, default=40)
@@ -466,6 +480,8 @@ def main():
         p.error("--skip-lying-motion reads the teacher's lying down: needs --sleep")
     if args.skip_asleep_motion and not args.sleep:
         p.error("--skip-asleep-motion reads whether the robot is asleep: needs --sleep")
+    if args.skip_rising_sleep and not args.sleep:
+        p.error("--skip-rising-sleep reads whether the robot is asleep: needs --sleep")
     if args.dock_weight != 1.0 and not args.sleep:
         p.error("--dock-weight reads whether the robot is awake: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,

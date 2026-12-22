@@ -20,7 +20,8 @@ often the driver got up at the call's first decision, how long it lay on from it
 teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the driver lay down; the driver's
 lie-downs where the teacher stays up and its rises where the teacher lies on; its lie-downs with no charge before it
 got up again; its time lying and getting up (it senses itself asleep then too, but its commands are not obeyed: it lies
-only till it first asks to get up); its deaths.
+only till it first asks to get up) and the share of the getting up's decisions the teacher calls to lie on at; its
+deaths.
 
 With --robust SHARE its episodes have that share of robust ones (world2d.Discs) instead of the run's (distil's
 --robust, by default 0.5): 0 for the nominal world alone and 1 for the robust one alone, as score has them, to see in
@@ -205,6 +206,8 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
            "after": (down & ~charging & charged).sum() * world2d.DECIDE / n,
            "before": (down & ~charging & ~charged).sum() * world2d.DECIDE / n,
            "getting up": (asleep & ~down).sum() * world2d.DECIDE / n,
+           # The teacher's calls to lie on there, which the world ignores (distil --skip-rising-sleep, experiment 191).
+           "told to lie getting up": (asleep & ~down & told).sum() / max((asleep & ~down).sum(), 1),
            "lie-downs where it stays up": (awake & lies & ~told).sum() / n,
            "  near its plate": (awake & lies & ~told & food & (dist < fast_reflex.NEAR_DOCK)).sum() / n,
            "rises where it lies on": (down & ~lies & told).sum() / n,
@@ -229,7 +232,8 @@ def show(name, got, n):
     print(f"  {name:<14} an episode: {got['lie-downs']:.2f} lie-downs ({got['dry']:.2f} with no charge before it got "
           f"up), {got['rises']:.2f} rises, {got['meals']:.2f} meals, {got['stops']:.2f} charges stopped; awake "
           f"{got['awake']:.0f} s, lying charging {got['charging']:.0f} s, after a charge {got['after']:.0f} s, before "
-          f"any {got['before']:.0f} s, getting up {got['getting up']:.0f} s; died {got['died']} of {n} "
+          f"any {got['before']:.0f} s, getting up {got['getting up']:.0f} s (the teacher says lie on at "
+          f"{got['told to lie getting up']:.3f} of those decisions); died {got['died']} of {n} "
           f"({got['died asleep']} asleep)", flush=True)
     for kind, calls in got["rise"].items():
         a = np.array(calls, float).reshape(-1, 2)

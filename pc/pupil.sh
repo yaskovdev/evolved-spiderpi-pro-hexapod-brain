@@ -2,12 +2,12 @@
 # Queue the pupil of the hand-made teacher's ARM (letters as in pc/teacher_flags.sh; it must start with M, the explorer
 # fed) on HOST from the Mac (pc/submit.sh), as exp165 and exp169: distilled as exp144's over 21600 s from exp130's
 # --init with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS (default U: distil
-# --skip-lying-motion; "-": without; "U -": both), with distil --robust ROBUST (default 0.5, distil's own: with U,
-# exp179's R1 lost to it; unless 0.5, the name ends in R and its digits: R1, R75); each grafted with exp93-memory's
-# forgetting (...T), then its distil_fit --events --dock in each world (--robust 1 and 0, 32 episodes each, to
-# runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default "1 3 4 5") to runs/EXPd; CELLS=1 adds its 20
-# cells after the graft (pc/cells.sh, to runs/EXP). With TEACHER_HOST, the teacher's own spider.deaths there in
-# TEACHER_FLATS (default FLATS) to runs/EXPd too.
+# --skip-lying-motion; Ut: that and --skip-rising-sleep, exp191; "-": without; "U -": both), with distil --robust
+# ROBUST (default 0.5, distil's own: with U, exp179's R1 lost to it; unless 0.5, the name ends in R and its digits:
+# R1, R75); each grafted with exp93-memory's forgetting (...T), then its distil_fit --events --dock in each world
+# (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default
+# "1 3 4 5") to runs/EXPd; CELLS=1 adds its 20 cells after the graft (pc/cells.sh, to runs/EXP). With TEACHER_HOST,
+# the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too.
 # P: the pueue priority (default 0). DRY=1 prints the pc/submit.sh commands (the tasks after the distil then wait on
 # id 0). The pupil's films: pc/pupil_films.sh.
 # Usage: EXP=.. [S=1] [TAGS=U] [ROBUST=0.5] [FLATS=..] [CELLS=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..] [DRY=1]
@@ -39,6 +39,7 @@ for tag in ${TAGS-U}; do
   pupil=PWF8DKCRSM${arm#M}$tag$r
   skip=""
   [[ $tag == U ]] && skip=--skip-lying-motion
+  [[ $tag == Ut ]] && skip="--skip-lying-motion --skip-rising-sleep"
   run=runs/$EXP-$pupil-s$s grafted=runs/$EXP-${pupil}T-s$s
   id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-$pupil-s$s -o $run.txt SPIDER_FLAT=worlds/train spider.distil \
     --teacher digest --like runs/exp93-memory --init runs/exp93-evolve-from-pupil-s1/champion.npz --plates-known \
@@ -49,11 +50,11 @@ for tag in ${TAGS-U}; do
   id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-graft-$pupil-s$s -a $id -t 1 -o $grafted.txt \
     spider.graft_memory $run/champion.npz runs/exp93-memory/champion.npz $grafted)
   echo "graft ${pupil}T-s$s: $id"
-  for r in 1 0; do
-    fit=$(submit $host ${group:+-g $group} -p $PRIO -l $FIT-${pupil}T-s$s-r$r -a $id -t 2 \
-      -o runs/$FIT-${pupil}T-s$s-r$r.txt SPIDER_FLAT=worlds/train spider.distil_fit $grafted --events --dock \
-      --episodes 32 --threads 2 --robust $r)
-    echo "distil_fit ${pupil}T-s$s --robust $r: $fit"
+  for w in 1 0; do
+    fit=$(submit $host ${group:+-g $group} -p $PRIO -l $FIT-${pupil}T-s$s-r$w -a $id -t 2 \
+      -o runs/$FIT-${pupil}T-s$s-r$w.txt SPIDER_FLAT=worlds/train spider.distil_fit $grafted --events --dock \
+      --episodes 32 --threads 2 --robust $w)
+    echo "distil_fit ${pupil}T-s$s --robust $w: $fit"
   done
   for f in $FLATS; do
     n=${EXP}d-${pupil}T-s$s-$f-k0
