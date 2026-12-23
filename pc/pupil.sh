@@ -10,9 +10,9 @@
 # (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default
 # "1 3 4 5") to runs/EXPd; CELLS=1 adds its 20 cells after the graft (pc/cells.sh, to runs/EXP). With TEACHER_HOST,
 # the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too.
-# FUSED=1 trains with distil --fused-rnn --torch-threads 1 (issue 61: the training about 3 times as fast on pc2, but
-# not the same pupil's bits; the pupils before 22.12 without). P: the pueue priority (default 0). DRY=1 prints the
-# pc/submit.sh commands (the tasks after the distil then wait on id 0). The pupil's films: pc/pupil_films.sh.
+# FUSED=1 trains with distil --fused-rnn --torch-threads 1 (issue 61): about 3 times as fast on pc2, but its pupils
+# die stuck 3 times as often (exp204, exp207): not until it is mended. P: the pueue priority (default 0). DRY=1 prints
+# the pc/submit.sh commands (the tasks after the distil then wait on id 0). The pupil's films: pc/pupil_films.sh.
 # Usage: EXP=.. [S=1] [TAGS=Ut] [ROBUST=0.5] [FLATS=..] [CELLS=1] [FUSED=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..]
 #        [DRY=1] pc/pupil.sh HOST GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60

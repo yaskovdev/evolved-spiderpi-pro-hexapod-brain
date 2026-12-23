@@ -124,7 +124,8 @@ def window_loss(w_in, w_out, x, h, y, m, taught, fused=False):
     """The squared error of the taught commands y over windows x (windows x decisions x inputs) from the hidden states
     h the network had at their starts, each decision's weighted by m: the network run decision by decision, or with
     fused by torch's own bias-free tanh RNN (nn.RNN's kernel) over each window in one call, the same but for float
-    rounding and about twice as fast (2.5 times on pc2; issue 61)."""
+    rounding and about twice as fast (2.5 times on pc2), yet its pupils die stuck three times as often (exp204 and
+    exp207; issue 61, not to be used until mended)."""
     inputs = x.shape[-1]
     if fused:
         # rnn_tanh(input, hx, weights, has_biases, layers, dropout, train, bidirectional, batch_first)
@@ -478,8 +479,8 @@ def main():
                         "each spins a core through the small steps and slows them down; issue 61)")
     p.add_argument("--fused-rnn", action="store_true",
                    help="train each window with torch's own tanh RNN in one call instead of decision by decision: the "
-                        "same loss but for float rounding (so not the same pupil's bits), about twice as fast (issue "
-                        "61)")
+                        "same loss but for float rounding, about twice as fast, yet its pupils die stuck three times "
+                        "as often (exp204, exp207): not until issue 61 is mended")
     p.add_argument("--processes", type=int, default=1,
                    help="processes to run a round's episodes in (each with --threads numba threads)")
     p.add_argument("--holdout", type=int, default=0,
