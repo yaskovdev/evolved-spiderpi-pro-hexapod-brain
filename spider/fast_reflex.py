@@ -20,8 +20,9 @@ from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID
 
 CAMERA_X, FIELD, REACH, SLANT = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH, forage2d.SLANT
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
-# SPIDER_POSE_FIX=1: the brain mends the dead-reckoned pose it is told by the walls' axes (spider/pose_fix.py; exp217).
-POSE_FIX = bool(os.environ.get("SPIDER_POSE_FIX"))
+# SPIDER_POSE_FIX=1: the brain mends the dead-reckoned pose it is told by the walls' axes (spider/pose_fix.py; exp217);
+# 2: and the position by matching its rays' ends to the ones it saw before.
+POSE_FIX = int(os.environ.get("SPIDER_POSE_FIX") or 0)
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 # The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
 CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
@@ -1840,7 +1841,7 @@ class FastReflex:
         if POSE_FIX:
             if getattr(self, "pose_fix", None) is None:
                 from spider.pose_fix import PoseFix
-                self.pose_fix = PoseFix(len(self.h))
+                self.pose_fix = PoseFix(len(self.h), shift=POSE_FIX == 2)
             o = self.pose_fix(o)
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         if not self.flags[1] and self.walls:

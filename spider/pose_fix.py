@@ -1,45 +1,176 @@
-"""The heading fixed by the walls (experiment 217): every flat's walls run along two axes at a right angle, so a piece of
-wall the camera's rays meet tells the heading to a quarter turn. PoseFix takes the dead-reckoned pose a brain is told
-(forage2d's SPIDER_ODOMETRY) and gives it back mended: each decision three neighbouring rays whose ends lie on a line
-(a piece of straight wall) say how far the heading is off the nearest axis; the fix turns its correction a share GAIN
-of that way, and the position is summed from the odometry's steps turned by the correction. The axes are the map's
-(the start's frame is the flat's here; the real robot would take them from its first walls). The position's own errors
-(the steps' scale, the creep) are not fixed."""
+"""The heading fixed by the walls (experiment 217): every flat's walls run along two axes at a right angle, so the
+walls the camera's rays meet tell the heading to a quarter turn. PoseFix takes the dead-reckoned pose a brain is told
+(forage2d's SPIDER_ODOMETRY) and gives it back mended. It keeps the ends of its rays over the last WINDOW decisions in
+its mended frame (a cloud); every EVERY decisions it finds the turn (within a quarter turn) at which the cloud's
+projections on two axes at a right angle are sharpest, and takes that as how far its heading is off the walls' axes.
+Unless that is more than GATE off (it has lost the axes, or the walls seen are a slant), the correction turns a share
+GAIN of the way, and a bias estimate (the gyro's) a share BIAS_GAIN, taken off each decision it moved. The position is
+summed from the odometry's steps turned by the correction. The axes are the map's (the start's frame is the flat's
+here; the real robot would take them from its first walls). With SHIFT (SPIDER_POSE_FIX=2) the position is mended too:
+the rays' ends that leave the cloud are counted in a map of the fix's own (MAP_CELL cells), and every EVERY decisions
+the cloud is shifted, up to SHIFT m each way, to where most of its ends fall on that map's ends; the position (and the
+cloud) moves a share SHIFT_GAIN of that way."""
 
 import math
 
+import numba
 import numpy as np
 
+# The measured camera's errors (forage2d.MEASURED_PLACE, 17 % by place) bend the walls it sees: a 20 s cloud's axes are
+# off by 8.5° (median; 30° in one of ten) in flat 5, by 2° with the error field off. Replayed against a drift of
+# 0.08°/s while awake (flat 5, 64 robots, 1200 s), these held the heading best: within 5° half the time, 22° nine in ten,
+# lost (more than 45° off) 3 % of the time; with no fix 25°, 68° and 25 %. Single pieces of wall (three rays in a line)
+# did worse (6°, 20°, 3 % with no bias estimate; with it no better).
+WINDOW = 20
+EVERY = 5
 GAIN = 0.1
-# A piece of wall: three rays' ends within FLAT m of their line, at least SPAN m long, not off an axis by more than
-# OFF (a larger turn is a post's round side or a slanted thing, more likely than a heading that far off). The measured
-# camera's errors (forage2d.MEASURED_PLACE, 17 % by place) bend the walls it sees: a piece is within 8° of the true
-# axis about a third of the time, the rest spread wide; GAIN and OFF are those that held the heading best on such
-# pieces (a film's rays, flat 5, 64 robots, 1200 s, replayed against a drift of 0.08°/s while awake: within 6° half
-# the time, 20° nine in ten, off by more than 45° 3 % of the time; with no fix 33°, 95° and 40 %).
-FLAT = 0.03
-SPAN = 0.2
-OFF = math.radians(30.0)
+BIAS_GAIN = 0.0005
+GATE = math.radians(20.0)
+BIN = 0.05
+LEAST = 15
+TURNS = np.radians(np.arange(-45.0, 45.0, 0.5))
+SHIFT = 0.3
+SHIFT_GAIN = 0.5
+MAP_CELL = 0.05
+# The map's ends that a shift must find (its score less the unshifted one's) before the position follows, and the score
+# a metre of shift costs (along a corridor every shift scores alike: then none).
+SHIFT_LEAST = 5.0
+SHIFT_COST = 2.0
+PIECE = 0.4
+PIECE_OFF = math.radians(15.0)
+
+
+@numba.njit(cache=True)
+def sharpest(points, count, turns, bin):
+    """The turn of the turns at which count points' projections on two axes at a right angle fill the fewest BIN-wide
+    bins most (the sum of the bins' counts squared, both axes; the mean of the turns that tie, as a wall seen nearly
+    square fills one bin over a few turns), and that sum against the turns' median."""
+    best, k_best = -1.0, 0
+    scores = np.zeros(len(turns))
+    lo = np.empty(2)
+    for k in range(len(turns)):
+        c, s = math.cos(turns[k]), math.sin(turns[k])
+        score = 0.0
+        for axis in range(2):
+            lo[axis] = 1e18
+            for i in range(count):
+                w = points[i, 0] * c + points[i, 1] * s if axis == 0 else -points[i, 0] * s + points[i, 1] * c
+                lo[axis] = min(lo[axis], w)
+            bins = np.zeros(1024)
+            for i in range(count):
+                w = points[i, 0] * c + points[i, 1] * s if axis == 0 else -points[i, 0] * s + points[i, 1] * c
+                bins[min(int((w - lo[axis]) / bin), 1023)] += 1
+            score += (bins * bins).sum()
+        scores[k] = score
+        if score > best:
+            best, k_best = score, k
+    tied, total = 0, 0.0
+    for k in range(len(turns)):
+        if scores[k] >= best:
+            tied += 1
+            total += turns[k]
+    return total / tied, best / max(np.median(scores), 1e-9)
+
+
+@numba.njit(cache=True, inline="always")
+def on_map(counts, side, extent, cell, x, y):
+    u, v = (x + extent) / cell - 0.5, (y + extent) / cell - 0.5
+    i, j = int(math.floor(u)), int(math.floor(v))
+    if i < 0 or j < 0 or i + 1 >= side or j + 1 >= side:
+        return 0.0
+    a, b = u - i, v - j
+    return ((1 - a) * (1 - b) * min(counts[i * side + j], 3.0) + a * (1 - b) * min(counts[(i + 1) * side + j], 3.0)
+            + (1 - a) * b * min(counts[i * side + j + 1], 3.0) + a * b * min(counts[(i + 1) * side + j + 1], 3.0))
+
+
+@numba.njit(cache=True)
+def best_shift(counts, side, extent, cell, points, count, reach, cost):
+    """The shift (dx, dy) within reach each way that puts count points on the map's counts most (bilinear, each cell
+    counting at most 3), less cost a metre of shift; and how much more that scores than no shift."""
+    def score(dx, dy):
+        total = 0.0
+        for i in range(count):
+            total += on_map(counts, side, extent, cell, points[i, 0] + dx, points[i, 1] + dy)
+        return total
+    still = score(0.0, 0.0)
+    best, bx, by = still, 0.0, 0.0
+    step = 0.04
+    k = int(round(reach / step))
+    for a in range(-k, k + 1):
+        for b in range(-k, k + 1):
+            dx, dy = a * step, b * step
+            s = score(dx, dy) - cost * math.sqrt(dx * dx + dy * dy)
+            if s > best:
+                best, bx, by = s, dx, dy
+    cx, cy = bx, by
+    for a in range(-4, 5):
+        for b in range(-4, 5):
+            dx, dy = cx + a * 0.01, cy + b * 0.01
+            s = score(dx, dy) - cost * math.sqrt(dx * dx + dy * dy)
+            if s > best:
+                best, bx, by = s, dx, dy
+    return bx, by, best - still
+
+
+@numba.njit(cache=True, inline="always")
+def count(counts, side, extent, cell, px, py, weight):
+    u, v = (px + extent) / cell - 0.5, (py + extent) / cell - 0.5
+    a, b = int(math.floor(u)), int(math.floor(v))
+    if 0 <= a and 0 <= b and a + 1 < side and b + 1 < side:
+        x, y = u - a, v - b
+        counts[a * side + b] += weight * (1 - x) * (1 - y)
+        counts[(a + 1) * side + b] += weight * x * (1 - y)
+        counts[a * side + b + 1] += weight * (1 - x) * y
+        counts[(a + 1) * side + b + 1] += weight * x * y
+
+
+@numba.njit(cache=True)
+def count_ends(counts, side, extent, cell, points):
+    """A frame's rays' ends (left first) counted in the map as walls: each end, bilinearly over the four cells around
+    it (as on_map reads them), and the line to the next ray's end when that is a piece of wall along an axis (shorter
+    than PIECE, within PIECE_OFF of an axis), every half a cell along it; so that sliding along a wall seen gains
+    nothing."""
+    for i in range(len(points)):
+        if points[i, 0] != points[i, 0]:
+            continue
+        count(counts, side, extent, cell, points[i, 0], points[i, 1], 1.0)
+        if i + 1 < len(points) and points[i + 1, 0] == points[i + 1, 0]:
+            dx, dy = points[i + 1, 0] - points[i, 0], points[i + 1, 1] - points[i, 1]
+            length = math.sqrt(dx * dx + dy * dy)
+            if 0 < length < PIECE and min(abs(dx), abs(dy)) < length * math.sin(PIECE_OFF):
+                steps = int(length / (cell / 2))
+                for k in range(1, steps + 1):
+                    f = k / (steps + 1)
+                    count(counts, side, extent, cell, points[i, 0] + f * dx, points[i, 1] + f * dy, 1.0)
 
 
 class PoseFix:
-    def __init__(self, n):
+    def __init__(self, n, shift=False):
+        self.shift = shift
+        self.counts = None
+        self.shifts = np.zeros(n, np.int64)
         self.correction = np.zeros(n)
+        self.bias = np.zeros(n)
         self.pos = None
         self.last = None
-        self.pieces = np.zeros(n, np.int64)
+        self.heading = None
+        self.cloud = None
+        self.decisions = 0
+        self.fixes = np.zeros(n, np.int64)
 
     def __call__(self, o):
         from spider import forage2d
         pos, heading = np.asarray(o["pos"], float), np.asarray(o["heading"], float)
         if self.pos is None:
-            self.pos, self.last = pos.copy(), pos.copy()
+            self.pos, self.last, self.heading = pos.copy(), pos.copy(), heading.copy()
+        moved = (np.abs(heading - self.heading) > 1e-12) | (np.abs(pos - self.last).max(axis=1) > 1e-12)
+        self.correction = self.correction - np.where(moved, self.bias, 0.0)
         c, s = np.cos(self.correction), np.sin(self.correction)
         d = pos - self.last
         self.pos = self.pos + np.stack([c * d[:, 0] - s * d[:, 1], s * d[:, 0] + c * d[:, 1]], 1)
-        self.last = pos.copy()
-        if "walls" in o:
-            self.mend(np.asarray(o["walls"], float), heading + self.correction + np.asarray(o.get("pan", 0.0)),
+        self.last, self.heading = pos.copy(), heading.copy()
+        if "walls" in o and np.shape(o["walls"])[1] == forage2d.WALL_RAYS:
+            self.keep(np.asarray(o["walls"], float), heading + self.correction + np.asarray(o.get("pan", 0.0)),
                       forage2d)
         out = dict(o)
         out["pos"], out["heading"] = self.pos.copy(), heading + self.correction
@@ -47,26 +178,43 @@ class PoseFix:
             out["normal"] = forage2d.turned(np.asarray(o["normal"], float), self.correction)
         return out
 
-    def mend(self, walls, look, forage2d):
-        if walls.shape[1] != forage2d.WALL_RAYS:
-            return
+    def keep(self, walls, look, forage2d):
+        n, rays = walls.shape
+        if self.cloud is None:
+            self.cloud = np.full((WINDOW, n, rays, 2), np.nan)
         angles = look[:, None] + forage2d.WALL_ANGLES[None]
-        ends = walls[..., None] * np.stack([np.cos(angles), np.sin(angles)], -1)
+        ends = self.pos[:, None] + walls[..., None] * np.stack([np.cos(angles), np.sin(angles)], -1)
         good = (walls > forage2d.WALL_NEAR[None] + 0.02) & (walls < forage2d.WALL_REACH - 0.05)
-        votes, count = np.zeros(len(walls), complex), np.zeros(len(walls))
-        for k in range(forage2d.WALL_RAYS - 2):
-            q = ends[:, k:k + 3]
-            centred = q - q.mean(axis=1, keepdims=True)
-            cov = np.einsum("nki,nkj->nij", centred, centred)
-            values, vectors = np.linalg.eigh(cov)
-            along = vectors[:, :, 1]
-            span = np.linalg.norm(q[:, 2] - q[:, 0], axis=1)
-            off = (np.arctan2(along[:, 1], along[:, 0]) + math.pi / 4) % (math.pi / 2) - math.pi / 4
-            ok = good[:, k:k + 3].all(axis=1) & (np.sqrt(np.maximum(values[:, 0], 0) / 3) < FLAT) & (span > SPAN) \
-                & (np.abs(off) < OFF)
-            votes += np.where(ok, np.exp(4j * off), 0)
-            count += ok
-        seen = count > 0
-        off = np.angle(votes) / 4
-        self.correction = np.where(seen, self.correction - GAIN * off, self.correction)
-        self.pieces += seen
+        slot = self.decisions % WINDOW
+        if self.shift:
+            from spider.planner2d import EXTENT
+            side = int(round(2 * EXTENT / MAP_CELL))
+            if self.counts is None:
+                self.counts = np.zeros((n, side * side), np.float32)
+            if self.decisions >= WINDOW:
+                for r in range(n):
+                    count_ends(self.counts[r], side, EXTENT, MAP_CELL, np.ascontiguousarray(self.cloud[slot, r]))
+        self.cloud[slot] = np.where(good[..., None], ends, np.nan)
+        self.decisions += 1
+        if self.decisions < WINDOW or self.decisions % EVERY:
+            return
+        for r in range(n):
+            points = self.cloud[:, r].reshape(-1, 2)
+            points = points[~np.isnan(points[:, 0])]
+            if len(points) < LEAST:
+                continue
+            off, _ = sharpest(np.ascontiguousarray(points), len(points), TURNS, BIN)
+            if abs(off) < GATE:
+                self.correction[r] -= GAIN * off
+                self.bias[r] += BIAS_GAIN * off
+                self.fixes[r] += 1
+            if self.shift:
+                from spider.planner2d import EXTENT
+                side = int(round(2 * EXTENT / MAP_CELL))
+                dx, dy, gain = best_shift(self.counts[r], side, EXTENT, MAP_CELL, np.ascontiguousarray(points),
+                                          len(points), SHIFT, SHIFT_COST)
+                if gain > SHIFT_LEAST and (dx or dy):
+                    move = SHIFT_GAIN * np.array([dx, dy])
+                    self.pos[r] += move
+                    self.cloud[:, r] += move
+                    self.shifts[r] += 1
