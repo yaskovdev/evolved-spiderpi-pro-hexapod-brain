@@ -7,9 +7,13 @@
 # portable copy in %USERPROFILE%\OpenRGB, downloaded on first use. off saves the lighting as it is into OpenRGB's
 # profile before-off, unless it is off already, then paints every device black at brightness 0 and sets those that
 # have one to their Off mode: either alone left lit on 24.12 pc1's fans and RAM and pc2's MSI RTX 3090 and its fans on
-# the ASRock board's ARGB headers. on loads that profile back. RGB RAM sits on the SMBus, which OpenRGB reaches only
-# through the PawnIO driver (`winget install -e --id namazso.PawnIO`, on pc1 and pc2). Runs going on the PC are not
-# touched. A vendor app (iCUE, Synapse) may paint its own devices again when it restarts.
+# the ASRock board's ARGB headers. on loads that profile back and sets the Razer mice to their factory rainbow
+# (Spectrum Cycle): the profile holds them black, as OpenRGB cannot read back the Direct colours that Synapse paints.
+# RGB RAM sits on the SMBus, which OpenRGB reaches only through the PawnIO driver (`winget install -e --id
+# namazso.PawnIO`, on pc1 and pc2). Runs going on the PC are not touched. A vendor app (iCUE, Synapse) may paint its
+# own devices again when it restarts. The Basilisk on pc2 stores its effect itself: if it stays dark after being
+# replugged, store the rainbow again with `basilisk-lab-windows.ps1 light spectrum` (the repo
+# razer-basilisk-v3-35k-usb-enumeration-failure-after-suspend; restarting its USB device dropped it off the bus).
 set -e
 case $1 in off|on) action=$1; shift ;; *) echo "usage: pc/lights.sh off|on [HOST...]" >&2; exit 2 ;; esac
 hosts=("$@")
@@ -33,6 +37,7 @@ if ('$action' -eq 'off') {
   OpenRGB --mode off
 } else {
   OpenRGB --profile before-off
+  OpenRGB --device Razer --mode '"Spectrum Cycle"'
   Remove-Item -ErrorAction SilentlyContinue \$off
 }
 (Get-Content (Get-ChildItem "\$env:APPDATA\\OpenRGB\\logs" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName) |
