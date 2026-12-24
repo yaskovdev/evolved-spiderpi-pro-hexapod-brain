@@ -32,6 +32,10 @@ NEAR_DOCK) by the plate's distance and by whether its centre is ahead of the rob
 pupil learnt to back onto a plate it has gone past (experiment 158); and it gives the driver's stands there (STAND)
 as spells, split by whether each began past its plate: how many, how long they last, how many end in its death.
 
+With --events --stops FILE.npz it also saves, while the pupil drives, each of the teacher's calls to get up as a charge
+stops: the inputs and commands there and where the pupil got up, to tell the calls it got up late from (experiment
+210).
+
 SPIDER_FLAT must be the one the runs were distilled with (their launches.txt): the map's extent is set at import.
 """
 import argparse
@@ -214,17 +218,33 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
            "died": (~m[:, -1]).sum(), "died asleep": sum(asleep[r, np.flatnonzero(m[r])[-1]]
                                                          for r in np.flatnonzero(~m[:, -1] & m.any(1)))}
     calls = {kind: [] for kind in RISES}
+    got["at stops"] = []
     for r, s, e in spells(down & ~told):
         kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait[r, s])]
         # How long it lay on from the call's first decision, till it asked to get up (or died, or the episode ended).
         late = np.argmax(np.append(~down[r, s:] | ~lies[r, s:], True))
         calls[kind].append((late == 0, late * world2d.DECIDE))
+        if kind == RISES[0]:
+            got["at stops"].append((r, s, late))
     got["rise"] = calls
     calls = {kind: [] for kind in LIES}
     for r, s, e in spells(awake & told):
         calls[LIES[0] if food[r, s] and dist[r, s] < fast_reflex.ON_PLATE else LIES[1]].append(lies[r, s:e].any())
     got["lie"] = calls
     return got
+
+
+def save_stops(path, x, y, m, out, found):
+    """Saves the teacher's calls to get up as a charge stops while the pupil drives (--stops, experiment 210): for each,
+    the robot and decision of the call, the decisions it lay on after it (0: it got up at once; to the episode's end
+    if it never did), whether it died lying, the inputs and both commands at the call and the decision before it, and
+    the inputs and the pupil's commands at the decision it asked to get up at (the call's own where it never did)."""
+    r, s, late = (np.array([f[i] for f in found], int).reshape(-1) for i in range(3))
+    up = np.minimum(s + late, x.shape[1] - 1)
+    np.savez_compressed(path, robot=r, decision=s, late=late, died=~m[r, up], x=x[r, s], x_before=x[r, s - 1],
+                        teacher=y[r, s], pupil=out[r, s], pupil_before=out[r, s - 1], x_up=x[r, up],
+                        pupil_up=out[r, up])
+    print(f"  saved {len(r)} calls to get up as a charge stops ({int((late > 0).sum())} late) to {path}", flush=True)
 
 
 def show(name, got, n):
@@ -262,7 +282,11 @@ def main():
                                                 "world alone, 1 the robust one alone")
     p.add_argument("--dock", action="store_true", help="also split the awake decisions near the plate by its distance "
                                                        "and whether it is ahead or behind")
+    p.add_argument("--stops", help="with --events, save the teacher's calls to get up as a charge stops while the pupil "
+                                    "drives to this .npz (see save_stops; one run only)")
     a = p.parse_args()
+    if a.stops and (not a.events or len(a.runs) > 1):
+        p.error("--stops needs --events and one run")
     torch.set_num_threads(a.threads)
     import numba
     numba.set_num_threads(min(a.threads, numba.config.NUMBA_NUM_THREADS))
@@ -306,7 +330,10 @@ def main():
                     at_way = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + 2
                     far = (x[..., 8] > 0) & (x[..., at_way] >= fast_reflex.FAR)
                     wait = np.where(far, args.teach_wait_far, wait)
-                show(name, events(x, y, m, out, at_sleep, share == 1.0, wait), len(m))
+                got = events(x, y, m, out, at_sleep, share == 1.0, wait)
+                show(name, got, len(m))
+                if a.stops and share == 0.0:
+                    save_stops(a.stops, x, y, m, out, got["at stops"])
 
 
 if __name__ == "__main__":
