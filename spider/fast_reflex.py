@@ -979,6 +979,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # run out: found dark, as there (issue 50); charged: whether it was charging at the last decision.
         emptied = flags[8] == 1 and with_sleep and charged[r] > 0 and charging[r] <= 0 and command[r, 3] > 0 \
             and best < 0.25
+        was = charged[r]
         charged[r] = charging[r]
         if (there or emptied) and until[r, nearest] <= now:
             misses[r, nearest] += 1
@@ -1389,7 +1390,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             at = 17 + 4 * frontier + 3 * with_path + 5 * with_near
             x[at], x[at + 1] = asleep[r], charging[r]
             # Charged since it lay down, as the teacher's state[9] (teach): sensed with flags[17]
-            # (planner2d.CHARGED_INPUTS, the last input).
+            # (planner2d.CHARGED_INPUTS, the last input); with flags[17] 2, then whether it was charging at the last
+            # decision, as the teacher's state[10] (the last input; experiment 209).
             since[r] = 0.0 if asleep[r] <= 0 else 1.0 if charging[r] > 0 else since[r]
         # The plates its memory knows, lit or dark (planner2d.KNOWN_INPUTS): the network has the input if it has more
         # than the senses above.
@@ -1401,8 +1403,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_plates:
             plates = min(plates, KNOWN_SCALE)
             x[inputs - 1 - flags[17]] = plates / KNOWN_SCALE
-        if flags[17] == 1:
-            x[inputs - 1] = since[r]
+        if flags[17] >= 1:
+            x[inputs - flags[17]] = since[r]
+        if flags[17] == 2:
+            x[inputs - 1] = was
         if tutor.shape[1] > 0:
             tutor[r, 4] = plates
             tutor[r, 15] = 1.0 if too_long and best == np.inf else 0.0
@@ -1541,9 +1545,10 @@ class FastReflex:
         unlooked cell cheapest to walk to over the map, not the nearest block as the crow flies (see reach; planner2d's
         --frontier-reach; issue 55). charged: the network also senses whether its plate has charged it since it lay
         down, its last input (planner2d.CHARGED_INPUTS: its params' number does not say so; planner2d's
-        --sense-charged). hold: with tutor, for how many decisions after a charge stops the teacher holds its call to
-        get up made then (see teach; --teach-hold-rise; 0: none). free: with reach, the way to the frontier goes on
-        only from cells the map holds free (see reach; planner2d's --frontier-free; experiment 137). depth: with
+        --sense-charged); 2: then also whether it was charging at the last decision, the last input. hold: with
+        tutor, for how many decisions after a charge stops the teacher holds its call to get up made then (see
+        teach; --teach-hold-rise; 0: none). free: with reach, the way to the frontier goes on only from
+        cells the map holds free (see reach; planner2d's --frontier-free; experiment 137). depth: with
         occlude, how far (m) the look goes on past the first cell the map holds as an obstacle (see look; planner2d's
         --occlude-depth; experiment 139; 0: it stops there). known: with depth, past that cell the look goes on only
         over cells the map knows, to the first it knows nothing of (see look; planner2d's --occlude-known). through:

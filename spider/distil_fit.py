@@ -289,7 +289,7 @@ def main():
                     planner2d.NEAR_INPUTS * args.near_plate)
         inputs = (at_sleep + planner2d.SLEEP_INPUTS +
                   planner2d.KNOWN_INPUTS * bool(getattr(args, "plates_known", False)) +
-                  planner2d.CHARGED_INPUTS * bool(getattr(args, "sense_charged", False)))
+                  planner2d.CHARGED_INPUTS * int(getattr(args, "sense_charged", False) or 0))
         seeds = np.random.default_rng(a.seed).integers(0, 2 ** 31, a.episodes).tolist()
         print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver, a share "
               f"{float(args.robust):g} of them robust)", flush=True)

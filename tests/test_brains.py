@@ -1349,6 +1349,24 @@ def test_charged_sense_holds_a_charge_since_lying_down_and_grows_in_silently():
         assert now.sensed[0, -2] == was.sensed[0, -1] == 2 / planner2d.KNOWN_SCALE
         sensed.append(now.sensed[0, -1])
     assert sensed == [0, 0, 1, 1, 1, 0, 0]
+    # Experiment 209: --sense-charged 2 adds, last, whether it was charging at the last decision (the teacher's
+    # state[10]), grown in silently after the charge since lying down.
+    two = planner2d.grow(new, True, True, hidden=hidden, has_hidden=hidden, near=True, sleep=True, known=True,
+                         charged=2, has_charged=1)
+    assert len(two) == len(new) + hidden * planner2d.CHARGED_INPUTS
+    assert np.array_equal(two, planner2d.grow(old, True, True, hidden=hidden, has_hidden=hidden, near=True,
+                                              sleep=True, known=True, charged=2))
+    now = planner2d.make_reflex(model, new[None], 1, args.life, hidden=hidden, charged=True)
+    both = planner2d.make_reflex(model, two[None], 1, args.life, hidden=hidden, charged=2)
+    since, last = [], []
+    for t, (asleep, charging) in enumerate(((0, 0), (1, 0), (1, 1), (1, 1), (1, 0), (1, 0), (0, 0))):
+        o = {**seen, "time": 2.0 * t, "asleep": [float(asleep)], "charging": [float(charging)]}
+        assert np.array_equal(now(o), both(o))
+        assert np.array_equal(both.sensed[0, :-1], now.sensed[0])
+        since.append(both.sensed[0, -2])
+        last.append(both.sensed[0, -1])
+    assert since == [0, 0, 1, 1, 1, 1, 0]
+    assert last == [0, 0, 0, 1, 1, 0, 0]
 
 
 def test_dark_below_shows_a_hungry_pupil_the_plates_its_memory_holds_dark():

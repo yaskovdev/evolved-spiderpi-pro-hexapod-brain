@@ -65,7 +65,7 @@ def episodes(model, params, rules, seeds, share, args, rng):
         pupil = FastReflex(model, np.repeat(params[None], len(seeds), 0), 1, args.life,
                            rules=np.repeat(rules[None], len(seeds), 0), hidden=args.hidden,
                            occlude=bool(getattr(args, "occlude", False)), cone=bool(getattr(args, "sonar_cone", False)),
-                           charged=bool(getattr(args, "sense_charged", False)),
+                           charged=int(getattr(args, "sense_charged", False) or 0),
                            depth=float(getattr(args, "occlude_depth", 0.0) or 0.0),
                            known=bool(getattr(args, "occlude_known", False)),
                            through=float(getattr(args, "occlude_wall", 0.0) or 0.0),
@@ -446,9 +446,11 @@ def main():
     p.add_argument("--plates-known", action="store_true",
                    help="with --sleep: the pupil also senses how many plates its memory knows (planner2d.KNOWN_INPUTS; "
                         "the explorer teacher's --teach-explore-until reads it)")
-    p.add_argument("--sense-charged", action="store_true",
+    p.add_argument("--sense-charged", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2),
                    help="with --sleep: the pupil also senses whether its plate has charged it since it lay down "
-                        "(planner2d.CHARGED_INPUTS; the waiting teacher's --teach-wait reads it; experiment 126)")
+                        "(planner2d.CHARGED_INPUTS; the waiting teacher's --teach-wait reads it; experiment 126); 2: "
+                        "and whether it was charging at the last decision, which tells a charge that has just stopped "
+                        "(the teacher's own state; experiment 209)")
     p.add_argument("--delay", type=float, help="with --sleep: charging starts that long after lying down (s)")
     p.add_argument("--heat", choices=("guess", "measured"), default="guess",
                    help="the servos' heat (the pupils before experiment 65: guess)")
@@ -538,7 +540,7 @@ def main():
     params = (planner2d.grow(np.load(args.init)["params"], True, True, hidden=args.hidden, has_hidden=init.hidden,
                              near=args.near_plate, sleep=args.sleep, known=args.plates_known,
                              forgetting=args.forgetting, charged=args.sense_charged,
-                             has_charged=bool(init.sense_charged))
+                             has_charged=int(init.sense_charged or 0))
               if args.init
               else rng.normal(0, 0.1, size))
     data, best = [], -float("inf")

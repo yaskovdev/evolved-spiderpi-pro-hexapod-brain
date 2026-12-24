@@ -33,7 +33,7 @@ def forgetting(path):
     """The brain's params, which must hold forgetting params."""
     brain = planner2d.settings(str(path), argparse.Namespace())
     params = np.load(path)["params"]
-    if params.ndim != 1 or not planner2d.layout(params.size, brain.hidden, bool(brain.sense_charged))[2]:
+    if params.ndim != 1 or not planner2d.layout(params.size, brain.hidden, int(brain.sense_charged or 0))[2]:
         raise SystemExit(f"{path} is not one reflex with a memory that forgets (planner2d --forgetting)")
     return params
 

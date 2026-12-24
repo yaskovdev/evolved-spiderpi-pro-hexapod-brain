@@ -143,6 +143,8 @@ KNOWN_SCALE = 4
 # sense), which the teacher that waits on its plate (--teach-wait) reads: asleep and not charging, the pupil of
 # experiment 123 could not tell a plate that had charged it from one that had not. As many params as the plates known
 # instead, so the run says whether a reflex has it (its --sense-charged, in its args.json), not its params' number.
+# --sense-charged 2 gives it twice as many: after that one, whether it was charging at the last decision, which with
+# the charging sense tells a charge that has just stopped, as the teacher's own state does (experiment 209).
 CHARGED_INPUTS = 1
 # The hand-written baseline's settings (spider/fast_reflex.py rules).
 RULES = 12
@@ -191,7 +193,8 @@ def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_
     is more units than it has (has_hidden, else read from its size), the new units with zero weights in and out: it
     behaves exactly as before until they evolve. sleep: also the sleep senses and output (zero: it never asks to).
     known: also the plates known (only after the sleep senses). charged: also the charge since it lay down (only after
-    the sleep senses; has_charged: whether it has it, which its size does not say)."""
+    the sleep senses; 2: also whether it was charging at the last decision; has_charged: how many of these it has,
+    which its size does not say)."""
     *has, units, has_near, has_sleep, has_known = layout(len(params), has_hidden, has_charged)
     if known and not (sleep or has_sleep):
         raise ValueError("the plates known come after the sleep senses: grow with sleep too")
@@ -222,10 +225,10 @@ def grow(params, frontier=False, path=False, forgetting=False, hidden=None, has_
         at = (REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1] + NEAR_INPUTS * (near or has_near) +
               SLEEP_INPUTS)
         w_in = np.insert(w_in, [at] * KNOWN_INPUTS, 0.0, axis=1)
-    if charged and not has_charged:
+    if charged > has_charged:
         at = (REFLEX_INPUTS + FRONTIER_INPUTS * want[0] + PATH_INPUTS * want[1] + NEAR_INPUTS * (near or has_near) +
-              SLEEP_INPUTS + KNOWN_INPUTS * (known or has_known))
-        w_in = np.insert(w_in, [at] * CHARGED_INPUTS, 0.0, axis=1)
+              SLEEP_INPUTS + KNOWN_INPUTS * (known or has_known) + CHARGED_INPUTS * has_charged)
+        w_in = np.insert(w_in, [at] * (CHARGED_INPUTS * (charged - has_charged)), 0.0, axis=1)
     # New units: no weights in (so they stay at tanh(0) = 0), none from them to the others or to the commands.
     w_in = np.pad(w_in, ((0, hidden - units), (0, hidden - units)))
     w_out = np.pad(w_out, ((0, 0), (0, hidden - units)))
@@ -716,7 +719,7 @@ def reflex_of(model, params, copies, args, device="cpu", teach=False):
                        dark_fed=getattr(args, "dark_fed", None),
                        keep_relight=bool(getattr(args, "keep_relight", False)),
                        reach=bool(getattr(args, "frontier_reach", False)),
-                       charged=bool(getattr(args, "sense_charged", False)),
+                       charged=int(getattr(args, "sense_charged", False) or 0),
                        hold=int(getattr(args, "teach_hold_rise", 0) or 0),
                        free=bool(getattr(args, "frontier_free", False)),
                        face=bool(getattr(args, "frontier_face", False)),
@@ -1176,7 +1179,8 @@ def evolve(args):
         args.flat, args.extent = os.environ.get("SPIDER_FLAT"), EXTENT
         init = settings(args.init, argparse.Namespace()) if args.init and args.agent == "reflex" else None
         # A reflex that senses the charge since lying down keeps the sense: its params' number does not say it has it.
-        args.sense_charged = bool(getattr(args, "sense_charged", False)) or bool(init and init.sense_charged)
+        args.sense_charged = max(int(getattr(args, "sense_charged", False) or 0),
+                                 int(init.sense_charged or 0) if init else 0)
         (out / "args.json").write_text(json.dumps(vars(args), indent=2))
         (out / "fitness.csv").write_text("generation,best,mean,test,sigma,seconds\n")
         if args.budget is not None:
@@ -1192,7 +1196,7 @@ def evolve(args):
                          init.hidden if init else None,
                          near=bool(getattr(args, "near_plate", False)), sleep=bool(getattr(args, "sleep", False)),
                          known=bool(getattr(args, "plates_known", False)), charged=args.sense_charged,
-                         has_charged=bool(init and init.sense_charged))
+                         has_charged=int(init.sense_charged or 0) if init else 0)
         es = cma.CMAEvolutionStrategy(start, args.sigma, {"popsize": args.population, "CMA_diagonal": True,
                                                           "seed": args.seed, "verbose": -9})
         best_test = -float("inf")
@@ -1885,9 +1889,10 @@ def main():
                         "anywhere)")
     e.add_argument("--plates-known", action="store_true",
                    help="reflex with --sleep: also senses how many plates its memory knows, lit or dark (KNOWN_INPUTS)")
-    e.add_argument("--sense-charged", action="store_true",
+    e.add_argument("--sense-charged", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2),
                    help="reflex with --sleep: also senses whether its plate has charged it since it lay down "
-                        "(CHARGED_INPUTS; kept from an --init that has it)")
+                        "(CHARGED_INPUTS; kept from an --init that has it); 2: and whether it was charging at the last "
+                        "decision")
     e.add_argument("--delay", type=float, help=f"with --sleep: charging starts that long after lying down (s; default "
                                                f"forage2d.SIT {forage2d.SIT:g})")
     e.add_argument("--reliability", type=float, help="with --sleep: the chance a sleep's charging works (default 1)")

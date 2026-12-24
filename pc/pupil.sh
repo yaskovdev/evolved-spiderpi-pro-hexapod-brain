@@ -3,8 +3,8 @@
 # fed) on HOST from the Mac (pc/submit.sh), as exp165 and exp169: distilled as exp144's over 21600 s from the pupils'
 # start brain (gaits/pupil-start.npz: exp130's --init, runs/exp93-evolve-from-pupil-s1, lost on 22.12 and recovered to
 # within 0.003 a weight) with seed S (default 1), to runs/EXP-PWF8DKCRSM<letters><tag>-sS, for each tag in TAGS
-# (default Ut: distil --skip-lying-motion and --skip-rising-sleep, exp191; U: the first only; "-": without), with
-# distil --robust
+# (default Ut: distil --skip-lying-motion and --skip-rising-sleep, exp191; U: the first only; Utc: Ut, sensing too
+# whether it was charging at the last decision, --sense-charged 2, exp209; "-": without), with distil --robust
 # ROBUST (default 0.5, distil's own: with U, exp179's R1 lost to it; unless 0.5, the name ends in R and its digits:
 # R1, R75); each grafted with exp93-memory's forgetting (...T), then its distil_fit --events --dock in each world
 # (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default
@@ -44,11 +44,13 @@ for tag in ${TAGS-Ut}; do
   pupil=PWF8DKCRSM${arm#M}$tag$r
   skip=""
   [[ $tag == U ]] && skip=--skip-lying-motion
-  [[ $tag == Ut ]] && skip="--skip-lying-motion --skip-rising-sleep"
+  [[ $tag == Ut || $tag == Utc ]] && skip="--skip-lying-motion --skip-rising-sleep"
+  charged=--sense-charged
+  [[ $tag == Utc ]] && charged="--sense-charged 2"
   run=runs/$EXP-$pupil-s$s grafted=runs/$EXP-${pupil}T-s$s
   id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-$pupil-s$s -o $run.txt SPIDER_FLAT=worlds/train spider.distil \
     --teacher digest --like runs/exp93-memory --init gaits/pupil-start.npz --plates-known \
-    --sense-charged --holdout 16 --threads 6 --seconds 21600 --know-chargers 0.5 --dark-after 4 --dark-when-emptied \
+    $charged --holdout 16 --threads 6 --seconds 21600 --know-chargers 0.5 --dark-after 4 --dark-when-emptied \
     --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1 $WORLD $(teacher $arm) $skip \
     --robust $ROBUST $fused --seed $s --run $run)
   echo "distil $pupil-s$s: $id"
