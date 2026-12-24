@@ -22,7 +22,8 @@ teacher's calls to lie down while it is up (on its plate, elsewhere) and how oft
 lie-downs where the teacher stays up and its rises where the teacher lies on; its lie-downs with no charge before it
 got up again; its time lying and getting up (it senses itself asleep then too, but its commands are not obeyed: it lies
 only till it first asks to get up) and the share of the getting up's decisions the teacher calls to lie on at; its
-deaths.
+deaths; and its spells exploring (awake, no plate shown, a frontier left): how many, how long, the share that found a
+plate, and the plates known as the episodes end (experiment 211).
 
 With --robust SHARE its episodes have that share of robust ones (world2d.Discs) instead of the run's (distil's
 --robust, by default 0.5): 0 for the nominal world alone and 1 for the robust one alone, as score has them, to see in
@@ -253,6 +254,33 @@ def save_stops(path, x, y, m, out, found):
     print(f"  saved {len(r)} calls to get up as a charge stops ({int((late > 0).sum())} late) to {path}", flush=True)
 
 
+def exploring(x, m, known, at_sleep):
+    """The driver's spells exploring: runs of decisions awake with no plate shown and a frontier left (the way leads
+    to it, as the teacher's aim then; experiment 211: the pupil's come back empty where the teacher's find a plate).
+    known: the plates the memory knows after each decision. Returns the spells' count, their mean length (s), the share
+    that found a plate (known grew by the decision after it), the plates found and those known as the episode ended, a robot."""
+    explore = m & (x[..., at_sleep] <= 0) & (x[..., 8] <= 0) & (x[..., 17] > 0)
+    lengths, found = [], []
+    for r in range(len(m)):
+        e = np.flatnonzero(np.diff(np.concatenate([[0], explore[r].astype(np.int8), [0]])))
+        for s, t in zip(e[::2], e[1::2]):
+            lengths.append(t - s)
+            # A plate found shows at once: the spell ends at the decision that found it.
+            found.append(int(known[r, min(t, known.shape[1] - 1)]) - int(known[r, s - 1] if s else 0))
+    alive = m.sum(axis=1)
+    end = known[np.arange(len(m)), np.maximum(alive - 1, 0)]
+    n = len(m)
+    return {"spells": len(lengths) / n, "seconds": np.mean(lengths) * world2d.DECIDE if lengths else 0.0,
+            "found a plate": np.mean(np.array(found) > 0) if found else float("nan"),
+            "found": sum(found) / n, "known": float(end.mean())}
+
+
+def show_exploring(name, got):
+    print(f"  {name:<14} exploring {got['spells']:.2f} spells an episode, {got['seconds']:.0f} s each, found a plate "
+          f"in {got['found a plate']:.3f}, {got['found']:.2f} plates an episode, {got['known']:.2f} known at its end",
+          flush=True)
+
+
 def show(name, got, n):
     """Prints events' counts."""
     print(f"  {name:<14} an episode: {got['lie-downs']:.2f} lie-downs ({got['dry']:.2f} with no charge before it got "
@@ -324,7 +352,8 @@ def main():
         print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver, a share "
               f"{float(args.robust):g} of them robust)", flush=True)
         for name, share in (("teacher drives", 1.0), ("pupil drives", 0.0)):
-            x, _, y, m = distil.episodes(model, params, rules, seeds, share, args, np.random.default_rng(a.seed))
+            x, _, y, m, known = distil.episodes(model, params, rules, seeds, share, args, np.random.default_rng(a.seed),
+                                                known=True)
             out = commands(params, x, inputs, args.hidden, 3 + args.sleep)
             report(name, x, y, m, out, at_sleep)
             if a.dock:
@@ -339,6 +368,7 @@ def main():
                 pad = getattr(args, "pad", None) or 0.0
                 got = events(x, y, m, out, at_sleep, share == 1.0, wait, pad)
                 show(name, got, len(m))
+                show_exploring(name, exploring(x, m, known, at_sleep))
                 if a.stops and share == 0.0:
                     save_stops(a.stops, x, y, m, out, got["at stops"])
 

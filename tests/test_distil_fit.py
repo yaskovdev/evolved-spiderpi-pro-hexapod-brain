@@ -3,7 +3,7 @@ import argparse
 import numpy as np
 import pytest
 
-from spider import distil, distil_fit
+from spider import distil, distil_fit, world2d
 
 
 def test_distil_fit_runs_the_pupil_as_distils_fit_does():
@@ -93,6 +93,25 @@ def test_distil_fit_counts_the_lying_down_and_getting_up_as_events():
     assert all(rose for calls in got["rise"].values() for rose, _ in calls)
     assert all(lay for calls in got["lie"].values() for lay in calls)
     assert (got["died"], got["died asleep"]) == (1, 1)
+
+
+def test_distil_fit_counts_the_spells_exploring_and_the_plates_they_find():
+    # Robot 0 explores at 0-2 and finds a plate (shown at 3), lies at 4, explores at 5-6 and finds none; robot 1
+    # explores at 1-3 with no frontier at 3 (the spell ends), then dies at 4.
+    x = np.zeros((2, 7, 30))
+    at_sleep = 29
+    x[..., 17] = 1.0
+    x[0, 3, 8] = 1.0
+    x[0, 4, at_sleep] = 1.0
+    x[1, 0, 8] = 1.0
+    x[1, 3, 17] = 0.0
+    m = np.ones((2, 7), bool)
+    m[1, 4:] = False
+    known = np.array([[0, 0, 0, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1]], np.int16)
+    got = distil_fit.exploring(x, m, known, at_sleep)
+    # Spells: robot 0 at 0-2 (found 1) and 5-6 (none); robot 1 at 1-2 (found none: it knew 1 before it).
+    assert got["spells"] == 1.5 and got["seconds"] == pytest.approx(7 / 3 * world2d.DECIDE)
+    assert got["found a plate"] == pytest.approx(1 / 3) and got["found"] == 0.5 and got["known"] == 1.0
 
 
 def test_distil_fit_measures_the_driver_s_stands_near_its_plate_as_spells():

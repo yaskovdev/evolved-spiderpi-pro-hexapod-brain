@@ -35,11 +35,12 @@ LOCAL = {"command", "run", "init", "seed", "threads", "torch_threads", "episodes
 
 class Recorder:
     """A pupil (FastReflex with the rules) that keeps, every decision, the network's inputs and hidden state before it,
-    the rules' command, and whether the command counts (alive and not overheated: then any command is zero)."""
+    the rules' command, and whether the command counts (alive and not overheated: then any command is zero); and how
+    many plates its memory knows after it (known, for distil_fit's spells exploring)."""
 
     def __init__(self, pupil, oracle=None):
         self.pupil, self.copies, self.life, self.oracle = pupil, pupil.copies, pupil.life, oracle
-        self.x, self.h, self.y, self.m = [], [], [], []
+        self.x, self.h, self.y, self.m, self.k = [], [], [], [], []
 
     def __call__(self, o):
         h = self.pupil.h.copy()
@@ -50,6 +51,7 @@ class Recorder:
         self.h.append(h.astype(np.float32))
         self.y.append(self.pupil.taught.astype(np.float32))
         self.m.append(np.asarray(o["alive"]) & ~np.asarray(o["overheated"]))
+        self.k.append(self.pupil.known.sum(axis=1).astype(np.int16))
         return command
 
     def data(self):
@@ -57,7 +59,9 @@ class Recorder:
         return tuple(np.stack(v, 1) for v in (self.x, self.h, self.y, self.m))
 
 
-def episodes(model, params, rules, seeds, share, args, rng):
+def episodes(model, params, rules, seeds, share, args, rng, known=False):
+    """Recorder's data (robots x decisions x ...: inputs, hidden state, the rules' command, counts) of the seeds'
+    episodes, a share of them driven by the rules; known: also the plates known after each decision."""
     digest = args.teacher == "digest"
     if digest:
         pupil = planner2d.reflex_of(model, np.repeat(params[None], len(seeds), 0), 1, args, teach=True)
@@ -85,7 +89,7 @@ def episodes(model, params, rules, seeds, share, args, rng):
                      dock_out=args.dock_out or forage2d.DOCK, plate_clear=args.plate_clear,
                      area=getattr(args, "charger_area", None), touch_awake=bool(getattr(args, "touch_awake", False)),
                      **dict(zip(("pad", "still", "charge"), planner2d.docking(args, 1.0))))
-    return recorder.data()
+    return recorder.data() + ((np.stack(recorder.k, 1),) if known else ())
 
 
 def shared(model, params, rules, seeds, share, args, rng):
