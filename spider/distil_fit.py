@@ -13,8 +13,9 @@ charging inputs, as the teacher keeps it): a pupil with --sense-charged senses i
   SPIDER_FLAT=worlds/train python -m spider.distil_fit runs/exp123-PWK-s1 runs/exp118-PX-s1 [--episodes 32]
 
 With --events it also counts, for each driver, the lying down and getting up as events in an episode (experiment 131):
-the teacher's calls to get up while the robot lies (by kind: as a charge stops, after a charge with the battery at most
---teach-wait's or above it (--teach-wait-far's where the plate lies far along its way), before any charge) and how
+the teacher's calls to get up while the robot lies (by kind: as a charge stops, the same with the plate shown within
+the charging pad (the one it lies on, experiment 210), after a charge with the battery at most --teach-wait's or above
+it (--teach-wait-far's where the plate lies far along its way), before any charge) and how
 often the driver got up at the call's first decision, how long it lay on from it after the ones it got up late from
 (till it asked to get up, died or the episode ended: alike whether the call holds, --teach-hold-rise, or not); the
 teacher's calls to lie down while it is up (on its plate, elsewhere) and how often the driver lay down; the driver's
@@ -169,8 +170,11 @@ def show_stands(name, got, n):
               f"{int(a[:, 1].sum())} end in its death", flush=True)
 
 
+# A charge that stops with the plate shown within the pad is one the robot lies on (its own, held dark and shown by
+# --dark-idle once no frontier is left): the teacher calls to get up and step onto it from 0.1 to 0.15 m (past ON_PLATE),
+# there to wait as the pupil does by lying on (experiment 210), so those calls are counted apart.
 RISES = ("as a charge stops", "after a charge, battery at most the wait", "after a charge, battery above it",
-         "before any charge")
+         "before any charge", "as a charge stops, its plate shown")
 LIES = ("on its plate", "elsewhere")
 
 
@@ -186,11 +190,12 @@ def lying(asleep, lies):
     return out
 
 
-def events(x, y, m, out, at_sleep, teacher_drives, wait):
+def events(x, y, m, out, at_sleep, teacher_drives, wait, pad=0.0):
     """The driver's (the teacher's, else the pupil's) lying down and getting up as events, each an episode's mean over
     the robots (see the module's --events). wait: the battery above which the teacher waits on a plate that has
     charged it (--teach-wait; above 1: never), a number or one for each decision (robots x decisions:
-    --teach-wait-far's where the plate it would get up for lies far along its way)."""
+    --teach-wait-far's where the plate it would get up for lies far along its way). pad: the charging pad's radius (the
+    calls to get up as a charge stops with the plate shown nearer are counted apart, see RISES)."""
     n = len(m)
     wait = np.broadcast_to(wait, m.shape)
     asleep, awake = (x[..., at_sleep] > 0) & m, (x[..., at_sleep] <= 0) & m
@@ -220,11 +225,12 @@ def events(x, y, m, out, at_sleep, teacher_drives, wait):
     calls = {kind: [] for kind in RISES}
     got["at stops"] = []
     for r, s, e in spells(down & ~told):
-        kind = RISES[0] if stops[r, s] else RISES[3] if not charged[r, s] else RISES[1 + (battery[r, s] > wait[r, s])]
+        kind = (RISES[4 if food[r, s] and dist[r, s] < pad else 0] if stops[r, s] else RISES[3] if not charged[r, s]
+                else RISES[1 + (battery[r, s] > wait[r, s])])
         # How long it lay on from the call's first decision, till it asked to get up (or died, or the episode ended).
         late = np.argmax(np.append(~down[r, s:] | ~lies[r, s:], True))
         calls[kind].append((late == 0, late * world2d.DECIDE))
-        if kind == RISES[0]:
+        if stops[r, s]:
             got["at stops"].append((r, s, late))
     got["rise"] = calls
     calls = {kind: [] for kind in LIES}
@@ -330,7 +336,8 @@ def main():
                     at_way = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + 2
                     far = (x[..., 8] > 0) & (x[..., at_way] >= fast_reflex.FAR)
                     wait = np.where(far, args.teach_wait_far, wait)
-                got = events(x, y, m, out, at_sleep, share == 1.0, wait)
+                pad = getattr(args, "pad", None) or 0.0
+                got = events(x, y, m, out, at_sleep, share == 1.0, wait, pad)
                 show(name, got, len(m))
                 if a.stops and share == 0.0:
                     save_stops(a.stops, x, y, m, out, got["at stops"])

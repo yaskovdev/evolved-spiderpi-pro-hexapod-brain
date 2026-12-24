@@ -75,7 +75,12 @@ def test_distil_fit_counts_the_lying_down_and_getting_up_as_events():
     assert (got["lie-downs where it stays up"], got["  near its plate"], got["rises where it lies on"]) == (1, 1, 1)
     # Late as the charge stopped, it lay on 2 s from the call; before any charge, it got up with the teacher.
     assert got["rise"] == {"as a charge stops": [(False, 2)], "after a charge, battery at most the wait": [],
-                           "after a charge, battery above it": [], "before any charge": [(True, 0)]}
+                           "after a charge, battery above it": [], "before any charge": [(True, 0)],
+                           "as a charge stops, its plate shown": []}
+    # With the charging pad wider than the plate shown at the stop (0.05 m), that call is one to step onto the plate it
+    # lies on (experiment 210), counted apart.
+    padded = distil_fit.events(x, y, m, out, 10, False, 0.3, pad=0.15)["rise"]
+    assert (padded["as a charge stops"], padded["as a charge stops, its plate shown"]) == ([], [(False, 2)])
     assert got["lie"] == {"on its plate": [True], "elsewhere": [False]}
     assert got["died"] == 0
     # The call held (--teach-hold-rise) till the pupil asked to get up: it lay on as long, counted alike.
