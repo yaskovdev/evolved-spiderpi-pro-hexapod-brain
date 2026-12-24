@@ -8,6 +8,7 @@ planner2d.make_reflex picks it on the CPU when numba is installed.
 """
 import heapq
 import math
+import os
 
 import numpy as np
 from numba import njit, prange
@@ -19,6 +20,8 @@ from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID
 
 CAMERA_X, FIELD, REACH, SLANT = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REACH, forage2d.SLANT
 AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
+# SPIDER_POSE_FIX=1: the brain mends the dead-reckoned pose it is told by the walls' axes (spider/pose_fix.py; exp217).
+POSE_FIX = bool(os.environ.get("SPIDER_POSE_FIX"))
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 # The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
 CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
@@ -1834,6 +1837,11 @@ class FastReflex:
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
     def __call__(self, o):
+        if POSE_FIX:
+            if getattr(self, "pose_fix", None) is None:
+                from spider.pose_fix import PoseFix
+                self.pose_fix = PoseFix(len(self.h))
+            o = self.pose_fix(o)
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         if not self.flags[1] and self.walls:
             know_walls(self.grid, np.ascontiguousarray(o["truth"]["centres"], float),

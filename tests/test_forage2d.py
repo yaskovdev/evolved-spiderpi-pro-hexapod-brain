@@ -270,23 +270,26 @@ class TurnAndWalk:
     copies = 1
 
     def __init__(self):
-        self.told = []
+        self.told, self.faced = [], []
 
     def __call__(self, o):
         n = len(o["pos"])
         self.told.append((o["pos"].copy(), np.array(o["heading"], float)))
+        facing = np.arctan2(o["normal"][:, 1], o["normal"][:, 0]) - o["heading"]
+        self.faced.append(np.where(o["seen"], (facing + np.pi) % (2 * np.pi) - np.pi, np.nan))
         return np.stack([np.full(n, 0.3), np.full(n, 0.5), np.zeros(n), np.full(n, -1.0)], axis=1)
 
 
 def test_the_dead_reckoned_pose_drifts_by_the_gyros_bias(monkeypatch):
     # Experiment 216: with SPIDER_ODOMETRY the brain is told its pose by dead reckoning. With no error it is the true
-    # pose; with the gyro's bias alone the heading drifts by the bias a second, the position from the first step on.
-    told = {}
+    # pose; with the gyro's bias alone the heading drifts by the bias a second, the position from the first step on. The
+    # tag's normal the camera sees is told in the same frame: its turn off the told heading stays the true one.
+    told, faced = {}, {}
     for odometry in (None, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)):
         monkeypatch.setattr(forage2d, "ODOMETRY", odometry)
         agent = TurnAndWalk()
         forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=30.0, life=600.0)
-        told[odometry] = agent.told
+        told[odometry], faced[odometry] = agent.told, np.array(agent.faced)
     for (p, h), (q, g) in zip(told[None], told[(0.0, 0.0, 0.0)]):
         assert np.allclose(p, q, atol=1e-9) and np.allclose(h, g, atol=1e-9)
     (p, h), (q, g) = told[None][-1], told[(0.0, 1.0, 0.0)][-1]
@@ -294,3 +297,5 @@ def test_the_dead_reckoned_pose_drifts_by_the_gyros_bias(monkeypatch):
     seeds = np.array([np.random.default_rng([s, 79]).normal(size=4)[1] for s in (2000001, 2000002)])
     assert np.allclose(bias, seeds, atol=0.05)
     assert (np.linalg.norm(p - q, axis=1) > 0.01).all()
+    assert np.isfinite(faced[None]).sum() > 3
+    assert np.allclose(faced[None], faced[(0.0, 1.0, 0.0)], atol=1e-9, equal_nan=True)

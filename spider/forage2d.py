@@ -360,6 +360,12 @@ def sight_normal(discs, tags, normals, which, pan=None):
     return v / np.maximum(np.linalg.norm(v, axis=1), 1e-9)[:, None]
 
 
+def turned(v, angle):
+    """Vectors v (n x 2) turned by angle (n): a normal the camera sees, told in the frame of a heading off by angle."""
+    c, s = np.cos(angle), np.sin(angle)
+    return np.stack([c * v[:, 0] - s * v[:, 1], s * v[:, 0] + c * v[:, 1]], -1)
+
+
 class ForagerBrain:
     """One forager, step by step as on the robot: each decision, the senses in, the commands out."""
 
@@ -913,7 +919,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
                 command = np.asarray(agent(dict(
                     time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
-                    distance=distance, which=which, normal=sight_normal(discs, tags, normals, which, looked),
+                    distance=distance, which=which,
+                    normal=sight_normal(discs, tags, normals, which, looked) if ODOMETRY is None else
+                    turned(sight_normal(discs, tags, normals, which, looked), odo_heading - discs.heading),
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy() if ODOMETRY is None else odo_pos.copy(),
                     heading=discs.heading.copy() if ODOMETRY is None else odo_heading.copy(),
@@ -931,7 +939,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     # but for the plates of the tags it knows from the start (known). relit: the longest (s) a charger
                     # emptied stays dark (the slowest refill's REAPPEAR); relight: when (s) each dark one relights, 0
                     # if lit (fast_reflex's --know-relight).
-                    truth=dict(half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
+                    truth=dict(pos=discs.pos.copy(), heading=np.array(discs.heading, float).copy(),
+                               half=discs.half, centres=discs.centres, radii=discs.radii, tags=tags, normals=normals,
                                gone=np.where(dark, np.inf, gone), dock=tags + dock_out * normals, pad=pad, still=still,
                                relit=REAPPEAR * refill[1] if reserve is not None else np.inf,
                                relight=np.where(dark, step * DT + (REAPPEAR * reserve - stock)
