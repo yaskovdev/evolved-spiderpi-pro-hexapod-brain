@@ -263,3 +263,34 @@ def test_the_posts_grid_gives_the_same_bits_as_every_post():
         sight.look(discs(g), 5.0, np.ones(n, bool))
         lasts.append(np.concatenate([sight.last.ravel(), sight.fresh, sight.time]))
     assert np.array_equal(*lasts)
+
+
+class TurnAndWalk:
+    """Turns left and walks on (an arc), keeping what it is told of its pose each decision."""
+    copies = 1
+
+    def __init__(self):
+        self.told = []
+
+    def __call__(self, o):
+        n = len(o["pos"])
+        self.told.append((o["pos"].copy(), np.array(o["heading"], float)))
+        return np.stack([np.full(n, 0.3), np.full(n, 0.5), np.zeros(n), np.full(n, -1.0)], axis=1)
+
+
+def test_the_dead_reckoned_pose_drifts_by_the_gyros_bias(monkeypatch):
+    # Experiment 216: with SPIDER_ODOMETRY the brain is told its pose by dead reckoning. With no error it is the true
+    # pose; with the gyro's bias alone the heading drifts by the bias a second, the position from the first step on.
+    told = {}
+    for odometry in (None, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)):
+        monkeypatch.setattr(forage2d, "ODOMETRY", odometry)
+        agent = TurnAndWalk()
+        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=30.0, life=600.0)
+        told[odometry] = agent.told
+    for (p, h), (q, g) in zip(told[None], told[(0.0, 0.0, 0.0)]):
+        assert np.allclose(p, q, atol=1e-9) and np.allclose(h, g, atol=1e-9)
+    (p, h), (q, g) = told[None][-1], told[(0.0, 1.0, 0.0)][-1]
+    bias = np.degrees(g - h) / 30.0
+    seeds = np.array([np.random.default_rng([s, 79]).normal(size=4)[1] for s in (2000001, 2000002)])
+    assert np.allclose(bias, seeds, atol=0.05)
+    assert (np.linalg.norm(p - q, axis=1) > 0.01).all()

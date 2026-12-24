@@ -4,7 +4,9 @@
 #   deaths: spider.deaths of each ARM:FLAT over LEN s (default 21600) to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
 #           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), with m mats on the floor instead of tags
-#           (SPIDER_MATS, exp215), the name then ends in -TAGS. With ARENA (one of
+#           (SPIDER_MATS, exp215), with oO gO cC the pose dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
+#           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216), the name then ends in -TAGS.
+#           With ARENA (one of
 #           score's, as 133 or as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name
 #           then ends in -a133: alone it draws other noise than in score's batch (planner2d.score_batch), so its rows
 #           are not the full run's; a film is.
@@ -25,7 +27,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,22p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,24p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -37,6 +39,11 @@ tags=()
 [[ $TAGS =~ r([0-9.]+) ]] && tags+=(SPIDER_TAG_REACH=${BASH_REMATCH[1]})
 [[ $TAGS =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
 [[ $TAGS =~ m ]] && tags+=(SPIDER_MATS=1)
+if [[ $TAGS =~ [ogc][0-9.] ]]; then
+  odo=()
+  for l in o g c; do [[ $TAGS =~ $l([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}") || odo+=(0); done
+  tags+=(SPIDER_ODOMETRY=$(IFS=,; echo "${odo[*]}"))
+fi
 xs=()
 for x in "$@"; do
   if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done; else xs+=("$x"); fi

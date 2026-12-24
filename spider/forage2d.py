@@ -79,6 +79,12 @@ MATS = bool(os.environ.get("SPIDER_MATS"))
 MAT_NEAR = 0.5
 if MATS:
     SLANT, DOCK = math.pi, 0.0
+# SPIDER_ODOMETRY="SCALE,GYRO,CREEP": the brain is told its pose dead-reckoned, not the true one (experiment 216): each
+# arena draws its step's scale error (normal, SCALE a fraction), its gyro's bias (normal, GYRO in °/s; measured after
+# standing still 0.08 °/s, wiki Robot-sessions, Camera session) and a creep the step count misses (normal, CREEP m/s
+# along and across the body), the last two only while awake (lying, the heading is held). Unset: the true pose.
+ODOMETRY = tuple(float(v) for v in os.environ["SPIDER_ODOMETRY"].split(",")) if os.environ.get("SPIDER_ODOMETRY") \
+    else None
 MISS = 0.1
 COLLISION = 1.0
 # A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
@@ -754,6 +760,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     # With energy: what the chargers gave, what the drain took, and what the battery could not hold (the offspring's).
     taken, spent, offspring = np.zeros(n), np.zeros(n), np.zeros(n)
     room = np.tile([np.random.default_rng([seed, 37]).uniform(*ROOM) for seed in seeds], b)
+    if ODOMETRY is not None:
+        errors = np.tile([np.random.default_rng([seed, 79]).normal(size=4) for seed in seeds], (b, 1))
+        odo_scale = 1.0 + ODOMETRY[0] * errors[:, 0]
+        odo_bias = math.radians(ODOMETRY[1]) * errors[:, 1]
+        odo_creep = ODOMETRY[2] * errors[:, 2:]
+        odo_pos, odo_heading = discs.pos.copy(), np.array(discs.heading, float)
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     hot, cooled = hot_and_cooled(heat)
     # The measured heat's two parts above the room: a robot that has rested has only the slow one left.
@@ -903,7 +915,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
                     distance=distance, which=which, normal=sight_normal(discs, tags, normals, which, looked),
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
-                    alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
+                    alive=alive.copy(), pos=discs.pos.copy() if ODOMETRY is None else odo_pos.copy(),
+                    heading=discs.heading.copy() if ODOMETRY is None else odo_heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
                     # The camera's turn off the body's heading as it looked (radians): the bearing above is the body's.
                     pan=np.zeros(n) if pan is None else pan.copy(),
@@ -947,10 +960,23 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if dead.any():
             pos, heading = discs.pos.copy(), np.array(discs.heading, float).copy()
         discs.still = dead
+        if ODOMETRY is not None:
+            was_pos, was_heading = discs.pos.copy(), np.array(discs.heading, float)
         touched = discs.move(command) & alive
         if dead.any():
             discs.pos[dead], discs.velocity[dead] = pos[dead], 0.0
             discs.heading = np.where(dead, heading, discs.heading)
+        if ODOMETRY is not None:
+            # The step in the body's frame as it was, off by the scale and the creep, turned by the gyro's heading.
+            d = discs.pos - was_pos
+            c, si = np.cos(was_heading), np.sin(was_heading)
+            along, across = c * d[:, 0] + si * d[:, 1], -si * d[:, 0] + c * d[:, 1]
+            along = odo_scale * along - odo_creep[:, 0] * DT * ~dead
+            across = odo_scale * across - odo_creep[:, 1] * DT * ~dead
+            c, si = np.cos(odo_heading), np.sin(odo_heading)
+            odo_pos = odo_pos + np.stack([c * along - si * across, si * along + c * across], -1)
+            turn = (np.array(discs.heading, float) - was_heading + math.pi) % (2 * math.pi) - math.pi
+            odo_heading = odo_heading + turn + odo_bias * DT * ~dead
         bumped |= touched
         contact += touched * DT
         contact_awake += (touched & ~dead) * DT
