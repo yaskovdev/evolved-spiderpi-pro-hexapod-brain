@@ -77,3 +77,32 @@ def test_a_films_map_has_its_chargers(tmp_path):
                           capture_output=True, text=True)
     assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
     assert len(json.loads(done.stdout.split(" plates ")[-1])) == 6
+
+
+def test_mats_lie_on_free_floor_and_are_seen_from_any_side_but_not_under_the_claws(monkeypatch):
+    # Experiment 215: chargers as mats on the floor (SPIDER_MATS) instead of tags on the walls.
+    import math
+
+    from spider import flat
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", math.pi)
+    (_, centres, radii), mats, _, _ = flat.arena(flat.load("worlds/flat.json"), 2000000, 4)
+    assert (flat.clearance(mats, centres, radii) > flat.RADIUS + flat.START_CLEAR).all()
+    mat = mats[:1]
+    # Facing the mat 1.5 m off from four sides, then 0.3 m off (no posts: a wall may stand between): seen from every
+    # side, not under the claws.
+    sides = np.array([0.0, 0.5, 1.0, 1.5]) * math.pi
+    for far, seen_ in ((1.5, True), (0.3, False)):
+        eye = mat + far * np.stack([np.cos(sides), np.sin(sides)], -1)
+        heading = sides + math.pi
+        discs = SimpleNamespace(pos=eye - forage2d.CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1),
+                                heading=heading, centres=np.repeat(centres[None], 4, 0),
+                                radii=np.zeros((4, len(radii))))
+        never_missed = SimpleNamespace(random=lambda shape: np.ones(shape))
+        tags, normals = np.repeat(mat[None], 4, 0), np.tile([[[1.0, 0.0]]], (4, 1, 1))
+        seen, _, _, which = forage2d.camera(discs, tags, normals, np.zeros((4, 1), bool), never_missed)
+        assert (seen == seen_).all(), far
+        if seen_:
+            told = forage2d.sight_normal(discs, tags, normals, which)
+            assert np.allclose(told, np.stack([np.cos(sides), np.sin(sides)], -1))

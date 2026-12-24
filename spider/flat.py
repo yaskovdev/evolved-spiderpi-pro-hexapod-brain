@@ -152,6 +152,13 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     centres, radii, cells, points, normals, choices = places(flat, closed, dock)
     rng = np.random.default_rng([seed, 17])
     start = cells[rng.integers(len(cells))]
+    if os.environ.get("SPIDER_MATS"):
+        # Mats on the floor instead (forage2d.MATS): any cell a start may be in (reachable, its posts farther than
+        # --plate-clear, so none is taken away), the normals at random (a round mat has no face; the brain is told the
+        # line of sight instead, see forage2d.run).
+        points, choices = cells, np.arange(len(cells))
+        angle = np.random.default_rng([seed, 17, 2]).uniform(-math.pi, math.pi, len(cells))
+        normals = np.stack([np.cos(angle), np.sin(angle)], -1)
     best = None
     for k in range(2000):
         pick = rng.choice(choices, foods, replace=False)

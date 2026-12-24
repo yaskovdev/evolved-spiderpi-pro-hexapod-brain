@@ -72,6 +72,13 @@ TAG_REACH = 2.0
 TAG_SLANT = math.radians(60.0)
 REACH = float(os.environ.get("SPIDER_TAG_REACH") or TAG_REACH)
 SLANT = math.radians(float(os.environ["SPIDER_TAG_SLANT"])) if os.environ.get("SPIDER_TAG_SLANT") else TAG_SLANT
+# SPIDER_MATS: the chargers are mats on the floor anywhere in a flat (spider/flat.py arena), seen by the camera with no
+# tag (experiment 215; wiki Robot-sessions, Mat session): within REACH from any side (no SLANT), not nearer than
+# MAT_NEAR (under the claws), the plate the mat itself (DOCK 0); the brain's normal is the line of sight (mat to eye).
+MATS = bool(os.environ.get("SPIDER_MATS"))
+MAT_NEAR = 0.5
+if MATS:
+    SLANT, DOCK = math.pi, 0.0
 MISS = 0.1
 COLLISION = 1.0
 # A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
@@ -160,8 +167,8 @@ def world(seeds, foods=FOODS, apart=False, area=None):
     if os.environ.get("SPIDER_FLAT"):
         from spider import flat
         return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None, area)
-    if area is not None:
-        raise ValueError("a charger per area of rooms (area) is a flat's: set SPIDER_FLAT")
+    if area is not None or MATS:
+        raise ValueError("a charger per area of rooms (area) and mats (SPIDER_MATS) are a flat's: set SPIDER_FLAT")
     half, centres, radii = arenas(seeds)
     tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
     walls = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)], float)
@@ -191,13 +198,13 @@ APART_TRIES = 500
 
 
 def in_sight(tags, normals, dock_out=DOCK):
-    """Whether any tag is in the camera's sight (within TAG_REACH, at most TAG_SLANT off its face; the obstacles not
-    counted) from another tag's plate, turning round there."""
+    """Whether any tag is in the camera's sight (within TAG_REACH, at most TAG_SLANT off its face, a mat's from any
+    side; the obstacles not counted) from another tag's plate, turning round there."""
     eyes = tags + dock_out * normals
     v = tags[None] - eyes[:, None]
     distance = np.linalg.norm(v, axis=2)
     facing = -np.einsum("jkd,kd->jk", v, normals) / np.maximum(distance, 1e-9)
-    seen = (distance < TAG_REACH) & (facing > math.cos(TAG_SLANT))
+    seen = (distance < TAG_REACH) & ((facing > math.cos(TAG_SLANT)) | MATS)
     np.fill_diagonal(seen, False)
     return bool(seen.any())
 
@@ -300,6 +307,10 @@ def camera(discs, tags, normals, gone, rng, pan=None):
     """The nearest tag each disc's camera sees: whether, its bearing (radians, off the body's heading) and distance
     (m), and which (-1 none). pan: the camera's turn off the body's heading (radians, one a disc; None: none)."""
     heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
+    if MATS:
+        eye = discs.pos + CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1)
+        gone = gone | (np.linalg.norm(tags - eye[:, None], axis=2) < MAT_NEAR)
+        normals = np.zeros_like(normals)  # facing 0: seen from any side
     if world2d.fast2d is not None:
         chance = rng.random(gone.shape)
         seen, bearing, distance, which = world2d.fast2d.camera(
@@ -329,6 +340,18 @@ def camera(discs, tags, normals, gone, rng, pan=None):
     which = np.where(seen[rows, nearest], nearest, -1)
     bearing = bearing[rows, nearest]
     return which >= 0, bearing if pan is None else bearing + pan, distance[rows, nearest], which
+
+
+def sight_normal(discs, tags, normals, which, pan=None):
+    """The normal the brain is told of the tag seen (which; any for none): its wall's, or a mat's (MATS) the line of
+    sight from the mat to the camera as it looked (pan: its turn off the heading)."""
+    rows = np.arange(len(which))
+    if not MATS:
+        return normals[rows, np.maximum(which, 0)]
+    heading = np.asarray(discs.heading, float) + (0.0 if pan is None else pan)
+    eye = discs.pos + CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1)
+    v = eye - tags[rows, np.maximum(which, 0)]
+    return v / np.maximum(np.linalg.norm(v, axis=1), 1e-9)[:, None]
 
 
 class ForagerBrain:
@@ -878,7 +901,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
                 command = np.asarray(agent(dict(
                     time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
-                    distance=distance, which=which, normal=normals[np.arange(n), np.maximum(which, 0)],
+                    distance=distance, which=which, normal=sight_normal(discs, tags, normals, which, looked),
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy(), heading=discs.heading.copy(),
                     asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),

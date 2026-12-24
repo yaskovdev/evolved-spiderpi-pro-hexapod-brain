@@ -70,14 +70,16 @@ def numba_key(here):
 
 # numba checks a cached function against its own file only, not the constants it reads from other modules (planner2d's
 # EXTENT, set by SPIDER_EXTENT and SPIDER_FLAT, forage2d's REACH, ...): the cache is kept apart for every map size, tag
-# reading (SPIDER_TAG_REACH, SPIDER_TAG_SLANT) and version of the sources numba can read, else a stale one silently
-# reads the map with another size. A change to any other module (deaths, distil, the tools) keeps the cache: compiling
-# anew took 172 of a deaths run's 1360 s (runs/prof/deaths-f8, 2026-12-22).
+# reading (SPIDER_TAG_REACH, SPIDER_TAG_SLANT, SPIDER_MATS) and version of the sources numba can read, else a stale one
+# silently reads the map with another size. A change to any other module (deaths, distil, the tools) keeps the cache:
+# compiling anew took 172 of a deaths run's 1360 s (runs/prof/deaths-f8, 2026-12-22).
 _here = os.path.dirname(__file__)
 _extent = os.environ.get("SPIDER_EXTENT") or ("flat" if os.environ.get("SPIDER_FLAT") else "2.8")
 for _mark, _variable in (("r", "SPIDER_TAG_REACH"), ("s", "SPIDER_TAG_SLANT")):
     if os.environ.get(_variable):
         _extent += f"-{_mark}{os.environ[_variable]}"
+if os.environ.get("SPIDER_MATS"):
+    _extent += "-mats"
 _dir = os.path.join(_here, "__pycache__", f"numba-{_extent}-{numba_key(_here)[:12]}")
 # A cache dir set by hand is kept; one inherited from a process that imported spider (a test starting runs in other
 # map sizes) is not: it may be another size's. The mark is not named SPIDER_...: those are the world's settings, which
