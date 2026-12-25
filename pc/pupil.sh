@@ -9,18 +9,20 @@
 # R1, R75); each grafted with exp93-memory's forgetting (...T), then its distil_fit --events --dock in each world
 # (--robust 1 and 0, 32 episodes each, to runs/fitNNN-...) and spider.deaths at k0 over 6 hours in FLATS (default
 # "1 3 4 5") to runs/EXPd; CELLS=1 adds its 20 cells after the graft (pc/cells.sh, to runs/EXP). With TEACHER_HOST,
-# the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too.
+# the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too. WORLD_TAGS: the world's letters
+# (pc/teacher.sh's TAGS, e.g. mdg0.02f4h0.01w0.00001b0.02: the mats, the gyro, the walls' Kalman fix) for every task
+# (the distil, the fits, the deaths, the teacher's), each name then ending in -WORLD_TAGS; not with CELLS.
 # FUSED=1 trains with distil --fused-rnn --torch-threads 1 (issue 61): about 3 times as fast on pc2, its pupils dying
 # as the loop's do over six seeds (exp208). P: the pueue priority (default 0). DRY=1 prints
 # the pc/submit.sh commands (the tasks after the distil then wait on id 0). The pupil's films: pc/pupil_films.sh.
 # Usage: EXP=.. [S=1] [TAGS=Ut] [ROBUST=0.5] [FLATS=..] [CELLS=1] [FUSED=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..]
-#        [DRY=1] pc/pupil.sh HOST GROUP ARM
+#        [WORLD_TAGS=..] [DRY=1] pc/pupil.sh HOST GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60
 set -e
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
 host=$1 group=$2 arm=$3
-[[ -n $EXP && -n $arm ]] || { sed -n 2,18p pc/pupil.sh >&2; exit 1; }
+[[ -n $EXP && -n $arm ]] || { sed -n 2,21p pc/pupil.sh >&2; exit 1; }
 [[ $arm == M* ]] || { echo "ARM must start with M (the explorer fed): $arm" >&2; exit 1; }
 FIT=fit${EXP#exp}
 PRIO=${P:-0}
@@ -31,6 +33,9 @@ r=""
 [[ $ROBUST == 0.5 ]] || { r=${ROBUST#0.}; r=R${r#.}; }
 fused=""
 [[ -n $FUSED && $FUSED != 0 ]] && fused="--fused-rnn --torch-threads 1"
+[[ -n $WORLD_TAGS && -n $CELLS ]] && { echo "WORLD_TAGS does not go with CELLS" >&2; exit 1; }
+world_tags "$WORLD_TAGS"
+ws=${WORLD_TAGS:+-$WORLD_TAGS}
 submit() {  # pc/submit.sh's arguments: prints the task's id
   if [[ -n $DRY ]]; then echo "pc/submit.sh $*" >&2; echo 0; return; fi
   local out id
@@ -47,26 +52,26 @@ for tag in ${TAGS-Ut}; do
   [[ $tag == Ut || $tag == Utc ]] && skip="--skip-lying-motion --skip-rising-sleep"
   charged=--sense-charged
   [[ $tag == Utc ]] && charged="--sense-charged 2"
-  run=runs/$EXP-$pupil-s$s grafted=runs/$EXP-${pupil}T-s$s
-  id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-$pupil-s$s -o $run.txt SPIDER_FLAT=worlds/train spider.distil \
+  run=runs/$EXP-$pupil-s$s$ws grafted=runs/$EXP-${pupil}T-s$s$ws
+  id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-$pupil-s$s$ws -o $run.txt SPIDER_FLAT=worlds/train "${tags[@]}" spider.distil \
     --teacher digest --like runs/exp93-memory --init gaits/pupil-start.npz --plates-known \
     $charged --holdout 16 --threads 6 --seconds 21600 --know-chargers 0.5 --dark-after 4 --dark-when-emptied \
     --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1 $WORLD $(teacher $arm) $skip \
     --robust $ROBUST $fused --seed $s --run $run)
   echo "distil $pupil-s$s: $id"
-  id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-graft-$pupil-s$s -a $id -t 1 -o $grafted.txt \
+  id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-graft-$pupil-s$s$ws -a $id -t 1 -o $grafted.txt \
     spider.graft_memory $run/champion.npz runs/exp93-memory/champion.npz $grafted)
   echo "graft ${pupil}T-s$s: $id"
   for w in 1 0; do
-    fit=$(submit $host ${group:+-g $group} -p $PRIO -l $FIT-${pupil}T-s$s-r$w -a $id -t 2 \
-      -o runs/$FIT-${pupil}T-s$s-r$w.txt SPIDER_FLAT=worlds/train spider.distil_fit $grafted --events --dock \
+    fit=$(submit $host ${group:+-g $group} -p $PRIO -l $FIT-${pupil}T-s$s$ws-r$w -a $id -t 2 \
+      -o runs/$FIT-${pupil}T-s$s$ws-r$w.txt SPIDER_FLAT=worlds/train "${tags[@]}" spider.distil_fit $grafted --events --dock \
       --episodes 32 --threads 2 --robust $w)
     echo "distil_fit ${pupil}T-s$s --robust $w: $fit"
   done
   for f in $FLATS; do
-    n=${EXP}d-${pupil}T-s$s-$f-k0
+    n=${EXP}d-${pupil}T-s$s-$f-k0$ws
     d=$(submit $host ${group:+-g $group} -p $PRIO -l $n -a $id -o runs/${EXP}d/$n.txt SPIDER_FLAT=worlds/train/$f.json \
-      spider.deaths runs/${EXP}d/${pupil}T-s$s-$f-k0 $grafted/champion.npz $SCORE --seconds 21600 --know-chargers 0)
+      "${tags[@]}" spider.deaths runs/${EXP}d/${pupil}T-s$s-$f-k0$ws $grafted/champion.npz $SCORE --seconds 21600 --know-chargers 0)
     echo "deaths ${pupil}T-s$s flat $f: $d"
   done
   if [[ -n $CELLS ]]; then
@@ -77,9 +82,9 @@ for tag in ${TAGS-Ut}; do
 done
 [[ -n "$TEACHER_HOST" ]] || exit 0
 for f in ${TEACHER_FLATS:-$FLATS}; do
-  n=${EXP}d-X0U3WF8DKCR$arm-$f-k0
-  d=$(submit $TEACHER_HOST -p $PRIO -l $n -o runs/${EXP}d/$n.txt SPIDER_FLAT=worlds/train/$f.json spider.deaths \
-    runs/${EXP}d/X0U3WF8DKCR$arm-$f-k0 runs/exp93-memory/champion.npz --teach $(teacher $arm) $SCORE \
+  n=${EXP}d-X0U3WF8DKCR$arm-$f-k0$ws
+  d=$(submit $TEACHER_HOST -p $PRIO -l $n -o runs/${EXP}d/$n.txt SPIDER_FLAT=worlds/train/$f.json "${tags[@]}" \
+    spider.deaths runs/${EXP}d/X0U3WF8DKCR$arm-$f-k0$ws runs/exp93-memory/champion.npz --teach $(teacher $arm) $SCORE \
     --seconds 21600 --know-chargers 0)
   echo "deaths X0U3WF8DKCR$arm flat $f on $TEACHER_HOST: $d"
 done

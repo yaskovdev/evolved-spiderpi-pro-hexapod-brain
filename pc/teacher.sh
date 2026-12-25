@@ -48,27 +48,7 @@ case ${FILM_WORLD:-nominal} in
   *) echo "FILM_WORLD is nominal or robust, not $FILM_WORLD" >&2; exit 1 ;;
 esac
 mode=$1 host=$2 group=$3; shift 3
-tags=()
-[[ $TAGS =~ r([0-9.]+) ]] && tags+=(SPIDER_TAG_REACH=${BASH_REMATCH[1]})
-[[ $TAGS =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
-[[ $TAGS =~ m ]] && tags+=(SPIDER_MATS=1)
-[[ $TAGS =~ d ]] && tags+=(SPIDER_MATS_DARK=1)
-[[ $TAGS =~ y ]] && tags+=(SPIDER_STICKY_WALLS=1)
-[[ $TAGS =~ j([0-9._]+) ]] && tags+=(SPIDER_MATS_MOVE=${BASH_REMATCH[1]//_/,})
-[[ $TAGS =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
-[[ $TAGS =~ q([0-9.]+) ]] && tags+=(SPIDER_POSE_GATE=${BASH_REMATCH[1]})
-[[ $TAGS =~ x([0-9._]+) ]] && tags+=(SPIDER_POSE_SHIFT=${BASH_REMATCH[1]//_/,})
-[[ $TAGS =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
-[[ $TAGS =~ e(-?[0-9._]+) ]] && tags+=(SPIDER_GYRO_SCALE=${BASH_REMATCH[1]//_/,})
-if [[ $TAGS =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
-  tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})
-fi
-if [[ $TAGS =~ [ogcv][0-9.] ]]; then
-  odo=()
-  for l in o g c; do [[ $TAGS =~ $l([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}") || odo+=(0); done
-  [[ $TAGS =~ v([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}")
-  tags+=(SPIDER_ODOMETRY=$(IFS=,; echo "${odo[*]}"))
-fi
+world_tags "$TAGS"
 xs=()
 for x in "$@"; do
   if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done; else xs+=("$x"); fi

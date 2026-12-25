@@ -99,3 +99,28 @@ teacher() {  # ARM: the teacher's flags
   echo "--teach-explore $floor --teach-explore-until $hungry --teach-wait 0.3 --teach-explore-fed $fed --teach-explore-fed-until
   $until --dark-fed $fed $hungry --keep-relight --frontier-reach --camera-walls --camera-near$extra"
 }
+
+# The world's letters (pc/teacher.sh's TAGS) as SPIDER_* settings, into the array tags.
+world_tags() {
+  tags=()
+  [[ $1 =~ r([0-9.]+) ]] && tags+=(SPIDER_TAG_REACH=${BASH_REMATCH[1]})
+  [[ $1 =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
+  [[ $1 =~ m ]] && tags+=(SPIDER_MATS=1)
+  [[ $1 =~ d ]] && tags+=(SPIDER_MATS_DARK=1)
+  [[ $1 =~ y ]] && tags+=(SPIDER_STICKY_WALLS=1)
+  [[ $1 =~ j([0-9._]+) ]] && tags+=(SPIDER_MATS_MOVE=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
+  [[ $1 =~ q([0-9.]+) ]] && tags+=(SPIDER_POSE_GATE=${BASH_REMATCH[1]})
+  [[ $1 =~ x([0-9._]+) ]] && tags+=(SPIDER_POSE_SHIFT=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ e(-?[0-9._]+) ]] && tags+=(SPIDER_GYRO_SCALE=${BASH_REMATCH[1]//_/,})
+  if [[ $1 =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
+    tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})
+  fi
+  if [[ $1 =~ [ogcv][0-9.] ]]; then
+    odo=()
+    for l in o g c; do [[ $1 =~ $l([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}") || odo+=(0); done
+    [[ $1 =~ v([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}")
+    tags+=(SPIDER_ODOMETRY=$(IFS=,; echo "${odo[*]}"))
+  fi
+}

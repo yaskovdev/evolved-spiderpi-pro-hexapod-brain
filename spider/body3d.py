@@ -225,6 +225,7 @@ def home_xml(home, start, turn):
 TRAIL = 600.0
 RING_RADIUS = 0.1
 FOLLOW = 30.0
+FLOOR_HALF = 25.0
 RING = RING_RADIUS * np.array([[math.cos(a), math.sin(a)] for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
 
 
@@ -257,6 +258,11 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     runs out."""
     m, d = body.walker.model, body.walker.data
     pad, dock_out = args.pad, args.dock_out or forage2d.DOCK
+    # The episode is over, so the floor may change for the eye alone: its checks turned with the flat's walls and the
+    # plane wider than any flat (MuJoCo draws a plane only within its size; its third size is the drawn grid's step).
+    floor = m.geom("floor").id
+    m.geom_quat[floor] = (math.cos(body.turn / 2), 0.0, 0.0, math.sin(body.turn / 2))
+    m.geom_size[floor] = (FLOOR_HALF, FLOOR_HALF, 1.0)
     renderer = mujoco.Renderer(m, size[1], size[0])
     view = mujoco.MjvCamera()
     view.distance, view.elevation = view_distance, elevation
