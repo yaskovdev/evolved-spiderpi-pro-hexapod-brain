@@ -10,7 +10,7 @@
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
 #           marks as it starts to charge, f4 the heading through a Kalman filter (hHwW its wander, bB the
 #           bias before any reading, SPIDER_POSE_Q), f5 the walls read but nothing mended, f6 f4 with f3's
-#           marks), the name then ends in -TAGS. With ARENA (one of score's, as 133 or
+#           marks, f7 f4 with f2's position), the name then ends in -TAGS. With ARENA (one of score's, as 133 or
 #           as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133:
 #           alone it draws other noise than in score's batch (planner2d.score_batch), so its rows are not the full
 #           run's; a film is.
