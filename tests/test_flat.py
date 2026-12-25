@@ -106,3 +106,27 @@ def test_mats_lie_on_free_floor_and_are_seen_from_any_side_but_not_under_the_cla
         if seen_:
             told = forage2d.sight_normal(discs, tags, normals, which)
             assert np.allclose(told, np.stack([np.cos(sides), np.sin(sides)], -1))
+
+
+def test_an_owner_moves_a_mat_to_free_floor_near_to_far_from_where_it_was(monkeypatch):
+    # Experiment 230 (forage2d.MATS_MOVE): one mat of each arena moves once, near to far m, onto floor a mat may lie on,
+    # 1.5 m from the others; the cells are in the arena's frame (its mats are among them).
+    from spider import flat
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    paths, seeds = "worlds/train", list(range(2000000, 2000012))
+    _, tags, _ = flat.worlds(paths, seeds, 4)
+    flats = [flat.load(f) for f in flat.files(paths)]
+    moves = flat.mat_moves(paths, seeds, tags, 0.5, 1.5, 3600.0, 18000.0)
+    assert sum(m is not None for m in moves) >= 10
+    for i, (seed, m) in enumerate(zip(seeds, moves)):
+        cells = flat.floor_cells(flats, seed)
+        mats = tags[i][flat.present(tags[i])]
+        assert (np.linalg.norm(mats[:, None] - cells[None], axis=2).min(axis=1) < 1e-9).all()
+        if m is None:
+            continue
+        when, which, at = m
+        assert 3600 <= when <= 18000
+        assert np.linalg.norm(cells - at, axis=1).min() < 1e-9
+        assert 0.5 <= np.linalg.norm(at - tags[i, which]) <= 1.5
+        others = np.delete(mats, which, axis=0)
+        assert np.linalg.norm(others - at, axis=1).min() >= 1.5

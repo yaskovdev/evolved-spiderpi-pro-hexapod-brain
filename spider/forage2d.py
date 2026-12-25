@@ -81,6 +81,11 @@ MAT_NEAR = 0.5
 # is told the nearest dark mat in sight apart (mat_which, mat_bearing, mat_distance; -1 none), not that it is lit
 # (experiment 221). Its own generator, so the rest of the world draws as without it.
 MATS_DARK = MATS and bool(os.environ.get("SPIDER_MATS_DARK"))
+# SPIDER_MATS_MOVE="NEAR,FAR[,EARLY,LATE]": each arena's owner moves one mat once, NEAR to FAR m, at a time between
+# EARLY and LATE s (default 3600 and 18000; spider.flat.mat_moves). Owners move them weekly to monthly (the user's
+# guess): one move in an episode of hours is a stress.
+MATS_MOVE = [float(v) for v in os.environ["SPIDER_MATS_MOVE"].split(",")] if os.environ.get("SPIDER_MATS_MOVE") \
+    else None
 if MATS:
     SLANT, DOCK = math.pi, 0.0
 # SPIDER_ODOMETRY="SCALE,GYRO,CREEP": the brain is told its pose dead-reckoned, not the true one (experiment 216): each
@@ -760,6 +765,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 wall = (standoff - arena[0][i]) * normals[i, k]
                 moves.setdefault(round(m[0] / DT), []).append((i, k, wall + along * np.array([normals[i, k, 1],
                                                                                               normals[i, k, 0]])))
+    if MATS_MOVE is not None:
+        from spider import flat
+        near, far, early, late = (MATS_MOVE + [3600.0, 18000.0])[:4]
+        for i, m in enumerate(flat.mat_moves(os.environ["SPIDER_FLAT"], seeds, tags, near, far, early, late)):
+            if m is not None:
+                moves.setdefault(round(m[0] / DT), []).append((i, m[1], m[2]))
     raising = {}
     if any(k is not None for k in block):
         posts = [np.zeros((0, 2)) if k is None else

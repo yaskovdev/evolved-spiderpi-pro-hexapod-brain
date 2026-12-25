@@ -242,6 +242,36 @@ def chargers(flat, foods, area=None):
 ABSENT = 1000.0
 
 
+def floor_cells(flats, seed):
+    """The cells a start (or a mat) may be in, in seed's arena's frame as worlds gives it (the start at the origin,
+    mirrored as it is)."""
+    k, mirrored = chosen(seed, len(flats))
+    cells = places(flats[k])[2]
+    cells = cells - cells[np.random.default_rng([seed, 17]).integers(len(cells))]
+    return cells * np.array([-1.0, 1.0]) if mirrored else cells
+
+
+def mat_moves(paths, seeds, tags, near, far, early, late):
+    """For each seed's arena (worlds': tags (seeds, foods, 2) as it gave them) one of its mats moved by its owner (an
+    episode lasts hours, a flat's owner moves a mat about weekly to monthly: one move an episode is a stress): at a time
+    drawn between early and late (s) a present mat goes to a cell a start may be in, near to far (m) from where it was
+    and 1.5 m from the other mats (arena's rule). (time, which, where) or None if no cell fits."""
+    flats = [load(f) for f in files(paths)]
+    out = []
+    for i, seed in enumerate(seeds):
+        cells = floor_cells(flats, seed)
+        rng = np.random.default_rng([seed, 101])
+        when = rng.uniform(early, late)
+        mats = np.flatnonzero(present(tags[i]))
+        which = rng.choice(mats)
+        d = np.linalg.norm(cells - tags[i, which], axis=1)
+        others = tags[i, mats[mats != which]]
+        apart = np.linalg.norm(cells[:, None] - others[None], axis=2).min(axis=1) if len(others) else np.full(len(d), 9.0)
+        ok = np.flatnonzero((d >= near) & (d <= far) & (apart >= 1.5))
+        out.append((when, which, cells[rng.choice(ok)]) if len(ok) else None)
+    return out
+
+
 def present(tags):
     """Which of worlds' tags (..., 2) are in their flat: the rest stand at ABSENT, padding."""
     return np.abs(tags).max(axis=-1) < ABSENT / 2
