@@ -18,6 +18,12 @@ replaced by the flat world's drift (the real robot's, back). Asleep, getting up 
 (run's still) it stays put, as the real robot lying down does, instead of the gait treading in place.
 
     python -m spider.body3d --speeds gaits/omni5.npz
+
+A teacher (planner2d film's flags, as pc/teacher.sh films gives them, with the MP4 for its gif) on six legs, the film
+three times slower over its first 1000 s:
+
+    SPIDER_FLAT=worlds/flat.json python -m spider.body3d teacher --speed 480 --slow 1000 3 -- \
+        runs/exp93-memory/champion.npz 2000143 film.mp4 --teach ... --nominal
 """
 import argparse
 import math
@@ -25,6 +31,7 @@ import os
 import queue
 import sys
 import threading
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -213,6 +220,14 @@ def home_xml(home, start, turn):
     return "\n    " + "\n    ".join(geoms)
 
 
+# The film's trail: the last this many seconds. Dockings are rings of RING_RADIUS m, a plate seen through them. A
+# following camera looks at where the robot has been over the last FOLLOW seconds.
+TRAIL = 600.0
+RING_RADIUS = 0.1
+FOLLOW = 30.0
+RING = RING_RADIUS * np.array([[math.cos(a), math.sin(a)] for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
+
+
 def episode(brain, walking, seed, nominal=False, seconds=None):
     """The brain's episode in the arena of the seed (its run's world, score's robust one unless nominal), on the
     six-legged robot in MuJoCo: its world settings, score, track (as planner2d film's), stats and the Body."""
@@ -233,10 +248,13 @@ def episode(brain, walking, seed, nominal=False, seconds=None):
 
 
 def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, view_distance=4.9, elevation=-70.0,
-         azimuth=0.0):
+         azimuth=0.0, slow=None, follow=False):
     """The episode in 3D, the robot as it walked (body's poses) and the world as the track has it, into out (MP4):
-    yellow plates are chargers, grey ones empty (dark) chargers; the trail blue with a full battery, red with an empty
-    one; dockings orange. It ends 10 s after the battery runs out."""
+    yellow plates are chargers, grey ones empty (dark) chargers (no tags on the walls with SPIDER_MATS); the trail over
+    the last TRAIL seconds blue with a full battery, red with an empty one; dockings orange rings, the plate seen
+    through them. slow: (seconds, factor), the film that many times slower until then. follow: the camera looks at
+    where the robot has been over the last FOLLOW seconds, not at the flat's middle. It ends 10 s after the battery
+    runs out."""
     m, d = body.walker.model, body.walker.data
     pad, dock_out = args.pad, args.dock_out or forage2d.DOCK
     renderer = mujoco.Renderer(m, size[1], size[0])
@@ -247,6 +265,8 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     per_step = forage2d.DT * CONTROL_HZ
     frame_every = max(1, round(speed * CONTROL_HZ / fps))
+    slow_until, slow_by = slow or (0.0, 1.0)
+    slow_every = max(1, round(speed / slow_by * CONTROL_HZ / fps))
     writer = mp4_writer(out, size, speed * CONTROL_HZ / frame_every)
     font, small = ImageFont.load_default(size=22), ImageFont.load_default(size=16)
     mj = body.rotation
@@ -267,13 +287,17 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     if getattr(body, "home", None) is not None:
         outline = np.array(body.home["outline"], float)
         middle = ((outline.min(axis=0) + outline.max(axis=0)) / 2 - body.start) @ mj.T
-    for k in range(0, end, frame_every):
+    k = 0
+    while k < end:
         i = min(int(k / per_step), len(path) - 1)
+        every = slow_every if i * forage2d.DT < slow_until else frame_every
+        shown = speed * every / frame_every
         d.qpos[:] = body.poses[k]
         for g, r in zip(body.obstacles, track["radii"][i]):
             m.geom_pos[g, 2] = HEIGHT / 2 if r > 0 else -2 * HEIGHT
         mujoco.mj_forward(m, d)
-        view.lookat[:] = (*middle, 0.0)
+        view.lookat[:] = (*(path[max(0, i - round(FOLLOW / forage2d.DT)):i + 1].mean(axis=0) if follow else middle),
+                          0.0)
         renderer.update_scene(d, view, options)
         scene = renderer.scene
         tags, normals = track["tags"][i] @ mj.T, wall_normals
@@ -281,16 +305,23 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
             a = math.atan2(n[1], n[0])
             turn = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
             dark = gone > 0
-            geom(scene, mujoco.mjtGeom.mjGEOM_BOX, (0.005, TAG, TAG), (*(t + 0.025 * n), HEIGHT / 2), turn,
-                 (0.15, 0.15, 0.15, 1) if dark else (0.15, 0.55, 0.2, 1))
+            if not forage2d.MATS:
+                geom(scene, mujoco.mjtGeom.mjGEOM_BOX, (0.005, TAG, TAG), (*(t + 0.025 * n), HEIGHT / 2), turn,
+                     (0.15, 0.15, 0.15, 1) if dark else (0.15, 0.55, 0.2, 1))
             geom(scene, mujoco.mjtGeom.mjGEOM_CYLINDER, (pad, 0.002, 0), (*(t + dock_out * n), 0.002), np.eye(3),
                  (0.35, 0.35, 0.3, 1) if dark else (1, 0.95, 0.45, 1))
-        for q, b in zip(path[:i + 1:20], track["battery"][:i + 1:20]):
+        first = max(0, i - round(TRAIL / forage2d.DT))
+        for q, b in zip(path[first:i + 1:20], track["battery"][first:i + 1:20]):
             b = min(max(b, 0.0), 1.0)
             geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, (0.012, 0, 0), (*q, 0.006), np.eye(3),
                  (0.9 * (1 - b) + 0.1 * b, 0.25, 0.9 * b + 0.1 * (1 - b), 0.8))
         for e in np.flatnonzero(track["ate"][:i + 1]):
-            geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, (0.05, 0, 0), (*path[e], 0.006), np.eye(3), (1.0, 0.6, 0.0, 0.9))
+            for u, v in zip(RING, np.roll(RING, 1, axis=0)):
+                if scene.ngeom < scene.maxgeom:
+                    mujoco.mjv_connector(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_CAPSULE, 0.012,
+                                         np.array([*(path[e] + u), 0.008]), np.array([*(path[e] + v), 0.008]))
+                    scene.geoms[scene.ngeom].rgba[:] = (1.0, 0.55, 0.0, 1.0)
+                    scene.ngeom += 1
         image = Image.fromarray(renderer.render()).convert("RGBA")
         shade = Image.new("RGBA", image.size)
         ImageDraw.Draw(shade).rectangle((0, 0, size[0], 70), fill=(255, 255, 255, 200))
@@ -303,12 +334,13 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
         draw.text((14, 10), title, fill=(20, 20, 20), font=font)
         draw.text((14, 38), f"{i * forage2d.DT:5.0f} s   battery {b * 100:3.0f} %   {track['temperature'][i]:3.0f} °C   "
                             f"dockings {track['ate'][:i + 1].sum()}   asleep {track['asleep'][:i + 1].sum() * forage2d.DT:.0f} s"
-                            f"   {status}", fill=(20, 20, 20), font=font)
-        draw.text((14, size[1] - 36), "yellow: charger   grey: empty charger   orange: docking   "
+                            f"   {shown:.0f}x real time   {status}", fill=(20, 20, 20), font=font)
+        draw.text((14, size[1] - 36), "yellow: charger   grey: empty charger   orange ring: docking   "
                                       "trail: blue full battery, red empty", fill=(60, 60, 60), font=small)
         draw.rectangle((14, size[1] - 12, 14 + int(b * (size[0] - 28)), size[1] - 4),
                        fill=(40, 170, 60) if b > 0.25 else (210, 50, 40))
         writer.stdin.write(np.asarray(image).tobytes())
+        k += every
     renderer.close()
     writer.stdin.close()
     writer.wait()
@@ -350,7 +382,54 @@ def carry_over(args):
     print(f"fell in {sum(r[1] for r in results)} of {n} arenas")
 
 
+def teacher(argv):
+    """planner2d film's arguments (a teacher's flags and world, as pc/teacher.sh films gives them; its gif is the MP4
+    here) on six legs, with this module's film options before them."""
+    own = argparse.ArgumentParser(prog="spider.body3d teacher", allow_abbrev=False)
+    own.add_argument("--walking", default="gaits/omni5.npz", help="the gait")
+    own.add_argument("--speed", type=float, default=20, help="times real time")
+    own.add_argument("--slow", type=float, nargs=2, metavar=("SECONDS", "FACTOR"),
+                     help="the film that many times slower until then")
+    own.add_argument("--size", type=int, nargs=2, default=(1280, 720), metavar=("WIDTH", "HEIGHT"))
+    own.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the flat's middle (m)")
+    own.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
+    own.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the flat (degrees)")
+    own.add_argument("--follow", action="store_true", help="the camera follows the robot (film's follow)")
+    mine, rest = own.parse_known_args(argv)
+
+    def six_legs(args):
+        if args.threads:
+            planner2d.limit_threads(args.threads)
+        args = planner2d.settings(args.brain, args)
+        bodies, stats = [], {}
+
+        def body(*a):
+            bodies.append(Body(*a, walking=mine.walking, seconds=args.seconds))
+            return bodies[-1]
+
+        model = planner2d.Model(args.model, "cpu")
+        fitness, track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=True,
+                                       robust=not args.nominal, device="cpu", stats=stats, body=body)
+        track = {k: np.asarray(v[0]) for k, v in track.items()}
+        score = float(np.ravel(fitness)[0])
+        print(f"six legs{' (fell)' if bodies[0].fell else ''}: score {score:.6g}, lived "
+              f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
+              f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
+        if args.gif != "-":
+            title = args.title or f"{Path(args.brain).parent.name} on six legs in MuJoCo, arena {args.seed}"
+            film(bodies[0], track, args, args.gif, title, mine.speed, tuple(mine.size), view_distance=mine.distance,
+                 elevation=mine.elevation, azimuth=mine.azimuth, slow=mine.slow, follow=mine.follow)
+            print(args.gif)
+
+    planner2d.film = six_legs
+    sys.argv[1:] = ["film"] + rest
+    planner2d.main()
+
+
 def main():
+    if sys.argv[1:2] == ["teacher"]:
+        teacher(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["--speeds"]:
         (turn, forward, back, side), creep = speeds(sys.argv[2])
         print(f"turn {math.degrees(turn):.1f} deg/s, forward {forward:.3f}, back {back:.3f}, sideways {side:.3f} m/s; "

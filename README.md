@@ -44,14 +44,15 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
 - **Memory beats imagination.** A planner that imagines 128 futures with a learned model of its body lived longer than
   any reflex, but the same small reflex network given the planner's memory beat it
   ([Planner](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Planner)).
-- **Six hours in a flat on the mats it finds.** The teacher the brain is now distilled from is that memory grown: a map
-  of the walls from the sonar and the camera, the charging mats it has found and when an emptied one may come back.
-  The mats run dry and relight, and the robot knows where it is only from its gyro, with its measured bias, and from
-  the mats it sees. In the home flat it docks 69 times in six hours and spends 93 % of them asleep, charging; over ten
-  flats and 1280 six-hour lives it dies 37 times (exp221). One frame per 20 simulated seconds, 480 times real time
-  (orange: dockings, red crosses: blows):
+- **Six hours in a flat, on six legs.** That memory grew into a hand-made teacher: a map of the walls from the sonar
+  and the camera, the chargers it has found and when an emptied one may come back. A small recurrent network, the
+  pupil, is distilled from it: it reads the same memory and gives the commands itself. Over eight flats and 1024
+  six-hour lives in the flat world it dies 52 times, the teacher 51 (exp207). Here it drives omni5 in MuJoCo through
+  the home flat for six hours: 62 dockings, asleep and charging 92 % of the time. Its world still has tags on the walls
+  and tells it where it is; a pupil for floor mats and the gyro alone is next. 480 times real time, the first 1000 s
+  at 160 (orange rings: dockings, grey: an emptied charger):
 
-  ![The teacher living six hours in the home flat: exploring, finding the mats and sleeping on them to charge](gaits/flat-life1.gif)
+  ![The network pupil driving omni5 in MuJoCo through the home flat for six hours, docking and sleeping on the chargers](gaits/pupil-flat-life1.gif)
 
 ## The gaits to use
 

@@ -130,3 +130,20 @@ def test_an_owner_moves_a_mat_to_free_floor_near_to_far_from_where_it_was(monkey
         assert 0.5 <= np.linalg.norm(at - tags[i, which]) <= 1.5
         others = np.delete(mats, which, axis=0)
         assert np.linalg.norm(others - at, axis=1).min() >= 1.5
+
+
+def test_body3d_teacher_walks_planner2d_film_flags_on_six_legs():
+    # spider.body3d teacher hands everything after its own options to planner2d film (the teacher's flags, which
+    # body3d's own parser does not know) and runs that brain on six legs in MuJoCo.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run([sys.executable, "-m", "spider.body3d", "teacher", "--slow", "10", "3", "--follow",
+                           "gaits/exp93-memory.npz", "2000143", "-", "--teach", "--look-near", "--seconds", "20",
+                           "--nominal", "--threads", "1"], cwd=root,
+                          env=dict(os.environ, PYTHONPATH=str(root), SPIDER_FLAT="worlds/flat.json"),
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert done.stdout.startswith("six legs: score ") and "lived 20 s" in done.stdout, done.stdout
