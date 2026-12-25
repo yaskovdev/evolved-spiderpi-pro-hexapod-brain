@@ -299,3 +299,21 @@ def test_the_dead_reckoned_pose_drifts_by_the_gyros_bias(monkeypatch):
     assert (np.linalg.norm(p - q, axis=1) > 0.01).all()
     assert np.isfinite(faced[None]).sum() > 3
     assert np.allclose(faced[None], faced[(0.0, 1.0, 0.0)], atol=1e-9, equal_nan=True)
+
+
+def test_the_gyros_bias_by_kind_of_walking(monkeypatch):
+    # Experiment 223: a fourth SPIDER_ODOMETRY field adds the gyro's bias while walking, one for each kind of walking (the
+    # Gyro session: turning left and right drifted differently). TurnAndWalk walks (its forward part is larger), so the
+    # heading drifts by the arena's walking bias; the rest draws as without it.
+    assert list(forage2d.gait_kind(np.array([[0.5, 0.2, 0.0], [-0.5, 0.0, 0.3], [0.3, 0.5, 0.0], [0.0, 0.0, -0.2],
+                                             [0.0, 0.0, 0.0]]))) == [0, 1, 2, 2, -1]
+    told = {}
+    for odometry in ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)):
+        monkeypatch.setattr(forage2d, "ODOMETRY", odometry)
+        agent = TurnAndWalk()
+        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=30.0, life=600.0)
+        told[odometry] = agent.told
+    (p, h), (q, g) = told[(0.0, 0.0, 0.0)][-1], told[(0.0, 0.0, 0.0, 1.0)][-1]
+    bias = np.degrees(g - h) / 30.0
+    seeds = np.array([np.random.default_rng([s, 89]).normal(size=3)[2] for s in (2000001, 2000002)])
+    assert np.allclose(bias, seeds, atol=0.05)

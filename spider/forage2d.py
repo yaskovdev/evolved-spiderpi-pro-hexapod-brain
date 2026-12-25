@@ -86,9 +86,19 @@ if MATS:
 # SPIDER_ODOMETRY="SCALE,GYRO,CREEP": the brain is told its pose dead-reckoned, not the true one (experiment 216): each
 # arena draws its step's scale error (normal, SCALE a fraction), its gyro's bias (normal, GYRO in °/s; measured after
 # standing still 0.08 °/s, wiki Robot-sessions, Camera session) and a creep the step count misses (normal, CREEP m/s
-# along and across the body), the last two only while awake (lying, the heading is held). Unset: the true pose.
+# along and across the body), the last two only while awake (lying, the heading is held). An optional fourth, GAIT
+# (°/s), draws the gyro's further bias while walking, one for each kind of walking (turning left, turning right, walking
+# forward, back or sideways), as the Gyro session measured (-0.15 °/s turning left, +0.3 right; wiki Robot-sessions);
+# its own generator, so the rest draws as without it. Unset: the true pose.
 ODOMETRY = tuple(float(v) for v in os.environ["SPIDER_ODOMETRY"].split(",")) if os.environ.get("SPIDER_ODOMETRY") \
     else None
+
+
+def gait_kind(command):
+    """Each robot's kind of walking by its command (n x 3: turn, forward, sideways): 0 turning left, 1 turning right
+    (the turn the largest part), 2 walking, -1 standing."""
+    turn, walk = np.abs(command[:, 0]), np.maximum(np.abs(command[:, 1]), np.abs(command[:, 2]))
+    return np.where((turn > 0) & (turn >= walk), np.where(command[:, 0] > 0, 0, 1), np.where(walk > 0, 2, -1))
 MISS = 0.1
 COLLISION = 1.0
 # A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
@@ -776,6 +786,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         odo_scale = 1.0 + ODOMETRY[0] * errors[:, 0]
         odo_bias = math.radians(ODOMETRY[1]) * errors[:, 1]
         odo_creep = ODOMETRY[2] * errors[:, 2:]
+        gait = ODOMETRY[3] if len(ODOMETRY) > 3 else 0.0
+        odo_gait = math.radians(gait) * np.tile([np.random.default_rng([seed, 89]).normal(size=3) for seed in seeds],
+                                                (b, 1)) if gait else None
         odo_pos, odo_heading = discs.pos.copy(), np.array(discs.heading, float)
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     hot, cooled = hot_and_cooled(heat)
@@ -978,6 +991,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         discs.still = dead
         if ODOMETRY is not None:
             was_pos, was_heading = discs.pos.copy(), np.array(discs.heading, float)
+            if odo_gait is not None:
+                kind = gait_kind(command)
+                walking = odo_gait[np.arange(n), np.maximum(kind, 0)] * (kind >= 0)
         touched = discs.move(command) & alive
         if dead.any():
             discs.pos[dead], discs.velocity[dead] = pos[dead], 0.0
@@ -993,6 +1009,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             odo_pos = odo_pos + np.stack([c * along - si * across, si * along + c * across], -1)
             turn = (np.array(discs.heading, float) - was_heading + math.pi) % (2 * math.pi) - math.pi
             odo_heading = odo_heading + turn + odo_bias * DT * ~dead
+            if odo_gait is not None:
+                odo_heading = odo_heading + walking * DT * ~dead
         bumped |= touched
         contact += touched * DT
         contact_awake += (touched & ~dead) * DT
