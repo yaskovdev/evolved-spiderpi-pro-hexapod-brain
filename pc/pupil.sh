@@ -12,11 +12,12 @@
 # the teacher's own spider.deaths there in TEACHER_FLATS (default FLATS) to runs/EXPd too. WORLD_TAGS: the world's letters
 # (pc/teacher.sh's TAGS, e.g. mdg0.02f4h0.01w0.00001b0.02: the mats, the gyro, the walls' Kalman fix) for every task
 # (the distil, the fits, the deaths, the teacher's), each name then ending in -WORLD_TAGS; not with CELLS.
+# WALL: distil --wall-weight WALL (exp234; the name ends in w and its digits: w4).
 # FUSED=1 trains with distil --fused-rnn --torch-threads 1 (issue 61): about 3 times as fast on pc2, its pupils dying
 # as the loop's do over six seeds (exp208). P: the pueue priority (default 0). DRY=1 prints
 # the pc/submit.sh commands (the tasks after the distil then wait on id 0). The pupil's films: pc/pupil_films.sh.
 # Usage: EXP=.. [S=1] [TAGS=Ut] [ROBUST=0.5] [FLATS=..] [CELLS=1] [FUSED=1] [P=0] [TEACHER_HOST=..] [TEACHER_FLATS=..]
-#        [WORLD_TAGS=..] [DRY=1] pc/pupil.sh HOST GROUP ARM
+#        [WORLD_TAGS=..] [WALL=..] [DRY=1] pc/pupil.sh HOST GROUP ARM
 # e.g. EXP=exp169 P=4 pc/pupil.sh pc2 "" MIFOD5KG35B50L05Z60
 set -e
 cd "$(dirname "$0")/.."
@@ -31,6 +32,8 @@ s=${S:-1}
 ROBUST=${ROBUST:-0.5}
 r=""
 [[ $ROBUST == 0.5 ]] || { r=${ROBUST#0.}; r=R${r#.}; }
+wall=""
+[[ -n $WALL ]] && { r=${r}w$WALL; wall="--wall-weight $WALL"; }
 fused=""
 [[ -n $FUSED && $FUSED != 0 ]] && fused="--fused-rnn --torch-threads 1"
 [[ -n $WORLD_TAGS && -n $CELLS ]] && { echo "WORLD_TAGS does not go with CELLS" >&2; exit 1; }
@@ -57,7 +60,7 @@ for tag in ${TAGS-Ut}; do
     --teacher digest --like runs/exp93-memory --init gaits/pupil-start.npz --plates-known \
     $charged --holdout 16 --threads 6 --seconds 21600 --know-chargers 0.5 --dark-after 4 --dark-when-emptied \
     --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1 $WORLD $(teacher $arm) $skip \
-    --robust $ROBUST $fused --champion last --seed $s --run $run)
+    --robust $ROBUST $fused $wall --champion last --seed $s --run $run)
   echo "distil $pupil-s$s: $id"
   id=$(submit $host ${group:+-g $group} -p $PRIO -l $EXP-graft-$pupil-s$s$ws -a $id -t 1 -o $grafted.txt \
     spider.graft_memory $run/champion.npz runs/exp93-memory/champion.npz $grafted)

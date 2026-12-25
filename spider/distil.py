@@ -144,6 +144,12 @@ def window_loss(w_in, w_out, x, h, y, m, taught, fused=False):
     return loss
 
 
+# A decision at a wall (--wall-weight): an echo nearer than WALL_NEAR (m; twice fast_reflex.TOO_NEAR, where the teacher
+# backs off) or the map's danger at a side (planner2d's x[13:17]) at least WALL_DANGER (a cell seen occupied once).
+WALL_NEAR = 2 * fast_reflex.TOO_NEAR
+WALL_DANGER = 0.5
+
+
 def train(params, data, inputs, args):
     """Fits the network to the rules' commands: truncated back-propagation through time over windows of args.window
     decisions, each starting from the hidden state the network had there."""
@@ -163,6 +169,15 @@ def train(params, data, inputs, args):
     if getattr(args, "dock_weight", 1.0) != 1.0:
         docking = (x[..., at_sleep] <= 0) & (x[..., 8] > 0) & (x[..., 9] < fast_reflex.NEAR_DOCK / 4)
         m = m * (1 + (args.dock_weight - 1) * docking.float())
+    # The awake ones at a wall (an echo within WALL_NEAR, or the map's danger at a side at least WALL_DANGER: an
+    # obstacle about 0.1 m off its body) weigh args.wall_weight times as much again: the pupil, rarely shown how to leave
+    # a wall, pushes on against one until its battery runs out (experiment 233).
+    if getattr(args, "wall_weight", 1.0) != 1.0:
+        wall = (x[..., at_sleep] <= 0) & ((x[..., 1] * world2d.SONAR_MAX < WALL_NEAR) |
+                                          (x[..., 13:17].amax(-1) >= WALL_DANGER))
+        print(f"  at a wall: {(wall & counted).sum().item() / max(counted.sum().item(), 1):.4f} of the decisions",
+              flush=True)
+        m = m * (1 + (args.wall_weight - 1) * wall.float())
     # Where the robot is awake and its teacher lies down, the robot does not move whatever the motion commands
     # (fast_reflex zeroes them), so with --skip-lying-motion they are not taught there: the nothing its teacher commands
     # there borders its sliding onto the plate just outside (experiment 159).
@@ -463,6 +478,9 @@ def main():
     p.add_argument("--dock-weight", type=float, default=1.0,
                    help="how many times as much again an awake decision within fast_reflex.NEAR_DOCK of the plate the "
                         "memory holds lit (the teacher's docking) weighs in the fit (experiment 161)")
+    p.add_argument("--wall-weight", type=float, default=1.0,
+                   help="how many times as much again an awake decision at a wall (an echo within WALL_NEAR, or the "
+                        "map's danger at a side at least WALL_DANGER) weighs in the fit (experiment 234)")
     p.add_argument("--skip-lying-motion", action="store_true",
                    help="with --sleep: leave the motion commands untaught where the robot is awake and its teacher "
                         "lies down (the robot does not move then; experiment 159)")
@@ -537,6 +555,8 @@ def main():
         p.error("--skip-rising-sleep reads whether the robot is asleep: needs --sleep")
     if args.dock_weight != 1.0 and not args.sleep:
         p.error("--dock-weight reads whether the robot is awake: needs --sleep")
+    if args.wall_weight != 1.0 and not args.sleep:
+        p.error("--wall-weight reads whether the robot is awake: needs --sleep")
     size = planner2d.reflex_size(frontier=True, path=True, forgetting=args.forgetting, hidden=args.hidden,
                                  near=args.near_plate, sleep=args.sleep, known=args.plates_known,
                                  charged=args.sense_charged)

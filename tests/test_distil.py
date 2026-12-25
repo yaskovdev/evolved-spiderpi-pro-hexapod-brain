@@ -3,7 +3,7 @@ import argparse
 import numpy as np
 import torch
 
-from spider import distil, planner2d
+from spider import distil, planner2d, world2d
 
 
 def test_distil_leaves_the_motion_untaught_only_where_the_awake_robot_lies_down():
@@ -108,6 +108,33 @@ def test_distil_weighs_the_awake_decisions_by_the_lit_plate_by_dock_weight():
     args.dock_weight = 1.0
     assert (distil.fit(trained(10.0, [far, near]), [near], inputs, args)[0] <
             distil.fit(trained(1.0, [far, near]), [near], inputs, args)[0])
+
+
+def test_distil_weighs_the_awake_decisions_at_a_wall_by_wall_weight():
+    at_sleep = planner2d.REFLEX_INPUTS + planner2d.FRONTIER_INPUTS + planner2d.PATH_INPUTS
+    inputs, hidden, rng = at_sleep + 1, 4, np.random.default_rng(9)
+    params = rng.normal(0, 0.3, hidden * (inputs + hidden) + 4 * (hidden + 1)).astype(np.float32)
+    args = argparse.Namespace(hidden=hidden, sleep=1, window=5, plate_weight=1.0, lr=0.01, epochs=20, batch=8,
+                              near_plate=False, forgetting=False)
+
+    def episodes(echo, danger, target, asleep=0):
+        x = rng.normal(0, 1, (4, 10, inputs)).astype(np.float32)
+        x[..., at_sleep], x[..., 8] = asleep, 0
+        x[..., 1], x[..., 13:17] = echo / world2d.SONAR_MAX, danger
+        return x, np.zeros((4, 10, hidden), np.float32), np.full((4, 10, 4), target, np.float32), np.ones((4, 10), bool)
+
+    def trained(weight, data):
+        torch.manual_seed(0)
+        args.wall_weight = weight
+        return distil.train(params, data, inputs, args)
+
+    open_, echo, mapped = episodes(2.0, 0.0, -0.9), episodes(0.2, 0.0, 0.9), episodes(2.0, 0.5, 0.9)
+    lying = episodes(0.2, 0.5, 0.9, asleep=1)
+    assert np.array_equal(trained(10.0, [open_, lying]), trained(1.0, [open_, lying]))
+    for wall in (echo, mapped):
+        args.wall_weight = 1.0
+        assert (distil.fit(trained(10.0, [open_, wall]), [wall], inputs, args)[0] <
+                distil.fit(trained(1.0, [open_, wall]), [wall], inputs, args)[0])
 
 
 def test_the_fused_rnn_gives_the_loops_loss_and_gradients():
