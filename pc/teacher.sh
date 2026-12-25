@@ -7,10 +7,10 @@
 #           (SPIDER_MATS, exp215), with oO gG cC the pose dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216), with f the brain mending the
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
-#           marks as it starts to charge), the name then ends in -TAGS. With ARENA (one of score's, as 133 or as its
-#           seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133: alone it
-#           draws other noise than in score's batch (planner2d.score_batch), so its rows are not the full run's; a film
-#           is.
+#           marks as it starts to charge, f4 the heading through a Kalman filter, f5 the walls read but nothing
+#           mended), the name then ends in -TAGS. With ARENA (one of score's, as 133 or as its seed 2000133) only that
+#           arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133: alone it draws other noise than
+#           in score's batch (planner2d.score_batch), so its rows are not the full run's; a film is.
 #   films:  the film (trace) of each ARM:FLAT:ARENA (as in deaths; the name has the seed, -a2000133) over FLEN s
 #           (default 1800) to runs/OUT, nominal; FILM_WORLD=robust films the robust world, the name then ends in
 #           -robust. MAP_AT="S..." also saves the robot's memory (map, cells looked at, walls faced) at the decisions

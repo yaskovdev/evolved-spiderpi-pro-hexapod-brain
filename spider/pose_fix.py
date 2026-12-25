@@ -11,7 +11,11 @@ the rays' ends that leave the cloud are counted in a map of the fix's own (MAP_C
 the cloud is shifted, up to SHIFT m each way, to where most of its ends fall on that map's ends; the position (and the
 cloud) moves a share SHIFT_GAIN of that way. With ANCHOR (SPIDER_POSE_FIX=3) the plates are the marks: as it starts to
 charge, it is on a plate, so on the one its memory (the brain's food, known) holds nearest, if within ANCHOR_REACH,
-and its position (and the cloud) moves to that plate's mark."""
+and its position (and the cloud) moves to that plate's mark. With KALMAN (SPIDER_POSE_FIX=4) the shares are a Kalman
+filter's over the heading's error and the bias (both in degrees): the error grows by the bias and Q_HEADING each
+decision it moved, a cloud's turn reads the error with R_OFF; so with no bias the shares shrink as the readings pile
+up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POSE_FIX=5, a control) it reads the
+walls as 1 does but mends nothing."""
 
 import math
 
@@ -41,6 +45,13 @@ SHIFT_COST = 2.0
 PIECE = 0.4
 ANCHOR_REACH = 1.5
 PIECE_OFF = math.radians(15.0)
+# A cloud's turn is off by 8.3° (sd; mean -0.5°) in flat 5 with the true heading, correlated with the next one's (0.5)
+# but not beyond: R_OFF counts it as 12°. Q_HEADING (a moved decision) lets the error wander 1° in 400 s moving;
+# BIAS_PRIOR is the gyro's bias (sd) before any reading (0.08°/s measured), Q_BIAS lets it wander.
+R_OFF = math.radians(12.0)
+Q_HEADING = math.radians(0.05)
+BIAS_PRIOR = math.radians(0.1)
+Q_BIAS = math.radians(0.0005)
 
 
 @numba.njit(cache=True)
@@ -148,8 +159,10 @@ def count_ends(counts, side, extent, cell, points):
 
 
 class PoseFix:
-    def __init__(self, n, shift=False, anchor=False):
-        self.shift, self.anchor = shift, anchor
+    def __init__(self, n, shift=False, anchor=False, kalman=False, still=False):
+        self.shift, self.anchor, self.kalman, self.still = shift, anchor, kalman, still
+        self.p = np.zeros((n, 2, 2))
+        self.p[:, 1, 1] = BIAS_PRIOR ** 2
         self.charging = np.zeros(n, bool)
         self.anchors = np.zeros(n, np.int64)
         self.counts = None
@@ -170,6 +183,11 @@ class PoseFix:
             self.pos, self.last, self.heading = pos.copy(), pos.copy(), heading.copy()
         moved = (np.abs(heading - self.heading) > 1e-12) | (np.abs(pos - self.last).max(axis=1) > 1e-12)
         self.correction = self.correction - np.where(moved, self.bias, 0.0)
+        if self.kalman and moved.any():
+            p = self.p[moved]
+            h, c, b = p[:, 0, 0], p[:, 0, 1], p[:, 1, 1]
+            self.p[moved] = np.stack([np.stack([h + 2 * c + b + Q_HEADING ** 2, c + b], -1),
+                                      np.stack([c + b, b + Q_BIAS ** 2], -1)], -2)
         c, s = np.cos(self.correction), np.sin(self.correction)
         d = pos - self.last
         self.pos = self.pos + np.stack([c * d[:, 0] - s * d[:, 1], s * d[:, 0] + c * d[:, 1]], 1)
@@ -223,9 +241,16 @@ class PoseFix:
             if len(points) < LEAST:
                 continue
             off, _ = sharpest(np.ascontiguousarray(points), len(points), TURNS, BIN)
-            if abs(off) < GATE:
-                self.correction[r] -= GAIN * off
-                self.bias[r] += BIAS_GAIN * off
+            if abs(off) < GATE and not self.still:
+                if self.kalman:
+                    p = self.p[r]
+                    k = p[:, 0] / (p[0, 0] + R_OFF ** 2)
+                    self.p[r] = p - np.outer(k, p[0])
+                    self.correction[r] -= k[0] * off
+                    self.bias[r] += k[1] * off
+                else:
+                    self.correction[r] -= GAIN * off
+                    self.bias[r] += BIAS_GAIN * off
                 self.fixes[r] += 1
             if self.shift:
                 from spider.planner2d import EXTENT

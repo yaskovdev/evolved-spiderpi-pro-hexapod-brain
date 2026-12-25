@@ -82,3 +82,22 @@ def test_a_robot_that_starts_to_charge_is_put_on_the_mark_of_the_plate_it_knows_
         fix(dict(time=0.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.zeros(1)), Brain)
         out = fix(dict(time=1.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.ones(1)), Brain)
         assert np.allclose(out["pos"], [expected])
+
+
+def test_the_kalman_fix_turns_less_by_the_walls_errors_and_the_control_turns_not_at_all():
+    # A robot walking on the spot, told its true heading 0, before a wall 1.2 m ahead that the camera sees slanted by
+    # 8 degrees (sd), a new slant every 20 decisions (exp217: the camera's errors by place). The plain fix turns the
+    # heading by each cloud's slant; the Kalman filter's shares shrink as the readings pile up; the control mends nothing.
+    slants = np.radians(8.0) * np.random.default_rng(3).normal(size=150)
+    errors = {}
+    for mode in ("plain", "kalman", "still"):
+        fix = PoseFix(1, kalman=mode == "kalman", still=mode == "still")
+        seen = []
+        for t in range(3000):
+            walls = 1.2 * math.cos(slants[t // 20]) / np.cos(slants[t // 20] + forage2d.WALL_ANGLES[None])
+            out = fix(dict(time=float(t), pos=np.array([[1e-6 * t, 0.0]]), heading=np.zeros(1), walls=walls,
+                           pan=np.zeros(1)))
+            seen.append(abs(out["heading"][0]))
+        errors[mode] = np.degrees(np.mean(seen[1500:]))
+    assert errors["still"] == 0
+    assert errors["kalman"] < 0.7 * errors["plain"]
