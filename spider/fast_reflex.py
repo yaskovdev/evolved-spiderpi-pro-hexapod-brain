@@ -25,6 +25,9 @@ AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
 # by the plates' marks, as it starts to charge on one; 4: the heading by the walls through a Kalman filter;
 # 5: the walls read, nothing mended (a control); 6: 4 and 3's marks (exp221); 7: 4 and 2's position (exp222).
 POSE_FIX = int(os.environ.get("SPIDER_POSE_FIX") or 0)
+# SPIDER_STICKY_WALLS: a ray's free floor never takes a cell held as an obstacle below OBSTACLE; only the body standing
+# on it does (exp222: with a drifting told position the rays wear the walls drawn before away and reopen the frontier).
+STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 # The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
 CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
@@ -937,6 +940,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 continue
             t_count = camera_ray(grid[r], ex, ey, a, walls[r, ray], flags[21] / 1000, touched, t_count, old)
         # Where it stands is free.
+        rays = t_count
         for ax, ay in ((0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
             k, inside = cell(px + ax * (RADIUS - CELL), py + ay * (RADIUS - CELL))
             if inside:
@@ -947,6 +951,13 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         for q in range(t_count):
             k = touched[q]
             grid[r, k] = min(max(grid[r, k], -LIMIT), LIMIT)
+            # With flags[52] (SPIDER_STICKY_WALLS) the rays' free floor leaves an obstacle one.
+            if flags[52] == 1 and q < rays and old[q] > OBSTACLE and grid[r, k] <= OBSTACLE:
+                stood = False
+                for b in range(rays, t_count):
+                    stood = stood or touched[b] == k
+                if not stood:
+                    grid[r, k] = OBSTACLE + 0.01
             # Cleaned (--clean-map, surface n x GRID * GRID, else n x 0), a cell off every true surface is never held
             # as more than unknown.
             if surface.shape[1] > 0 and grid[r, k] > 0.0 and not surface[r, k]:
@@ -1819,7 +1830,8 @@ class FastReflex:
                                -1 if look_reach is None else round(1000 * look_reach),
                                -1 if last is None else round(1000 * last),
                                -1 if last_relight is None else round(last_relight),
-                               -1 if reserve_any is None else round(1000 * reserve_any), int(know_relight)],
+                               -1 if reserve_any is None else round(1000 * reserve_any), int(know_relight),
+                               int(STICKY_WALLS)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))

@@ -4,7 +4,8 @@
 #   deaths: spider.deaths of each ARM:FLAT over LEN s (default 21600) to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
 #           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), with m mats on the floor instead of tags
-#           (SPIDER_MATS, exp215; d the dark ones seen too, SPIDER_MATS_DARK, exp221), with oO gG cC the pose
+#           (SPIDER_MATS, exp215; d the dark ones seen too, SPIDER_MATS_DARK, exp221), with y walls the rays'
+#           free floor does not wear away (SPIDER_STICKY_WALLS, exp222), with oO gG cC the pose
 #           dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216), with f the brain mending the
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
@@ -31,7 +32,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,28p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,29p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -44,6 +45,7 @@ tags=()
 [[ $TAGS =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
 [[ $TAGS =~ m ]] && tags+=(SPIDER_MATS=1)
 [[ $TAGS =~ d ]] && tags+=(SPIDER_MATS_DARK=1)
+[[ $TAGS =~ y ]] && tags+=(SPIDER_STICKY_WALLS=1)
 [[ $TAGS =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
 if [[ $TAGS =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
   tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})

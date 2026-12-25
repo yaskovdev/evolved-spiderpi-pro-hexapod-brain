@@ -1951,3 +1951,32 @@ def test_a_dark_mat_seen_marks_a_known_plate_again_where_it_is_seen():
                                mat_distance=np.array([1.5, 1.0])))
     assert np.allclose(food[0, 1], [1.0 + 1.5, CAMERA_X, 0.3])
     assert not known[1].any() and not food[1].any()
+
+
+def test_sticky_walls_keep_a_wall_the_rays_see_through_but_not_one_the_body_stands_on(monkeypatch):
+    # Experiment 222: with SPIDER_STICKY_WALLS a ray's free floor leaves a cell held as an obstacle just above
+    # OBSTACLE; the body standing on one clears it. The sonar reads 2 m ahead: a wall drawn at 1 m and one under the
+    # robot, both just above OBSTACLE, go free without the knob; with it the one at 1 m stays.
+    from argparse import Namespace
+    from spider import fast_reflex, planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, hidden = planner2d.Model(args.model, "cpu"), 4
+    params = np.zeros((1, planner2d.reflex_size(True, True, hidden=hidden, near=True, sleep=True)))
+    args.hidden, args.dark_fed = hidden, None
+    ahead, under = fast_reflex.cell(1.0, 0.0)[0], fast_reflex.cell(0.0, 0.0)[0]
+
+    def after(sticky):
+        monkeypatch.setattr(fast_reflex, "STICKY_WALLS", sticky)
+        agent = planner2d.reflex_of(model, params, 1, args, teach=True)
+        agent.grid[0, ahead] = agent.grid[0, under] = planner2d.OBSTACLE + 0.1
+        agent({"time": 10.0, "pos": [[0.0, 0.0]], "heading": [0.0], "temperature": [25.0], "overheated": [0.0],
+               "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0], "distance": [0.0],
+               "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42, "asleep": [0.0],
+               "charging": [0.0], "known": [[False, False]],
+               "truth": {"dock": np.array([[[5.0, 5.0], [6.0, 6.0]]]),
+                         "normals": np.array([[[-1.0, 0.0], [0.0, -1.0]]])}})
+        return float(agent.grid[0, ahead]), float(agent.grid[0, under])
+
+    assert all(v <= planner2d.OBSTACLE for v in after(False))
+    ahead_kept, under_kept = after(True)
+    assert ahead_kept > planner2d.OBSTACLE and under_kept <= planner2d.OBSTACLE
