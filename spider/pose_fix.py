@@ -53,9 +53,13 @@ R_OFF = math.radians(12.0)
 Q_HEADING = math.radians(0.05)
 BIAS_PRIOR = math.radians(0.1)
 Q_BIAS = math.radians(0.0005)
-# SPIDER_POSE_Q="HEADING,BIAS" (degrees) sets Q_HEADING and Q_BIAS (exp219: a steadier heading).
+# SPIDER_POSE_Q="HEADING,BIAS[,PRIOR]" (degrees) sets Q_HEADING, Q_BIAS (exp219: a steadier heading) and BIAS_PRIOR
+# (exp220: the bias left by a gyro calibrated while lying).
 if os.environ.get("SPIDER_POSE_Q"):
-    Q_HEADING, Q_BIAS = (math.radians(float(v)) for v in os.environ["SPIDER_POSE_Q"].split(","))
+    _q = [math.radians(float(v)) for v in os.environ["SPIDER_POSE_Q"].split(",")]
+    Q_HEADING, Q_BIAS = _q[:2]
+    if len(_q) > 2:
+        BIAS_PRIOR = _q[2]
 
 
 @numba.njit(cache=True)
