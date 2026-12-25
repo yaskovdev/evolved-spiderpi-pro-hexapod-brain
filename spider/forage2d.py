@@ -77,6 +77,10 @@ SLANT = math.radians(float(os.environ["SPIDER_TAG_SLANT"])) if os.environ.get("S
 # MAT_NEAR (under the claws), the plate the mat itself (DOCK 0); the brain's normal is the line of sight (mat to eye).
 MATS = bool(os.environ.get("SPIDER_MATS"))
 MAT_NEAR = 0.5
+# SPIDER_MATS_DARK: the camera sees an emptied (dark) mat too, as a real camera sees the foil powered or not; the brain
+# is told the nearest dark mat in sight apart (mat_which, mat_bearing, mat_distance; -1 none), not that it is lit
+# (experiment 221). Its own generator, so the rest of the world draws as without it.
+MATS_DARK = MATS and bool(os.environ.get("SPIDER_MATS_DARK"))
 if MATS:
     SLANT, DOCK = math.pi, 0.0
 # SPIDER_ODOMETRY="SCALE,GYRO,CREEP": the brain is told its pose dead-reckoned, not the true one (experiment 216): each
@@ -760,6 +764,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     absent = np.tile(absent, (b, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
+    mat_rng = np.random.default_rng([seeds[0], len(seeds), 83])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
     start = battery.copy()
     remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1)) & ~absent
@@ -929,6 +934,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     # The camera's turn off the body's heading as it looked (radians): the bearing above is the body's.
                     pan=np.zeros(n) if pan is None else pan.copy(),
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
+                    **(dict(zip(("mat_seen", "mat_bearing", "mat_distance", "mat_which"),
+                                camera(discs, tags, normals, (gone > 0) | ~dark, mat_rng, pan))) if MATS_DARK else {}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
                     score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, hits,

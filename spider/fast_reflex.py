@@ -1839,6 +1839,19 @@ class FastReflex:
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
 
+    def remark(self, o):
+        """A dark mat seen (forage2d.MATS_DARK): a plate it knows is marked again where it is seen, as step marks a lit
+        one, its state kept."""
+        which = np.asarray(o["mat_which"], np.int64)
+        pos, heading = np.asarray(o["pos"], float), np.asarray(o["heading"], float)
+        for r in np.flatnonzero(which >= 0):
+            k = min(which[r], TAG_LIMIT - 1)
+            if not self.known[r, k]:
+                continue
+            eye = pos[r] + CAMERA_X * np.array([math.cos(heading[r]), math.sin(heading[r])])
+            angle = heading[r] + o["mat_bearing"][r]
+            self.food[r, k, :2] = eye + o["mat_distance"][r] * np.array([math.cos(angle), math.sin(angle)])
+
     def __call__(self, o):
         if POSE_FIX:
             if getattr(self, "pose_fix", None) is None:
@@ -1846,6 +1859,8 @@ class FastReflex:
                 self.pose_fix = PoseFix(len(self.h), shift=POSE_FIX == 2, anchor=POSE_FIX in (3, 6),
                                         kalman=POSE_FIX in (4, 6), still=POSE_FIX == 5)
             o = self.pose_fix(o, self)
+        if "mat_which" in o:
+            self.remark(o)
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         if not self.flags[1] and self.walls:
             know_walls(self.grid, np.ascontiguousarray(o["truth"]["centres"], float),

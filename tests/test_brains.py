@@ -1935,3 +1935,19 @@ def test_digest_teacher_goes_round_to_a_plate_behind_a_wall():
     x[1], x[21], x[22], x[23] = 1.0, 1.0, 0.0, 2.5 / 4
     teach(x, 21, 29, tutor_state(1)[0], out)
     assert out[0] > 0.5 and out[1] == 0.0 and out[3] < 0
+
+
+def test_a_dark_mat_seen_marks_a_known_plate_again_where_it_is_seen():
+    # Experiment 221 (forage2d.MATS_DARK): a plate the robot knows is marked where its dark mat is seen; one it does
+    # not know stays unknown (a dark mat is not food until it has been seen lit).
+    from types import SimpleNamespace
+    from spider.fast_reflex import CAMERA_X, TAG_LIMIT, FastReflex
+    food, known = np.zeros((2, TAG_LIMIT, 3)), np.zeros((2, TAG_LIMIT), bool)
+    food[0, 1] = [5.0, 5.0, 0.3]
+    known[0, 1] = True
+    me = SimpleNamespace(food=food, known=known)
+    FastReflex.remark(me, dict(pos=np.array([[1.0, 0.0], [0.0, 0.0]]), heading=np.array([math.pi / 2, 0.0]),
+                               mat_which=np.array([1, 2]), mat_bearing=np.array([-math.pi / 2, 0.0]),
+                               mat_distance=np.array([1.5, 1.0])))
+    assert np.allclose(food[0, 1], [1.0 + 1.5, CAMERA_X, 0.3])
+    assert not known[1].any() and not food[1].any()
