@@ -4,6 +4,7 @@ Runs on the SpiderPi Pro: how far the gyro's yaw can be trusted for dead reckoni
 sudo systemctl stop spiderpi.
 
     python3 gyro_session.py gaits/omni5.npz [rest=20] [still=60] [walk=10] [out=gyro_session.npz]
+    python3 gyro_session.py gaits/omni5.npz part=C [still=300] [laps=5] [plan=L1,R1] [out=gyro_turns.npz]
 
 Part A: lies with the servos released for rest minutes, logging the raw IMU about 50 times a second, the CPU's
 temperature and the battery (for the Allan deviation of the yaw rate: how long a bias must be averaged and how far
@@ -11,10 +12,13 @@ it wanders). Part B: stands, takes the yaw bias over still seconds standing, wal
 (turns both ways, steps forward, back and aside, so it stays near where it began), summing the yaw with that bias, then
 turns back until the sum reads 0 and stands still seconds more (the bias again, warm) before lying down. Lay a tape
 line along the body before part B: the angle between the body and the line at the end is the summed yaw's error.
-Saves both parts' samples (time, ax, ay, az, gx, gy, gz) into out after each part.
+Saves both parts' samples (time, ax, ay, az, gx, gy, gz) into out after each part. Part C (see turns) stands, then
+turns in place or walks there part by part, stopping after each part until a file named go appears in the working
+directory (touch go over ssh once the angle to the tape is measured).
 """
 import json
 import math
+import os
 import sys
 import time
 
@@ -32,6 +36,8 @@ SCRIPT = [(4, 0, 0.6, 0), (8, 1, 0, 0), (4, 0, -0.6, 0), (6, -1, 0, 0), (3, 0, 0
           (5, -1, 0, 0), (3, 0, 0, 0)]
 CYCLE = sum(s for s, *_ in SCRIPT)
 # Back to the summed yaw's 0: a turn command this large per radian off, at least MIN (smaller hardly moves the gait).
+# Timed parts swing this way and back, this many seconds each way.
+SWING, SWING_COMMAND = 5, 0.6
 BACK_GAIN, MIN_TURN, BACK_WITHIN, BACK_HOLD, BACK_FOR = 2.0, 0.3, math.radians(1.0), 2.0, 40.0
 
 
@@ -141,7 +147,80 @@ def main(path, rest=20.0, still=60.0, walk=10.0, out="gyro_session.npz"):
         save()
 
 
+def turns(path, still=300.0, laps=5, out="gyro_turns.npz", plan="L1,R1"):
+    """Part C, in place: stands still seconds (the bias, from its first minute, against the rest), then turns left
+    until the summed yaw reads laps full turns, stops for the angle to the tape to be measured (a file named go goes on), then
+    turns right as far back. A scale differing by direction shows as the two measured angles differing. plan: the
+    turns in order, each L or R and the largest turn command (L1,L0.5: left at full speed, then left at half: a scale
+    error grows with the angle, a bias' with the time). F, S or Z and seconds: that long forward and back (or to
+    either side, or treading on the spot with no command), SWING seconds each way, for the bias each gait adds."""
+    board = Board()
+    board.enable_reception()
+    time.sleep(0.5)
+    brain = walk_brain.load_brain(path)
+    saved, notes, result = {}, [], {"still_s": still, "laps": laps}
+
+    def save():
+        np.savez(out, notes=np.array(notes, dtype=float), result=json.dumps(result), **saved)
+
+    try:
+        walk_brain.stand_up(board)
+        print(f"C: standing {still} s", flush=True)
+        saved["still"] = record(board, still, notes)
+        first = saved["still"]
+        bias = first[first[:, 0] < first[0, 0] + 60, 4:7].mean(axis=0)
+        result["bias"] = bias.tolist()
+        save()
+        for i, part in enumerate(plan.split(",")):
+            timed = part[0] in "FSZ"
+            sign, fastest = (1.0 if part[0] == "L" else -1.0), (1.0 if timed else float(part[1:]))
+            name = f"{i}{part}" if plan != "L1,R1" else ("left", "right")[i]
+            state = {"heading": 0.0, "last": None}
+            samples = []
+            goal = sign * 360.0 * laps
+
+            def on_sample(sample, period):
+                now = time.time()
+                if sample is not None:
+                    samples.append([now, *sample])
+                    if state["last"] is not None:
+                        state["heading"] += (sample[5] - bias[2]) * (now - state["last"])
+                    state["last"] = now
+
+            def commands(k, reading):
+                if timed:
+                    if k >= float(part[1:]) * walk_brain.CONTROL_HZ:
+                        return None
+                    way = SWING_COMMAND if (k // (SWING * walk_brain.CONTROL_HZ)) % 2 == 0 else -SWING_COMMAND
+                    return [0.0, way if part[0] == "F" else 0.0, way if part[0] == "S" else 0.0]
+                off = goal - state["heading"]
+                if abs(off) < 1.0:
+                    return None
+                turn = max(-fastest, min(fastest, off / 30.0))
+                return [math.copysign(max(abs(turn), MIN_TURN), turn), 0.0, 0.0]
+
+            walk_brain.walk(board, brain, float(part[1:]) + 5 if timed else 120 / fastest, commands, bias, on_sample=on_sample)
+            walk_brain.finish(board, hold=True)
+            saved[name] = np.array(samples)
+            result[name + "_summed_deg"] = state["heading"]
+            save()
+            print(f"C {name}: summed {state['heading']:.1f} deg; measure the angle to the tape, then touch go", flush=True)
+            while not os.path.exists("go"):
+                time.sleep(0.5)
+            os.remove("go")
+        walk_brain.lie_down(board)
+    except KeyboardInterrupt:
+        walk_brain.lie_down(board)
+        print("stopped")
+    finally:
+        save()
+
+
 if __name__ == "__main__":
     given = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
+    if given.get("part") == "C":
+        turns(sys.argv[1], float(given.get("still", 300)), int(given.get("laps", 5)),
+              given.get("out", "gyro_turns.npz"), given.get("plan", "L1,R1"))
+        sys.exit()
     main(sys.argv[1], float(given.get("rest", 20)), float(given.get("still", 60)), float(given.get("walk", 10)),
          given.get("out", "gyro_session.npz"))
