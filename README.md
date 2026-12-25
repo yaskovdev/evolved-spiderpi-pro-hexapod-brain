@@ -42,13 +42,16 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   to find a tag with the camera, walk up to it and eat: in half of the test arenas it lives the whole four minutes.
   It also learnt to wait by a tag until the food grows back ([Foraging](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Foraging)).
 - **Memory beats imagination.** A planner that imagines 128 futures with a learned model of its body lived longer than
-  any reflex, but the same small reflex network given the planner's memory (a map of what it bumped into or saw, where
-  the food was) beat it: it lives the whole 15 minutes in every test arena, eats twice as often and touches less
-  ([Planner](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Planner)). Driving omni5 in MuJoCo,
-  it learnt a round of the four tags and keeps it, 44 meals in 15 minutes without touching anything (15 times real time;
-  orange: meals, grey: a tag eaten that grows back):
+  any reflex, but the same small reflex network given the planner's memory beat it
+  ([Planner](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Planner)).
+- **Six hours in a flat on the mats it finds.** The teacher the brain is now distilled from is that memory grown: a map
+  of the walls from the sonar and the camera, the charging mats it has found and when an emptied one may come back.
+  The mats run dry and relight, and the robot knows where it is only from its gyro, with its measured bias, and from
+  the mats it sees. In the home flat it docks 69 times in six hours and spends 93 % of them asleep, charging; over ten
+  flats and 1280 six-hour lives it dies 37 times (exp221). One frame per 20 simulated seconds, 480 times real time
+  (orange: dockings, red crosses: blows):
 
-  ![The reflex with memory driving omni5 in MuJoCo: a round of the four tags, 15 minutes at 15 times real time](gaits/memory1.gif)
+  ![The teacher living six hours in the home flat: exploring, finding the mats and sleeping on them to charge](gaits/flat-life1.gif)
 
 ## The gaits to use
 
