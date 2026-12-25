@@ -9,7 +9,9 @@ summed from the odometry's steps turned by the correction. The axes are the map'
 here; the real robot would take them from its first walls). With SHIFT (SPIDER_POSE_FIX=2) the position is mended too:
 the rays' ends that leave the cloud are counted in a map of the fix's own (MAP_CELL cells), and every EVERY decisions
 the cloud is shifted, up to SHIFT m each way, to where most of its ends fall on that map's ends; the position (and the
-cloud) moves a share SHIFT_GAIN of that way."""
+cloud) moves a share SHIFT_GAIN of that way. With ANCHOR (SPIDER_POSE_FIX=3) the plates are the marks: as it starts to
+charge, it is on a plate, so on the one its memory (the brain's food, known) holds nearest, if within ANCHOR_REACH,
+and its position (and the cloud) moves to that plate's mark."""
 
 import math
 
@@ -37,6 +39,7 @@ MAP_CELL = 0.05
 SHIFT_LEAST = 5.0
 SHIFT_COST = 2.0
 PIECE = 0.4
+ANCHOR_REACH = 1.5
 PIECE_OFF = math.radians(15.0)
 
 
@@ -145,8 +148,10 @@ def count_ends(counts, side, extent, cell, points):
 
 
 class PoseFix:
-    def __init__(self, n, shift=False):
-        self.shift = shift
+    def __init__(self, n, shift=False, anchor=False):
+        self.shift, self.anchor = shift, anchor
+        self.charging = np.zeros(n, bool)
+        self.anchors = np.zeros(n, np.int64)
         self.counts = None
         self.shifts = np.zeros(n, np.int64)
         self.correction = np.zeros(n)
@@ -158,7 +163,7 @@ class PoseFix:
         self.decisions = 0
         self.fixes = np.zeros(n, np.int64)
 
-    def __call__(self, o):
+    def __call__(self, o, brain=None):
         from spider import forage2d
         pos, heading = np.asarray(o["pos"], float), np.asarray(o["heading"], float)
         if self.pos is None:
@@ -169,22 +174,36 @@ class PoseFix:
         d = pos - self.last
         self.pos = self.pos + np.stack([c * d[:, 0] - s * d[:, 1], s * d[:, 0] + c * d[:, 1]], 1)
         self.last, self.heading = pos.copy(), heading.copy()
+        if self.anchor and "charging" in o and brain is not None:
+            charging = np.asarray(o["charging"]) > 0
+            for r in np.flatnonzero(charging & ~self.charging & brain.known.any(axis=1)):
+                marks = brain.food[r, brain.known[r], :2]
+                d = np.linalg.norm(marks - self.pos[r], axis=1)
+                if d.min() < ANCHOR_REACH:
+                    move = marks[d.argmin()] - self.pos[r]
+                    self.pos[r] += move
+                    if self.cloud is not None:
+                        self.cloud[:, r] += move
+                    self.anchors[r] += 1
+            self.charging = charging
         if "walls" in o and np.shape(o["walls"])[1] == forage2d.WALL_RAYS:
             self.keep(np.asarray(o["walls"], float), heading + self.correction + np.asarray(o.get("pan", 0.0)),
-                      forage2d)
+                      forage2d, moved)
         out = dict(o)
         out["pos"], out["heading"] = self.pos.copy(), heading + self.correction
         if "normal" in o:
             out["normal"] = forage2d.turned(np.asarray(o["normal"], float), self.correction)
         return out
 
-    def keep(self, walls, look, forage2d):
+    def keep(self, walls, look, forage2d, moved):
         n, rays = walls.shape
         if self.cloud is None:
             self.cloud = np.full((WINDOW, n, rays, 2), np.nan)
         angles = look[:, None] + forage2d.WALL_ANGLES[None]
         ends = self.pos[:, None] + walls[..., None] * np.stack([np.cos(angles), np.sin(angles)], -1)
-        good = (walls > forage2d.WALL_NEAR[None] + 0.02) & (walls < forage2d.WALL_REACH - 0.05)
+        # Standing (lying, asleep) it sees the same walls with the same error over and over: only what it saw as it
+        # moved counts, or the fix turns it round that one view's error and learns a bias from it (exp217).
+        good = (walls > forage2d.WALL_NEAR[None] + 0.02) & (walls < forage2d.WALL_REACH - 0.05) & moved[:, None]
         slot = self.decisions % WINDOW
         if self.shift:
             from spider.planner2d import EXTENT

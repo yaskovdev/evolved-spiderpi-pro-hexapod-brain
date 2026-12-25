@@ -19,8 +19,8 @@ def main():
     rows = []
     wrapped = pose_fix.PoseFix.__call__ if fast_reflex.POSE_FIX else fast_reflex.FastReflex.__call__
 
-    def call(self, o):
-        result = wrapped(self, o)
+    def call(self, o, *rest):
+        result = wrapped(self, o, *rest)
         told = result if fast_reflex.POSE_FIX else o
         truth = o["truth"]
         heading = np.degrees(np.angle(np.exp(1j * (np.asarray(told["heading"], float) - truth["heading"]))))
