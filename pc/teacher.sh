@@ -7,10 +7,11 @@
 #           (SPIDER_MATS, exp215), with oO gG cC the pose dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216), with f the brain mending the
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
-#           marks as it starts to charge, f4 the heading through a Kalman filter, f5 the walls read but nothing
-#           mended), the name then ends in -TAGS. With ARENA (one of score's, as 133 or as its seed 2000133) only that
-#           arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133: alone it draws other noise than
-#           in score's batch (planner2d.score_batch), so its rows are not the full run's; a film is.
+#           marks as it starts to charge, f4 the heading through a Kalman filter (hHwW its wander, SPIDER_POSE_Q),
+#           f5 the walls read but nothing mended), the name then ends in -TAGS. With ARENA (one of score's, as 133 or
+#           as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133:
+#           alone it draws other noise than in score's batch (planner2d.score_batch), so its rows are not the full
+#           run's; a film is.
 #   films:  the film (trace) of each ARM:FLAT:ARENA (as in deaths; the name has the seed, -a2000133) over FLEN s
 #           (default 1800) to runs/OUT, nominal; FILM_WORLD=robust films the robust world, the name then ends in
 #           -robust. MAP_AT="S..." also saves the robot's memory (map, cells looked at, walls faced) at the decisions
@@ -28,7 +29,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,25p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,26p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -41,6 +42,7 @@ tags=()
 [[ $TAGS =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
 [[ $TAGS =~ m ]] && tags+=(SPIDER_MATS=1)
 [[ $TAGS =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
+if [[ $TAGS =~ h([0-9.]+)w([0-9.]+) ]]; then tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}); fi
 if [[ $TAGS =~ [ogc][0-9.] ]]; then
   odo=()
   for l in o g c; do [[ $TAGS =~ $l([0-9.]+) ]] && odo+=("${BASH_REMATCH[1]}") || odo+=(0); done

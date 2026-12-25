@@ -18,6 +18,7 @@ up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POS
 walls as 1 does but mends nothing."""
 
 import math
+import os
 
 import numba
 import numpy as np
@@ -52,6 +53,9 @@ R_OFF = math.radians(12.0)
 Q_HEADING = math.radians(0.05)
 BIAS_PRIOR = math.radians(0.1)
 Q_BIAS = math.radians(0.0005)
+# SPIDER_POSE_Q="HEADING,BIAS" (degrees) sets Q_HEADING and Q_BIAS (exp219: a steadier heading).
+if os.environ.get("SPIDER_POSE_Q"):
+    Q_HEADING, Q_BIAS = (math.radians(float(v)) for v in os.environ["SPIDER_POSE_Q"].split(","))
 
 
 @numba.njit(cache=True)
