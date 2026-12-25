@@ -60,6 +60,14 @@ Q_BIAS = math.radians(0.0005)
 # variance and R_OFF), up to the quarter turn's half the search spans, so a heading the filter knows it may have lost is
 # still read (exp224). Unset or 0: GATE.
 GATE_SIGMAS = float(os.environ.get("SPIDER_POSE_GATE") or 0)
+# SPIDER_POSE_SHIFT="REACH,GAIN[,LEAST[,COST]]" sets SHIFT, SHIFT_GAIN, SHIFT_LEAST and SHIFT_COST (exp225).
+if os.environ.get("SPIDER_POSE_SHIFT"):
+    _s = [float(v) for v in os.environ["SPIDER_POSE_SHIFT"].split(",")]
+    SHIFT, SHIFT_GAIN = _s[:2]
+    if len(_s) > 2:
+        SHIFT_LEAST = _s[2]
+    if len(_s) > 3:
+        SHIFT_COST = _s[3]
 # SPIDER_POSE_Q="HEADING,BIAS[,PRIOR]" (degrees) sets Q_HEADING, Q_BIAS (exp219: a steadier heading) and BIAS_PRIOR
 # (exp220: the bias left by a gyro calibrated while lying).
 if os.environ.get("SPIDER_POSE_Q"):
