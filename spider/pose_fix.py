@@ -18,7 +18,9 @@ up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POS
 walls as 1 does but mends nothing. SPIDER_POSE_FIX=6 is KALMAN with ANCHOR, 7 KALMAN with SHIFT. With KINDS
 (SPIDER_POSE_FIX=8) the KALMAN filter keeps a bias for each kind of walking (forage2d.gait_kind of the brain's last
 command: turning left, right, walking, standing; experiment 224), as the gyro drifts by what the legs do (the Gyro
-session); each moved decision adds its kind's bias."""
+session); each moved decision adds its kind's bias. With SCALE (SPIDER_POSE_FIX=9, KALMAN with it) the filter keeps the
+gyro's turn scale too (a fraction): each decision's told turn adds that fraction of itself to the error (experiment 227:
+the gyro reads turns about 0.8 % short, the Overhead session, and f4 dies 160 times against 37 for it)."""
 
 import math
 import os
@@ -57,6 +59,8 @@ R_OFF = math.radians(12.0)
 Q_HEADING = math.radians(0.05)
 BIAS_PRIOR = math.radians(0.1)
 Q_BIAS = math.radians(0.0005)
+# SCALE_PRIOR is the gyro's turn scale (sd, a fraction) before any reading: 0.8 % measured, its spread a guess.
+SCALE_PRIOR = 0.01
 # SPIDER_POSE_GATE=K: a Kalman filter's gate widens to K times the spread it expects of a reading (its heading's
 # variance and R_OFF), up to the quarter turn's half the search spans, so a heading the filter knows it may have lost is
 # still read (exp224). Unset or 0: GATE.
@@ -186,10 +190,16 @@ def count_ends(counts, side, extent, cell, points):
 
 
 class PoseFix:
-    def __init__(self, n, shift=False, anchor=False, kalman=False, still=False, kinds=False):
+    def __init__(self, n, shift=False, anchor=False, kalman=False, still=False, kinds=False, scale=False):
         self.shift, self.anchor, self.kalman, self.still, self.kinds = shift, anchor, kalman, still, kinds
+        self.scale = scale
         self.p = np.zeros((n, 2, 2))
         self.p[:, 1, 1] = BIAS_PRIOR ** 2
+        if scale:
+            # The heading's error, the bias, the turn scale.
+            self.p = np.zeros((n, 3, 3))
+            self.p[:, 1, 1], self.p[:, 2, 2] = BIAS_PRIOR ** 2, SCALE_PRIOR ** 2
+        self.turn_scale = np.zeros(n)
         if kinds:
             # The heading's error, then the bias of each kind (left, right, walking, standing).
             self.p = np.zeros((n, 5, 5))
@@ -220,7 +230,8 @@ class PoseFix:
                 np.full(len(pos), -1)
             self.kind = np.where(kind < 0, 3, kind)
             self.bias = self.biases[np.arange(len(pos)), self.kind]
-        self.correction = self.correction - np.where(moved, self.bias, 0.0)
+        turn = (heading - self.heading + math.pi) % (2 * math.pi) - math.pi
+        self.correction = self.correction - np.where(moved, self.bias + self.turn_scale * turn, 0.0)
         if self.kinds and moved.any():
             r = np.flatnonzero(moved)
             f = np.tile(np.eye(5), (len(r), 1, 1))
@@ -228,6 +239,14 @@ class PoseFix:
             p = f @ self.p[r] @ f.transpose(0, 2, 1)
             p[:, 0, 0] += Q_HEADING ** 2
             p[np.arange(len(r)), 1 + self.kind[r], 1 + self.kind[r]] += Q_BIAS ** 2
+            self.p[r] = p
+        elif self.scale and moved.any():
+            r = np.flatnonzero(moved)
+            f = np.tile(np.eye(3), (len(r), 1, 1))
+            f[:, 0, 1], f[:, 0, 2] = 1.0, turn[r]
+            p = f @ self.p[r] @ f.transpose(0, 2, 1)
+            p[:, 0, 0] += Q_HEADING ** 2
+            p[:, 1, 1] += Q_BIAS ** 2
             self.p[r] = p
         elif self.kalman and moved.any():
             p = self.p[moved]
@@ -288,7 +307,7 @@ class PoseFix:
                 continue
             off, _ = sharpest(np.ascontiguousarray(points), len(points), TURNS, BIN)
             gate = GATE
-            if GATE_SIGMAS and (self.kalman or self.kinds):
+            if GATE_SIGMAS and (self.kalman or self.kinds or self.scale):
                 gate = min(max(GATE, GATE_SIGMAS * math.sqrt(self.p[r, 0, 0] + R_OFF ** 2)), math.radians(44.0))
             if abs(off) < gate and not self.still:
                 if self.kinds:
@@ -297,6 +316,13 @@ class PoseFix:
                     self.p[r] = p - np.outer(k, p[0])
                     self.correction[r] -= k[0] * off
                     self.biases[r] += k[1:] * off
+                elif self.scale:
+                    p = self.p[r]
+                    k = p[:, 0] / (p[0, 0] + R_OFF ** 2)
+                    self.p[r] = p - np.outer(k, p[0])
+                    self.correction[r] -= k[0] * off
+                    self.bias[r] += k[1] * off
+                    self.turn_scale[r] += k[2] * off
                 elif self.kalman:
                     p = self.p[r]
                     k = p[:, 0] / (p[0, 0] + R_OFF ** 2)

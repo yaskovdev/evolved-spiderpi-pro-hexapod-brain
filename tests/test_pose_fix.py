@@ -152,3 +152,22 @@ def test_the_widened_gate_reads_a_heading_the_filter_knows_it_may_have_lost(monk
         for t in range(600):
             out = fix(dict(time=float(t), pos=np.array([[1e-6 * t, 0.0]]), heading=told, walls=walls, pan=np.zeros(1)))
         assert (abs(out["heading"][0]) < math.radians(3)) == near
+
+
+def test_the_scale_fix_learns_the_gyros_turn_scale():
+    # Experiment 228: a robot turning on the spot in a square room, a degree a decision, 300 decisions left and 300
+    # right in turn, its gyro reading turns 2 % short. The filter with the turn scale learns it and holds the heading;
+    # f4's bias cannot follow a drift that turns back with the turns (at a steady rate the two are one).
+    errors, fixes = {}, {}
+    for scale in (True, False):
+        fix, seen = PoseFix(1, kalman=not scale, scale=scale), []
+        for t in range(6000):
+            true = math.radians(300 - abs(t % 600 - 300))
+            rays = true + forage2d.WALL_ANGLES[None]
+            walls = 1.2 / np.maximum(np.abs(np.cos(rays)), np.abs(np.sin(rays)))
+            out = fix(dict(time=float(t), pos=np.array([[1e-6 * t, 0.0]]), heading=np.array([0.98 * true]),
+                           walls=walls, pan=np.zeros(1)))
+            seen.append(abs((out["heading"][0] - true + math.pi / 4) % (math.pi / 2) - math.pi / 4))
+        errors[scale], fixes[scale] = np.degrees(np.mean(seen[3000:])), fix
+    assert abs(fixes[True].turn_scale[0] + 0.02 / 0.98) < 0.004
+    assert errors[True] < 0.5 * errors[False]
