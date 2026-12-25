@@ -14,7 +14,8 @@ turns back until the sum reads 0 and stands still seconds more (the bias again, 
 line along the body before part B: the angle between the body and the line at the end is the summed yaw's error.
 Saves both parts' samples (time, ax, ay, az, gx, gy, gz) into out after each part. Part C (see turns) stands, then
 turns in place or walks there part by part, stopping after each part until a file named go appears in the working
-directory (touch go over ssh once the angle to the tape is measured).
+directory (touch go over ssh once the angle to the tape is measured). The yaw is summed from the raw gyro, without
+walk_brain.GYRO_SCALE, so a session measures the whole scale (robot/scale_fit.py).
 """
 import json
 import math

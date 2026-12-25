@@ -9,7 +9,8 @@ Hiwonder service first: sudo systemctl stop spiderpi.
 
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
-the gyro's yaw summed since the start (radians, left positive), "reading": the latest sonar range (m) or null, "tags":
+the gyro's yaw summed since the start (radians, left positive, walk_brain.GYRO_SCALE off), "reading": the latest sonar
+range (m) or null, "tags":
 [[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
 bool}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
 camera_probe.py films, in base64) and "frame_age" (s), for the camera's wall ranges (live_brain.Eyes). Each walk's log
@@ -70,7 +71,7 @@ class Body:
     def turned(self, sample, period):
         if sample is not None and self.bias is not None:
             with self.lock:
-                self.heading += math.radians(sample[5] - self.bias[2]) * period
+                self.heading += math.radians(walk_brain.yaw_rate(sample, self.bias)) * period
 
 
 def serve(body, camera, port):

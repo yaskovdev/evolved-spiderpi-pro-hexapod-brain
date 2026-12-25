@@ -90,12 +90,21 @@ def gyro_bias(board, seconds=1.0):
     return np.mean(samples, axis=0)
 
 
+# The gyro reads turns about the vertical this much short (fraction; the scale session, robot/scale_fit.py, 2026-12-25).
+GYRO_SCALE = -0.0091
+
+
+def yaw_rate(sample, bias):
+    """The turn rate about the vertical, degrees a second, left positive: the gyro's z less its bias, its scale off."""
+    return (sample[5] - bias[2]) / (1 + GYRO_SCALE)
+
+
 def body_imu(sample, bias):
     """The acceleration (g) and the turn rates (radians a second, divided by 5 as the simulation feeds them) in the
     body's frame: x forward, y left, z up."""
     ax, ay, az = sample[:3]
-    gx, gy, gz = np.radians(sample[3:] - bias)
-    return np.array([ay, -ax, az]), np.array([gy, -gx, gz]) / 5
+    gx, gy, _ = np.radians(sample[3:] - bias)
+    return np.array([ay, -ax, az]), np.array([gy, -gx, math.radians(yaw_rate(sample, bias))]) / 5
 
 
 def lie_down(board):
