@@ -491,6 +491,9 @@ def main():
                    help="processes to run a round's episodes in (each with --threads numba threads)")
     p.add_argument("--holdout", type=int, default=0,
                    help="also this many other episodes, the rules driving, to measure the fit on (not trained on)")
+    p.add_argument("--champion", choices=["test", "last"], default="test",
+                   help="the round kept as champion.npz: the best test, or the last round (in the mats' world the "
+                        "16-episode test does not rise with the rounds and picks under-trained ones, exp232)")
     p.add_argument("--like", help="a planner2d evolve run whose world, senses and hidden units to take (its args.json)")
     p.add_argument("--run", required=True)
     like = argparse.ArgumentParser(add_help=False)
@@ -558,9 +561,9 @@ def main():
         params = train(params, data, inputs, args)
         trained = time.time()
         test = float(planner2d.run(model, params, TEST_SEEDS, args, robust=args.robust).mean())
-        if test > best:
-            best = test
+        if test > best or args.champion == "last":
             np.savez(out / "champion.npz", params=params, generation=k, test=test)
+        best = max(best, test)
         np.savez(out / f"round{k}.npz", params=params, generation=k, test=test)
         split = (collected - start, trained - collected, time.time() - trained)
         with open(out / "rounds.csv", "a") as f:
@@ -575,7 +578,7 @@ def main():
             (out / f"fit{k}.json").write_text(json.dumps(fits, indent=2))
             print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items())
                   + f" ({time.time() - held:.0f} s)", flush=True)
-    print(f"Best test {best:.4f}, champion in {out}/champion.npz")
+    print(f"Best test {best:.4f}, champion ({args.champion}) in {out}/champion.npz")
 
 
 if __name__ == "__main__":
