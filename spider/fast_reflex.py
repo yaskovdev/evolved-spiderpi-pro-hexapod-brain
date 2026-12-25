@@ -23,7 +23,8 @@ AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
 # SPIDER_POSE_FIX=1: the brain mends the dead-reckoned pose it is told by the walls' axes (spider/pose_fix.py; exp217);
 # 2: and the position by matching its rays' ends to the ones it saw before; 3: the heading by the walls and the position
 # by the plates' marks, as it starts to charge on one; 4: the heading by the walls through a Kalman filter;
-# 5: the walls read, nothing mended (a control); 6: 4 and 3's marks (exp221); 7: 4 and 2's position (exp222).
+# 5: the walls read, nothing mended (a control); 6: 4 and 3's marks (exp221); 7: 4 and 2's position (exp222);
+# 8: 4 with a bias for each kind of walking (exp224).
 POSE_FIX = int(os.environ.get("SPIDER_POSE_FIX") or 0)
 # SPIDER_STICKY_WALLS: a ray's free floor never takes a cell held as an obstacle below OBSTACLE; only the body standing
 # on it does (exp222: with a drifting told position the rays wear the walls drawn before away and reopen the frontier).
@@ -1869,7 +1870,8 @@ class FastReflex:
             if getattr(self, "pose_fix", None) is None:
                 from spider.pose_fix import PoseFix
                 self.pose_fix = PoseFix(len(self.h), shift=POSE_FIX in (2, 7), anchor=POSE_FIX in (3, 6),
-                                        kalman=POSE_FIX in (4, 6, 7), still=POSE_FIX == 5)
+                                        kalman=POSE_FIX in (4, 6, 7), still=POSE_FIX == 5,
+                                        kinds=POSE_FIX == 8)
             o = self.pose_fix(o, self)
         if "mat_which" in o:
             self.remark(o)

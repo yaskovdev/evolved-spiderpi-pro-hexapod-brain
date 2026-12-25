@@ -15,7 +15,10 @@ and its position (and the cloud) moves to that plate's mark. With KALMAN (SPIDER
 filter's over the heading's error and the bias (both in degrees): the error grows by the bias and Q_HEADING each
 decision it moved, a cloud's turn reads the error with R_OFF; so with no bias the shares shrink as the readings pile
 up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POSE_FIX=5, a control) it reads the
-walls as 1 does but mends nothing. SPIDER_POSE_FIX=6 is KALMAN with ANCHOR, 7 KALMAN with SHIFT."""
+walls as 1 does but mends nothing. SPIDER_POSE_FIX=6 is KALMAN with ANCHOR, 7 KALMAN with SHIFT. With KINDS
+(SPIDER_POSE_FIX=8) the KALMAN filter keeps a bias for each kind of walking (forage2d.gait_kind of the brain's last
+command: turning left, right, walking, standing; experiment 224), as the gyro drifts by what the legs do (the Gyro
+session); each moved decision adds its kind's bias."""
 
 import math
 import os
@@ -53,6 +56,10 @@ R_OFF = math.radians(12.0)
 Q_HEADING = math.radians(0.05)
 BIAS_PRIOR = math.radians(0.1)
 Q_BIAS = math.radians(0.0005)
+# SPIDER_POSE_GATE=K: a Kalman filter's gate widens to K times the spread it expects of a reading (its heading's
+# variance and R_OFF), up to the quarter turn's half the search spans, so a heading the filter knows it may have lost is
+# still read (exp224). Unset or 0: GATE.
+GATE_SIGMAS = float(os.environ.get("SPIDER_POSE_GATE") or 0)
 # SPIDER_POSE_Q="HEADING,BIAS[,PRIOR]" (degrees) sets Q_HEADING, Q_BIAS (exp219: a steadier heading) and BIAS_PRIOR
 # (exp220: the bias left by a gyro calibrated while lying).
 if os.environ.get("SPIDER_POSE_Q"):
@@ -167,10 +174,15 @@ def count_ends(counts, side, extent, cell, points):
 
 
 class PoseFix:
-    def __init__(self, n, shift=False, anchor=False, kalman=False, still=False):
-        self.shift, self.anchor, self.kalman, self.still = shift, anchor, kalman, still
+    def __init__(self, n, shift=False, anchor=False, kalman=False, still=False, kinds=False):
+        self.shift, self.anchor, self.kalman, self.still, self.kinds = shift, anchor, kalman, still, kinds
         self.p = np.zeros((n, 2, 2))
         self.p[:, 1, 1] = BIAS_PRIOR ** 2
+        if kinds:
+            # The heading's error, then the bias of each kind (left, right, walking, standing).
+            self.p = np.zeros((n, 5, 5))
+            self.p[:, 1:, 1:] = np.eye(4) * BIAS_PRIOR ** 2
+            self.biases = np.zeros((n, 4))
         self.charging = np.zeros(n, bool)
         self.anchors = np.zeros(n, np.int64)
         self.counts = None
@@ -190,8 +202,22 @@ class PoseFix:
         if self.pos is None:
             self.pos, self.last, self.heading = pos.copy(), pos.copy(), heading.copy()
         moved = (np.abs(heading - self.heading) > 1e-12) | (np.abs(pos - self.last).max(axis=1) > 1e-12)
+        if self.kinds:
+            command = getattr(brain, "command", None)
+            kind = forage2d.gait_kind(np.asarray(command, float)[:, :3]) if command is not None else \
+                np.full(len(pos), -1)
+            self.kind = np.where(kind < 0, 3, kind)
+            self.bias = self.biases[np.arange(len(pos)), self.kind]
         self.correction = self.correction - np.where(moved, self.bias, 0.0)
-        if self.kalman and moved.any():
+        if self.kinds and moved.any():
+            r = np.flatnonzero(moved)
+            f = np.tile(np.eye(5), (len(r), 1, 1))
+            f[np.arange(len(r)), 0, 1 + self.kind[r]] = 1.0
+            p = f @ self.p[r] @ f.transpose(0, 2, 1)
+            p[:, 0, 0] += Q_HEADING ** 2
+            p[np.arange(len(r)), 1 + self.kind[r], 1 + self.kind[r]] += Q_BIAS ** 2
+            self.p[r] = p
+        elif self.kalman and moved.any():
             p = self.p[moved]
             h, c, b = p[:, 0, 0], p[:, 0, 1], p[:, 1, 1]
             self.p[moved] = np.stack([np.stack([h + 2 * c + b + Q_HEADING ** 2, c + b], -1),
@@ -249,8 +275,17 @@ class PoseFix:
             if len(points) < LEAST:
                 continue
             off, _ = sharpest(np.ascontiguousarray(points), len(points), TURNS, BIN)
-            if abs(off) < GATE and not self.still:
-                if self.kalman:
+            gate = GATE
+            if GATE_SIGMAS and (self.kalman or self.kinds):
+                gate = min(max(GATE, GATE_SIGMAS * math.sqrt(self.p[r, 0, 0] + R_OFF ** 2)), math.radians(44.0))
+            if abs(off) < gate and not self.still:
+                if self.kinds:
+                    p = self.p[r]
+                    k = p[:, 0] / (p[0, 0] + R_OFF ** 2)
+                    self.p[r] = p - np.outer(k, p[0])
+                    self.correction[r] -= k[0] * off
+                    self.biases[r] += k[1:] * off
+                elif self.kalman:
                     p = self.p[r]
                     k = p[:, 0] / (p[0, 0] + R_OFF ** 2)
                     self.p[r] = p - np.outer(k, p[0])

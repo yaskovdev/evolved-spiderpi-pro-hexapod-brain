@@ -101,3 +101,45 @@ def test_the_kalman_fix_turns_less_by_the_walls_errors_and_the_control_turns_not
         errors[mode] = np.degrees(np.mean(seen[1500:]))
     assert errors["still"] == 0
     assert errors["kalman"] < 0.7 * errors["plain"]
+
+
+def test_the_kinds_fix_learns_a_bias_for_each_kind_of_walking():
+    # Experiment 224: a robot on the spot before a wall 1.2 m ahead, told its heading drifting 0.1 degrees a decision
+    # while it turns left and -0.2 while it turns right (the Gyro session), 100 decisions each in turn. The filter with a
+    # bias for each kind (by the brain's last command) learns both and holds the heading; the one-bias filter cannot.
+    class Brain:
+        command = None
+
+    true = np.zeros(1)
+    walls = 1.2 / np.cos(true[:, None] + forage2d.WALL_ANGLES[None])
+    drift = (math.radians(0.1), math.radians(-0.2))
+    errors, fixes = {}, {}
+    for kinds in (True, False):
+        fix, told, seen = PoseFix(1, kalman=True, kinds=kinds), 0.0, []
+        Brain.command = None
+        for t in range(6000):
+            out = fix(dict(time=float(t), pos=np.array([[1e-6 * t, 0.0]]), heading=np.array([told]), walls=walls,
+                           pan=np.zeros(1)), Brain)
+            kind = t // 100 % 2
+            Brain.command = np.array([[1.0 if kind == 0 else -1.0, 0.0, 0.0]])
+            told += drift[kind]
+            seen.append(abs(out["heading"][0]))
+        errors[kinds], fixes[kinds] = np.degrees(np.mean(seen[3000:])), fix
+    assert np.allclose(fixes[True].biases[0, :2], drift, atol=0.1 * drift[0])
+    assert errors[True] < 0.5 * errors[False]
+
+
+def test_the_widened_gate_reads_a_heading_the_filter_knows_it_may_have_lost(monkeypatch):
+    # Experiment 224: told a heading 30 degrees off at the start (beyond GATE) with a prior that allows it, the filter
+    # with the gate widened to 3 times its spread reads the walls and turns back; with GATE alone it never reads them.
+    from spider import pose_fix
+    monkeypatch.setattr(pose_fix, "BIAS_PRIOR", math.radians(0.2))
+    walls = 1.2 / np.cos(forage2d.WALL_ANGLES[None])
+    told = np.array([math.radians(30)])
+    for sigmas, near in ((3.0, True), (0.0, False)):
+        monkeypatch.setattr(pose_fix, "GATE_SIGMAS", sigmas)
+        fix = PoseFix(1, kalman=True)
+        fix.p[0, 0, 0] = math.radians(30) ** 2
+        for t in range(600):
+            out = fix(dict(time=float(t), pos=np.array([[1e-6 * t, 0.0]]), heading=told, walls=walls, pan=np.zeros(1)))
+        assert (abs(out["heading"][0]) < math.radians(3)) == near
