@@ -15,7 +15,7 @@ and its position (and the cloud) moves to that plate's mark. With KALMAN (SPIDER
 filter's over the heading's error and the bias (both in degrees): the error grows by the bias and Q_HEADING each
 decision it moved, a cloud's turn reads the error with R_OFF; so with no bias the shares shrink as the readings pile
 up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POSE_FIX=5, a control) it reads the
-walls as 1 does but mends nothing."""
+walls as 1 does but mends nothing. SPIDER_POSE_FIX=6 is KALMAN with ANCHOR."""
 
 import math
 import os
