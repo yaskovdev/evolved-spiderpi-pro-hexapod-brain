@@ -1,3 +1,8 @@
+"""On the robot: reads the arm's servos 21-25 (base, shoulder, 23, 24, claw) and, given SERVO PULSE, moves that one
+there in 1 s and reads them again. Rest pose 497/709/91/325/613; servo 23 below about 90 presses on the body.
+
+    python3 arm_pose.py [SERVO PULSE]
+"""
 import sys, time
 sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board
