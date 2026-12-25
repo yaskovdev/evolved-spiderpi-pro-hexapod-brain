@@ -11,7 +11,7 @@ the rays' ends that leave the cloud are counted in a map of the fix's own (MAP_C
 the cloud is shifted, up to SHIFT m each way, to where most of its ends fall on that map's ends; the position (and the
 cloud) moves a share SHIFT_GAIN of that way. With ANCHOR (SPIDER_POSE_FIX=3) the plates are the marks: as it starts to
 charge, it is on a plate, so on the one its memory (the brain's food, known) holds nearest, if within ANCHOR_REACH,
-and its position (and the cloud) moves to that plate's mark. With KALMAN (SPIDER_POSE_FIX=4) the shares are a Kalman
+and its position (and the cloud) moves ANCHOR_GAIN of the way to that plate's mark. With KALMAN (SPIDER_POSE_FIX=4) the shares are a Kalman
 filter's over the heading's error and the bias (both in degrees): the error grows by the bias and Q_HEADING each
 decision it moved, a cloud's turn reads the error with R_OFF; so with no bias the shares shrink as the readings pile
 up, instead of turning the heading by each cloud's error. With STILL (SPIDER_POSE_FIX=5, a control) it reads the
@@ -48,6 +48,7 @@ SHIFT_LEAST = 5.0
 SHIFT_COST = 2.0
 PIECE = 0.4
 ANCHOR_REACH = 1.5
+ANCHOR_GAIN = 1.0
 PIECE_OFF = math.radians(15.0)
 # A cloud's turn is off by 8.3° (sd; mean -0.5°) in flat 5 with the true heading, correlated with the next one's (0.5)
 # but not beyond: R_OFF counts it as 12°. Q_HEADING (a moved decision) lets the error wander 1° in 400 s moving;
@@ -68,6 +69,9 @@ if os.environ.get("SPIDER_POSE_SHIFT"):
         SHIFT_LEAST = _s[2]
     if len(_s) > 3:
         SHIFT_COST = _s[3]
+# SPIDER_POSE_ANCHOR="REACH,GAIN" sets ANCHOR_REACH and ANCHOR_GAIN (exp226).
+if os.environ.get("SPIDER_POSE_ANCHOR"):
+    ANCHOR_REACH, ANCHOR_GAIN = [float(v) for v in os.environ["SPIDER_POSE_ANCHOR"].split(",")]
 # SPIDER_POSE_Q="HEADING,BIAS[,PRIOR]" (degrees) sets Q_HEADING, Q_BIAS (exp219: a steadier heading) and BIAS_PRIOR
 # (exp220: the bias left by a gyro calibrated while lying).
 if os.environ.get("SPIDER_POSE_Q"):
@@ -240,7 +244,7 @@ class PoseFix:
                 marks = brain.food[r, brain.known[r], :2]
                 d = np.linalg.norm(marks - self.pos[r], axis=1)
                 if d.min() < ANCHOR_REACH:
-                    move = marks[d.argmin()] - self.pos[r]
+                    move = ANCHOR_GAIN * (marks[d.argmin()] - self.pos[r])
                     self.pos[r] += move
                     if self.cloud is not None:
                         self.cloud[:, r] += move

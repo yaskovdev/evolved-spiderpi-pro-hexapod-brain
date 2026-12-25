@@ -14,7 +14,8 @@
 #           bias before any reading, SPIDER_POSE_Q), f5 the walls read but nothing mended, f6 f4 with f3's
 #           marks, f7 f4 with f2's position, f8 f4 with a bias for each kind of walking; qQ the
 #           Kalman filter's gate widening to Q times its spread, SPIDER_POSE_GATE; xR_G[_L[_C]] f2/f7's
-#           shift: its reach R m, gain G, least gain L and cost C, SPIDER_POSE_SHIFT, exp225), the name then ends in
+#           shift: its reach R m, gain G, least gain L and cost C, SPIDER_POSE_SHIFT, exp225; aR_G f3/f6's anchor:
+#           its reach R m and the share G of the way to the mark, SPIDER_POSE_ANCHOR, exp226), the name then ends in
 #           -TAGS. With ARENA (one of score's, as 133 or
 #           as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133:
 #           alone it draws other noise than in score's batch (planner2d.score_batch), so its rows are not the full
@@ -36,7 +37,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,33p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,34p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -53,6 +54,7 @@ tags=()
 [[ $TAGS =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
 [[ $TAGS =~ q([0-9.]+) ]] && tags+=(SPIDER_POSE_GATE=${BASH_REMATCH[1]})
 [[ $TAGS =~ x([0-9._]+) ]] && tags+=(SPIDER_POSE_SHIFT=${BASH_REMATCH[1]//_/,})
+[[ $TAGS =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
 if [[ $TAGS =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
   tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})
 fi

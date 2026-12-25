@@ -3,6 +3,7 @@ import math
 import numpy as np
 
 from spider import forage2d
+from spider import pose_fix
 from spider.pose_fix import PoseFix
 
 
@@ -82,6 +83,14 @@ def test_a_robot_that_starts_to_charge_is_put_on_the_mark_of_the_plate_it_knows_
         fix(dict(time=0.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.zeros(1)), Brain)
         out = fix(dict(time=1.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.ones(1)), Brain)
         assert np.allclose(out["pos"], [expected])
+    pose_fix.ANCHOR_GAIN = 0.25
+    try:
+        fix = PoseFix(1, anchor=True)
+        fix(dict(time=0.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.zeros(1)), Brain)
+        out = fix(dict(time=1.0, pos=np.array([[1.4, 0.3]]), heading=np.zeros(1), charging=np.ones(1)), Brain)
+        assert np.allclose(out["pos"], [[1.3, 0.225]])
+    finally:
+        pose_fix.ANCHOR_GAIN = 1.0
 
 
 def test_the_kalman_fix_turns_less_by_the_walls_errors_and_the_control_turns_not_at_all():
