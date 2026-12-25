@@ -92,6 +92,11 @@ if MATS:
 # its own generator, so the rest draws as without it. Unset: the true pose.
 ODOMETRY = tuple(float(v) for v in os.environ["SPIDER_ODOMETRY"].split(",")) if os.environ.get("SPIDER_ODOMETRY") \
     else None
+# SPIDER_GYRO_SCALE="MEAN,SD" (with SPIDER_ODOMETRY): the gyro reads each turn off by a scale of its arena's own, a
+# fraction drawn normal (MEAN, SD; its own generator). The Overhead session (wiki Robot-sessions) read both ways' turns
+# short by about 0.8 % (-0.21 °/s turning left at 27 °/s, +0.20 right), as the Gyro session did: a scale, not two biases.
+GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(",")) \
+    if os.environ.get("SPIDER_GYRO_SCALE") else None
 
 
 def gait_kind(command):
@@ -790,6 +795,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         odo_gait = math.radians(gait) * np.tile([np.random.default_rng([seed, 89]).normal(size=3) for seed in seeds],
                                                 (b, 1)) if gait else None
         odo_pos, odo_heading = discs.pos.copy(), np.array(discs.heading, float)
+        odo_turn = 1.0 + (GYRO_SCALE[0] + GYRO_SCALE[1] * np.tile(
+            [np.random.default_rng([seed, 97]).normal() for seed in seeds], b) if GYRO_SCALE else 0.0)
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     hot, cooled = hot_and_cooled(heat)
     # The measured heat's two parts above the room: a robot that has rested has only the slow one left.
@@ -1008,7 +1015,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             c, si = np.cos(odo_heading), np.sin(odo_heading)
             odo_pos = odo_pos + np.stack([c * along - si * across, si * along + c * across], -1)
             turn = (np.array(discs.heading, float) - was_heading + math.pi) % (2 * math.pi) - math.pi
-            odo_heading = odo_heading + turn + odo_bias * DT * ~dead
+            odo_heading = odo_heading + odo_turn * turn + odo_bias * DT * ~dead
             if odo_gait is not None:
                 odo_heading = odo_heading + walking * DT * ~dead
         bumped |= touched

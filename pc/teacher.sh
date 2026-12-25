@@ -8,7 +8,8 @@
 #           free floor does not wear away (SPIDER_STICKY_WALLS, exp222), with oO gG cC the pose
 #           dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216; vV the gyro's further bias
-#           for each kind of walking, V °/s, exp223), with f the brain mending the
+#           for each kind of walking, V °/s, exp223; eM_S the gyro's turn scale, mean M and sd S fractions,
+#           SPIDER_GYRO_SCALE, exp227), with f the brain mending the
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
 #           marks as it starts to charge, f4 the heading through a Kalman filter (hHwW its wander, bB the
 #           bias before any reading, SPIDER_POSE_Q), f5 the walls read but nothing mended, f6 f4 with f3's
@@ -37,7 +38,7 @@ LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,34p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,35p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -55,6 +56,7 @@ tags=()
 [[ $TAGS =~ q([0-9.]+) ]] && tags+=(SPIDER_POSE_GATE=${BASH_REMATCH[1]})
 [[ $TAGS =~ x([0-9._]+) ]] && tags+=(SPIDER_POSE_SHIFT=${BASH_REMATCH[1]//_/,})
 [[ $TAGS =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
+[[ $TAGS =~ e(-?[0-9._]+) ]] && tags+=(SPIDER_GYRO_SCALE=${BASH_REMATCH[1]//_/,})
 if [[ $TAGS =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
   tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})
 fi

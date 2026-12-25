@@ -317,3 +317,19 @@ def test_the_gyros_bias_by_kind_of_walking(monkeypatch):
     bias = np.degrees(g - h) / 30.0
     seeds = np.array([np.random.default_rng([s, 89]).normal(size=3)[2] for s in (2000001, 2000002)])
     assert np.allclose(bias, seeds, atol=0.05)
+
+
+def test_the_gyros_turn_scale(monkeypatch):
+    # Experiment 227: SPIDER_GYRO_SCALE reads every turn off by the arena's scale (the Overhead session: both ways short
+    # by about 0.8 %). TurnAndWalk turns all the time: the told heading's turn is the true one times the scale.
+    told = {}
+    monkeypatch.setattr(forage2d, "ODOMETRY", (0.0, 0.0, 0.0))
+    for scale in (None, (0.1, 0.05)):
+        monkeypatch.setattr(forage2d, "GYRO_SCALE", scale)
+        agent = TurnAndWalk()
+        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=30.0, life=600.0)
+        told[scale] = np.array([h for _, h in agent.told])
+    true = np.unwrap(told[None], axis=0)
+    turn = np.unwrap(told[(0.1, 0.05)], axis=0)
+    z = np.array([np.random.default_rng([s, 97]).normal() for s in (2000001, 2000002)])
+    assert np.allclose((turn[-1] - turn[0]) / (true[-1] - true[0]), 1.0 + 0.1 + 0.05 * z, atol=1e-6)
