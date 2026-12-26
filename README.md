@@ -46,13 +46,15 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   ([Planner](https://github.com/yaskovdev/evolved-spiderpi-pro-hexapod-brain/wiki/Planner)).
 - **Six hours in a flat, on six legs.** That memory grew into a hand-made teacher: a map of the walls from the sonar
   and the camera, the chargers it has found and when an emptied one may come back. A small recurrent network, the
-  pupil, is distilled from it: it reads the same memory and gives the commands itself. Over eight flats and 1024
-  six-hour lives in the flat world it dies 52 times, the teacher 51 (exp207). Here it drives omni5 in MuJoCo through
-  the home flat for six hours: 62 dockings, asleep and charging 92 % of the time. Its world still has tags on the walls
-  and tells it where it is; a pupil for floor mats and the gyro alone is next. 480 times real time, the first 1000 s
-  at 160 (orange rings: dockings, grey: an emptied charger):
+  pupil, is distilled from it: it reads the same memory and gives the commands itself. Its world has no tags: the
+  chargers are plain mats on the floor, and it knows where it is from its steps and the gyro, mended by the walls'
+  directions. Its decisions at a wall weigh 16 times as much in the fit, as it otherwise learnt too little of them and
+  wedged against walls. Over eight flats and 1024 six-hour lives it dies 36 times, the teacher 30 (exp234). Here it
+  (`gaits/pupil-mats1.npz`) drives omni5 in MuJoCo through the home flat for six hours: 70 dockings, asleep and
+  charging 92 % of the time. 1920 times real time, the first 600 s at 40 (orange rings: dockings, grey: an emptied
+  charger):
 
-  ![The network pupil driving omni5 in MuJoCo through the home flat for six hours, docking and sleeping on the chargers](gaits/pupil-flat-life1.gif)
+  ![The network pupil driving omni5 in MuJoCo through the home flat for six hours, docking and sleeping on the charging mats](gaits/pupil-mats-life1.gif)
 
 ## The gaits to use
 
