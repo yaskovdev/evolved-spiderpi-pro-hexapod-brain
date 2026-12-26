@@ -314,6 +314,10 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     if getattr(body, "home", None) is not None:
         outline = np.array(body.home["outline"], float)
         middle = ((outline.min(axis=0) + outline.max(axis=0)) / 2 - body.start) @ mj.T
+        # The flat world's square fence (world2d's walls, 0.3 m past the farthest post) only matters to a robot that
+        # got out of the flat: not drawn.
+        for i in range(4):
+            m.geom_rgba[m.geom(f"arena_wall{i}").id, 3] = 0.0
         if view_distance is None:
             corners = (outline - body.start) @ mj.T
             corners = np.vstack([np.c_[corners, np.full(len(corners), z)] for z in (0.0, HEIGHT)])
