@@ -333,3 +333,13 @@ def test_the_gyros_turn_scale(monkeypatch):
     turn = np.unwrap(told[(0.1, 0.05)], axis=0)
     z = np.array([np.random.default_rng([s, 97]).normal() for s in (2000001, 2000002)])
     assert np.allclose((turn[-1] - turn[0]) / (true[-1] - true[0]), 1.0 + 0.1 + 0.05 * z, atol=1e-6)
+
+
+def test_the_battery_s_costs_come_from_spider_battery():
+    import os
+    import subprocess
+    import sys
+    code = "from spider import forage2d as f; print(f.DRAIN.tolist(), f.LYING_DRAIN, float(f.drain([[0, 1, 0]])[0]))"
+    env = dict(os.environ, SPIDER_BATTERY="0.07,0.35,0.2,0.11")
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
+    assert out.split() == ["[0.07,", "0.35,", "0.2]", "0.11", "1.35"]

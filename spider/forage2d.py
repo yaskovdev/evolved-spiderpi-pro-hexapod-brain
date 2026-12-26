@@ -51,6 +51,13 @@ DRAIN = np.array([0.30, 0.87, 0.55])
 # electronics drain it. A guess from the heat session's voltages (robot/captures/heat-20261209): about 5 A walking,
 # 0.7-0.9 A lying, 1.87 times treading at full speed; to be measured on the bench supply.
 LYING_DRAIN = 0.3
+# SPIDER_BATTERY="TURN,FORWARD,SIDEWAYS,LYING" puts other costs in DRAIN's and LYING_DRAIN's place (experiment 241: the
+# robot's battery session of 2026-12-26 measured about 0.07, 0.35, 0.20 and 0.11). The teacher's own estimates
+# (fast_reflex.WALK, PACE) stay as they are.
+if os.environ.get("SPIDER_BATTERY"):
+    *_costs, LYING_DRAIN = (float(x) for x in os.environ["SPIDER_BATTERY"].split(","))
+    DRAIN = np.array(_costs)
+    assert DRAIN.shape == (3,), "SPIDER_BATTERY takes turn, forward, sideways and lying"
 EAT = 3.0
 EAT_RANGE = 0.5
 REGROW = 60.0
