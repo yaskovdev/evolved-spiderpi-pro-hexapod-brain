@@ -6,6 +6,10 @@ pull requests and their comments (gh). The lines not pushed yet (git diff agains
 are checked for how they lie too: none longer than 120 characters but an image's or a table's row or a line of one
 word, such as a link with a long anchor (none of them wraps), and no wrapped line that GitHub would show as a list
 item, a quote or a heading (a paragraph's line starting with "- " or "1. ", or any starting with "+ ", "> " or "# ").
+The Plan page's tables are checked against its rules (plan): every row five cells, numbers unique and none skipped,
+a known status (open ones under Now, closed ones under Log), a running item says where, a replaced one which item
+replaced it, and every expN named is an experiment's heading (on the Experiments pages); with --issues, every #N an
+issue or a pull request.
 `python -m spider.wiki_check WIKI [--issues] [--since COMMIT]` exits 1 on a problem.
 """
 import argparse
@@ -25,6 +29,9 @@ WIKI_URL = re.compile(r"https://github\.com/" + re.escape(REPO) + r"/wiki/([A-Za
 WIDTH = 120
 ITEM = re.compile(r"(?:[-*+]|[0-9]+\.)(?: |$)")
 INTERRUPT = re.compile(r" {0,3}(?:\+ |>|#{1,6}(?: |$))")
+EXPERIMENT = re.compile(r"^## (?:Experiment )?([0-9]+)[.:] ")
+OPEN = ("waiting", "running")
+CLOSED = ("applied", "dropped", "replaced")
 
 
 def plain(text):
@@ -137,6 +144,64 @@ def layout(md, numbers=None):
         previous = (n, line)
 
 
+def experiments(texts):
+    """The numbers of the experiments with a heading on the Experiments pages."""
+    return {int(m[1]) for name, md in texts.items() if name.startswith("Experiments")
+            for _, line in outside_fences(md) for m in [EXPERIMENT.match(line)] if m}
+
+
+def plan(md, known, issues=None):
+    """(line number, problem) of the Plan page's tables (see the module's doc): known, the experiments' numbers;
+    issues, the issues' and pull requests' numbers (None: not checked)."""
+    section, numbers = None, {}
+    for n, line in outside_fences(md):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if section not in ("Now", "Log") or not line.startswith("|") or set(line) <= set("|- "):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells[0] == "#":
+            continue
+        if len(cells) != 5:
+            yield n, f"{len(cells)} cells, not 5"
+            continue
+        number, item, status, where, result = cells
+        if not number.isdigit():
+            yield n, f"item number {number!r} is not a number"
+        elif int(number) in numbers:
+            yield n, f"item {number} again (line {numbers[int(number)]}): numbers are never reused"
+        else:
+            numbers[int(number)] = n
+        if status not in (OPEN if section == "Now" else CLOSED):
+            yield n, f"status {status!r} under {section}: {'/'.join(OPEN if section == 'Now' else CLOSED)}"
+        if status == "running" and not where:
+            yield n, "running, but not where"
+        if status == "replaced":
+            by = re.search(r"replaced by ([0-9]+)", result)
+            if not by:
+                yield n, "replaced, but not by which item ('replaced by N')"
+            elif int(by[1]) not in numbers and f"| {by[1]} |" not in md:
+                yield n, f"replaced by {by[1]}, which is not in the plan"
+        text = re.sub(r"\]\([^)]*\)", "]", line)
+        for e in re.findall(r"\bexp([0-9]+)[a-z]*\b", text):
+            if int(e) not in known:
+                yield n, f"exp{e} has no heading on the Experiments pages"
+        for i in re.findall(r"(?<![\w/])#([0-9]+)\b", text):
+            if issues is not None and int(i) not in issues:
+                yield n, f"#{i} is no issue or pull request"
+    if numbers:
+        skipped = sorted(set(range(1, max(numbers) + 1)) - set(numbers))
+        if skipped:
+            yield 0, f"items {', '.join(map(str, skipped))} missing: closed ones stay in the Log"
+
+
+def issue_numbers():
+    """The numbers of the repository's issues and pull requests."""
+    out = subprocess.run(["gh", "api", "--paginate", f"repos/{REPO}/issues?state=all&per_page=100", "--jq",
+                          ".[].number"], capture_output=True, text=True, check=True).stdout
+    return {int(x) for x in out.split()}
+
+
 def broken(links, known):
     """The links to a page or an anchor not known (page name in lower case: its anchors)."""
     for where, page, anchor in links:
@@ -165,6 +230,10 @@ def main(argv=None):
     for where, page, anchor in broken(links, known):
         print(f"{where}: no {page}#{anchor}" if anchor else f"{where}: no page {page}")
         problems += 1
+    if "Plan" in texts:
+        for n, problem in plan(texts["Plan"], experiments(texts), issue_numbers() if args.issues else None):
+            print(f"Plan:{n}: {problem}")
+            problems += 1
     new = new_lines(args.wiki, args.since)
     if new is None:
         print(f"git cannot tell the lines new since {args.since}: how lines lie is not checked", file=sys.stderr)

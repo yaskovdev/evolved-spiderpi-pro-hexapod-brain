@@ -50,3 +50,23 @@ def test_checks_how_the_lines_not_pushed_lie(tmp_path, capsys):
         f"A:4: a wrapped line starting with '-' {wrapped}", f"A:8: a wrapped line starting with '+' {wrapped}",
         "A:11: 121 characters, more than 120", f"B:2: a wrapped line starting with '>' {wrapped}",
         "2 pages, 1 links to them, 23 new lines, 4 problems"]
+
+
+def test_checks_the_plan_against_its_rules():
+    head = "| # | Item | Status | Where | Result |\n|---|---|---|---|---|\n"
+    md = ("## Now\n\n" + head + "| 1 | a | running | exp5 | |\n| 2 | b | running | | |\n| 4 | c | applied | exp7 | |\n"
+          "| 5 | d | waiting | #3, [exp9](Experiments#exp9) | |\n| 5 | e | waiting | | |\n"
+          "## Log\n\n" + head + "| 6 | f | replaced | | instead of 2 |\n| 7 | g | replaced | | replaced by 9 |\n"
+          "| 8 | h | running | exp5 | |\n| 9 | i | dropped | | |\n| 10 | j | applied |\n")
+    texts = {"Experiments": "## Experiment 5: x\n", "Experiments-1-to-50": "## 7. y\n"}
+    assert wiki_check.experiments(texts) == {5, 7}
+    assert list(wiki_check.plan(md, {5, 7}, issues={1})) == [
+        (6, "running, but not where"),
+        (7, "status 'applied' under Now: waiting/running"),
+        (8, "exp9 has no heading on the Experiments pages"),
+        (8, "#3 is no issue or pull request"),
+        (9, "item 5 again (line 8): numbers are never reused"),
+        (14, "replaced, but not by which item ('replaced by N')"),
+        (16, "status 'running' under Log: applied/dropped/replaced"),
+        (18, "3 cells, not 5"),
+        (0, "items 3 missing: closed ones stay in the Log")]
