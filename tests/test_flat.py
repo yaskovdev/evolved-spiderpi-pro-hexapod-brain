@@ -147,3 +147,24 @@ def test_body3d_teacher_walks_planner2d_film_flags_on_six_legs():
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-3000:]
     assert done.stdout.startswith("six legs: score ") and "lived 20 s" in done.stdout, done.stdout
+
+
+def test_the_film_camera_backs_off_until_the_whole_flat_is_in_the_picture():
+    import math
+
+    from spider.body3d import fit_distance
+    corners = np.array([[x, y, z] for x in (-3.0, 5.0) for y in (-2.0, 4.0) for z in (0.0, 0.25)])
+    lookat, azimuth, elevation, fovy, aspect = np.array((1.0, 1.0, 0.0)), 120.0, -70.0, 45.0, 16 / 9
+    distance = fit_distance(corners, lookat, azimuth, elevation, fovy, aspect)
+    az, el = math.radians(azimuth), math.radians(elevation)
+    forward = np.array((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)))
+    right = np.cross(forward, (0.0, 0.0, 1.0))
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    rel = corners - (lookat - distance * forward)
+    depth = rel @ forward
+    x, y = rel @ right / depth, rel @ up / depth
+    half_y = math.tan(math.radians(fovy) / 2) * 0.8
+    assert np.all(np.abs(y) <= half_y + 1e-9) and np.all(np.abs(x) <= half_y * aspect + 1e-9)
+    # and no farther than it needs: some corner touches the picture's room
+    assert max(np.max(np.abs(y)) / half_y, np.max(np.abs(x)) / (half_y * aspect)) > 1 - 1e-9

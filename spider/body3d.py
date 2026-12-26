@@ -250,7 +250,23 @@ def episode(brain, walking, seed, nominal=False, seconds=None, know_chargers=Non
     return args, float(fitness.mean()), {k: np.asarray(v[0]) for k, v in track.items()}, stats, bodies[0]
 
 
-def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, view_distance=4.9, elevation=-70.0,
+def fit_distance(points, lookat, azimuth, elevation, fovy, aspect, room=0.8):
+    """The free camera's least distance from lookat at which every point (n x 3, MuJoCo's frame; angles in degrees)
+    falls within the middle room share of the picture both ways."""
+    az, el = math.radians(azimuth), math.radians(elevation)
+    forward = np.array((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)))
+    right = np.cross(forward, (0.0, 0.0, 1.0))
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    half_y = math.tan(math.radians(fovy) / 2) * room
+    half_x = half_y * aspect
+    rel = np.asarray(points, float) - np.asarray(lookat, float)
+    # A point at depth z = distance + rel . forward shows within the room while |rel . right| <= half_x z (and up).
+    need = np.maximum(np.abs(rel @ right) / half_x, np.abs(rel @ up) / half_y) - rel @ forward
+    return float(need.max())
+
+
+def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, view_distance=None, elevation=-70.0,
          azimuth=0.0, slow=None, follow=False):
     """The episode in 3D, the robot as it walked (body's poses) and the world as the track has it, into out (MP4):
     yellow plates are chargers, grey ones empty (dark) chargers (no tags on the walls with SPIDER_MATS); the trail over
@@ -263,11 +279,14 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     # The episode is over, so the floor may change for the eye alone: its checks turned with the flat's walls and the
     # plane wider than any flat (MuJoCo draws a plane only within its size; its third size is the drawn grid's step).
     floor = m.geom("floor").id
-    m.geom_quat[floor] = (math.cos(body.turn / 2), 0.0, 0.0, math.sin(body.turn / 2))
+    # A world body's geom keeps the pose it was compiled with (mj_forward does not read geom_quat), so the turned
+    # floor is written into the data before each frame is drawn.
+    floor_mat = np.zeros(9)
+    mujoco.mju_quat2Mat(floor_mat, np.array((math.cos(body.turn / 2), 0.0, 0.0, math.sin(body.turn / 2))))
     m.geom_size[floor] = (FLOOR_HALF, FLOOR_HALF, 1.0)
     renderer = mujoco.Renderer(m, size[1], size[0])
     view = mujoco.MjvCamera()
-    view.distance, view.elevation = view_distance, elevation
+    view.distance, view.elevation = view_distance or 4.9, elevation
     view.azimuth = 90 + math.degrees(body.turn) + azimuth
     options = mujoco.MjvOption()
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
@@ -295,6 +314,11 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
     if getattr(body, "home", None) is not None:
         outline = np.array(body.home["outline"], float)
         middle = ((outline.min(axis=0) + outline.max(axis=0)) / 2 - body.start) @ mj.T
+        if view_distance is None:
+            corners = (outline - body.start) @ mj.T
+            corners = np.vstack([np.c_[corners, np.full(len(corners), z)] for z in (0.0, HEIGHT)])
+            view.distance = fit_distance(corners, (*middle, 0.0), view.azimuth, elevation, m.vis.global_.fovy,
+                                         size[0] / size[1])
     k = 0
     while k < end:
         i = min(int(k / per_step), len(path) - 1)
@@ -304,6 +328,7 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
         for g, r in zip(body.obstacles, track["radii"][i]):
             m.geom_pos[g, 2] = HEIGHT / 2 if r > 0 else -2 * HEIGHT
         mujoco.mj_forward(m, d)
+        d.geom_xmat[floor] = floor_mat
         view.lookat[:] = (*(path[max(0, i - round(FOLLOW / forage2d.DT)):i + 1].mean(axis=0) if follow else middle),
                           0.0)
         renderer.update_scene(d, view, options)
@@ -403,7 +428,8 @@ def teacher(argv):
     own.add_argument("--slow", type=float, nargs=2, metavar=("SECONDS", "FACTOR"),
                      help="the film that many times slower until then")
     own.add_argument("--size", type=int, nargs=2, default=(1280, 720), metavar=("WIDTH", "HEIGHT"))
-    own.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the flat's middle (m)")
+    own.add_argument("--distance", type=float, help="the camera's distance from the flat's middle (m; default: the "
+                     "whole flat in the picture)")
     own.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
     own.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the flat (degrees)")
     own.add_argument("--follow", action="store_true", help="the camera follows the robot (film's follow)")
@@ -459,7 +485,8 @@ def main():
     parser.add_argument("--know-chargers", type=float, help="instead of the run's (spider.deaths judges at 0)")
     parser.add_argument("--speed", type=float, default=20, help="times real time")
     parser.add_argument("--size", type=int, nargs=2, default=(1280, 720), metavar=("WIDTH", "HEIGHT"))
-    parser.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the arena's middle (m)")
+    parser.add_argument("--distance", type=float, help="the camera's distance from the arena's middle (m; default: "
+                        "the whole flat in the picture, 4.9 for an arena)")
     parser.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
     parser.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the arena (degrees)")
     parser.add_argument("--arenas", type=int, help="compare six legs with flat on this many arenas from the seed on")
