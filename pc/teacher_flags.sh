@@ -109,6 +109,7 @@ world_tags() {
   [[ $1 =~ d ]] && tags+=(SPIDER_MATS_DARK=1)
   [[ $1 =~ y ]] && tags+=(SPIDER_STICKY_WALLS=1)
   [[ $1 =~ j([0-9._]+) ]] && tags+=(SPIDER_MATS_MOVE=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ z([0-9._]+) ]] && tags+=(SPIDER_DOORS=${BASH_REMATCH[1]//_/,})
   [[ $1 =~ f([0-9]?) ]] && tags+=(SPIDER_POSE_FIX=${BASH_REMATCH[1]:-1})
   [[ $1 =~ q([0-9.]+) ]] && tags+=(SPIDER_POSE_GATE=${BASH_REMATCH[1]})
   [[ $1 =~ x([0-9._]+) ]] && tags+=(SPIDER_POSE_SHIFT=${BASH_REMATCH[1]//_/,})

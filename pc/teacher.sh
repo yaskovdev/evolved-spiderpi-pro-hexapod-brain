@@ -5,7 +5,8 @@
 #           (KNOW: --know-chargers, default 0); TAGS=rRsS reads the tags within R m (SPIDER_TAG_REACH) and S degrees
 #           slantwise (SPIDER_TAG_SLANT; either part may go; exp173), with m mats on the floor instead of tags
 #           (SPIDER_MATS, exp215; d the dark ones seen too, SPIDER_MATS_DARK, exp221; jN_F one mat moved N to F m
-#           once, SPIDER_MATS_MOVE, exp230), with y walls the rays'
+#           once, SPIDER_MATS_MOVE, exp230), with zM_S the doors but the balcony's opening and shutting every M s
+#           on average, shut S of the time (SPIDER_DOORS), with y walls the rays'
 #           free floor does not wear away (SPIDER_STICKY_WALLS, exp222), with oO gG cC the pose
 #           dead-reckoned (SPIDER_ODOMETRY: the step's scale error O,
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216; vV the gyro's further bias

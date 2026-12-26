@@ -216,7 +216,8 @@ class Discs:
         self.margin = margin
 
     # The posts are fixed between changes: a change sets them anew (radii = ...), which the posts' grid follows, and
-    # they cannot change in place.
+    # they cannot change in place. most, if set, are radii the posts may take again (forage2d's doors, shut): the grid
+    # holds them so, and swap changes the radii up to them, keeping the grid.
     @property
     def centres(self):
         return self._centres
@@ -237,8 +238,17 @@ class Discs:
     def grid(self):
         """The posts' grid the fast kernels take (fast2d.grid; None without numba)."""
         if getattr(self, "_grid", None) is None and fast2d is not None:
-            self._grid = fast2d.grid(self.half, self.centres, self.radii)
+            most = getattr(self, "most", None)
+            self._grid = fast2d.grid(self.half, self.centres, self.radii if most is None else
+                                     np.maximum(self.radii, most))
         return getattr(self, "_grid", None)
+
+    def swap(self, radii):
+        """The posts' radii anew, each 0 or as in most, keeping the grid: it holds them at most, and the kernels pass
+        over a post of radius 0."""
+        grid = self.grid
+        self.radii = radii
+        self._grid = grid
 
     def sense(self):
         return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor, self.grid)

@@ -109,6 +109,18 @@ ODOMETRY = tuple(float(v) for v in os.environ["SPIDER_ODOMETRY"].split(",")) if 
 # short by about 0.8 % (-0.21 °/s turning left at 27 °/s, +0.20 right), as the Gyro session did: a scale, not two biases.
 GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(",")) \
     if os.environ.get("SPIDER_GYRO_SCALE") else None
+# SPIDER_DOORS="MEAN,SHUT" (with SPIDER_FLAT): every door of the flat but the balcony's (spider/flat.py swinging) opens
+# and shuts during a life, wholly, at random: each door, in each arena on its own, a two-state Markov process whose
+# spells shut and open last exponential times of means 2 MEAN SHUT and 2 MEAN (1 - SHUT) s, so that it switches every
+# MEAN s on average and is shut SHUT of the time; it starts shut with the chance SHUT (its first spell as long as any,
+# the process being memoryless). A door does not shut on the robot: while the robot's disc overlaps one of its posts
+# (or comes within run's margin), its shutting waits. The starts and plates are placed with the doors open (flat.worlds),
+# and the brain is told nothing: it finds a door shut or open by its senses. Unset: the doors as SPIDER_FLAT_CLOSED says,
+# for the life.
+DOORS = tuple(float(v) for v in os.environ["SPIDER_DOORS"].split(",")) if os.environ.get("SPIDER_DOORS") else None
+if DOORS is not None:
+    assert len(DOORS) == 2 and DOORS[0] > 0 and 0 <= DOORS[1] <= 1, "SPIDER_DOORS takes the mean s between a " \
+                                                                    "door's switches and the share of time shut"
 
 
 def gait_kind(command):
@@ -203,19 +215,21 @@ def heat_level(temperature, heat=True):
     return (temperature - AMBIENT) / (hot_and_cooled(heat)[0] - AMBIENT)
 
 
-def world(seeds, foods=FOODS, apart=False, area=None):
+def world(seeds, foods=FOODS, apart=False, area=None, doors=False):
     """Each seed's arena with its tags: the arena as in world2d (without the obstacles in front of a tag), and the tags'
     positions and the normals of their walls. With apart, no tag is in the camera's sight (in_sight) from another's
     plate (DOCK out), so that turning round at a dark charger finds no other (issue 35): the tags are drawn again until
     so, on different walls if that comes within APART_TRIES draws (not in about a tenth of the arenas, the smallest),
     else on any walls (two or more on one, far enough apart along it). With SPIDER_FLAT set, a flat's instead (see
     spider/flat.py), with area a charger per area m² of its rooms (at least foods; flat.chargers), the tags padded with
-    absent ones where flats differ (flat.present)."""
+    absent ones where flats differ (flat.present). With doors, the flat's doors that swing as well (DOORS; see
+    flat.worlds), shut, and a fourth item: which door each post is of (-1: none)."""
     if os.environ.get("SPIDER_FLAT"):
         from spider import flat
-        return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None, area)
-    if area is not None or MATS:
-        raise ValueError("a charger per area of rooms (area) and mats (SPIDER_MATS) are a flat's: set SPIDER_FLAT")
+        return flat.worlds(os.environ["SPIDER_FLAT"], seeds, foods, in_sight if apart else None, area, doors)
+    if area is not None or MATS or doors:
+        raise ValueError("a charger per area of rooms (area), mats (SPIDER_MATS) and doors (SPIDER_DOORS) are a "
+                         "flat's: set SPIDER_FLAT")
     half, centres, radii = arenas(seeds)
     tags, normals = np.zeros((len(seeds), foods, 2)), np.zeros((len(seeds), foods, 2))
     walls = np.array([(-1, 0), (1, 0), (0, -1), (0, 1)], float)
@@ -615,6 +629,67 @@ class Sight:
         return (np.isfinite(self.last) & self.floor).sum(1) / floor, self.fresh / np.maximum(self.time, 1)
 
 
+class Doors:
+    """The doors of every robot's flat opening and shutting (DOORS): each robot's own, as its arena's draw says but for
+    the shutting it waits out. Their posts stand in discs at their radii shut (discs.most) and 0 open; they start open,
+    those drawn shut shutting at the first step (if the robot is clear of them). switches: how many times each robot's
+    doors have opened or shut."""
+
+    def __init__(self, seeds, b, door, discs):
+        mean, share = DOORS
+        self.means = (2 * mean * (1 - share), 2 * mean * share)
+        self.seeds, self.door = list(seeds), door
+        s, count = len(seeds), int(door.max()) + 1
+        self.posts = [[np.flatnonzero(door[i] == d) for d in range(count)] for i in range(s)]
+        self.rngs = [[np.random.default_rng([seed, 103, d]) for d in range(count)] for seed in seeds]
+        first = np.array([[r.random() < share for r in row] for row in self.rngs], bool).reshape(s, count)
+        # Each door's spells, open and shut by turns from its first, drawn as the robots reach them.
+        self.spells = [[[] for _ in range(count)] for _ in range(s)]
+        self.first = first
+        n = b * s
+        self.shut = np.zeros((n, count), bool)
+        self.spell = np.zeros((n, count), int)
+        self.next = np.full((n, count), np.inf)
+        self.switches = np.zeros(n)
+        for r in range(n):
+            for d in range(count):
+                if len(self.posts[r % s][d]):
+                    self.next[r, d] = 0.0 if first[r % s, d] else self.length(r % s, d, 0)
+                    self.spell[r, d] = 0 if first[r % s, d] else 1
+        discs.most = np.where(door >= 0, discs.radii, 0.0)
+        discs.swap(np.where(door >= 0, 0.0, discs.radii))
+
+    def length(self, i, d, k):
+        """How long arena i's door d's spell k lasts (s)."""
+        spells = self.spells[i][d]
+        while len(spells) <= k:
+            shut = int((len(spells) % 2 == 0) == self.first[i, d])
+            spells.append(self.rngs[i][d].exponential(self.means[shut]))
+        return spells[k]
+
+    def step(self, discs, now, margin=0.0):
+        """The doors due at now (s) switched in discs, but for those that would shut on the robot."""
+        due = self.next <= now
+        if not due.any():
+            return
+        s, changed = len(self.seeds), False
+        for r, d in zip(*np.nonzero(due)):
+            i = r % s
+            if not self.shut[r, d]:
+                k = self.posts[i][d]
+                gap = np.linalg.norm(discs.centres[r, k] - discs.pos[r], axis=1) - discs.most[r, k]
+                if gap.min() < RADIUS + margin:
+                    continue
+            self.shut[r, d] = not self.shut[r, d]
+            self.next[r, d] = now + self.length(i, d, self.spell[r, d])
+            self.spell[r, d] += 1
+            self.switches[r] += 1
+            changed = True
+        if changed:
+            shut = np.take_along_axis(self.shut, np.maximum(self.door, 0), 1)
+            discs.swap(np.where(self.door >= 0, discs.most * shut, discs.radii))
+
+
 def fitness_of(lived, contact, hits, meals, close, visited, collision, hit, meal, near, explore):
     """run's fitness from its totals so far: minutes lived (awake, with sleep) less the touching and the blows, plus the
     hints."""
@@ -734,7 +809,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     seconds = seconds or (HEAT_SECONDS if heat else SECONDS)
     if agent is None:
         w_in, w_out = unpack(np.repeat(params, s, axis=0), hidden, inputs)
-    arena, tags, normals = world(seeds, foods, apart, area)
+    arena, tags, normals, *door = world(seeds, foods, apart, area, DOORS is not None)
     foods = tags.shape[1]
     if area is not None:
         if changing or any(x is not None for x in (remove, restore, move)):
@@ -799,10 +874,15 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         width = max(map(len, posts))
         extra = np.stack([np.pad(p, ((0, width - len(p)), (0, 0))) for p in posts])
         arena = (arena[0], np.concatenate([arena[1], extra], 1), np.concatenate([arena[2], np.zeros((s, width))], 1))
+        door = [np.pad(d, ((0, 0), (0, width)), constant_values=-1) for d in door]
         for i, k in enumerate(block):
             if k is not None:
                 raising.setdefault(round(k[0] / DT), []).append((i, np.arange(width) < len(posts[i])))
     discs = (body or Discs)(seeds, b, robust, arena, margin, real)
+    if door:
+        if body is not None:
+            raise ValueError("doors (SPIDER_DOORS) are the flat world's: a body has its own obstacles")
+        doors = Doors(seeds, b, np.tile(door[0], (b, 1)), discs)
     measured = CameraErrors(seeds, discs.half) if camera_walls and camera_measured else None
     tags, normals = np.tile(tags, (b, 1, 1)), np.tile(normals, (b, 1, 1))
     absent = np.tile(absent, (b, 1))
@@ -891,6 +971,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             gone[np.arange(i, n, s)[:, None], which] = 0.0
         for i, k, at in moves.get(step, []):
             tags[i::s, k] = at
+        if door:
+            doors.step(discs, step * DT, margin)
         for i, up in raising.get(step, []):
             if len(up):  # --plate-clear may have taken every post of the barrier away
                 radii = discs.radii.copy()
@@ -1124,6 +1206,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             stats["wasted"] = wasted.reshape(b, s)
             stats["wasted_before"] = wasted_before.reshape(b, s)
             stats["left"] = stock.sum(axis=1).reshape(b, s)
+        if door:
+            stats["doors"] = doors.switches.reshape(b, s)
         if sight is not None:
             seen_share, fresh_share = sight.stats()
             stats["seen"], stats["fresh"] = seen_share.reshape(b, s), fresh_share.reshape(b, s)

@@ -50,6 +50,8 @@ CLASSES = ("asleep", "out of reach", "stuck", "astray")
 # price), what was left in the chargers' store at the end (issue 54), the time asleep, the share of the floor looked
 # at, and the touching awake and the blows' weight that are priced.
 LIFE_STATS = ("taken", "spent", "left", "asleep", "seen", "contact_awake", "hits")
+# With the doors opening and shutting (forage2d.DOORS), also how many times they did.
+LIFE_STATS += ("doors",) if forage2d.DOORS is not None else ()
 # The chargers' store at the start and as the life ended, its death or the end (forage2d.run's stats): the fitness plus
 # the second less the first is the energy with the chargers' store kept (issue 54).
 STORE = ("stocked", "left_life")

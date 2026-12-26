@@ -7,7 +7,9 @@ With SPIDER_FLAT set to a flat's file (or several, see worlds), forage2d.world g
 walls, built-in fixtures and closed doors (the doors named in SPIDER_FLAT_CLOSED, comma-separated; the balcony's if
 unset) as rows of overlapping posts, which the sonar, the camera and the touching already know; the chargers on its
 walls (as many as forage2d's foods, or with an area one per that many m² of its rooms: chargers), and the robot's start
-in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT).
+in a room it can reach them from. planner2d's map then covers the whole flat (EXTENT). With SPIDER_DOORS
+(forage2d.DOORS) the doors but the balcony's open and shut during a life, the starts and chargers placed with them open
+(worlds).
 """
 import argparse
 import glob
@@ -51,19 +53,27 @@ def closed_doors():
 def posts(flat, closed=()):
     """Centres and radii of the posts making the flat's outline, walls, fixtures and the doors named in closed."""
     centres, radii = [], []
-
-    def row(a, b, r):
-        n = max(1, math.ceil(np.linalg.norm(b - a) / r))
-        centres.extend(a + (b - a) * t for t in np.linspace(0, 1, n + 1))
-        radii.extend([r] * (n + 1))
-
     o = np.array(flat["outline"], float)
     ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
     for a, b in zip(o, np.roll(o, -1, 0)):
         d = (b - a) / np.linalg.norm(b - a)
         out = np.array([d[1], -d[0]]) * (1 if ccw else -1) * OUTLINE_POST
-        row(a + out, b + out, OUTLINE_POST)
+        row(centres, radii, a + out, b + out, OUTLINE_POST)
     boxes = flat["walls"] + [f["box"] for f in flat["fixtures"]] + [d["box"] for d in flat["doors"] if d["name"] in closed]
+    fill(centres, radii, boxes)
+    return np.array(centres), np.array(radii)
+
+
+def row(centres, radii, a, b, r):
+    """Posts of radius r from a to b, overlapping, onto the lists centres and radii."""
+    n = max(1, math.ceil(np.linalg.norm(b - a) / r))
+    centres.extend(a + (b - a) * t for t in np.linspace(0, 1, n + 1))
+    radii.extend([r] * (n + 1))
+
+
+def fill(centres, radii, boxes):
+    """The boxes filled with rows of posts at most FILL_POST in radius, as many rows as their thickness needs, onto the
+    lists centres and radii."""
     for x0, y0, x1, y1 in boxes:
         long, short = (x1 - x0, y1 - y0) if x1 - x0 >= y1 - y0 else (y1 - y0, x1 - x0)
         rows = math.ceil(short / (2 * FILL_POST) - 1e-9)
@@ -71,10 +81,27 @@ def posts(flat, closed=()):
         for k in range(rows):
             across = r * (2 * k + 1)
             if x1 - x0 >= y1 - y0:
-                row(np.array([x0 + min(r, long / 2), y0 + across]), np.array([x1 - min(r, long / 2), y0 + across]), r)
+                row(centres, radii, np.array([x0 + min(r, long / 2), y0 + across]),
+                    np.array([x1 - min(r, long / 2), y0 + across]), r)
             else:
-                row(np.array([x0 + across, y0 + min(r, long / 2)]), np.array([x0 + across, y1 - min(r, long / 2)]), r)
-    return np.array(centres), np.array(radii)
+                row(centres, radii, np.array([x0 + across, y0 + min(r, long / 2)]),
+                    np.array([x0 + across, y1 - min(r, long / 2)]), r)
+
+
+def swinging(flat):
+    """The doors SPIDER_DOORS opens and shuts (forage2d.DOORS): all but the balcony's, which stays as
+    SPIDER_FLAT_CLOSED says."""
+    return [d for d in flat["doors"] if d["name"] != "balcony"]
+
+
+def door_posts(flat):
+    """Centres and radii of the posts of the doors that swing (swinging), shut, and which door (its index there) each
+    post is of."""
+    centres, radii, door = [], [], []
+    for k, d in enumerate(swinging(flat)):
+        fill(centres, radii, [d["box"]])
+        door += [k] * (len(radii) - len(door))
+    return np.array(centres).reshape(-1, 2), np.array(radii), np.array(door, int)
 
 
 def clearance(points, centres, radii):
@@ -277,22 +304,31 @@ def present(tags):
     return np.abs(tags).max(axis=-1) < ABSENT / 2
 
 
-def worlds(paths, seeds, foods, apart=None, area=None):
+def worlds(paths, seeds, foods, apart=None, area=None, doors=False):
     """Each seed's arena (arena) in one of the flats (paths, see files) at random, mirrored at random if there are
     several (with one, the flat is the test: as it is), as forage2d.world gives them: ((half, centres, radii), tags,
     normals), the posts padded with absent ones (radius 0) to the most. Turning a flat is not needed: the robot starts
     facing any way. Each flat has foods chargers, or with area its own count (chargers): the tags are then padded to
-    the most with absent ones at ABSENT (present tells them apart), and an arena's tags are those it would have alone."""
+    the most with absent ones at ABSENT (present tells them apart), and an arena's tags are those it would have alone.
+    With doors (forage2d.DOORS), the doors that swing (swinging) are placed open, every one but the balcony's (closed
+    as SPIDER_FLAT_CLOSED says): each start and plate is then where it would be with only the balcony's closed, reached
+    with the doors open. Their posts follow the flat's, shut, and a fourth item says which door each post is of (-1:
+    none)."""
     flats = [load(f) for f in files(paths)]
     counts = [chargers(f, foods, area) for f in flats]
+    closed = tuple(n for n in closed_doors() if n == "balcony") if doors else None
     each = []
     for seed in seeds:
         k, mirrored = chosen(seed, len(flats))
-        (half, centres, radii), tags, normals, _ = arena(flats[k], seed, counts[k], apart=apart)
+        (half, centres, radii), tags, normals, start = arena(flats[k], seed, counts[k], closed, apart=apart)
+        door = np.full(len(radii), -1)
+        if doors:
+            c, r, d = door_posts(flats[k])
+            centres, radii, door = (np.concatenate(v) for v in ((centres, c - start), (radii, r), (door, d)))
         if mirrored:
             flip = np.array([-1.0, 1.0])
             centres, tags, normals = centres * flip, tags * flip, normals * flip
-        each.append(((half, centres, radii), tags, normals))
+        each.append(((half, centres, radii), tags, normals, door))
     width = max(len(a[0][1]) for a in each)
     half = np.array([a[0][0] for a in each])
     centres = np.stack([np.pad(a[0][1], ((0, width - len(a[0][1])), (0, 0))) for a in each])
@@ -300,6 +336,9 @@ def worlds(paths, seeds, foods, apart=None, area=None):
     most = max(len(a[1]) for a in each)
     tags = np.stack([np.concatenate([a[1], np.full((most - len(a[1]), 2), ABSENT)]) for a in each])
     normals = np.stack([np.concatenate([a[2], np.tile([1.0, 0.0], (most - len(a[2]), 1))]) for a in each])
+    if doors:
+        door = np.stack([np.pad(a[3], (0, width - len(a[3])), constant_values=-1) for a in each])
+        return (half, centres, radii), tags, normals, door
     return (half, centres, radii), tags, normals
 
 

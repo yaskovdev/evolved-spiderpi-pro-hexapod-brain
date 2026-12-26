@@ -343,3 +343,36 @@ def test_the_battery_s_costs_come_from_spider_battery():
     env = dict(os.environ, SPIDER_BATTERY="0.07,0.35,0.2,0.11")
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
     assert out.split() == ["[0.07,", "0.35,", "0.2]", "0.11", "1.35"]
+
+
+def test_a_door_is_in_the_sonar_while_shut_and_never_shuts_on_the_robot(monkeypatch):
+    # SPIDER_DOORS: a door's posts stand in the world while it is shut and are gone while it is open (the posts' grid
+    # kept, holding them shut); its shutting waits while the robot is in the doorway.
+    from spider import world2d
+    monkeypatch.setattr(forage2d, "DOORS", (5.0, 0.5))
+    centres = np.array([[[1.0, y] for y in np.linspace(-1.0, 1.0, 21)]])
+    discs = world2d.Discs([1], 1, arena=(np.array([3.0]), centres, np.full((1, 21), 0.05)))
+    discs.heading = np.zeros(1)
+    doors = forage2d.Doors([1], 1, np.zeros((1, 21), int), discs)
+
+    def ahead():
+        return world2d.fast2d.sonar(discs.pos, discs.heading, discs.half, discs.centres, discs.radii, np.zeros(1),
+                                    *discs.grid)[0]
+
+    readings = {}
+    for step in range(600):
+        doors.step(discs, step * world2d.DT)
+        readings.setdefault(bool(doors.shut[0, 0]), set()).add(round(ahead(), 6))
+    assert readings == {True: {round(0.95 - world2d.SONAR_X, 6)}, False: {round(3.0 - world2d.SONAR_X, 6)}}
+    assert 6 < doors.switches[0] < 20  # every 5 s on average over 60 s
+    while doors.shut[0, 0]:
+        step += 1
+        doors.step(discs, step * world2d.DT)
+    discs.pos[:] = [1.0 - world2d.RADIUS, 0.3]
+    doors.next[0, 0] = step * world2d.DT
+    for step in range(step, step + 100):
+        doors.step(discs, step * world2d.DT)
+    assert not doors.shut[0, 0] and (discs.radii == 0).all()
+    discs.pos[:] = [0.0, 0.0]
+    doors.step(discs, step * world2d.DT)
+    assert doors.shut[0, 0] and (discs.radii == 0.05).all()
