@@ -15,15 +15,17 @@ charge, give the walking's drain against the lying's. Cycles go walk, walk, rest
   stands STAND s holding (the gyro's bias taken at its end), then the moves of MOVES: turns left and right, treads,
   forward and back, aside left and right, each at full command. The turn in all but the turns holds the heading the
   stand began with (by the gyro), so forward and back, left and right bring it back near where it stood. Forward ends
-  early when the sonar reads under NEAR m, and back then walks only as long. Facing a wall 1.5-2 m away, the sonar's
+  early when the sonar reads under NEAR m, and back walks until the sonar reads where forward began (at most
+  BACK_LONGER times as long), so the robot does not creep away. Facing a wall 1.5-2 m away, the sonar's
   ranges walking forward give the speed forward against the voltage.
 - rest: lies released REST s, reads the servos.
 
 The voltage, the CPU's temperature and the gyro (lying, its bias wandering with temperature) are logged every second,
 the sonar as the walk reads it, and per move each leg servo's mean tracking error (pulses read against commanded):
 a servo wearing out tracks worse. It stops when the voltage after lying falls to stop (V), after cycles cycles if
-given, or on Ctrl-C, lying down in every case; while any servo is at hot °C or more it lies released until all are 10
-below. scale shortens every segment (for a check in robot/sim_robot.py). The log is written after every segment.
+given, or on Ctrl-C, lying down in every case; while any leg servo is at hot °C or more it lies released until all
+are 10 below (the arm holds its pose lying, warming to 60-65 °C, and would not cool so). scale shortens every
+segment (for a check in robot/sim_robot.py). The log is written after every segment.
 """
 import json
 import math
@@ -47,6 +49,8 @@ MOVES = [("turn_left", 10.0, 1.0, 0.0, 0.0), ("turn_right", 10.0, -1.0, 0.0, 0.0
          ("right", 8.0, None, 0.0, -1.0)]
 PATTERN = ("walk", "walk", "rest")
 NEAR = 0.4
+# Ranges this far or more are missed echoes; back walks at most this much longer than forward did.
+FAR, BACK_LONGER = 3.0, 1.5
 HOLD_GAIN = 2.0  # turn command per radian off the heading
 SETTLED = 10.0  # the last seconds of lying give the voltage at rest
 
@@ -74,6 +78,7 @@ class Session:
         self.log = {"started": self.start, "seconds": [], "segments": [], "servos": [], "moves": MOVES,
                     "pattern": PATTERN, "lie": LIE, "rest": REST, "stand": STAND}
         self.cycle, self.mode, self.heading, self.bias = 0, "", 0.0, np.zeros(3)
+        self.began_at = None
 
     def save(self):
         with open(self.out, "w") as f:
@@ -114,9 +119,10 @@ class Session:
         self.log["servos"].append({"cycle": self.cycle, "t": round(began - self.start, 2), "temps": temps,
                                    "vin": vins, "cpu": cpu_temperature(), "battery": volts(self.board)})
         known = [t for t in temps.values() if t is not None]
+        legs = [temps[s] for s in walk_brain.SERVOS if temps[s] is not None]
         print(f"cycle {self.cycle}: servos {min(known, default=None)}-{max(known, default=None)} °C, "
               f"battery {volts(self.board)} V", flush=True)
-        return max(known, default=0)
+        return max(legs, default=0)
 
     def stand(self):
         self.mode, began = "stand", time.time()
@@ -151,6 +157,12 @@ class Session:
                 return None
             if name == "forward" and reading is not None and reading < NEAR:
                 return None
+            if name == "forward" and self.began_at is None and reading is not None and reading < FAR:
+                self.began_at = reading
+            # Back until the sonar reads where forward began (backing faster than forward would creep away).
+            if (name == "back" and self.began_at is not None and time.time() - began > 1 and reading is not None
+                    and self.began_at <= reading < FAR):
+                return None
             if turn is not None:
                 return [turn, forward, sideways]
             held = max(-1.0, min(1.0, -HOLD_GAIN * self.heading))
@@ -171,8 +183,10 @@ class Session:
         self.stand()
         times = {}
         for name, seconds, turn, forward, sideways in MOVES:
+            if name == "forward":
+                self.began_at = None
             if name == "back":
-                seconds = min(seconds, times["forward"] / self.scale)
+                seconds = BACK_LONGER * times["forward"] / self.scale
             times[name] = self.move(name, seconds, turn, forward, sideways)
             # Each walk ends standing still: a breath between moves, as in the stand.
             walk_brain.command(self.board, np.array(walk_brain.stand_pose()).ravel(), 0.3)
