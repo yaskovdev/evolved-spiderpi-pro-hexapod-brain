@@ -51,10 +51,27 @@ IDLE = {"spider.population_mean"}
 # eleven such deaths runs on pc2 peaked at 2.8 to 5.4 GB (flat 5 the most, near its end), while 8 GB each kept a third
 # of pc2's threads idle.
 MEMORY = {"spider.deaths": 6, "spider.distil": 8}
+# What each worker of a pool takes, threads and GB at its peak, for the modules whose workers are bigger than a thread:
+# spider.body3d --arenas' 6-hour episodes on six legs took 1.7 cores each (MuJoCo and the flat side) and grew to 3.5 to
+# 4.3 GB on pc2. On 26.12 exp239's 16 runs of 8 such workers were let in at 0 GB (a pool holds nothing as it starts):
+# 256 GB on pc2's 125 thrashed for 9 hours and killed workers, which hangs a pool.
+WORKER = {"spider.body3d": (2, 4.5)}
 # The machine's memory the runs may hold when ~/.spider-memory does not say.
 SHARE = 0.75
 # Where pueue is when it is not on the PATH (a pueue task's may lack it): the PCs', the Mac's.
 PUEUE = (Path.home() / ".local/bin/pueue", Path("/opt/homebrew/bin/pueue"))
+
+
+def workers(command):
+    """The workers of a pool command whose module is in WORKER (spider.body3d only under --arenas), else 0."""
+    if command[0] not in WORKER or (command[0] == "spider.body3d" and "--arenas" not in command):
+        return 0
+    for i, arg in enumerate(command):
+        name, eq, value = arg.partition("=")
+        value = value if eq else command[i + 1] if i + 1 < len(command) else ""
+        if name == "--workers" and value.isdigit():
+            return int(value)
+    return DEFAULT.get(command[0], 1)
 
 
 def budget():
@@ -114,6 +131,8 @@ def need(command):
             flags[name] = int(value)
     if command[0] == "spider.evolve" and "--gpu" in command:
         return 1
+    if workers(command):
+        return workers(command) * WORKER[command[0]][0]
     threads = flags.get("--threads") or flags.get("--workers")
     if threads is None:
         threads = DEFAULT.get(" ".join(command[:2]), DEFAULT.get(command[0], 1))
@@ -123,6 +142,8 @@ def need(command):
 def peak(command):
     """The memory in GB a command (a module and its args) holds at its peak, 0 for not known."""
     command = profiled(command)
+    if workers(command):
+        return workers(command) * WORKER[command[0]][1]
     return MEMORY.get(" ".join(command[:2]), MEMORY.get(command[0], 0))
 
 

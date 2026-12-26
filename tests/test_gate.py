@@ -27,6 +27,13 @@ def test_threads_are_read_from_the_args(args, threads):
     assert gate.need(gate.job(args)) == threads
 
 
+def test_a_pool_of_six_legged_episodes_takes_each_worker_s_threads_and_memory():
+    command = gate.job(["SPIDER_FLAT=worlds/flat.json", "spider.body3d", "brain.npz", "gaits/omni5.npz", "2000100",
+                        "--arenas", "64", "--workers", "8"])
+    assert (gate.need(command), gate.peak(command)) == (16, 36)
+    assert (gate.need(command[:4]), gate.peak(command[:4])) == (4, 0)
+
+
 def test_a_profiled_run_holds_its_module_s_peak():
     assert gate.peak(gate.job(["spider.profile", "runs/x.prof", "spider.deaths", "runs/x"])) == \
         gate.MEMORY["spider.deaths"]

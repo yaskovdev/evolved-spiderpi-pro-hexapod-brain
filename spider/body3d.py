@@ -407,12 +407,14 @@ def carry_over(args):
     from multiprocessing import Pool
     jobs = [(args.brain, args.walking, seed, args.nominal, args.seconds, args.know_chargers)
             for seed in range(args.seed, args.seed + args.arenas)]
-    with Pool(args.workers) as pool:
-        results = pool.map(compare, jobs, chunksize=1)
     keys = ("score", "lived", "died", "charges", "touching", "asleep")
-    print("arena    fell  " + "  ".join(f"{k:>8} 3d {k:>8} 2d" for k in keys))
-    for seed, fell, mj, flat in results:
-        print(f"{seed}  {'yes' if fell else ' no'}   " + "  ".join(f"{mj[k]:11.2f} {flat[k]:11.2f}" for k in keys))
+    print("arena    fell  " + "  ".join(f"{k:>8} 3d {k:>8} 2d" for k in keys), flush=True)
+    results = []
+    with Pool(args.workers) as pool:
+        for seed, fell, mj, flat in pool.imap(compare, jobs, chunksize=1):
+            results.append((seed, fell, mj, flat))
+            print(f"{seed}  {'yes' if fell else ' no'}   " + "  ".join(f"{mj[k]:11.2f} {flat[k]:11.2f}" for k in keys),
+                  flush=True)
     n = len(results)
     for k in keys:
         a, b = (np.array([r[i][k] for r in results]) for i in (2, 3))
