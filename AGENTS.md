@@ -34,6 +34,11 @@ Every experiment compares against doing nothing: a robot that stands still (`pla
 A behaviour that does not beat standing does not pay, and evolution will find standing instead (experiments 12–13
 lost runs to this: a store as long as the episode made waiting the optimum).
 
+New goals go into the world, not into the score (the wiki's Lessons, 29): the judge stays energy kept and deaths, and a
+behaviour is wanted by making the world pay for it (plates that move or run dry, doors that close), not by a reward
+of its own for novelty, metres or surprise. The means may be hand-made (a teacher's rule), the judge may not; what
+energy cannot pay within a life is measured apart (blinded films), not rewarded.
+
 An experiment is written into the wiki's Experiments (Question, Why, Setup and Expected with checkable numbers, marked
 planned) as soon as it is thought of, and completed when it has run, so that no idea is lost; one less important, or too
 big to start soon, becomes an issue (label `experiment`) instead. When it is done it gets Actual, opening with a verdict
