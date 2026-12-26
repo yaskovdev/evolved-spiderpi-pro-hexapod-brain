@@ -97,7 +97,8 @@ a wiki page: when Experiments nears that, move its oldest 50 to a page of their 
 pushing the wiki, `python -m spider.wiki_check WIKI --issues` finds a page near that, a link that no longer resolves (as
 when a heading gains its verdict) and, among the lines not pushed yet, one longer than 120 characters (but an image's or
 a table's row or a line of one word, as a long link) or a wrapped line that GitHub would show as a list item, a quote or
-a heading. Anything worth coming back to becomes an issue (labels `experiment`, `hardware`, `walking-skeleton`).
+a heading, and a Plan row against the Plan's rules (a number reused or lost, a status out of place, an expN or #N that
+is not there). Anything worth coming back to becomes an issue (labels `experiment`, `hardware`, `walking-skeleton`).
 
 ## Time on the robot
 
