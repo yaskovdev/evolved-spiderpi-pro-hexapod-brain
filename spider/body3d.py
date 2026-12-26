@@ -229,12 +229,14 @@ FLOOR_HALF = 25.0
 RING = RING_RADIUS * np.array([[math.cos(a), math.sin(a)] for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
 
 
-def episode(brain, walking, seed, nominal=False, seconds=None):
+def episode(brain, walking, seed, nominal=False, seconds=None, know_chargers=None):
     """The brain's episode in the arena of the seed (its run's world, score's robust one unless nominal), on the
     six-legged robot in MuJoCo: its world settings, score, track (as planner2d film's), stats and the Body."""
     args = planner2d.settings(brain, argparse.Namespace(brain=brain, seed=seed, device="cpu", nominal=nominal))
     if seconds:
         args.seconds = seconds
+    if know_chargers is not None:
+        args.know_chargers = know_chargers
     bodies = []
 
     def body(*a):
@@ -353,9 +355,10 @@ def film(body, track, args, out, title, speed=20.0, size=(1280, 720), fps=25, vi
 
 
 def compare(job):
-    """(brain, walking, seed, nominal): the episode's numbers on six legs and flat, for a process pool."""
-    brain, walking, seed, nominal = job
-    world, fitness, track, stats, body = episode(brain, walking, seed, nominal)
+    """(brain, walking, seed, nominal, seconds, know_chargers): the episode's numbers on six legs and flat, for a
+    process pool."""
+    brain, walking, seed, nominal, seconds, know_chargers = job
+    world, fitness, track, stats, body = episode(brain, walking, seed, nominal, seconds, know_chargers)
     model = planner2d.Model(world.model, "cpu")
     flat_stats = {}
     flat, flat_track = planner2d.run(model, planner2d.brain_params(world), [seed], world, record=True,
@@ -363,7 +366,8 @@ def compare(job):
     flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
 
     def numbers(fitness, track):
-        return dict(score=fitness, lived=(track["battery"] > 0).sum() * forage2d.DT, charges=int(track["ate"].sum()),
+        return dict(score=fitness, lived=(track["battery"] > 0).sum() * forage2d.DT,
+                    died=float((track["battery"] <= 0).any()), charges=int(track["ate"].sum()),
                     touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT)
 
     return seed, body.fell, numbers(fitness, track), numbers(float(flat.mean()), flat_track)
@@ -372,10 +376,11 @@ def compare(job):
 def carry_over(args):
     """compare on args.arenas arenas from args.seed: each arena's numbers, then the means and the score's loss."""
     from multiprocessing import Pool
-    jobs = [(args.brain, args.walking, seed, args.nominal) for seed in range(args.seed, args.seed + args.arenas)]
+    jobs = [(args.brain, args.walking, seed, args.nominal, args.seconds, args.know_chargers)
+            for seed in range(args.seed, args.seed + args.arenas)]
     with Pool(args.workers) as pool:
         results = pool.map(compare, jobs, chunksize=1)
-    keys = ("score", "lived", "charges", "touching", "asleep")
+    keys = ("score", "lived", "died", "charges", "touching", "asleep")
     print("arena    fell  " + "  ".join(f"{k:>8} 3d {k:>8} 2d" for k in keys))
     for seed, fell, mj, flat in results:
         print(f"{seed}  {'yes' if fell else ' no'}   " + "  ".join(f"{mj[k]:11.2f} {flat[k]:11.2f}" for k in keys))
@@ -385,7 +390,8 @@ def carry_over(args):
         diff = a - b
         print(f"{k:>8}: six legs {a.mean():8.2f} ± {a.std(ddof=1) / math.sqrt(n):.2f}, flat {b.mean():8.2f} ± "
               f"{b.std(ddof=1) / math.sqrt(n):.2f}, difference {diff.mean():+8.2f} ± {diff.std(ddof=1) / math.sqrt(n):.2f}")
-    print(f"fell in {sum(r[1] for r in results)} of {n} arenas")
+    print(f"fell in {sum(r[1] for r in results)} of {n} arenas; died: six legs {sum(r[2]['died'] for r in results):.0f}, "
+          f"flat {sum(r[3]['died'] for r in results):.0f}")
 
 
 def teacher(argv):
@@ -450,6 +456,7 @@ def main():
     parser.add_argument("--title")
     parser.add_argument("--nominal", action="store_true", help="the nominal episode, not score's robust one")
     parser.add_argument("--seconds", type=float, help="instead of the run's episode length")
+    parser.add_argument("--know-chargers", type=float, help="instead of the run's (spider.deaths judges at 0)")
     parser.add_argument("--speed", type=float, default=20, help="times real time")
     parser.add_argument("--size", type=int, nargs=2, default=(1280, 720), metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--distance", type=float, default=4.9, help="the camera's distance from the arena's middle (m)")
@@ -461,7 +468,8 @@ def main():
     if args.arenas:
         carry_over(args)
         return
-    world, fitness, track, stats, body = episode(args.brain, args.walking, args.seed, args.nominal, args.seconds)
+    world, fitness, track, stats, body = episode(args.brain, args.walking, args.seed, args.nominal, args.seconds,
+                                                 args.know_chargers)
 
     def line(name, fitness, track, stats):
         print(f"{name}: score {fitness:.2f}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
