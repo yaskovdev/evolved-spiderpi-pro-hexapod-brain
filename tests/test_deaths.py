@@ -508,3 +508,21 @@ def test_known_sorts_deaths_asleep_by_a_plate_with_a_frontier_left_by_what_was_l
     runs = [("a", str(tmp_path / "a" / "{f}"))]
     done, data = deaths_compare.gather(runs, ["1"])
     assert deaths_known.lit_at_wake(runs, done, data)["a", "robust"] == [1, 1, 1, {3: 1}]
+
+
+def test_the_mat_s_unknown_properties_come_from_spider_mat(tmp_path):
+    # Experiment 244: SPIDER_MAT puts the mat's pad, reliability, flicker (and miss) in place of the brain's world's.
+    # The brain's own values (pad 0.15, reliability 1, no flicker, miss 0.1) give its lives to the bit; a mat whose
+    # contact always flickers gives no meal.
+    def tsv(name, mat):
+        env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json", **({"SPIDER_MAT": mat} if mat else {}))
+        done = subprocess.run([sys.executable, "-m", "spider.deaths", str(tmp_path / name),
+                               "tests/brains/flat-reflex/champion.npz", "--seconds", "300", "--life", "100",
+                               "--episodes", "2", "--threads", "1"], cwd=ROOT, env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-3000:]
+        return list(csv.DictReader((tmp_path / name / "deaths.tsv").open(), delimiter="\t"))
+
+    plain = tsv("plain", None)
+    assert sum(float(row["meals"]) for row in plain) > 0
+    assert tsv("same", "0.15,1,0,0.1") == plain
+    assert sum(float(row["meals"]) for row in tsv("flicker", "0.15,1,1")) == 0

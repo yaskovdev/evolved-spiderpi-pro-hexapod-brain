@@ -117,6 +117,16 @@ def gait_kind(command):
     turn, walk = np.abs(command[:, 0]), np.maximum(np.abs(command[:, 1]), np.abs(command[:, 2]))
     return np.where((turn > 0) & (turn >= walk), np.where(command[:, 0] > 0, 0, 1), np.where(walk > 0, 2, -1))
 MISS = 0.1
+# SPIDER_MAT="PAD,RELIABILITY,FLICKER[,MISS]": the charging mat's properties not known yet, in place of the brain's
+# world's (experiment 244): PAD how near its centre the robot's centre must lie (m), RELIABILITY the chance a lying down
+# there makes contact, FLICKER the chance the contact (and the sensed "charging") drops for a decision while lying on
+# it, MISS the chance the camera misses a mat in sight. Flicker draws from its own generator, so the rest of the world
+# draws as without it.
+MAT = tuple(float(v) for v in os.environ["SPIDER_MAT"].split(",")) if os.environ.get("SPIDER_MAT") else None
+if MAT is not None:
+    assert len(MAT) in (3, 4), "SPIDER_MAT takes pad, reliability, flicker and, if wanted, miss"
+    if len(MAT) == 4:
+        MISS = MAT[3]
 COLLISION = 1.0
 # A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
 # (speed into the obstacle / full speed forward)^2: a ram at full speed is 1, at half speed 0.25, drift (about
@@ -798,6 +808,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     absent = np.tile(absent, (b, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     mat_rng = np.random.default_rng([seeds[0], len(seeds), 83])
+    if MAT is not None:
+        pad, reliability = MAT[0], MAT[1]
+        flicker_rng = np.random.default_rng([seeds[0], len(seeds), 97])
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
     start = battery.copy()
     remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1)) & ~absent
@@ -903,6 +916,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 d = np.where((gone > 0) | dark, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
                 was = charging
                 charging = alive & asleep & (since >= delay) & works & (d.min(axis=1) < pad)
+                if MAT is not None and MAT[2] > 0:
+                    charging &= flicker_rng.random(n) >= MAT[2]
                 # A meal is the start of a charge.
                 ate = charging & ~was
                 if reserve is None:
