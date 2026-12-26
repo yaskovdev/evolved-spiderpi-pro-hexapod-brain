@@ -5,7 +5,7 @@ gait 25 times a second with the latest commands, lies down and stands up when to
 Hiwonder service first: sudo systemctl stop spiderpi.
 
     python3 body_server.py gaits/omni5.npz [port=5005] [wrist=260] [arm=550:91:450] [sizes=1:0.15,0:0.05]
-        [exposure=100|auto]
+        [exposure=100|auto] [charge=PIN]
 
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
@@ -13,7 +13,9 @@ the gyro's yaw summed since the start (radians, left positive, walk_brain.GYRO_S
 range (m) or null, "tags":
 [[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
 bool}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
-camera_probe.py films, in base64) and "frame_age" (s), for the camera's wall ranges (live_brain.Eyes). Each walk's log
+camera_probe.py films, in base64) and "frame_age" (s), for the camera's wall ranges (live_brain.Eyes). With
+charge=PIN (BCM; a charging mat's contacts through an optocoupler, robot/charge_sense.py) each answer also has
+"charging" (debounced), "contact" (the share of the time in contact since the last answer) and "flickers". Each walk's log
 (walk_brain.walk's, with the robot's clock at its start, "began") goes into body-walk-<i>.json, for learning the gait's
 physics from the robot. A client that stops talking for STALE seconds gets the robot standing still; "end" or Ctrl-C
 lays it down and stops the server. The wrist (servo 24) tilts the claw's camera down so a tag 10 cm high stays in view
@@ -34,6 +36,7 @@ sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board  # noqa: E402
 from smbus2 import SMBus  # noqa: E402
 
+import charge_sense  # noqa: E402
 import sonar_probe  # noqa: E402
 import tag_camera  # noqa: E402
 
@@ -44,8 +47,9 @@ STALE = 3.0
 
 
 class Body:
-    def __init__(self, sizes):
+    def __init__(self, sizes, charge=None):
         self.lock = threading.Lock()
+        self.charge = charge
         self.command, self.lie, self.end, self.heard = [0.0, 0.0, 0.0], True, False, time.time()
         self.heading, self.reading, self.lying, self.bias = 0.0, None, True, None
         self.sizes = sizes
@@ -61,6 +65,8 @@ class Body:
             answer = {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading,
                       "reading": self.reading, "tags": tags, "lying": self.lying, "frames": camera.frames,
                       "hits": camera.hits}
+        if self.charge is not None:
+            answer.update(self.charge.reading())
         # Outside the lock, which the gait's loop takes 25 times a second.
         if message.get("frame") and camera.frame is not None:
             taken, frame = camera.frame
@@ -91,11 +97,11 @@ def serve(body, camera, port):
         print("client gone", flush=True)
 
 
-def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=None):
+def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=None, charge=None):
     sizes = {int(k): float(v) for k, v in (pair.split(":") for pair in sizes.split(","))}
     pose = [[24, wrist]] if arm is None else [[21, 500]] + [[s, int(v)] for s, v in zip((22, 23, 24), arm.split(":"))]
     camera = tag_camera.TagCamera(exposure=exposure)
-    body = Body(sizes)
+    body = Body(sizes, None if charge is None else charge_sense.ChargeSense(charge))
     bus = SMBus(1)
     board = Board()
     board.enable_reception()
@@ -139,9 +145,12 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
         if not body.lying:
             walk_brain.finish(board)
         camera.close()
+        if body.charge is not None:
+            body.charge.close()
 
 
 if __name__ == "__main__":
     given = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
     main(sys.argv[1], int(given.get("port", 5005)), int(given.get("wrist", 260)), given.get("sizes", "1:0.15,0:0.05"),
-         None if given.get("exposure") == "auto" else int(given.get("exposure", 100)), given.get("arm"))
+         None if given.get("exposure") == "auto" else int(given.get("exposure", 100)), given.get("arm"),
+         int(given["charge"]) if "charge" in given else None)
