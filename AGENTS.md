@@ -46,9 +46,10 @@ against Expected (met, partly or not, and where it differs), and Lessons.
 
 The wiki's Plan page lists what is being done now, one line an item (an experiment, a tool, a robot session). When an
 item ends, its result is applied or dropped (a bug found, or the item no longer relevant), it moves to the page's log
-with one line saying why, and the plan is updated: items added or removed. An item does not change its meaning: to
-change one, close it as replaced and open a new item with the next free number, each pointing to the other. Keep the
-page current whenever an item starts or ends; it is where the user sees the plan.
+with one line saying why, and the plan is updated: items added or removed. A waiting item may be changed freely; a
+running or closed one does not change its meaning: to change one, close it as replaced and open a new item with the
+next free number, each pointing to the other. Keep the page current whenever an item starts or ends; it is where the
+user sees the plan.
 
 Before planning the next experiments, look through the open issues (`gh issue list`): ideas parked there are easily
 forgotten, and one may now be the best next step. Read the wiki's Lessons page (the project's lessons so far: add one
