@@ -3,18 +3,21 @@
 as the brain mends it. Prints the errors at a few times and saves the table (time, heading errors, position errors).
 
     python -m spider.pose_error OUT.npy film ARGS... (planner2d's)
+    python -m spider.pose_error OUT.npy deaths DIR ARGS... (spider.deaths', light on memory)
 
 SPIDER_POSE_EVERY=S keeps a row every S simulated seconds only (a week-long life's every decision fills memory; with
-score instead of film, whose track of a week holds 70 GB, exp251). With score both worlds run, nominal first: the time
-starts again at the robust one's.
+deaths instead of film, whose track of a week holds 70 GB, exp251; score keeps much of the track too). With deaths or
+score both worlds run, nominal first: the time starts again at the robust one's. Killed (SIGTERM, as by the memory
+guard), the table is still saved.
 """
 
 import os
+import signal
 import sys
 
 import numpy as np
 
-from spider import fast_reflex, planner2d, pose_fix
+from spider import deaths, fast_reflex, planner2d, pose_fix
 
 TIMES = (60, 300, 900, 1800, 3600, 7200, 21600)
 
@@ -39,6 +42,10 @@ def main():
         pose_fix.PoseFix.__call__ = call
     else:
         fast_reflex.FastReflex.__call__ = call
+    if args[0] == "deaths":
+        planner2d.score = lambda a, d=args[1]: deaths.deaths(a, d)
+        args = ["score"] + args[2:]
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     sys.argv = ["planner2d"] + args
     try:
         planner2d.main()
