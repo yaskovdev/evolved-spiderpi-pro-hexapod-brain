@@ -11,19 +11,30 @@ from the brain (still used for the pose) until it has refilled. A brain that lea
 (camera_walls) gets them from the body's frames (Eyes): the body must hold its arm where they were measured
 (body_server.py arm=550:91:450, session.CAMERA_POSE).
 
+A brain of the tagless world (forage2d.MATS: run with the world's environment as its run had it, SPIDER_MATS=1 and
+SPIDER_MATS_DARK, SPIDER_MAT, SPIDER_POSE_FIX, SPIDER_EXTENT or SPIDER_FLAT for its map's size) charges on mats, green
+discs on the floor, found in the body's frames (robot/mat_detector.py, with the same arm): a mat found farther than
+MERGE from every mat mapped is mapped where it is seen, else it puts the pose right as a known tag does (Pose.saw_mats);
+the brain is told the nearest lit mat in the tagless world's sight (forage2d.camera: in the field, from MAT_NEAR to
+REACH, from any side; its normal the line of sight), and with SPIDER_MATS_DARK the nearest dark one apart (mat_which);
+the robot charges asleep while its centre is within the pad (SPIDER_MAT's, else the world's) of a mat's mapped centre.
+
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
-        [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl]
+        [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl] [--world-args "FLAGS"]
 
 The brain's args.json (next to it) gives its world (life, pad, charge, heat, reserve, refill, fitness) and its reflex's
-settings (planner2d.reflex_of). --seed: the plates' draws (their stores at the start and refilling times). --still: the
-brain thinks but the robot stands (to check the camera and the map). Every decision goes as a JSON line into --out: the
-senses, the pose, the map's tags, the commands and the virtual state. Ctrl-C lays the robot down.
+settings (planner2d.reflex_of; with teach, the teacher's); --world-args gives planner2d score's flags instead (as a
+launch script ran the brain, e.g. spider.deaths' "--teach ... --sleep --real ..."), the rest from args.json. --seed: the
+plates' draws (their stores at the start and refilling times). --still: the brain thinks but the robot stands (to check
+the camera and the map). Every decision goes as a JSON line into --out: the senses, the pose, the map's tags (or mats),
+the mats found ([bearing, distance, score]), the commands and the virtual state. Ctrl-C lays the robot down.
 """
 import argparse
 import base64
 import json
 import math
 import os
+import shlex
 import socket
 import sys
 import time
@@ -33,6 +44,7 @@ import numpy as np
 
 import eyes_video
 import floor_seg
+import mat_detector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -53,6 +65,9 @@ TRUTH = ("know_walls", "clean_map")
 FRESH = 0.5
 COLOURS = 60
 RENEW = 10
+# A mat found farther than this (m) from every mat mapped is a new one: half the 1.5 m the flats keep their mats apart
+# (spider/flat.py), well beyond the detector's error (5-18 % long at 1-2 m, wiki experiment 245).
+MERGE = 0.75
 
 
 class Body:
@@ -116,6 +131,35 @@ class Pose:
                     and -(v @ n) / distance > math.cos(forage2d.SLANT) and (not best[0] or distance < best[2])):
                 best = (True, bearing, distance, index, n)
         return best
+
+    def saw_mats(self, found, hidden=()):
+        """The tagless world's (forage2d.MATS) saw: maps the mats found (mat_detector.detect's bearing and distance from
+        the eye), each one farther than MERGE from every mat mapped a new one (its index its key in tags, facing 0, so
+        its plate is the mat itself), else the nearest, which puts the pose right as a known tag does. Returns the
+        nearest lit mat (not hidden) and the nearest dark one the camera of the tagless world would see (in the field,
+        from MAT_NEAR to REACH, from any side), each as (seen, bearing, distance, which, normal: the line of sight, mat
+        to eye, as forage2d.sight_normal), and the keys of the mats found."""
+        lit = dark = (False, 0.0, 0.0, -1, np.zeros(2))
+        keys = []
+        for bearing, distance in found:
+            angle = self.heading + bearing
+            v = distance * np.array([math.cos(angle), math.sin(angle)])
+            at = self.eye() + v
+            key, gap = min(((k, float(np.linalg.norm(p - at))) for k, (_, p, _) in self.tags.items()),
+                           key=lambda x: x[1], default=(None, math.inf))
+            if gap > MERGE:
+                key = len(self.tags)
+                self.tags[key] = (key, at, 0.0)
+            else:
+                self.pos += TRUST * (self.tags[key][1] - at)
+            keys.append(key)
+            if abs(bearing) < forage2d.FIELD and forage2d.MAT_NEAR <= distance < forage2d.REACH:
+                sight = (True, bearing, distance, self.tags[key][0], -v / distance)
+                if key in hidden:
+                    dark = sight if not dark[0] or distance < dark[2] else dark
+                else:
+                    lit = sight if not lit[0] or distance < lit[2] else lit
+        return lit, dark, keys
 
 
 def walls_of(rays, near):
@@ -183,6 +227,21 @@ class Plates:
         return given
 
 
+def world_of(brain, flags=None):
+    """The brain's world: its run's args.json (next to it), or with flags (planner2d score's, as a run gave them, e.g.
+    spider.deaths' in a launch script) those as score reads them, the rest from args.json (planner2d.settings)."""
+    if flags is None:
+        return json.load(open(os.path.join(os.path.dirname(brain), "args.json")))
+    got, score, argv = {}, planner2d.score, sys.argv
+    planner2d.score = lambda a: got.update(vars(planner2d.settings(a.brain, a)))
+    sys.argv = ["planner2d", "score", brain, *shlex.split(flags)]
+    try:
+        planner2d.main()
+    finally:
+        planner2d.score, sys.argv = score, argv
+    return got
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("brain")
@@ -194,19 +253,24 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--still", action="store_true")
     parser.add_argument("--out", default="live.jsonl")
+    parser.add_argument("--world-args", metavar="FLAGS",
+                        help="planner2d score's flags the brain ran with (one string), in place of its args.json's")
     args = parser.parse_args()
-    world = json.load(open(os.path.join(os.path.dirname(args.brain), "args.json")))
+    world = world_of(args.brain, args.world_args)
+    mats = forage2d.MATS
     life, pad, charge = world["life"], world["pad"], world["charge"]
+    if mats and forage2d.MAT is not None:
+        pad = forage2d.MAT[0]
     heat = world.get("heat") or "guess"
     delay = forage2d.SIT if world.get("delay") is None else world["delay"]
-    dock_out = world.get("dock_out") or forage2d.DOCK
+    dock_out = 0.0 if mats else world.get("dock_out") or forage2d.DOCK
     truth = [key for key in TRUTH if world.get(key)]
     if truth:
         parser.error(f"the brain's map learnt with the flat world's true walls ({', '.join(truth)}), "
                      "which the robot does not know")
     model = planner2d.Model(os.path.join(ROOT, world["model"]))
     params = np.load(args.brain)["params"][None]
-    brain = planner2d.reflex_of(model, params, 1, argparse.Namespace(**world))
+    brain = planner2d.reflex_of(model, params, 1, argparse.Namespace(**world), teach=bool(world.get("teach")))
     plates = None
     if world.get("reserve") is not None:
         plates = Plates(world["reserve"], tuple(world.get("refill") or planner2d.REFILL),
@@ -240,7 +304,7 @@ def main():
             dt = now - last
             last = now
             before = pose.heading
-            sensed = body.tell(command, lie, frame=eyes is not None)
+            sensed = body.tell(command, lie, frame=eyes is not None or mats)
             heading = sensed["heading"] - heading0
             moving = not (lie or sensed["lying"] or getting_up > 0)
             if moving:
@@ -263,8 +327,17 @@ def main():
                 reading = min(max(sensed["reading"], 0.02), world2d.SONAR_MAX)
             # Lying down, lying or getting up the robot stays where it is, so it sees what it saw: the flat world's camera
             # does, while the real one, moving with the body, misses the tag for a moment (and the brain woke at once).
-            tags = sensed["tags"] if sensed["tags"] or moving else held
-            held = tags
+            # The mats as the tags, found in the latest frame (the detector's geometry is the standing body's).
+            jpeg = np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8) \
+                if "frame" in sensed and sensed["frame_age"] < FRESH else None
+            if mats:
+                found = mat_detector.detect(cv2.imdecode(jpeg, cv2.IMREAD_COLOR)) if moving and jpeg is not None \
+                    else None
+                detected = ([] if found is None else [found]) if moving else held
+                held, tags = detected, []
+            else:
+                tags = sensed["tags"] if sensed["tags"] or moving else held
+                held = tags
             if plates:
                 plates.refilled(dt)
                 for i, *_ in tags:
@@ -272,12 +345,19 @@ def main():
             dark = plates.dark if plates else set()
             # The walls as the tags: lying down, lying or getting up it sees what it saw.
             framed = framed or "frame" in sensed
-            if eyes is not None and moving and "frame" in sensed and sensed["frame_age"] < FRESH:
-                walls = eyes.ranges(np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8))
-            if eyes is not None and not framed and now - start > 10 and not warned:
-                print("warning: the body sends no frames: the brain's map takes the sonar alone", file=sys.stderr)
+            if eyes is not None and moving and jpeg is not None:
+                walls = eyes.ranges(jpeg)
+            if (eyes is not None or mats) and not framed and now - start > 10 and not warned:
+                print("warning: the body sends no frames: the brain's map takes the sonar alone"
+                      + (", and it sees no mat" if mats else ""), file=sys.stderr)
                 warned = True
-            seen, bearing, distance, which, normal = pose.saw(tags, hidden=dark)
+            if mats:
+                (seen, bearing, distance, which, normal), dark_mat, keys = pose.saw_mats(
+                    [(b, d) for b, d, _ in detected], hidden=dark)
+                for key in keys if plates else ():
+                    plates.meet(key, now - start)
+            else:
+                seen, bearing, distance, which, normal = pose.saw(tags, hidden=dark)
             lit = [(i, at + dock_out * np.array([math.cos(f), math.sin(f)])) for i, (_, at, f) in pose.tags.items()
                    if i not in dark]
             on, near = min(((i, float(np.linalg.norm(pose.pos - p))) for i, p in lit), key=lambda x: x[1],
@@ -293,7 +373,10 @@ def main():
                      temperature=np.array([forage2d.sensed(temperature, heat)]), overheated=np.array([overheated]),
                      alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
                      asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
-                     **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}))
+                     **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}),
+                     **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
+                             mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
+                        if forage2d.MATS_DARK else {}))
             decided = brain(o)[0]
             wish = len(decided) > 3 and decided[3] > 0
             lying_down = not asleep and getting_up <= 0 and wish
@@ -318,13 +401,17 @@ def main():
                           lying=sensed["lying"], meal=charging and not was,
                           stock={str(i): round(s, 4) for i, s in plates.stock.items()} if plates else None,
                           dark=sorted(dark), walls=None if walls is None else np.round(walls, 3).tolist(),
-                          frames=sensed.get("frames"), hits=sensed.get("hits"))
+                          frames=sensed.get("frames"), hits=sensed.get("hits"),
+                          mats=[[round(b, 4), round(d, 3), round(s, 2)] for b, d, s in detected] if mats else None,
+                          dark_mat=int(dark_mat[3]) if mats else None)
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
+            found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \
+                if mats else ""
             print(f"{record['time']:6.1f}s pos ({pose.pos[0]:+.2f},{pose.pos[1]:+.2f}) "
                   f"head {math.degrees(pose.heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
                   f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
-                  f"plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
+                  f"{found_mats}plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
                   f"{' CHARGING' if charging else ''} "
                   f"{'' if walls is None else 'walls ' + ' '.join(f'{w:.1f}' for w in walls) + ' '}"
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)

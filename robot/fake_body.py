@@ -3,7 +3,9 @@ A fake robot/body_server.py for checking robot/live_brain.py without the robot: 
 does, standing still with a 1 m echo, the heading 0, and (with --tag) one tag straight ahead at --distance, facing the
 camera. At the default distance the robot's centre is on the tag's plate (forage2d.DOCK in front of it, the camera
 forage2d.CAMERA_X ahead of the centre), so a brain that lies down there charges. With --film (camera_probe.py film's
-.npz) it sends a client that asks for frames the film's, in a loop at their pace, for the camera's wall ranges.
+.npz) it sends a client that asks for frames the film's, in a loop at their pace, for the camera's wall ranges, and for
+the mats of a brain of the tagless world (a film of the green disc, robot/captures/disc-20261227, shows one standing
+still where it was filmed, while the brain's pose walks on).
 
     python robot/fake_body.py [--port 5005] [--tag 7] [--distance 0.32] [--film robot/captures/<session>/<film>.npz]
     python robot/live_brain.py BRAIN --robot 127.0.0.1 --port 5005 --seconds 90

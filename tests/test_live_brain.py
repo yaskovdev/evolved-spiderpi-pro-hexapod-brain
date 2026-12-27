@@ -53,3 +53,21 @@ def test_the_cameras_rays_read_as_the_flat_worlds_and_one_without_floor_only_say
     assert walls.tolist() == [reach, 1.2, near[2], near[3], reach, reach, reach]
     assert forage2d.wall_bound(walls, True).tolist() == [False, False, True, True, False, False, False]
     assert live_brain.walls_of(rays, near=False).tolist() == [reach, 1.2, 0.655, 0.3, reach, reach, reach]
+
+
+def test_a_mat_seen_again_within_merge_puts_the_pose_right_one_farther_is_new_and_a_dark_one_is_told_apart():
+    pose = live_brain.Pose()
+    (seen, bearing, distance, which, normal), dark, keys = pose.saw_mats([(0.0, 1.0)])
+    assert seen and which == 0 and keys == [0] and not dark[0]
+    assert pose.tags[0][1] == pytest.approx([forage2d.CAMERA_X + 1.0, 0.0])
+    assert normal == pytest.approx([-1.0, 0.0])  # the line of sight, mat to eye
+    pose.pos += [0.2, 0.0]
+    *_, keys = pose.saw_mats([(0.0, 1.0)])
+    assert keys == [0] and len(pose.tags) == 1
+    assert pose.pos[0] == pytest.approx(0.2 - live_brain.TRUST * 0.2)
+    lit, dark, keys = pose.saw_mats([(math.radians(30), 1.5)], hidden={0})
+    assert keys == [1] and lit[0] and lit[3] == 1 and not dark[0]
+    lit, dark, _ = pose.saw_mats([(0.0, 1.0), (math.radians(30), 1.5)], hidden={0})
+    assert lit[3] == 1 and dark[0] and dark[3] == 0
+    lit, dark, keys = pose.saw_mats([(0.0, 0.45)])  # under the claws, as the tagless world: mapped, not seen
+    assert keys == [0] and not lit[0]
