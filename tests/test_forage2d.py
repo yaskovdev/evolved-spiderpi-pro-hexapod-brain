@@ -335,6 +335,37 @@ def test_the_gyros_turn_scale(monkeypatch):
     assert np.allclose((turn[-1] - turn[0]) / (true[-1] - true[0]), 1.0 + 0.1 + 0.05 * z, atol=1e-6)
 
 
+class Ahead:
+    copies = 1
+
+    def __init__(self):
+        self.told = []
+
+    def __call__(self, o):
+        n = len(o["pos"])
+        self.told.append(o["pos"].copy())
+        return np.stack([np.zeros(n), np.ones(n), np.zeros(n), np.full(n, -1.0)], axis=1)
+
+
+def test_a_stall_slides_the_dead_reckoned_pose_till_it_is_found(monkeypatch):
+    # Experiment 256: pushing on a wall, the real robot dead-reckons its gait's steps till its stall detector finds the
+    # stall (SPIDER_STALL s). Walking ahead for 60 s it meets a wall: found at once (0) the told pose is the unset one;
+    # never found (inf) it walks on through the wall; found after 2 s it slides less than never found, and taking the
+    # 2 s back (REWIND) leaves it about where found at once would.
+    monkeypatch.setattr(forage2d, "ODOMETRY", (0.0, 0.0, 0.0))
+    told = {}
+    for stall in (None, (0.0,), (2.0,), (2.0, 1.0), (np.inf,)):
+        monkeypatch.setattr(forage2d, "STALL", stall)
+        agent = Ahead()
+        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=60.0, life=600.0)
+        told[stall] = np.array(agent.told)
+    assert np.allclose(told[None], told[(0.0,)], atol=1e-9)
+    off = {k: np.linalg.norm(v[-1] - told[None][-1], axis=1) for k, v in told.items()}
+    assert (off[(np.inf,)] > 2.0).all()
+    assert (off[(2.0,)] > 0.05).all() and (off[(2.0,)] < off[(np.inf,)]).all()
+    assert (off[(2.0, 1.0)] < 0.2 * off[(2.0,)]).all()
+
+
 def test_the_battery_s_costs_come_from_spider_battery():
     import os
     import subprocess

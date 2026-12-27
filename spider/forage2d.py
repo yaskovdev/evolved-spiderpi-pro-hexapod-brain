@@ -109,6 +109,13 @@ ODOMETRY = tuple(float(v) for v in os.environ["SPIDER_ODOMETRY"].split(",")) if 
 # short by about 0.8 % (-0.21 °/s turning left at 27 °/s, +0.20 right), as the Gyro session did: a scale, not two biases.
 GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(",")) \
     if os.environ.get("SPIDER_GYRO_SCALE") else None
+# SPIDER_STALL="DELAY[,REWIND]" (with SPIDER_ODOMETRY): the step count does not see a stall. Pushing on something, the real
+# robot's legs walk on and its dead reckoning with them (exp253's walk 3 slid 1.9 m into a chair), till its stall
+# detector (the roll gyro calming, exp255: 2.2 s median) stops it. So while it touches, the first DELAY s the pose
+# advances as the gait walks free (its velocity), then as the body (not at all, pressed on a wall). inf: no detector.
+# A second field, REWIND 1: when found, what the stall added to the pose since it began is taken back (the detector
+# knows it began DELAY s ago; the best case: the robot cannot tell a slide along the wall from the stall's own steps). Unset: the pose follows the body always, as if every stall were found at once.
+STALL = tuple(float(v) for v in os.environ["SPIDER_STALL"].split(",")) if os.environ.get("SPIDER_STALL") else None
 # SPIDER_DOORS="MEAN,SHUT" (with SPIDER_FLAT): every door of the flat but the balcony's (spider/flat.py swinging) opens
 # and shuts during a life, wholly, at random: each door, in each arena on its own, a two-state Markov process whose
 # spells shut and open last exponential times of means 2 MEAN SHUT and 2 MEAN (1 - SHUT) s, so that it switches every
@@ -908,6 +915,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         odo_pos, odo_heading = discs.pos.copy(), np.array(discs.heading, float)
         odo_turn = 1.0 + (GYRO_SCALE[0] + GYRO_SCALE[1] * np.tile(
             [np.random.default_rng([seed, 97]).normal() for seed in seeds], b) if GYRO_SCALE else 0.0)
+        stalled = np.zeros(n)  # how long it has touched without a break, for SPIDER_STALL
+        slid = np.zeros((n, 2))  # the steps dead-reckoned in that time, in the told frame
     temperature = room + np.tile([np.random.default_rng([seed, 31]).uniform(0, 20) for seed in seeds], b)
     hot, cooled = hot_and_cooled(heat)
     # The measured heat's two parts above the room: a robot that has rested has only the slow one left.
@@ -1125,10 +1134,24 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             d = discs.pos - was_pos
             c, si = np.cos(was_heading), np.sin(was_heading)
             along, across = c * d[:, 0] + si * d[:, 1], -si * d[:, 0] + c * d[:, 1]
+            if STALL is not None:
+                # Held, not only near (touched counts the margin too): what stopped it this step.
+                stalled = np.where((discs.impact >= 0) & alive & ~dead, stalled + DT, 0.0)
+                blind = (stalled > 0) & (stalled <= STALL[0])
+                excess = np.stack([discs.velocity[:, 1] * DT - along, discs.velocity[:, 2] * DT - across], -1)
+                excess *= blind[:, None]
+                along, across = along + excess[:, 0], across + excess[:, 1]
             along = odo_scale * along - odo_creep[:, 0] * DT * ~dead
             across = odo_scale * across - odo_creep[:, 1] * DT * ~dead
             c, si = np.cos(odo_heading), np.sin(odo_heading)
             odo_pos = odo_pos + np.stack([c * along - si * across, si * along + c * across], -1)
+            if STALL is not None and len(STALL) > 1 and STALL[1]:
+                # The best a rewind can do: only what the stall added (a body sliding along a wall keeps its true way).
+                e = odo_scale[:, None] * excess
+                slid = np.where(blind[:, None], slid + np.stack([c * e[:, 0] - si * e[:, 1], si * e[:, 0] + c * e[:, 1]],
+                                                                -1), 0.0)
+                found = blind & (stalled + DT > STALL[0])
+                odo_pos = odo_pos - np.where(found[:, None], slid, 0.0)
             turn = (np.array(discs.heading, float) - was_heading + math.pi) % (2 * math.pi) - math.pi
             odo_heading = odo_heading + odo_turn * turn + odo_bias * DT * ~dead
             if odo_gait is not None:
