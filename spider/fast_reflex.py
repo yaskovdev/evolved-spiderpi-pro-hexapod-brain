@@ -654,8 +654,9 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # farther (below 0: never; --teach-stay; experiment 143) and whether it has lain on a plate since it lay down;
 # whether the senses hid every plate held dark, as its battery lasts the wait at none (written by step before each
 # decision; --dark-lasts; experiment 152); and the battery above which it waits on a plate for it to relight when the
-# plate it would get up for lies 4 m or farther along its way (--teach-wait-far; experiment 183).
-TUTOR = 17
+# plate it would get up for lies 4 m or farther along its way (--teach-wait-far; experiment 183); and how near (m) the
+# centre it believes a plate's it must be to lie down on it (ON_PLATE, or --teach-lie-within; experiment 248).
+TUTOR = 18
 NEVER = 2.0
 # The plate's distance sensed (x[9], a quarter of the metres) at its most: 4 m or farther, how far unknown.
 FAR = 1.0
@@ -736,10 +737,10 @@ def teach(x, at_path, at_sleep, state, out):
         state[12] = max(state[12] - 1.0, 0.0)
         far = food and x[at_path + 2] >= FAR
         wait = state[9] > 0 and not stopped and not held and x[2] > (state[16] if far else state[8])
-        if food and dist < ON_PLATE:
+        if food and dist < state[17]:
             state[14] = 1.0
         stay = state[14] > 0 and not charging and food and x[9] >= FAR and x[2] < state[13]
-        if charging or state[0] < SETTLE or (not food and not roam) or (food and dist < ON_PLATE) or wait or stay:
+        if charging or state[0] < SETTLE or (not food and not roam) or (food and dist < state[17]) or wait or stay:
             out[3] = 1.0
         elif stopped:
             state[12] = state[11]
@@ -747,7 +748,7 @@ def teach(x, at_path, at_sleep, state, out):
     state[0], state[9], state[10], state[12], state[14] = 0.0, 0.0, 0.0, 0.0, 0.0
     if food:
         face = math.pi * x[12]
-        if dist < ON_PLATE and abs(face) < FACE_OK:
+        if dist < state[17] and abs(face) < FACE_OK:
             out[3] = 1.0
             return
         if dist < NEAR_DOCK:
@@ -766,9 +767,10 @@ def teach(x, at_path, at_sleep, state, out):
     head(math.atan2(x[at_path], x[at_path + 1]), x, out)
 
 
-def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0, stay=None, wait_far=None):
+def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0, stay=None, wait_far=None,
+                lie_within=None):
     """The digest teachers' state (n x TUTOR, see teach) as an episode starts; None: never, or never stops (wait_far:
-    as wait)."""
+    as wait; lie_within: ON_PLATE)."""
     state = np.zeros((n, TUTOR))
     # No plate remembered at the start: else, knowing none, it takes itself for one just found dark and waits.
     state[:, 1] = np.inf
@@ -780,6 +782,7 @@ def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None
     state[:, 11] = hold
     state[:, 13] = -NEVER if stay is None else stay
     state[:, 16] = state[:, 8] if wait_far is None else wait_far
+    state[:, 17] = ON_PLATE if lie_within is None else lie_within
     return state
 
 
@@ -1532,7 +1535,7 @@ class FastReflex:
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
                  wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None,
-                 last_relight=None, reserve_any=None, know_relight=False):
+                 last_relight=None, reserve_any=None, know_relight=False, lie_within=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1839,7 +1842,7 @@ class FastReflex:
         self.noise = np.zeros((n, 3 + self.sleep))
         self.goal = np.full((n, 2), np.nan)
         self.aim = np.tile([np.nan, np.nan, AIM_NONE], (n, 1))
-        self.tutor = (tutor_state(n, explore, until, fed, fed_until, wait, hold, stay, wait_far) if tutor
+        self.tutor = (tutor_state(n, explore, until, fed, fed_until, wait, hold, stay, wait_far, lie_within) if tutor
                       else np.zeros((n, 0)))
         self.surface = np.zeros((n, 0), np.bool_)
         self.faced = np.zeros((n, GRID * GRID if face or glance is not None else 0), np.uint8)

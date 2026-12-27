@@ -304,6 +304,17 @@ def test_digest_teacher_harvests(case, sleep):
     assert out[3] == sleep
 
 
+def test_digest_teacher_lies_down_only_within_lie_within_of_the_plate():
+    # Experiment 248: awake, facing a plate held lit 5 cm ahead, the teacher lies down at the default ON_PLATE (0.1)
+    # but steps on with --teach-lie-within 0.02.
+    from spider.fast_reflex import teach, tutor_state
+    for within, sleep in ((None, 1.0), (0.02, -1.0)):
+        x, out, state = np.zeros(31), np.zeros(4), tutor_state(1, lie_within=within)[0]
+        x[8], x[9], x[11] = 1.0, 0.05 / 4, 1.0
+        teach(x, 21, 29, state, out)
+        assert out[3] == sleep
+
+
 def test_digest_teacher_waits_on_its_plate_for_it_to_relight():
     # Experiment 120: with --teach-wait, asleep on a plate that has charged it, the teacher gets up for a plate lit
     # elsewhere only as the charge stops; after that it waits there for its own plate to relight, unless hungry.
