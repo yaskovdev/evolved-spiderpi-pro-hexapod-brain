@@ -1146,11 +1146,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             along = odo_scale * along - odo_creep[:, 0] * DT * ~dead
             across = odo_scale * across - odo_creep[:, 1] * DT * ~dead
             c, si = np.cos(odo_heading), np.sin(odo_heading)
-            step = np.stack([c * along - si * across, si * along + c * across], -1)
-            odo_pos = odo_pos + step
+            walked = np.stack([c * along - si * across, si * along + c * across], -1)
+            odo_pos = odo_pos + walked
             if STALL is not None and len(STALL) > 1 and STALL[1]:
                 if STALL[1] == 2:
-                    added = step  # all it walked, the true slide along a wall too
+                    added = walked  # all it walked, the true slide along a wall too
                 else:
                     # The best a rewind can do: only what the stall added (a body sliding along a wall keeps its way).
                     e = odo_scale[:, None] * excess

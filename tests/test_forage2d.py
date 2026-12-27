@@ -357,7 +357,8 @@ def test_a_stall_slides_the_dead_reckoned_pose_till_it_is_found(monkeypatch):
     for stall in (None, (0.0,), (2.0,), (2.0, 1.0), (2.0, 2.0), (np.inf,)):
         monkeypatch.setattr(forage2d, "STALL", stall)
         agent = Ahead()
-        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=60.0, life=600.0)
+        forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=60.0, life=600.0,
+                     record="light")
         told[stall] = np.array(agent.told)
     assert np.allclose(told[None], told[(0.0,)], atol=1e-9)
     off = {k: np.linalg.norm(v[-1] - told[None][-1], axis=1) for k, v in told.items()}
