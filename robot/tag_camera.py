@@ -96,7 +96,7 @@ class TagCamera:
     def __init__(self, device=0, fov=FOV, size=SIZE, width=640, height=480, scale=1, exposure=None):
         """scale: enlarges the frame before detecting, for small or far tags (2: a 3.5 cm tag to about 1.2 m, not 0.8).
         exposure: a fixed exposure time in 0.1 ms (the camera's own automatic one, about 31 ms indoors, blurs the tag
-        while walking); None keeps the automatic one."""
+        while walking); None the automatic one (set anew: the camera keeps the last run's manual mode)."""
         self.fov, self.size, self.scale = fov, size, scale
         self.capture = cv2.VideoCapture(device)
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -104,6 +104,8 @@ class TagCamera:
         if exposure is not None:
             self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)  # V4L2's manual mode
             self.capture.set(cv2.CAP_PROP_EXPOSURE, exposure)
+        else:
+            self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)  # V4L2's aperture priority: the camera's own
         self.name, self.detect = detector()
         self.latest, self.posed, self.taken, self.frames = [], [], 0.0, 0
         self.frame = None  # (when taken, the latest frame)
