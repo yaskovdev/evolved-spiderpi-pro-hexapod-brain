@@ -113,8 +113,8 @@ class Pose:
         self.steps = []  # the walk's recent moves: (start s, end s, translation)
 
     def walked(self, command, start_heading, end_heading, seconds, now=None):
-        """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the gyro's;
-        with now (s), the move is kept for rewind."""
+        """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the
+        gyro's; with now (s), the move is kept for rewind."""
         was = self.pos.copy()
         steps = max(1, round(seconds / world2d.DT))
         turn, forward, side = command
