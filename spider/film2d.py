@@ -78,6 +78,7 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
     title_font = next((f for f in map(ImageFont.load_default, range(13, 8, -1))
                        if probe.textlength(title, font=f) <= size - 16), ImageFont.load_default(9))
     step = round(every / DT)
+    t0 = float(track.get("from", 0.0))
     blows_at, weights, weighing = np.zeros(0, int), np.zeros(0), np.zeros(len(track["pos"]))
     if pad is not None and "impact" in track:
         blows_at, weights, weighing = blows(track)
@@ -141,7 +142,7 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
         d.line((px, py, px + r * math.cos(heading), py - r * math.sin(heading)), fill=colour, width=3)
         touching = track["touched"][:k + 1].sum() * DT
         d.text((8, 4), title, fill="black", font=title_font)
-        d.text((8, 22), f"{k * DT:4.0f} s   battery {max(0.0, track['battery'][k]) * 100:3.0f}%   "
+        d.text((8, 22), f"{t0 + k * DT:4.0f} s   battery {max(0.0, track['battery'][k]) * 100:3.0f}%   "
                         f"{track['temperature'][k]:3.0f} °C   {'dockings' if pad is not None else 'meals'} {track['ate'][:k + 1].sum()}   "
                         f"touching {touching:.0f} s", fill="black", font=font)
         if pad is not None:

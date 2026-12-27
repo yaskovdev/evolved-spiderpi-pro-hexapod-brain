@@ -119,6 +119,10 @@ GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(","))
 # the body moves slower than SLOW times the gait's free walk (the pitch calms only when it stops, exp255; exp258), not
 # sliding along a wall. Unset: the pose follows the body always, as if every stall were found at once.
 STALL = tuple(float(v) for v in os.environ["SPIDER_STALL"].split(",")) if os.environ.get("SPIDER_STALL") else None
+# SPIDER_RECORD_FROM=SECONDS: a record (a film, its trace) holds only the steps from then on (rounded down to a
+# decision), its track's "from" saying when it begins: a film of the last minutes of a days-long life, whose whole
+# record would not fit in memory (issue 72).
+RECORD_FROM = float(os.environ.get("SPIDER_RECORD_FROM") or 0.0)
 # SPIDER_DOORS="MEAN,SHUT" (with SPIDER_FLAT): every door of the flat but the balcony's (spider/flat.py swinging) opens
 # and shuts during a life, wholly, at random: each door, in each arena on its own, a two-state Markov process whose
 # spells shut and open last exponential times of means 2 MEAN SHUT and 2 MEAN (1 - SHUT) s, so that it switches every
@@ -970,6 +974,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                            "stock", "pan"))
     steps = round(seconds / DT)
     every = round(DECIDE / DT)
+    skip = min(int(RECORD_FROM / DECIDE) * every, steps - 1) if record else 0
     sight = Sight(discs) if sight and stats is not None else None
     lag_steps, lag_part = int(camera_lag // DT), camera_lag / DT % 1.0
     views = []
@@ -1203,7 +1208,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         if reserve is not None and (dying := alive & (battery <= 0)).any():
             left_life[dying] = stock[dying].sum(axis=1)
         alive &= battery > 0
-        if record:
+        if record and step >= skip:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
                                           np.where(stopped, discs.impact, -1.0), asleep | (getting_up > 0), charging,
@@ -1214,10 +1219,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                                                            "stock")):
                     value = np.asarray(value if keep is None else value[keep])
                     if track[key] is None:
-                        track[key] = np.zeros((len(value), steps) + value.shape[1:], value.dtype)
+                        track[key] = np.zeros((len(value), steps - skip) + value.shape[1:], value.dtype)
                     elif track[key].dtype != value.dtype:
                         track[key] = track[key].astype(np.result_type(track[key], value))
-                    track[key][:, step] = value
+                    track[key][:, step - skip] = value
     priced = contact_awake if touch_awake else contact
     fitness = (energy_of(offspring, battery, start, priced, hits, collision, hit, life) if energy else
                fitness_of(awake if sleep else lived, priced, hits, meals, close, visited, collision, hit, meal, near,
@@ -1249,7 +1254,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             stats["stocked"] = stocked.reshape(b, s)
             stats["left_life"] = np.where(alive, stock.sum(axis=1), left_life).reshape(b, s)
     if record:
-        return fitness, {key: value for key, value in track.items() if value is not None}
+        track = {key: value for key, value in track.items() if value is not None}
+        if skip:
+            track["from"] = np.full(len(track["pos"]), skip * DT)
+        return fitness, track
     return fitness
 
 

@@ -1486,6 +1486,9 @@ def write_trace(track, path, aims=None):
     the camera's turn off the heading as it last looked (pan, radians; experiment 193)."""
     from spider import film2d
     every = round(DECIDE / forage2d.DT)
+    skip = round(float(track.get("from", 0.0)) / forage2d.DT)  # SPIDER_RECORD_FROM: aims are kept from the start
+    if aims is not None:
+        aims = aims[skip // every:]
     battery, asleep, ate = track["battery"], track["asleep"], track["ate"]
     dark = np.isinf(track["gone"])
     stock = track.get("stock")
@@ -1501,7 +1504,7 @@ def write_trace(track, path, aims=None):
             if battery[k] <= 0:
                 break
             span = slice(k + 1 - every, k + 1)
-            out.write(f"{(k + 1) * forage2d.DT:.1f},{track['pos'][k][0]:.3f},{track['pos'][k][1]:.3f},"
+            out.write(f"{(skip + k + 1) * forage2d.DT:.1f},{track['pos'][k][0]:.3f},{track['pos'][k][1]:.3f},"
                       f"{track['heading'][k]:.3f},{battery[k]:.4f},{track['offspring'][k]:.4f},{int(asleep[k])},"
                       f"{int(track['charging'][k])},{int(ate[span].sum())},"
                       f"{track['touched'][span].sum() * forage2d.DT:.1f},{hit[span].sum()},"
@@ -1559,7 +1562,8 @@ def film(args):
         cells = lambda i, kind: np.array([m[i][0] for m in maps[1]], kind).reshape(len(maps[1]), GRID, -1)
         np.savez_compressed(args.maps, t=np.array([m[0] for m in maps[1]]), grid=cells(1, np.float32),
                             looked=cells(2, np.float32), faced=cells(3, np.uint8), cell=CELL, extent=EXTENT)
-    summary = (f"score {np.ravel(fitness)[k]:.6g}, lived {(track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
+    summary = (f"score {np.ravel(fitness)[k]:.6g}, "
+               f"lived {track.get('from', 0) + (track['battery'] > 0).sum() * forage2d.DT:.0f} s, "
                f"{track['ate'].sum()} dockings, touching {track['touched'].sum() * forage2d.DT:.0f} s, "
                f"{np.ravel(stats['blows'])[k]:.0f} blows weighing {np.ravel(stats['hits'])[k]:.2f}")
     if args.gif == "-":

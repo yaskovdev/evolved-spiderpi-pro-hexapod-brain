@@ -156,6 +156,14 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
                            str(trace)], cwd=ROOT, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-3000:]
     assert f", frontier {awake}, " in done.stdout and f"each: [{awake}]" in done.stdout
+    # Recorded only from a set time (issue 72): the same episode, its trace the tail of the whole one.
+    late = tmp_path / "late.csv"
+    done = subprocess.run([sys.executable, "-m", "spider.planner2d", "film", FLAT, "2000001",
+                           str(tmp_path / "late.gif"), *args, "--every", "30", "--trace", str(late)], cwd=ROOT,
+                          env=dict(env, SPIDER_RECORD_FROM="60.4"), capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert f"score {row['fitness']}," in done.stdout
+    assert list(csv.DictReader(late.open())) == steps[60:]
 
 
 def test_film_counts_the_blows_as_score_does():
