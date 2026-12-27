@@ -74,6 +74,12 @@ Gradient descent suits what has a right answer to learn from (the servo model, a
 brains into one); evolution suits behaviour judged only by its outcome over a walk; reinforcement learning (e.g. PPO in
 massively parallel simulation, the state of the art for legged walking) is a full peer of both, not only a fallback.
 
+Before solving a problem, or a part of one, check whether it has been solved already: a library (as GTSAM for a pose
+graph), a known model (as a sonar's inverse sensor model), a tool (as `evo` for trajectory errors) or a paper with the
+idea. Take what fits, port what cannot be a dependency (the simulation's hot loop is numba), and write our own only
+where nothing fits, saying why in the experiment's Why or the issue. Note what was found in Goals-and-plan ("Methods to
+try").
+
 ## Tests
 
 `PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about two minutes; `tests/test_brains.py`) pins the behaviour of a
