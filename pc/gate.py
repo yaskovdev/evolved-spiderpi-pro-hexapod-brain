@@ -10,6 +10,8 @@ spider.deaths runs of 4 threads go at once, 4 to 6 GB each).
         pc/submit.sh: the threads and memory the run takes
     python3 pc/gate.py status
         pc/status.sh: threads busy, memory held, runs waiting
+    python3 pc/gate.py guard PID [-m GB] -- ARGS
+        pc/job.sh: kills its run (PID, with every process under it) once it holds more than its cap
 
 The thread budget is the number in ~/.spider-threads if there is one, else the machine's physical cores (pc2 64, pc1 8,
 the Mac 14); the memory budget, in GB, the number in ~/.spider-memory, else 3/4 of the machine's memory (pc2 94, pc1 23,
@@ -23,7 +25,12 @@ small ones do not pass a big one and starve it; one bigger than a budget runs al
 given, else its pueue task's (pc/submit.sh -p, pc/priority.sh; 0 if none is found), so a probe queued urgently does not
 wait at the gate behind the runs its queue's slots let start before it (on 21.12 a P2 probe would have waited an hour
 on the Mac behind P1 deaths runs). A run is a file in ~/.spider-gate named by its pc/job.sh's pid (.wait, then .run),
-changed under a lock; a file whose pc/job.sh has ended (killed with it) is dropped."""
+changed under a lock; a file whose pc/job.sh has ended (killed with it) is dropped.
+
+What a process holds is what the system would have to give back: on the Mac its footprint (top's MEM, the compressed
+and swapped out too: on 27.12 two films of a 137-hour life held 70 GB each at 0.3 GB resident, and the Mac swapped
+87 GB), elsewhere its resident memory and its swap. A run is capped (guard): above twice GB if given, else above twice
+its module's peak or CAP of the memory budget, whichever is more, it is killed, and its output says so."""
 import fcntl
 import json
 import os
@@ -58,6 +65,10 @@ MEMORY = {"spider.deaths": 6, "spider.distil": 8}
 WORKER = {"spider.body3d": (2, 4.5)}
 # The machine's memory the runs may hold when ~/.spider-memory does not say.
 SHARE = 0.75
+# A run's cap when neither GB nor its module's peak says more: this share of the memory budget (the Mac 20 GB).
+CAP = 0.75
+# Seconds between the guard's looks.
+GUARD = float(os.environ.get("SPIDER_GUARD_POLL", 15))
 # Where pueue is when it is not on the PATH (a pueue task's may lack it): the PCs', the Mac's.
 PUEUE = (Path.home() / ".local/bin/pueue", Path("/opt/homebrew/bin/pueue"))
 
@@ -156,7 +167,75 @@ def processes():
         fields = line.split(None, 8)
         if len(fields) == 9 and fields[2].isdigit():
             table[int(fields[0])] = int(fields[1]), " ".join(fields[3:8]), fields[8].split(), int(fields[2]) / 2 ** 20
+    for pid, gb in footprints().items():
+        if pid in table:
+            table[pid] = (*table[pid][:3], max(table[pid][3], gb))
     return table
+
+
+def footprints():
+    """pid -> GB each process holds beyond its resident memory as ps sees it: on the Mac its footprint (top's MEM,
+    compressed and swapped out included), elsewhere its resident memory and its swap."""
+    found = {}
+    if sys.platform == "darwin":
+        out = subprocess.run(["top", "-l", "1", "-stats", "pid,mem"], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0].isdigit():
+                found[int(fields[0])] = size(fields[1])
+        return found
+    for status in Path("/proc").glob("[0-9]*/status"):
+        try:
+            kb = {k: int(v.split()[0]) for k, _, v in (line.partition(":") for line in status.read_text().splitlines())
+                  if k in ("VmRSS", "VmSwap")}
+        except (OSError, ValueError, IndexError):
+            continue
+        found[int(status.parent.name)] = sum(kb.values()) / 2 ** 20
+    return found
+
+
+def size(text):
+    """top's 1296K, 70G, 1354M+ in GB."""
+    text = text.rstrip("+-")
+    scale = {"B": 2 ** -30, "K": 2 ** -20, "M": 2 ** -10, "G": 1, "T": 2 ** 10}
+    try:
+        return float(text[:-1]) * scale[text[-1]] if text[-1] in scale else float(text) * 2 ** -30
+    except (ValueError, IndexError):
+        return 0.0
+
+
+def cap(command, memory=None):
+    """The GB a run may hold before the guard kills it: twice GB if given, else twice its module's peak or CAP of the
+    memory budget, whichever is more."""
+    if memory:
+        return 2 * memory
+    return max(2 * peak(command), CAP * room())
+
+
+def guard(pid, args, memory=None):
+    """Watches the run pid (pc/job.sh's, with every process under it) till it ends; above its cap kills it."""
+    limit = cap(job(args), memory)
+    while True:
+        table = processes()
+        if pid not in table:
+            return
+        holds = held(table, pid)
+        if holds > limit:
+            print(f"=== guard: killed, it held {holds:.1f} GB, above its cap of {limit:.1f} GB (pc/gate.py)", flush=True)
+            tree, todo = [], [pid]
+            while todo:
+                one = todo.pop()
+                tree.append(one)
+                todo.extend(child for child, (parent, *_) in table.items() if parent == one and child != one)
+            for sig in (15, 9):
+                for one in reversed(tree):
+                    try:
+                        os.kill(one, sig)
+                    except OSError:
+                        pass
+                time.sleep(10)
+            return
+        time.sleep(GUARD)
 
 
 def held(table, pid):
@@ -328,9 +407,9 @@ def main(argv):
     if action == "status":
         print(status()[0])
         return
-    if action not in ("wait", "need"):
+    if action not in ("wait", "need", "guard"):
         sys.exit(__doc__)
-    pid = int(rest.pop(0)) if action == "wait" else None
+    pid = int(rest.pop(0)) if action in ("wait", "guard") else None
     threads = memory = rank = None
     while rest[:1] in (["-t"], ["-m"], ["-p"]):
         if rest[0] == "-t":
@@ -344,6 +423,8 @@ def main(argv):
         rest = rest[1:]
     if action == "wait":
         wait(pid, rest, threads, memory, rank)
+    elif action == "guard":
+        guard(pid, rest, memory)
     else:
         threads = threads or need(job(rest))
         memory = peak(job(rest)) if memory is None else memory

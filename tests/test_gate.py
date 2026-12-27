@@ -164,3 +164,19 @@ def test_a_run_holding_more_than_its_peak_counts_what_it_holds(machine):
     assert not (gate_dir / f"{second.pid}.run").exists(), "0.1 GB said, but it holds 0.37"
     stop(first)
     until(lambda: (gate_dir / f"{second.pid}.run").exists())
+
+
+def test_the_guard_kills_a_run_above_its_cap(tmp_path):
+    # On 27.12 two films of a week-long life grew to 70 GB each on the Mac: a run above twice its GB is killed, and
+    # says so.
+    env = dict(os.environ, HOME=str(tmp_path), SPIDER_GUARD_POLL="0.1")
+    hog = subprocess.Popen([sys.executable, "-c", "import time; a = bytearray(300 * 2 ** 20); a[::4096] = b'x' * "
+                            "len(a[::4096]); time.sleep(60)"], start_new_session=True)
+    try:
+        time.sleep(1)
+        out = subprocess.run([sys.executable, "pc/gate.py", "guard", str(hog.pid), "-m", "0.05", "--", "spider.x"],
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=60).stdout
+        assert hog.wait(timeout=30) != 0
+        assert "guard: killed" in out
+    finally:
+        stop(hog)
