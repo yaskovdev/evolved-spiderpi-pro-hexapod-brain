@@ -20,9 +20,13 @@ the brain is told the nearest lit mat in the tagless world's sight (forage2d.cam
 REACH, from any side; its normal the line of sight), and with SPIDER_MATS_DARK the nearest dark one apart (mat_which);
 the robot charges asleep while its centre is within the pad (SPIDER_MAT's, else the world's) of a mat's mapped centre.
 
+The body tells a stall (robot/stall.py: the pitch calm under a forward command, found ~2 s after the contact): with
+--stall hold the pose does not advance while it lasts, with --stall rewind it also takes back the walk of the last
+--stall-rewind s as the stall is found (the model's SPIDER_STALL, wiki experiment 256); off (the default) only logs it.
+
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
         [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl] [--world-args "FLAGS"] [--frames DIR]
-        [--mat-merge 0.75] [--mat-confirm 2] [--mat-expire 10]
+        [--mat-merge 0.75] [--mat-confirm 2] [--mat-expire 10] [--stall off|hold|rewind] [--stall-rewind 2.2]
 
 The brain's args.json (next to it) gives its world (life, pad, charge, heat, reserve, refill, fitness) and its reflex's
 settings (planner2d.reflex_of; with teach, the teacher's); --world-args gives planner2d score's flags instead (as a
@@ -77,6 +81,9 @@ MERGE = 0.75
 # mapped a mat the brain walked to and lay on.
 CONFIRM = 2
 EXPIRE = 10.0
+# The walk a stall's finding takes back (s): the model's (SPIDER_STALL's) delay, the detector's median 2.2 s
+# (wiki experiment 255).
+REWIND = 2.2
 
 
 class Body:
@@ -103,9 +110,12 @@ class Pose:
         self.merge, self.confirm, self.expire = merge, confirm, expire
         self.candidates = []  # mats seen, not yet mapped: [sightings' positions, last decision, its time]
         self.decision = 0
+        self.steps = []  # the walk's recent moves: (start s, end s, translation)
 
-    def walked(self, command, start_heading, end_heading, seconds):
-        """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the gyro's."""
+    def walked(self, command, start_heading, end_heading, seconds, now=None):
+        """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the gyro's;
+        with now (s), the move is kept for rewind."""
+        was = self.pos.copy()
         steps = max(1, round(seconds / world2d.DT))
         turn, forward, side = command
         target = np.array([turn * world2d.TURN, (FORWARD if forward > 0 else BACK) * forward,
@@ -117,6 +127,15 @@ class Pose:
             self.pos += seconds / steps * np.array([c * self.velocity[1] - s * self.velocity[2],
                                                     s * self.velocity[1] + c * self.velocity[2]])
         self.heading = end_heading
+        if now is not None:
+            self.steps = [m for m in self.steps if m[1] > now - 10.0] + [(now - seconds, now, self.pos - was)]
+
+    def rewind(self, now, seconds):
+        """Takes back the moves of the last seconds before now (a part of one that began earlier)."""
+        for start, end, move in self.steps:
+            share = max(0.0, end - max(start, now - seconds)) / max(end - start, 1e-9)
+            self.pos -= min(share, 1.0) * move
+        self.steps = []
 
     def stop(self):
         self.velocity[:] = 0.0
@@ -300,6 +319,11 @@ def main():
                         help="decisions a new mat must be seen in before it is mapped (default %(default)s)")
     parser.add_argument("--mat-expire", type=float, default=EXPIRE,
                         help="s: a mat not yet mapped is forgotten when unseen this long (default %(default)s)")
+    parser.add_argument("--stall", choices=("off", "hold", "rewind"), default="off",
+                        help="a stall the body tells: only logged, the pose held while it lasts, or held and its walk "
+                             "taken back (default %(default)s)")
+    parser.add_argument("--stall-rewind", type=float, default=REWIND,
+                        help="s of walk --stall rewind takes back as a stall is found (default %(default)s)")
     args = parser.parse_args()
     world = world_of(args.brain, args.world_args)
     mats = forage2d.MATS
@@ -343,6 +367,7 @@ def main():
     lie = True
     awake = 0.0
     held = []
+    stalled = False
     out = open(args.out, "w")
     try:
         while time.time() - start < args.seconds and battery > 0:
@@ -356,8 +381,14 @@ def main():
             decision += 1
             heading = sensed["heading"] - heading0
             moving = not (lie or sensed["lying"] or getting_up > 0)
-            if moving:
-                pose.walked(command, before, heading, dt)
+            was_stalled, stalled = stalled, moving and bool(sensed.get("stalled"))
+            if stalled and args.stall != "off":
+                if not was_stalled and args.stall == "rewind":
+                    pose.rewind(now - start, args.stall_rewind)
+                pose.stop()
+                pose.heading = heading
+            elif moving:
+                pose.walked(command, before, heading, dt, now - start)
             else:
                 pose.stop()
                 pose.heading = heading
@@ -460,7 +491,8 @@ def main():
                           dark_mat=int(dark_mat[3]) if mats else None,
                           candidates=[[len(c[0]), np.round(np.mean(c[0], 0), 3).tolist()] for c in pose.candidates]
                           if mats else None,
-                          frame=saved, frame_age=sensed.get("frame_age"))
+                          frame=saved, frame_age=sensed.get("frame_age"), stalled=stalled,
+                          pitch_spread=sensed.get("pitch_spread"))
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \
@@ -469,7 +501,7 @@ def main():
                   f"head {math.degrees(pose.heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
                   f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
                   f"{found_mats}plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
-                  f"{' CHARGING' if charging else ''} "
+                  f"{' CHARGING' if charging else ''}{' STALL' if stalled else ''} "
                   f"{'' if walls is None else 'walls ' + ' '.join(f'{w:.1f}' for w in walls) + ' '}"
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
     except KeyboardInterrupt:

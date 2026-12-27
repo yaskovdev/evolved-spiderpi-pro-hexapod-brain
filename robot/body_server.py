@@ -12,7 +12,8 @@ One client at a time over TCP, a JSON object a line each way. The client sends {
 the gyro's yaw summed since the start (radians, left positive, walk_brain.GYRO_SCALE off), "reading": the latest sonar
 range (m) or null, "tags":
 [[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
-bool}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
+bool, "stalled": the walk is a stall now (stall.py: the pitch calm under a forward command), "pitch_spread": the
+pitch rate's spread over its window (°/s) or null}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
 camera_probe.py films, in base64) and "frame_age" (s), for the camera's wall ranges (live_brain.Eyes). With
 charge=PIN (BCM; a charging mat's contacts through an optocoupler, robot/charge_sense.py) each answer also has
 "charging" (debounced), "contact" (the share of the time in contact since the last answer) and "flickers". Each walk's log
@@ -38,6 +39,7 @@ from smbus2 import SMBus  # noqa: E402
 
 import charge_sense  # noqa: E402
 import sonar_probe  # noqa: E402
+import stall  # noqa: E402
 import tag_camera  # noqa: E402
 
 RECENT = 0.5  # s: a tag detected this recently counts as seen (camera.poses)
@@ -54,6 +56,7 @@ class Body:
         self.heading, self.reading, self.lying, self.bias = 0.0, None, True, None
         self.sizes = sizes
         self.start = time.time()
+        self.stall = stall.Stall()
 
     def told(self, message, camera):
         with self.lock:
@@ -64,7 +67,8 @@ class Body:
                     for i, b, d, n in camera.poses(within=RECENT)]
             answer = {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading,
                       "reading": self.reading, "tags": tags, "lying": self.lying, "frames": camera.frames,
-                      "hits": camera.hits}
+                      "hits": camera.hits, "stalled": self.stall.stalled,
+                      "pitch_spread": None if self.stall.spread is None else round(self.stall.spread, 2)}
         if self.charge is not None:
             answer.update(self.charge.reading())
         # Outside the lock, which the gait's loop takes 25 times a second.
@@ -78,6 +82,7 @@ class Body:
         if sample is not None and self.bias is not None:
             with self.lock:
                 self.heading += math.radians(walk_brain.yaw_rate(sample, self.bias)) * period
+                self.stall.add(time.time(), sample[3], self.command[1] if not self.lie else 0.0)
 
 
 def serve(body, camera, port):
