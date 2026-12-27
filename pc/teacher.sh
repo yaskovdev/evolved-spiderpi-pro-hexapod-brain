@@ -31,17 +31,20 @@
 #           in deaths, the name then has -kKNOW after the flat (none at 0).
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
+#   maps:   spider.map_eval of each ARM:FLAT over LEN s (the memory map against the truth; Plan 27), TAGS and KNOW as
+#           in deaths, to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-maps.tsv.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
+#        OUT=.. [LEN=..] [TAGS=..] pc/teacher.sh maps HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
 set -e
 LEN=${LEN:-21600}
 KNOW=${KNOW:-0}
 cd "$(dirname "$0")/.."
 source pc/teacher_flags.sh
-usage() { sed -n 2,37p pc/teacher.sh >&2; exit 1; }
+usage() { sed -n 2,40p pc/teacher.sh >&2; exit 1; }
 [[ $# -ge 4 && -n $OUT ]] || usage
 case ${FILM_WORLD:-nominal} in
   nominal) world=--nominal suffix= ;;
@@ -98,6 +101,12 @@ for x in "${xs[@]}"; do
       n=$OUT-X0U3WF8DKCR$arm-$f-k$a-s$LEN
       cmd=(SPIDER_FLAT=$flat spider.planner2d score runs/exp93-memory/champion.npz --teach $(teacher $arm) $SCORE
            --seconds $LEN --know-chargers $kc --each runs/$OUT/$n.tsv)
+      t=4 ;;
+    maps)
+      d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}-maps
+      n=$OUT-$d
+      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.map_eval runs/$OUT/$d.tsv score runs/exp93-memory/champion.npz --teach
+           $(teacher $arm) $SCORE --seconds $LEN --know-chargers $KNOW)
       t=4 ;;
     *) usage ;;
   esac
