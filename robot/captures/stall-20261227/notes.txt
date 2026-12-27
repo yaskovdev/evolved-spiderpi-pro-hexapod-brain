@@ -1,0 +1,29 @@
+chair-1: the leg in front, the seat (with a weighted box) above the robot: the overhead camera lost the robot under it.
+chair-2: the leg on the robot's axis, the seat behind the leg, the chair held.
+chair-3: the leg off the robot's axis (the user), the seat behind it; the robot pivoted 87 deg about the leg.
+open-2: NOT open: the chair was still in front (seat over the head); a fourth stall, moved ~2 cm, turned -12 deg.
+box-1, box-2: light cardboard boxes, they moved; box-2 slid along the box.
+18:22 wall-fold-1: turned a little, left leg went further -> clips/wall-fold-1-turn.mp4
+18:23 wall-fold-2: turned, met the box near its left edge, not the centre -> clips/wall-fold-2-turn-offcentre.mp4
+wall-fold-1 (arm 709:91:327, still sticks forward): sonar 0.58 -> 0.08 flat from ~5 s (body closer than with 550:91:450), yaw -25, tag stops at x~568 from 19 s
+wall-fold-2: met the box near its left edge, slid along it, yaw -50, sonar erratic then 0.17 flat; tag moved 872->452 px
+arm 709:91:327 is not folded (sticks forward). Tried 800/880 shoulder (back, tag near vertical), elbow 44/3, wrist 750/889; user posing by hand next
+18:33 hand pose 1 (user): 21 867, 22 760, 23 -57 (held at 0), 24 505, 25 613; tag seen overhead (handpose-1.jpg)
+18:37 hand pose 2 (user): 21 495, 22 908, 23 -57 (held at 0), 24 554 (a bit high, can go lower), 25 169 (open); tag NOT seen overhead (handpose-2.jpg)
+18:39 hand pose 3 (user): 21 494, 22 792, 23 -10, 24 614, 25 168; tag tilted, partly behind a wire, NOT detected lying (handpose-3.jpg)
+18:40 pose 3 standing: tag mostly hidden behind the arm and wire, NOT detected (handpose-3s.jpg)
+18:47 wall-fold-3 (arm 760:0:505:875:613, base 90 deg aside): sonar 0.77 -> 0.11 flat, yaw -12, tag 618 -> ~250 px: stalled from ~20 s (tag still, 250,760); box held firm (user), my "box slid" was wrong: the tag is on the turned arm (clips/wall-fold-3.mp4). Servo 5 hit 81 C after (long standing while posing the arm), paused
+18:53 wall-fold-4 (same pose): the claw hit the box AFTER the walk: rest_arm turned the base back to 500 (fixed: rest keeps the base); during the walk it stayed at 875; robot drifted to the box's lower corner (clips/wall-fold-4-claw-short.mp4). Servo 5 69 C
+18:56 wall-fold-5 (760:0:505:875:613, 9 s, rest keeps base 873): clean head-on push, sonar 0.64 -> 0.07-0.08 flat from ~4 s of walk (~5 s stalled), yaw -4.3, claw aside throughout (clips/wall-fold-5.mp4). Servo 5 63 C after
+19:02 wall-fold-6 (same pose, aimed centre): yaw -35, slid along the face to the box's lower corner (robot's left), half past the edge; sonar 0.71 -> 0.04-0.12 jumpy (scraping, not flat) from ~5 s (clips/wall-fold-6-corner.mp4). Servo 5 57 C
+19:04 wall-fold-7 (aimed at the box's right edge, ~1/5 of the body past it, ~0.3 m off, 8 s): stalled at the edge, did not slide off, yaw +8; sonar 0.42 -> 0.07-0.08 flat from ~2 s (clips/wall-fold-7-rightedge.mp4). Servo 5 58 C
+19:09 wall-fold-8 (box right edge 10 cm left of the robot centre (user), ~0.35 m off, 8 s): caught the corner, turned +24 (into the box), stuck on the corner; sonar jumpy 0.03-0.52 (one 0.52 = past the edge), not flat (clips/wall-fold-8-corner.mp4). Tag not detected at base 875 from this pose. Servo 5 68, 3 64 C
+19:14 back tag id 2 stuck on (side ~20 px overhead): front = tag2 edge angle - 84 deg (robot facing the box, 180). where.py prefers id 2. Pause threshold raised to 65 C (user)
+19:15 wall-fold-9 (box right edge at the robot centre (user), back tag on): stalled at the right edge like wall-fold-7, yaw +7, sonar 0.74 -> 0.07-0.08 flat from ~4.5 s (clips/wall-fold-9-rightedge.mp4). End frame (lying): no tag found. Servo 5 48
+19:19 wall-fold-10 (repeat of 8: box right edge 10 cm left of the robot centre): caught the corner again, yaw +25.5, sonar jumpy 0.04-0.65 (0.52, 0.57 past the edge), not flat; user's hand at the box (clips/wall-fold-10-corner.mp4). Servo 5 46
+19:20 wall-fold-10: user held the box, it did not move
+19:22 turn-fold-l (pose 875, turn left 8 s, open floor): yaw +224 (gyro) = back tag -177 -> 53; sonar 2.5/1.6/0.8/out of range (room). Servo 23 45 C
+19:23 open-fold-1 (pose 875, forward 4 s, open floor): ~0.6 m to the frame's top, yaw +14 (tag 53 -> 64); sonar out of range then 1.04 -> 0.55 (something past the frame's top). Servo 5 43
+19:25 open-fold-2 (pose 875, forward 5 s from the frame top back to the centre after an unfilmed 180 turn): sonar 1.51 -> 0.56 (chair), yaw +19; robot camera only 42 frames (dim?). Servo 5 58
+19:26 tread-fold (pose 875, tread 8 s): yaw -0.4, gyro z sd 4.7 (walks 17-28); sonar 0.58 -> 1.35 at ~2 s (chair moved? or sonar lost it), then 1.34 -> 1.38 creeping. Servo 5 50
+19:32 tread-fold sonar jump (walk t 1.6 s, video 11.05 s) checked on the overhead film: the chair and the user's legs did not move; the robot turned ~6 deg while treading (tag -79 -> -73), so the beam slipped off the chair's back into its gap (1.35 m = past it)
