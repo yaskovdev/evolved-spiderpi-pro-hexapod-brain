@@ -5,7 +5,7 @@ the robot up, waits for Enter, runs and saves its data into sessions/<date-time>
 sonar_probe.json, each walk in <step>.json, everything printed in session.log, notes in notes.txt). Before each step
 that moves the servos it reads the battery.
 
-    python3 session.py [--forage | --heat | --ranges | --tags | --mat] [--from STEP] [--only STEP,STEP] [--list] [--sim]
+    python3 session.py [--forage | --heat | --ranges | --tags | --mat | --stall] [--from STEP] [--only STEP,STEP] [--list] [--sim]
 
 With --forage the steps are the foraging session's instead (the camera and the forager, issue #8): two AprilTags
 (tag36h11, the black square 16 cm, printed) on walls of the arena, their centres 10-15 cm above the floor. With --heat,
@@ -17,6 +17,8 @@ experiment 173): it films 4 s treading in place at measured distances and angles
 robot/tag_reach.py reads the films on the Mac. robot/print_tag.py makes the tag's page to print (A4, 16 cm). With
 --mat, how far and how wide of the heading the claw camera sees a charging mat on the floor (chargers without tags):
 the same films at measured distances and bearings from the mat, lit, dimmed and dark, walking to it and turning by it.
+With --stall, what tells a stall from a walk (wiki Plan 28): the same films treading in place, walking in the open and
+pushing against a wall and a chair, twice each.
 
 At each step: Enter runs it, s skips it, q quits. After it: Enter goes on, r repeats it, n adds a note (e.g. what was
 measured with a tape). With --sim it runs on the Mac against the MuJoCo model (robot/sim_robot.py), to check the
@@ -123,9 +125,10 @@ HEAT_STEPS = [
 CAMERA_POSE = "550:91:450"
 
 
-def film(name, setup, seconds=4, turn=0, ahead=0, exposure="auto"):
+def film(name, setup, seconds=4, turn=0, ahead=0, exposure="auto", stop_at=None):
     return name, setup, ["camera_probe.py", "film", OMNI, str(seconds), CAMERA_POSE, f"turn={turn}", f"ahead={ahead}",
-                         f"exposure={exposure}", f"out={name}.npz"], True
+                         f"exposure={exposure}", *([f"stop_at={stop_at}"] if stop_at is not None else []),
+                         f"out={name}.npz"], True
 
 
 SONAR_FRONT = "the sonar's front (the two round eyes on the head)"
@@ -253,6 +256,23 @@ def battery(out, log, sim):
         return float(text.split()[0])
     except ValueError:
         return None
+# A stall is not a walk (wiki Plan 28, issue #66): what tells, without the pose, that the legs walk but the body does
+# not move. Each film has the claw camera's frames, the IMU and the servos 25 times a second and the sonar 5 times;
+# the overhead camera films it all on the Mac for the truth. stop_at=0: it does not stop by the sonar, it pushes.
+STALL = "It walks forward 8 s and does not stop by the sonar. "
+STALL_STEPS = [
+    temps("temps-start", LYING + "Before anything: the servos' temperatures at rest."),
+    *[step for i in (1, 2) for step in (
+        film(f"tread-{i}", LYING + "In the open, nothing within 1 m ahead. It treads in place 8 s: the legs walk, the "
+                                   "body stays (a stall's look-alike).", 8, 0, 0, stop_at=0),
+        film(f"open-{i}", LYING + f"In the open, nothing within 2 m ahead. {STALL}It walks, about 1.6 m.", 8, 0, 1,
+             stop_at=0),
+        film(f"wall-{i}", LYING + f"Facing a flat wall squarely, {SONAR_FRONT} 0.25 m from it. {STALL}It reaches the "
+                                  f"wall in about 1.5 s, then pushes against it.", 8, 0, 1, stop_at=0),
+        film(f"chair-{i}", LYING + f"Facing a chair, {SONAR_FRONT} 0.25 m from its nearest leg, the leg in front of "
+                                   f"the head. {STALL}It catches on the legs and pushes.", 8, 0, 1, stop_at=0))],
+    temps("temps-end", LYING + "Right after the last film: how much the pushing heated the servos."),
+]
 
 
 def ask(prompt):
@@ -275,9 +295,10 @@ def main():
     parser.add_argument("--ranges", action="store_true")
     parser.add_argument("--tags", action="store_true")
     parser.add_argument("--mat", action="store_true")
+    parser.add_argument("--stall", action="store_true")
     args = parser.parse_args()
     steps = (FORAGE_STEPS if args.forage else HEAT_STEPS if args.heat else RANGES_STEPS if args.ranges else
-             TAGS_STEPS if args.tags else MAT_STEPS if args.mat else STEPS)
+             TAGS_STEPS if args.tags else MAT_STEPS if args.mat else STALL_STEPS if args.stall else STEPS)
     if args.start:
         steps = steps[[s[0] for s in steps].index(args.start):]
     if args.only:
