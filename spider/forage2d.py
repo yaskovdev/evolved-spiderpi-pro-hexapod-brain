@@ -111,10 +111,12 @@ GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(","))
     if os.environ.get("SPIDER_GYRO_SCALE") else None
 # SPIDER_STALL="DELAY[,REWIND]" (with SPIDER_ODOMETRY): the step count does not see a stall. Pushing on something, the real
 # robot's legs walk on and its dead reckoning with them (exp253's walk 3 slid 1.9 m into a chair), till its stall
-# detector (the roll gyro calming, exp255: 2.2 s median) stops it. So while it touches, the first DELAY s the pose
-# advances as the gait walks free (its velocity), then as the body (not at all, pressed on a wall). inf: no detector.
-# A second field, REWIND 1: when found, what the stall added to the pose since it began is taken back (the detector
-# knows it began DELAY s ago; the best case: the robot cannot tell a slide along the wall from the stall's own steps). Unset: the pose follows the body always, as if every stall were found at once.
+# detector (the pitch gyro calming, exp255: 2.2 s median) stops it. So while it touches, the first DELAY s the pose
+# advances as the gait walks free (its velocity), then as the body (not at all, pressed on a wall). 99999: never found.
+# A second field, REWIND: when found, 1 takes back what the stall added to the pose since it began (the best case: the
+# robot cannot tell a slide along the wall from the stall's own steps), 2 the whole walk of those DELAY s (as
+# robot/live_brain.py --stall rewind does, the true slide too; exp257). Unset: the pose follows the body always, as if
+# every stall were found at once.
 STALL = tuple(float(v) for v in os.environ["SPIDER_STALL"].split(",")) if os.environ.get("SPIDER_STALL") else None
 # SPIDER_DOORS="MEAN,SHUT" (with SPIDER_FLAT): every door of the flat but the balcony's (spider/flat.py swinging) opens
 # and shuts during a life, wholly, at random: each door, in each arena on its own, a two-state Markov process whose
@@ -1144,12 +1146,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             along = odo_scale * along - odo_creep[:, 0] * DT * ~dead
             across = odo_scale * across - odo_creep[:, 1] * DT * ~dead
             c, si = np.cos(odo_heading), np.sin(odo_heading)
-            odo_pos = odo_pos + np.stack([c * along - si * across, si * along + c * across], -1)
+            step = np.stack([c * along - si * across, si * along + c * across], -1)
+            odo_pos = odo_pos + step
             if STALL is not None and len(STALL) > 1 and STALL[1]:
-                # The best a rewind can do: only what the stall added (a body sliding along a wall keeps its true way).
-                e = odo_scale[:, None] * excess
-                slid = np.where(blind[:, None], slid + np.stack([c * e[:, 0] - si * e[:, 1], si * e[:, 0] + c * e[:, 1]],
-                                                                -1), 0.0)
+                if STALL[1] == 2:
+                    added = step  # all it walked, the true slide along a wall too
+                else:
+                    # The best a rewind can do: only what the stall added (a body sliding along a wall keeps its way).
+                    e = odo_scale[:, None] * excess
+                    added = np.stack([c * e[:, 0] - si * e[:, 1], si * e[:, 0] + c * e[:, 1]], -1)
+                slid = np.where(blind[:, None], slid + added, 0.0)
                 found = blind & (stalled + DT > STALL[0])
                 odo_pos = odo_pos - np.where(found[:, None], slid, 0.0)
             turn = (np.array(discs.heading, float) - was_heading + math.pi) % (2 * math.pi) - math.pi

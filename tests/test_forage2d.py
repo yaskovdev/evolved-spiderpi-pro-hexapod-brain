@@ -354,7 +354,7 @@ def test_a_stall_slides_the_dead_reckoned_pose_till_it_is_found(monkeypatch):
     # 2 s back (REWIND) leaves it about where found at once would.
     monkeypatch.setattr(forage2d, "ODOMETRY", (0.0, 0.0, 0.0))
     told = {}
-    for stall in (None, (0.0,), (2.0,), (2.0, 1.0), (np.inf,)):
+    for stall in (None, (0.0,), (2.0,), (2.0, 1.0), (2.0, 2.0), (np.inf,)):
         monkeypatch.setattr(forage2d, "STALL", stall)
         agent = Ahead()
         forage2d.run(None, 0, [2000001, 2000002], agent=agent, sleep=True, pad=0.15, seconds=60.0, life=600.0)
@@ -364,6 +364,8 @@ def test_a_stall_slides_the_dead_reckoned_pose_till_it_is_found(monkeypatch):
     assert (off[(np.inf,)] > 2.0).all()
     assert (off[(2.0,)] > 0.05).all() and (off[(2.0,)] < off[(np.inf,)]).all()
     assert (off[(2.0, 1.0)] < 0.2 * off[(2.0,)]).all()
+    # Taking back all it walked (REWIND 2, as the robot can) takes back a true slide along the wall too.
+    assert (off[(2.0, 2.0)] > off[(2.0, 1.0)] + 0.01).any() and (off[(2.0, 2.0)] < off[(2.0,)]).all()
 
 
 def test_the_battery_s_costs_come_from_spider_battery():
