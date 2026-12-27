@@ -278,6 +278,9 @@ def main():
     p.add_argument("--teach-lie-within", type=float, metavar="METRES",
                    help="how near the centre it believes a plate's the digest teacher must be to lie down on it "
                         "(planner2d score's; experiment 248; default: fast_reflex.ON_PLATE)")
+    p.add_argument("--dark-lying", action="store_true", default=None,
+                   help="the memory (the digest teacher's and the pupil's) finds a plate dark by its tag unseen there "
+                        "only lying on it (planner2d evolve's; experiment 250)")
     p.add_argument("--teach-hold-rise", type=int, metavar="DECISIONS",
                    help="the digest teacher holds its call to get up, made as a charge stops, for that many decisions "
                         "more while the robot lies, so a pupil that lay on a little past the stop is told to get up "

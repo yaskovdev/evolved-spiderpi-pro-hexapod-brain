@@ -1204,6 +1204,30 @@ def test_dark_after_holds_a_plate_dark_only_after_misses_in_a_row():
     assert [dark(four, t, s) for t, s in enumerate(seen)] == [False] * 7 + [True]
 
 
+def test_dark_lying_finds_a_plate_dark_by_its_tag_unseen_only_lying_on_it():
+    # Experiment 248: a teacher aiming for 2 cm of a plate's centre stood on it awake, its tag unseen, till the
+    # memory found it dark, and walked on. With dark_lying only decisions lying there count.
+    from argparse import Namespace
+    from spider import planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def dark(dark_lying, lying):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      dark_after=4, dark_lying=dark_lying)
+        for t in range(4):
+            # On the plate known at (1, 0), its tag facing west, the robot facing it and seeing no tag.
+            agent.command[0, 3] = 1.0 if lying else -1.0
+            agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+                   "overheated": [0.0], "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0],
+                   "distance": [0.0], "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True], "dock_out": 0.42,
+                   "known": [[True]], "truth": {"dock": np.array([[[1.0, 0.0]]]), "normals": np.array([[[-1.0, 0.0]]])}})
+        return agent.until[0, 0] > 3
+
+    assert dark(False, False) and dark(False, True) and dark(True, True)
+    assert not dark(True, False)
+
+
 def test_keep_relight_keeps_the_relight_expected_of_a_plate_found_dark_again():
     # Experiment 121's check: lying on a dark plate, facing its tag, the memory found it dark at every decision and
     # started its wait again, so a robot that left a plate it had waited on held it dark for a whole wait more. With

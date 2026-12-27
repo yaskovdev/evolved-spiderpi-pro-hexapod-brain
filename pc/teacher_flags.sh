@@ -37,8 +37,9 @@
 #           relight (experiment 206)
 #   in      --teach-lie-within n/100: it lies down only within n cm of where it believes a plate's centre is (else
 #           10; experiment 248)
+#   y       --dark-lying: the memory finds a plate dark by its tag unseen there only lying on it (experiment 250)
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h,
-# i, l, n, o, p, r, s, t, u, v, w are lower case).
+# i, l, n, o, p, r, s, t, u, v, w, y are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
@@ -83,6 +84,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 =~ e[0-9]+t([0-9]+) ]] && extra="$extra --dark-last-relight ${BASH_REMATCH[1]}"
   [[ $1 =~ h([0-9]+) ]] && extra="$extra --dark-reserve-any 0.${BASH_REMATCH[1]}"
   [[ $1 == *o* ]] && extra="$extra --know-relight"
+  [[ $1 == *y* ]] && extra="$extra --dark-lying"
   [[ $1 =~ i([0-9]+) ]] && extra="$extra --teach-lie-within $((10#${BASH_REMATCH[1]} / 100)).$(printf %02d $((10#${BASH_REMATCH[1]} % 100)))"
   if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
     extra="$extra --glance ${BASH_REMATCH[1]}"

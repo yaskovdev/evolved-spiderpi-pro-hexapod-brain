@@ -991,6 +991,9 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         # Food eaten is gone for a while, unless the world's food never runs out (a dock: flags[2] 0).
         ate = has_battery and flags[2] == 1 and battery_now[r] > battery[r] + 0.01
         there = best < 0.25 and abs(wrap(cam - food[r, nearest, 2])) < 0.3 and which[r] < 0
+        # With flags[53] (--dark-lying) only lying there: a camera that sees no tag at its feet tells nothing of the
+        # plate, and a teacher aiming for its centre (--teach-lie-within) found it dark before lying (experiment 248).
+        there = there and (flags[53] == 0 or (with_sleep and command[r, 3] > 0))
         # The camera misses a lit tag now and then (forage2d.MISS, BLINK): the plate is found dark only once its tag
         # has gone unseen there at flags[7] decisions in a row (unseen: how many so far; issue 50).
         unseen[r] = unseen[r] + 1.0 if there else 0.0
@@ -1535,7 +1538,7 @@ class FastReflex:
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
                  wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None,
-                 last_relight=None, reserve_any=None, know_relight=False, lie_within=None):
+                 last_relight=None, reserve_any=None, know_relight=False, lie_within=None, dark_lying=False):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1638,9 +1641,11 @@ class FastReflex:
         set out at all) and those it may walk to, rather than at the memory's wait (see step; planner2d's
         --dark-last-relight; experiment 203; None: the memory's). know_relight: an oracle, the memory holds each
         plate it knows that is truly dark till its true relight (the world's truth's relight), and of those lit keeps
-        its own hold (see step; planner2d's --know-relight; experiment 206). fallback: with free, once no frontier can
-        be reached over the floor the map holds free, the frontier is the one reached over the cells it does not hold
-        free too (see reach; planner2d's --frontier-fallback; experiment 166). lit_explore: with the frontier senses,
+        its own hold (see step; planner2d's --know-relight; experiment 206). dark_lying: the memory finds a plate
+        dark by its tag unseen there only lying on it (see step; planner2d's --dark-lying; experiment 250). fallback:
+        with free, once no frontier can be reached over the floor the map holds free, the frontier is the one reached
+        over the cells it does not hold free too (see reach; planner2d's --frontier-fallback; experiment 166).
+        lit_explore: with the frontier senses,
         the battery to spare (at least 0) over the walk to the frontier as the crow flies, with which, while a
         frontier is left, the senses do not show the plates held lit: fed, the teacher explores (see step;
         planner2d's --lit-explore; experiment 167;
@@ -1835,7 +1840,7 @@ class FastReflex:
                                -1 if last is None else round(1000 * last),
                                -1 if last_relight is None else round(last_relight),
                                -1 if reserve_any is None else round(1000 * reserve_any), int(know_relight),
-                               int(STICKY_WALLS)],
+                               int(STICKY_WALLS), int(dark_lying)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
