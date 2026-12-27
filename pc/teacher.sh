@@ -12,7 +12,8 @@
 #           the gyro's bias G °/s, the creep C m/s, each an sd, missing ones 0; exp216; vV the gyro's further bias
 #           for each kind of walking, V °/s, exp223; eM_S the gyro's turn scale, mean M and sd S fractions,
 #           SPIDER_GYRO_SCALE, exp227; tD a stall dead-reckoned as a free walk till found after D s (99999 never;
-#           tD_1 its slide then taken back, tD_2 all it walked those D s, as the robot does, exp257),
+#           tD_1 its slide then taken back, tD_2 all it walked those D s, as the robot does, exp257; tD_R_S a
+#           stall only while slower than S times the free walk, exp258),
 #           SPIDER_STALL, exp256), with f the brain mending the
 #           heading by the walls' axes (SPIDER_POSE_FIX, exp217; f2 the position too, f3 the position by the plates'
 #           marks as it starts to charge, f4 the heading through a Kalman filter (hHwW its wander, bB the

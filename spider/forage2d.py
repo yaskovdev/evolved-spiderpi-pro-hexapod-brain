@@ -115,8 +115,9 @@ GYRO_SCALE = tuple(float(v) for v in os.environ["SPIDER_GYRO_SCALE"].split(","))
 # advances as the gait walks free (its velocity), then as the body (not at all, pressed on a wall). 99999: never found.
 # A second field, REWIND: when found, 1 takes back what the stall added to the pose since it began (the best case: the
 # robot cannot tell a slide along the wall from the stall's own steps), 2 the whole walk of those DELAY s (as
-# robot/live_brain.py --stall rewind does, the true slide too; exp257). Unset: the pose follows the body always, as if
-# every stall were found at once.
+# robot/live_brain.py --stall rewind does, the true slide too; exp257). A third, SLOW: a contact is a stall only while
+# the body moves slower than SLOW times the gait's free walk (the pitch calms only when it stops, exp255; exp258), not
+# sliding along a wall. Unset: the pose follows the body always, as if every stall were found at once.
 STALL = tuple(float(v) for v in os.environ["SPIDER_STALL"].split(",")) if os.environ.get("SPIDER_STALL") else None
 # SPIDER_DOORS="MEAN,SHUT" (with SPIDER_FLAT): every door of the flat but the balcony's (spider/flat.py swinging) opens
 # and shuts during a life, wholly, at random: each door, in each arena on its own, a two-state Markov process whose
@@ -1138,7 +1139,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             along, across = c * d[:, 0] + si * d[:, 1], -si * d[:, 0] + c * d[:, 1]
             if STALL is not None:
                 # Held, not only near (touched counts the margin too): what stopped it this step.
-                stalled = np.where((discs.impact >= 0) & alive & ~dead, stalled + DT, 0.0)
+                held = (discs.impact >= 0) & alive & ~dead
+                if len(STALL) > 2:
+                    free = np.hypot(discs.velocity[:, 1], discs.velocity[:, 2]) * DT
+                    held &= np.hypot(along, across) < STALL[2] * free
+                stalled = np.where(held, stalled + DT, 0.0)
                 blind = (stalled > 0) & (stalled <= STALL[0])
                 excess = np.stack([discs.velocity[:, 1] * DT - along, discs.velocity[:, 2] * DT - across], -1)
                 excess *= blind[:, None]
