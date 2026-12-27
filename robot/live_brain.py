@@ -14,20 +14,24 @@ from the brain (still used for the pose) until it has refilled. A brain that lea
 A brain of the tagless world (forage2d.MATS: run with the world's environment as its run had it, SPIDER_MATS=1 and
 SPIDER_MATS_DARK, SPIDER_MAT, SPIDER_POSE_FIX, SPIDER_EXTENT or SPIDER_FLAT for its map's size) charges on mats, green
 discs on the floor, found in the body's frames (robot/mat_detector.py, with the same arm): a mat found farther than
-MERGE from every mat mapped is mapped where it is seen, else it puts the pose right as a known tag does (Pose.saw_mats);
+--mat-merge from every mat mapped is mapped where it is seen once seen there in --mat-confirm decisions (none more than
+--mat-expire s apart), else it puts the pose right as a known tag does (Pose.saw_mats);
 the brain is told the nearest lit mat in the tagless world's sight (forage2d.camera: in the field, from MAT_NEAR to
 REACH, from any side; its normal the line of sight), and with SPIDER_MATS_DARK the nearest dark one apart (mat_which);
 the robot charges asleep while its centre is within the pad (SPIDER_MAT's, else the world's) of a mat's mapped centre.
 
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
-        [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl] [--world-args "FLAGS"]
+        [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl] [--world-args "FLAGS"] [--frames DIR]
+        [--mat-merge 0.75] [--mat-confirm 2] [--mat-expire 10]
 
 The brain's args.json (next to it) gives its world (life, pad, charge, heat, reserve, refill, fitness) and its reflex's
 settings (planner2d.reflex_of; with teach, the teacher's); --world-args gives planner2d score's flags instead (as a
 launch script ran the brain, e.g. spider.deaths' "--teach ... --sleep --real ..."), the rest from args.json. --seed: the
 plates' draws (their stores at the start and refilling times). --still: the brain thinks but the robot stands (to check
 the camera and the map). Every decision goes as a JSON line into --out: the senses, the pose, the map's tags (or mats),
-the mats found ([bearing, distance, score]), the commands and the virtual state. Ctrl-C lays the robot down.
+the mats found ([bearing, distance, score]) and those not yet mapped ([sightings, position]), the commands and the
+virtual state; with --frames, each frame the body sent goes into DIR (robot/mat_eval.py reads them again). Ctrl-C lays
+the robot down.
 """
 import argparse
 import base64
@@ -68,6 +72,11 @@ RENEW = 10
 # A mat found farther than this (m) from every mat mapped is a new one: half the 1.5 m the flats keep their mats apart
 # (spider/flat.py), well beyond the detector's error (5-18 % long at 1-2 m, wiki experiment 245).
 MERGE = 0.75
+# A new mat is mapped only once seen in CONFIRM decisions, each sighting within MERGE of the first ones' mean, the last
+# no more than EXPIRE s after the one before: one false sighting on the bare parquet (robot/captures/land-20261227)
+# mapped a mat the brain walked to and lay on.
+CONFIRM = 2
+EXPIRE = 10.0
 
 
 class Body:
@@ -87,10 +96,13 @@ class Body:
 class Pose:
     """Where the robot is in the world of its start (x forward at the start, y left), by odometry and the tags."""
 
-    def __init__(self):
+    def __init__(self, merge=MERGE, confirm=CONFIRM, expire=EXPIRE):
         self.pos, self.velocity = np.zeros(2), np.zeros(3)
         self.heading, self.offset = 0.0, None
         self.tags = {}  # real id -> (index for the brain, position, normal angle)
+        self.merge, self.confirm, self.expire = merge, confirm, expire
+        self.candidates = []  # mats seen, not yet mapped: [sightings' positions, last decision, its time]
+        self.decision = 0
 
     def walked(self, command, start_heading, end_heading, seconds):
         """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the gyro's."""
@@ -132,13 +144,37 @@ class Pose:
                 best = (True, bearing, distance, index, n)
         return best
 
-    def saw_mats(self, found, hidden=()):
+    def candidate(self, at, now, new):
+        """A sighting at farther than merge from every mat mapped: the key of the mat it maps (at its sightings' mean)
+        once seen in confirm decisions, else None. Candidates unseen for expire s are forgotten; a sighting not new
+        (held while the robot lies) confirms nothing."""
+        self.candidates = [c for c in self.candidates if now - c[2] <= self.expire]
+        near = min(self.candidates, key=lambda c: np.linalg.norm(np.mean(c[0], 0) - at), default=None)
+        if near is None or np.linalg.norm(np.mean(near[0], 0) - at) > self.merge:
+            if not new:
+                return None
+            near = [[], None, now]
+            self.candidates.append(near)
+        if new and near[1] != self.decision:
+            near[0].append(at)
+            near[1], near[2] = self.decision, now
+        if len(near[0]) < self.confirm:
+            return None
+        self.candidates.remove(near)
+        key = len(self.tags)
+        self.tags[key] = (key, np.mean(near[0], 0), 0.0)
+        return key
+
+    def saw_mats(self, found, hidden=(), now=None, new=True):
         """The tagless world's (forage2d.MATS) saw: maps the mats found (mat_detector.detect's bearing and distance from
-        the eye), each one farther than MERGE from every mat mapped a new one (its index its key in tags, facing 0, so
-        its plate is the mat itself), else the nearest, which puts the pose right as a known tag does. Returns the
-        nearest lit mat (not hidden) and the nearest dark one the camera of the tagless world would see (in the field,
-        from MAT_NEAR to REACH, from any side), each as (seen, bearing, distance, which, normal: the line of sight, mat
-        to eye, as forage2d.sight_normal), and the keys of the mats found."""
+        the eye), each one farther than merge from every mat mapped a new one once confirmed (candidate; its index its
+        key in tags, facing 0, so its plate is the mat itself), else the nearest, which puts the pose right as a known
+        tag does. now: the time (s; else the decisions made, one a DECIDE); new: the sightings are this decision's own,
+        not held. Returns the nearest lit mat (not hidden) and the nearest dark one the camera of the tagless world
+        would see (in the field, from MAT_NEAR to REACH, from any side), each as (seen, bearing, distance, which,
+        normal: the line of sight, mat to eye, as forage2d.sight_normal), and the keys of the mapped mats found."""
+        self.decision += 1
+        now = self.decision * world2d.DECIDE if now is None else now
         lit = dark = (False, 0.0, 0.0, -1, np.zeros(2))
         keys = []
         for bearing, distance in found:
@@ -147,9 +183,10 @@ class Pose:
             at = self.eye() + v
             key, gap = min(((k, float(np.linalg.norm(p - at))) for k, (_, p, _) in self.tags.items()),
                            key=lambda x: x[1], default=(None, math.inf))
-            if gap > MERGE:
-                key = len(self.tags)
-                self.tags[key] = (key, at, 0.0)
+            if gap > self.merge:
+                key = self.candidate(at, now, new)
+                if key is None:
+                    continue
             else:
                 self.pos += TRUST * (self.tags[key][1] - at)
             keys.append(key)
@@ -255,6 +292,14 @@ def main():
     parser.add_argument("--out", default="live.jsonl")
     parser.add_argument("--world-args", metavar="FLAGS",
                         help="planner2d score's flags the brain ran with (one string), in place of its args.json's")
+    parser.add_argument("--frames", metavar="DIR",
+                        help="save every frame the body sends into DIR (JPEG, DECISION-TIME.jpg, its name in the log)")
+    parser.add_argument("--mat-merge", type=float, default=MERGE,
+                        help="m: a mat found farther from every mat mapped is a new one (default %(default)s)")
+    parser.add_argument("--mat-confirm", type=int, default=CONFIRM,
+                        help="decisions a new mat must be seen in before it is mapped (default %(default)s)")
+    parser.add_argument("--mat-expire", type=float, default=EXPIRE,
+                        help="s: a mat not yet mapped is forgotten when unseen this long (default %(default)s)")
     args = parser.parse_args()
     world = world_of(args.brain, args.world_args)
     mats = forage2d.MATS
@@ -281,7 +326,10 @@ def main():
     walls, framed, warned = None, False, False
 
     body = Body(args.robot, args.port)
-    pose = Pose()
+    pose = Pose(args.mat_merge, args.mat_confirm, args.mat_expire)
+    if args.frames:
+        os.makedirs(args.frames, exist_ok=True)
+    decision = 0
     battery, room = args.battery, args.room
     fast, slow, temperature = 0.0, 0.0, args.room
     hot, cooled = forage2d.hot_and_cooled(heat)
@@ -304,7 +352,8 @@ def main():
             dt = now - last
             last = now
             before = pose.heading
-            sensed = body.tell(command, lie, frame=eyes is not None or mats)
+            sensed = body.tell(command, lie, frame=eyes is not None or mats or bool(args.frames))
+            decision += 1
             heading = sensed["heading"] - heading0
             moving = not (lie or sensed["lying"] or getting_up > 0)
             if moving:
@@ -330,6 +379,11 @@ def main():
             # The mats as the tags, found in the latest frame (the detector's geometry is the standing body's).
             jpeg = np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8) \
                 if "frame" in sensed and sensed["frame_age"] < FRESH else None
+            saved = None
+            if args.frames and "frame" in sensed:
+                saved = f"{decision:05d}-{now - start:07.2f}.jpg"
+                with open(os.path.join(args.frames, saved), "wb") as f:
+                    f.write(base64.b64decode(sensed["frame"]))
             if mats:
                 found = mat_detector.detect(cv2.imdecode(jpeg, cv2.IMREAD_COLOR)) if moving and jpeg is not None \
                     else None
@@ -353,7 +407,7 @@ def main():
                 warned = True
             if mats:
                 (seen, bearing, distance, which, normal), dark_mat, keys = pose.saw_mats(
-                    [(b, d) for b, d, _ in detected], hidden=dark)
+                    [(b, d) for b, d, _ in detected], hidden=dark, now=now - start, new=moving)
                 for key in keys if plates else ():
                     plates.meet(key, now - start)
             else:
@@ -403,7 +457,10 @@ def main():
                           dark=sorted(dark), walls=None if walls is None else np.round(walls, 3).tolist(),
                           frames=sensed.get("frames"), hits=sensed.get("hits"),
                           mats=[[round(b, 4), round(d, 3), round(s, 2)] for b, d, s in detected] if mats else None,
-                          dark_mat=int(dark_mat[3]) if mats else None)
+                          dark_mat=int(dark_mat[3]) if mats else None,
+                          candidates=[[len(c[0]), np.round(np.mean(c[0], 0), 3).tolist()] for c in pose.candidates]
+                          if mats else None,
+                          frame=saved, frame_age=sensed.get("frame_age"))
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \

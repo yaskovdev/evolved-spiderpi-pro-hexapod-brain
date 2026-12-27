@@ -46,6 +46,13 @@ FLOOR_LIKE = 6.0  # a pixel is floor-coloured within this Mahalanobis distance o
 FLOOR_AROUND = 0.5  # the share of each side beside it that must be floor
 WEIGHTS = np.float32([0.25, 1.0, 1.0])  # L, a, b
 CLOSEST = 0.6  # m ahead: nearer, the robot's own legs and claws
+# The green disc (Bambu PLA Matte Apple Green, 25 cm: robot/captures/disc-20261227) is greener than the parquet beside
+# it: the square's mean a* (OpenCV's 8-bit Lab) at least GREEN below that of every floor side the frame sees. The disc
+# reads 15-40 below, 9-12 only at 1 m and 30 degrees in the dark exposure (exposure=100); the parquet's false mats of
+# ranges-20261219 (turn-room) about 0, those of a frame whose auto exposure is settling up to 11. Being a mean over the
+# mat's square, it also asks for a green patch near a mat's size. Over the disc session's frames: 1143 true of 1184
+# kept, every false mat of the films with no mat gone (robot/mat_eval.py).
+GREEN = 10.0
 SCALE = 2  # the frame is halved first
 
 
@@ -111,9 +118,10 @@ def shifted(image, di, dj):
     return out
 
 
-def detect(frame, h=0.39, pitch=16.9, debug=None):
+def detect(frame, h=0.39, pitch=16.9, debug=None, green=GREEN):
     """The mat seen in a BGR frame (640x480): (bearing rad + left, distance m from the camera, score), or None.
-    debug: a dict that gets the top view and the response."""
+    green: how much greener (a*) than the floor beside it a mat must be (GREEN, the green disc), None for any colour
+    (the foil mats of wiki experiment 245). debug: a dict that gets the top view, the response and the greenness."""
     pitch = math.radians(pitch)
     homography, seen, size = geometry(round(h, 4), round(pitch, 6))
     small = cv2.resize(frame, (640 // SCALE, 480 // SCALE), interpolation=cv2.INTER_AREA)
@@ -153,6 +161,12 @@ def detect(frame, h=0.39, pitch=16.9, debug=None):
     response = np.min(np.where(good, contrasts, np.inf), 0)
     framed = covered[0] & covered[1] & (covered[2] | covered[3])
     response = np.where((good == covered).all(0) & framed & valid, response, 0.0)
+    # How much greener the square is than its greenest floor side (a* lower), over the sides the frame sees.
+    greenness = np.min(np.where(good, np.stack([m[..., 1] for m in sides]) - inside[..., 1], np.inf), 0)
+    if debug is not None:
+        debug.update(any_colour=response.copy(), greenness=greenness)
+    if green is not None:
+        response = np.where(greenness >= green, response, 0.0)
     i, j = np.unravel_index(np.argmax(response), response.shape)
     score = float(response[i, j])
     if debug is not None:
@@ -183,12 +197,13 @@ def truth(name):
     return math.atan2(left, x), math.hypot(x, left)
 
 
-def film(path, h=0.39, pitch=16.9):
-    """Per frame of a film: the detection (or None) and the time it took (s)."""
+def film(path, h=0.39, pitch=16.9, green=None):
+    """Per frame of a film: the detection (or None) and the time it took (s); green as detect's (None: the foil
+    mats this CLI was tuned on)."""
     out = []
     for frame in frames_of(path):
         t = time.perf_counter()
-        found = detect(frame, h, pitch)
+        found = detect(frame, h, pitch, green=green)
         out.append((found, time.perf_counter() - t))
     return out
 
@@ -221,9 +236,9 @@ def figure(paths, out):
     tiles = []
     for path in paths:
         frames = list(frames_of(path))
-        hits = [k for k, frame in enumerate(frames) if detect(frame) is not None]
+        hits = [k for k, frame in enumerate(frames) if detect(frame, green=None) is not None]
         frame = frames[hits[len(hits) // 2] if hits else len(frames) // 2].copy()
-        found = detect(frame)
+        found = detect(frame, green=None)
         view = frame if frame.mean() > 40 else cv2.convertScaleAbs(frame, alpha=3)
         if found is not None:
             x, y = found[1] * math.cos(found[0]), found[1] * math.sin(found[0])

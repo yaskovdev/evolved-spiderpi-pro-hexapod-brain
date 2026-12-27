@@ -56,7 +56,7 @@ def test_the_cameras_rays_read_as_the_flat_worlds_and_one_without_floor_only_say
 
 
 def test_a_mat_seen_again_within_merge_puts_the_pose_right_one_farther_is_new_and_a_dark_one_is_told_apart():
-    pose = live_brain.Pose()
+    pose = live_brain.Pose(confirm=1)
     (seen, bearing, distance, which, normal), dark, keys = pose.saw_mats([(0.0, 1.0)])
     assert seen and which == 0 and keys == [0] and not dark[0]
     assert pose.tags[0][1] == pytest.approx([forage2d.CAMERA_X + 1.0, 0.0])
@@ -71,3 +71,24 @@ def test_a_mat_seen_again_within_merge_puts_the_pose_right_one_farther_is_new_an
     assert lit[3] == 1 and dark[0] and dark[3] == 0
     lit, dark, keys = pose.saw_mats([(0.0, 0.45)])  # under the claws, as the tagless world: mapped, not seen
     assert keys == [0] and not lit[0]
+
+
+def test_a_new_mat_is_mapped_once_seen_in_confirm_decisions_and_a_lone_sighting_expires():
+    pose = live_brain.Pose(merge=0.75, confirm=2, expire=5.0)
+    lit, _, keys = pose.saw_mats([(0.0, 1.0)], now=0.0)
+    assert not lit[0] and keys == [] and pose.tags == {} and len(pose.candidates) == 1
+    lit, _, keys = pose.saw_mats([(0.0, 1.0)], now=1.0, new=False)  # held while lying: confirms nothing
+    assert keys == [] and pose.tags == {}
+    lit, _, keys = pose.saw_mats([(0.0, 1.2)], now=2.0)
+    assert lit[0] and keys == [0] and pose.candidates == []
+    assert pose.tags[0][1] == pytest.approx([forage2d.CAMERA_X + 1.1, 0.0])  # the sightings' mean
+    pose.saw_mats([(math.radians(30), 1.5)], now=3.0)
+    _, _, keys = pose.saw_mats([(math.radians(30), 1.5)], now=9.0)  # 6 s later: the first one forgotten
+    assert keys == [] and len(pose.tags) == 1 and len(pose.candidates) == 1
+
+
+def test_mat_merge_radius_is_the_poses():
+    pose = live_brain.Pose(merge=1.0, confirm=1)
+    pose.saw_mats([(0.0, 1.0)])
+    _, _, keys = pose.saw_mats([(0.0, 1.9)])
+    assert keys == [0] and len(pose.tags) == 1
