@@ -1,0 +1,8 @@
+Green disc session, 2026-12-27 01:45-02:10, filmed by camera_probe.py film (gaits/omni5.npz, 4 s treading in place,
+arm 550:91:450), each spot at exposure=100 (10 ms; *-e100.npz) and exposure=auto (*-eauto.npz). The mat: a disc 25 cm
+across printed in Bambu PLA Matte Apple Green (11502), plain (no foil). The robot stayed with its sonar's front on the
+tape's 0; the disc was moved. Treading turns the robot a few degrees left (seen by the user), so bearings read right
+of the truth by 3-7 degrees.
+disc-cD: the centre D m straight ahead. disc-fA-rB / -lB: A m ahead, B m right / left of the robot's middle
+(f1.3-r0.75: 1.5 m at 30 deg, f1.4-r0.5: 1.5 m at 20 deg, f0.87-r0.5: 1 m at 30 deg, f0.94-r0.34 / -l0.34: 1 m at
+20 deg). disc-c1.5-dim: ceiling light off, a floor lamp on. Servo 23 reached 56 C in the dim films, 35 C a minute later.
