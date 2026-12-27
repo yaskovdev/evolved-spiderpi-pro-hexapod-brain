@@ -56,8 +56,10 @@ def arm(board, shoulder, elbow, wrist, seconds=1.0, base=500, claw=None):
 
 def rest_arm(board):
     """The arm to rest with the claw closed. There it lies on the body, and the shoulder (22), told to hold it there,
-    pushes the body and heats to 60 °C; released, it stays where it is and cools."""
-    arm(board, 709, 91, 327, 1.0, claw=613)
+    pushes the body and heats to 60 °C; released, it stays where it is and cools. The base keeps its turn: turned
+    back ahead after a walk into a wall, the claw would hit the wall."""
+    base = board.bus_servo_read_position(21)
+    arm(board, 709, 91, 327, 1.0, base=min(max(base[0], 0), 1000) if base else 500, claw=613)
     import walk_brain
     walk_brain.hold_arm(board)
     board.bus_servo_enable_torque(22, True)
@@ -153,9 +155,10 @@ def sweep(poses, exposure="auto", out="/tmp/sweep"):
 
 
 def film(path, seconds, given_pose, exposure="auto", turn=0.0, ahead=0.0, stop_at=0.4, out="film.npz"):
-    """Walks with the omni brain at PATH for SECONDS with the arm at SHOULDER:ELBOW:WRIST, turning at TURN and going
-    forward at AHEAD (the brain's commands; forward only while the sonar reads more than STOP_AT m), filming in colour
-    (640 x 480, JPEG) with each frame's time; OUT.npz also has the walk's log (sonar, IMU) on the same clock."""
+    """Walks with the omni brain at PATH for SECONDS with the arm at SHOULDER:ELBOW:WRIST[:BASE[:CLAW]] (or turn:BASE,
+    only the base turned), turning at TURN and going forward at AHEAD (the brain's commands; forward only while the
+    sonar reads more than STOP_AT m), filming in colour (640 x 480, JPEG) with each frame's time; OUT.npz also has
+    the walk's log (sonar, IMU) on the same clock."""
     import cv2
     import servo_temps
     import sonar_probe
@@ -178,7 +181,14 @@ def film(path, seconds, given_pose, exposure="auto", turn=0.0, ahead=0.0, stop_a
     log, start = [], None
     try:
         bias = walk_brain.stand_up(board)
-        arm(board, *given_pose.split(":"))
+        joints = given_pose.split(":")
+        if joints[0] == "turn":
+            # Only the base turns; the other joints stay where they are, held by stand_up.
+            board.bus_servo_set_position(1.0, [[21, int(joints[1])]])
+            time.sleep(1.3)
+        else:
+            arm(board, *joints[:3], base=joints[3] if len(joints) > 3 else 500,
+                claw=joints[4] if len(joints) > 4 else None)
         thread = threading.Thread(target=record, daemon=True)
         thread.start()
         time.sleep(SETTLE)

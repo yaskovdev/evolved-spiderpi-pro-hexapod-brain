@@ -128,7 +128,8 @@ def hold_arm(board):
         for _ in range(3):
             value = board.bus_servo_read_position(s)
             if value:
-                board.bus_servo_set_position(0.2, [[s, value[0]]])
+                # Moved by hand, a servo can read past its range (-57), which the command cannot carry.
+                board.bus_servo_set_position(0.2, [[s, min(max(value[0], 0), 1000)]])
                 break
 
 
