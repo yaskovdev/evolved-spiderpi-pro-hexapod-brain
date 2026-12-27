@@ -3,8 +3,13 @@
 as the brain mends it. Prints the errors at a few times and saves the table (time, heading errors, position errors).
 
     python -m spider.pose_error OUT.npy film ARGS... (planner2d's)
+
+SPIDER_POSE_EVERY=S keeps a row every S simulated seconds only (a week-long life's every decision fills memory; with
+score instead of film, whose track of a week holds 70 GB, exp251). With score both worlds run, nominal first: the time
+starts again at the robust one's.
 """
 
+import os
 import sys
 
 import numpy as np
@@ -17,6 +22,7 @@ TIMES = (60, 300, 900, 1800, 3600, 7200, 21600)
 def main():
     out, args = sys.argv[1], sys.argv[2:]
     rows = []
+    every = float(os.environ.get("SPIDER_POSE_EVERY", 0))
     wrapped = pose_fix.PoseFix.__call__ if fast_reflex.POSE_FIX else fast_reflex.FastReflex.__call__
 
     def call(self, o, *rest):
@@ -24,6 +30,8 @@ def main():
         told = result if fast_reflex.POSE_FIX else o
         truth = o["truth"]
         heading = np.degrees(np.angle(np.exp(1j * (np.asarray(told["heading"], float) - truth["heading"]))))
+        if every and rows and rows[-1][0] <= float(o["time"]) < rows[-1][0] + every:
+            return result
         rows.append(np.concatenate([[float(o["time"])], heading, np.linalg.norm(told["pos"] - truth["pos"], axis=1)]))
         return result
 
