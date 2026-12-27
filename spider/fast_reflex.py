@@ -29,6 +29,8 @@ POSE_FIX = int(os.environ.get("SPIDER_POSE_FIX") or 0)
 # SPIDER_STICKY_WALLS: a ray's free floor never takes a cell held as an obstacle below OBSTACLE; only the body standing
 # on it does (exp222: with a drifting told position the rays wear the walls drawn before away and reopen the frontier).
 STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
+# With map_forget the map fades at most this often (s), all its cells at once.
+FORGET_EVERY = 60.0
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 # The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
 CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
@@ -1538,7 +1540,8 @@ class FastReflex:
                  patience=None, early=None, fallback=False, lit_explore=None, border=False, renew=None,
                  reopen=False, lit_price=None, renew_way=None, face_until=None, face_way=None, look_near=False,
                  wait_far=None, walk_gain=None, glance=None, glance_every=0.0, pan=None, look_reach=None, last=None,
-                 last_relight=None, reserve_any=None, know_relight=False, lie_within=None, dark_lying=False):
+                 last_relight=None, reserve_any=None, know_relight=False, lie_within=None, dark_lying=False,
+                 map_forget=None):
         """With hand, params are the baseline's RULES numbers (n x RULES) rather than a network's weights. With rules
         (n x RULES), a pupil: the network learns from the rules (see step); lead says who obeys the rules, and every
         call leaves the rules' commands in taught and the network's inputs in sensed (rules n x 0: another teacher
@@ -1642,7 +1645,10 @@ class FastReflex:
         --dark-last-relight; experiment 203; None: the memory's). know_relight: an oracle, the memory holds each
         plate it knows that is truly dark till its true relight (the world's truth's relight), and of those lit keeps
         its own hold (see step; planner2d's --know-relight; experiment 206). dark_lying: the memory finds a plate
-        dark by its tag unseen there only lying on it (see step; planner2d's --dark-lying; experiment 250). fallback:
+        dark by its tag unseen there only lying on it (see step; planner2d's --dark-lying; experiment 250).
+        map_forget: the time constant (s) with which every cell of the map fades toward unknown, at most every
+        FORGET_EVERY s, so the walls mapped where its told position has drifted since go unless seen again (the
+        week-long lives of experiment 240; planner2d's --map-forget; experiment 251; None: it never forgets). fallback:
         with free, once no frontier can be reached over the floor the map holds free, the frontier is the one reached
         over the cells it does not hold free too (see reach; planner2d's --frontier-fallback; experiment 166).
         lit_explore: with the frontier senses,
@@ -1663,6 +1669,8 @@ class FastReflex:
         175; None: it never does)."""
         if unknown < 1:
             raise ValueError(f"the way's unknown cost must be at least 1 (a free step's), not {unknown}")
+        if map_forget is not None and not map_forget > 0:
+            raise ValueError(f"the map's forgetting time constant must be above 0 s, not {map_forget}")
         if free and not reach:
             raise ValueError("the frontier over the free floor (--frontier-free) is the frontier along the way's "
                              "(--frontier-reach)")
@@ -1804,6 +1812,7 @@ class FastReflex:
         self.model = tuple(np.ascontiguousarray(getattr(model, key).cpu().numpy(), float) for key in
                            ("w1", "b1", "w2", "b2", "w3", "b3", "x_mean", "x_std", "y_mean", "y_std"))
         self.grid, self.looked = np.zeros((n, GRID * GRID)), np.zeros((n, GRID * GRID))
+        self.map_forget, self.forgot = map_forget, -np.inf
         self.counts = np.zeros((n, BLOCKS * BLOCKS))
         self.food, self.known = np.zeros((n, TAG_LIMIT, 3)), np.zeros((n, TAG_LIMIT), bool)
         self.until, self.misses = np.zeros((n, TAG_LIMIT)), np.zeros((n, TAG_LIMIT))
@@ -1903,6 +1912,14 @@ class FastReflex:
                 self.known[rows, k] = True
         self.flags[2] = o.get("vanishes", True)
         self.flags[4] = o.get("walls_near", False)
+        if self.map_forget is not None:
+            now = float(o["time"])
+            if now < self.forgot or not np.isfinite(self.forgot):
+                self.forgot = now
+            elif now - self.forgot >= FORGET_EVERY:
+                self.grid *= math.exp(-(now - self.forgot) / self.map_forget)
+                self.kept[:, :, 0] = 0.0
+                self.forgot = now
         relight = np.zeros((len(self.h), 0))
         if self.flags[51] == 1:
             truth = np.asarray(o["truth"]["relight"], float)

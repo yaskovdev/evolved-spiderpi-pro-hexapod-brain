@@ -1228,6 +1228,30 @@ def test_dark_lying_finds_a_plate_dark_by_its_tag_unseen_only_lying_on_it():
     assert not dark(True, False)
 
 
+def test_map_forget_fades_the_map_toward_unknown():
+    # Experiment 240: over days the told position drifts metres off, and the walls mapped before stay where they were
+    # mapped. With map_forget every cell fades with that time constant, at most every FORGET_EVERY seconds.
+    from argparse import Namespace
+    from spider import fast_reflex, planner2d
+    args = planner2d.settings(FLAT, Namespace(brain=FLAT, device="cpu"))
+    model, params = planner2d.Model(args.model, "cpu"), np.atleast_2d(planner2d.brain_params(args))
+
+    def wall(map_forget, times):
+        agent = planner2d.make_reflex(model, params, 1, args.life, hidden=getattr(args, "hidden", None),
+                                      map_forget=map_forget)
+        agent.grid[0, 0] = 4.0
+        for t in times:
+            agent({"time": float(t), "pos": [[1.0, 0.0]], "heading": [0.0], "temperature": [25.0],
+                   "overheated": [0.0], "reading": [2.0], "battery": [0.9], "seen": [False], "bearing": [0.0],
+                   "distance": [0.0], "which": [-1], "normal": [[-1.0, 0.0]], "alive": [True]})
+        return agent.grid[0, 0]
+
+    assert wall(None, [0.0, 3600.0]) == 4.0
+    assert wall(3600.0, [0.0, fast_reflex.FORGET_EVERY / 2]) == 4.0
+    assert wall(3600.0, [0.0, 3600.0]) == pytest.approx(4.0 / math.e)
+    assert wall(3600.0, [0.0, 1800.0, 3600.0]) == pytest.approx(4.0 / math.e)
+
+
 def test_keep_relight_keeps_the_relight_expected_of_a_plate_found_dark_again():
     # Experiment 121's check: lying on a dark plate, facing its tag, the memory found it dark at every decision and
     # started its wait again, so a robot that left a plate it had waited on held it dark for a whole wait more. With

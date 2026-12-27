@@ -281,6 +281,9 @@ def main():
     p.add_argument("--dark-lying", action="store_true", default=None,
                    help="the memory (the digest teacher's and the pupil's) finds a plate dark by its tag unseen there "
                         "only lying on it (planner2d evolve's; experiment 250)")
+    p.add_argument("--map-forget", type=float, metavar="SECONDS",
+                   help="the map (the digest teacher's and the pupil's) fades toward unknown with this time constant "
+                        "(planner2d evolve's; experiment 251)")
     p.add_argument("--teach-hold-rise", type=int, metavar="DECISIONS",
                    help="the digest teacher holds its call to get up, made as a charge stops, for that many decisions "
                         "more while the robot lies, so a pupil that lay on a little past the stop is told to get up "
