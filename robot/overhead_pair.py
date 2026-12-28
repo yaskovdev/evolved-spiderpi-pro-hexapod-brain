@@ -6,7 +6,10 @@ its place and angle on the body come from the first CALIBRATE seconds, while the
 the tags' midpoint is the body's centre and the line from 2 to 1 its heading (the gyro and the disc's bearing agree with
 them, exp262).
 
-    python robot/overhead_pair.py FILM.mov START OUT.csv [every=2] [disc=0.25] [calibrate=3]
+    python robot/overhead_pair.py FILM.mov START OUT.csv [every=2] [disc=0.25] [calibrate=3] [tag2=X,Y,TURN]
+
+It prints the calibration as tag2=X,Y,TURN (metres and degrees on the body); a film that does not start with the arm
+folded as then (body_server rests it otherwise since exp262, hiding tag 1) takes it from one that did.
 
 START is the film's first frame in Unix seconds (overhead_rec's "start" line). OUT: t (Unix s), found (0 or 1: tag 2
 seen), x, y (m, x right and y up in the picture), heading (degrees, counter-clockwise from the picture's right,
@@ -32,6 +35,7 @@ def main():
     given = dict(a.split("=") for a in sys.argv[4:])
     every, diameter = int(given.get("every", 2)), float(given.get("disc", 0.25))
     calibrate = float(given.get("calibrate", 3))
+    tag2 = [float(v) for v in given["tag2"].split(",")] if "tag2" in given else None
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11), params)
@@ -55,18 +59,22 @@ def main():
                 tags[int(i)] = (c.mean(0), math.atan2(*(c[1] - c[0])[::-1]))  # its centre and its top edge's angle
         seen.append((t, tags))
     # Tag 2's place and angle on the body, from the frames with both in the first seconds (the arm folded).
-    first = [tags for t, tags in seen if t < seen[0][0] + calibrate and len(tags) == 2]
-    if not first:
-        raise SystemExit(f"no frame sees both tags in the first {calibrate} s")
-    offsets, turns = [], []
-    for tags in first:
-        (p1, _), (p2, h2) = tags[1], tags[2]
-        line = math.atan2(*(p1 - p2)[::-1])
-        c, s = math.cos(-h2), math.sin(-h2)
-        d = (p1 + p2) / 2 - p2
-        offsets.append([c * d[0] - s * d[1], s * d[0] + c * d[1]])
-        turns.append(math.remainder(line - h2, math.tau))
-    o, turn = np.median(offsets, 0), float(np.median(turns))
+    if tag2 is None:
+        first = [tags for t, tags in seen if t < seen[0][0] + calibrate and len(tags) == 2]
+        if not first:
+            raise SystemExit(f"no frame sees both tags in the first {calibrate} s: give tag2=X,Y,TURN")
+        offsets, turns = [], []
+        for tags in first:
+            (p1, _), (p2, h2) = tags[1], tags[2]
+            line = math.atan2(*(p1 - p2)[::-1])
+            c, s = math.cos(-h2), math.sin(-h2)
+            d = (p1 + p2) / 2 - p2
+            offsets.append([c * d[0] - s * d[1], s * d[0] + c * d[1]])
+            turns.append(math.remainder(line - h2, math.tau))
+        o, turn = np.median(offsets, 0), float(np.median(turns))
+        print(f"tag2={o[0] * scale:.4f},{o[1] * scale:.4f},{math.degrees(turn):.2f}")
+    else:
+        o, turn = np.array(tag2[:2]) / scale, math.radians(tag2[2])
     rows, last = [], None
     for t, tags in seen:
         if 2 not in tags:

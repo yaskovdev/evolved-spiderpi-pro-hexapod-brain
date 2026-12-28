@@ -1,0 +1,181 @@
+   1.0s pos (+0.00,+0.00) head   +0.0 bat 0.598 T 25.7                  - no mat plate inf  cmd [0.11, 1.0, 0.16] wish -1.00
+   2.0s pos (+0.00,+0.00) head   +0.0 bat 0.596 T 26.2                  - no mat plate inf  cmd [0.0, 0.0, 0.0] wish -1.00
+   3.0s pos (+0.00,+0.00) head   +0.0 bat 0.594 T 26.8                  - no mat plate inf  cmd [0.0, 0.0, 0.0] wish +1.00
+   4.0s pos (+0.00,+0.00) head   +0.5 bat 0.593 T 27.5                  - no mat plate inf  cmd [0.0, 0.0, 0.0] wish +1.00
+   5.0s pos (+0.00,+0.00) head   +0.1 bat 0.591 T 28.1                  - mat 0.87m +21° plate inf  walls 2.0 2.0 1.8 1.6 2.0 2.0 2.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+   6.0s pos (+0.00,+0.00) head  -16.0 bat 0.589 T 28.6  SEEN 0 0.93m +27° mat 0.93m +27° plate 0.99  walls 2.0 2.0 2.0 2.0 1.7 2.0 2.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+   7.0s pos (+0.00,+0.00) head  -27.8 bat 0.587 T 29.2                  - no mat plate 1.02  walls 2.0 2.0 2.0 2.0 2.0 1.7 2.0 cmd [-0.24, 0.99, -0.35] wish -1.00
+   8.0s pos (+0.09,-0.08) head  -33.2 bat 0.584 T 29.7                  - no mat plate 1.02  walls 2.0 2.0 1.7 2.0 2.0 1.9 1.6 cmd [0.57, 0.95, 0.82] wish -1.00
+   9.0s pos (+0.26,-0.12) head  -14.6 bat 0.581 T 30.2                  - no mat plate 0.97  walls 2.0 2.0 2.0 2.0 2.0 1.4 1.7 cmd [1.0, 0.0, 1.0] wish -1.00
+  10.0s pos (+0.33,-0.05) head   +6.8 bat 0.578 T 30.7                  - no mat plate 0.83  walls 2.0 2.0 1.4 1.0 1.2 1.4 1.7 cmd [0.57, 0.95, 0.82] wish -1.00
+  11.0s pos (+0.42,+0.07) head  +27.5 bat 0.575 T 31.3                  - no mat plate 0.73  walls 1.2 1.0 1.1 0.9 1.5 0.5 0.5 cmd [-0.31, 0.99, -0.45] wish -1.00
+  12.0s pos (+0.58,+0.14) head  +23.9 bat 0.572 T 31.7                  - no mat plate 0.61  walls 0.6 0.5 1.2 1.0 0.8 0.5 1.0 cmd [-0.39, 0.98, -0.56] wish -1.00
+  13.0s pos (+0.76,+0.17) head  +18.7 bat 0.569 T 32.2                  - no mat plate 0.45  walls 0.6 0.5 0.7 0.8 0.8 1.7 1.8 cmd [-0.18, 1.0, -0.45] wish -1.00
+  14.0s pos (+0.96,+0.18) head  +15.6 bat 0.566 T 32.7                  - no mat plate 0.26  walls 0.5 0.5 0.6 0.6 0.8 0.9 0.5 cmd [0.01, 0.3, 0.22] wish -1.00
+  15.0s pos (+1.06,+0.21) head  +17.4 bat 0.564 T 33.2                  - no mat plate 0.07  walls 0.5 0.9 0.8 0.8 0.8 0.9 0.5 cmd [-0.08, -0.18, 0.29] wish -1.00
+  16.0s pos (+1.06,+0.23) head  +16.4 bat 0.563 T 33.6                  - no mat plate 0.05  walls 0.5 0.5 0.8 0.8 0.8 0.9 1.0 cmd [-0.07, -0.25, 0.06] wish -1.00
+  17.0s pos (+1.02,+0.24) head  +16.6 bat 0.561 T 34.1                  - no mat plate 0.06  walls 0.5 0.9 0.6 0.6 0.8 0.9 0.5 cmd [-0.04, -0.12, -0.11] wish -1.00
+  18.0s pos (+1.00,+0.23) head  +16.7 bat 0.559 T 34.5                  - no mat plate 0.03 ASLEEP walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  19.0s pos (+1.00,+0.23) head  +16.7 bat 0.559 T 34.3                  - no mat plate 0.01 ASLEEP walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  20.0s pos (+1.00,+0.23) head  +16.7 bat 0.567 T 34.1                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  21.0s pos (+1.00,+0.23) head  +16.7 bat 0.575 T 33.9                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  22.0s pos (+1.00,+0.23) head  +16.7 bat 0.583 T 33.7                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  23.0s pos (+1.00,+0.23) head  +16.7 bat 0.590 T 33.5                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  24.0s pos (+1.00,+0.23) head  +16.7 bat 0.598 T 33.3                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  25.0s pos (+1.00,+0.23) head  +16.7 bat 0.606 T 33.1                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  26.0s pos (+1.00,+0.23) head  +16.7 bat 0.614 T 32.9                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  27.0s pos (+1.00,+0.23) head  +16.7 bat 0.622 T 32.8                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  28.0s pos (+1.00,+0.23) head  +16.7 bat 0.630 T 32.6                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  29.0s pos (+1.00,+0.23) head  +16.7 bat 0.638 T 32.4                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  30.0s pos (+1.00,+0.23) head  +16.7 bat 0.645 T 32.3                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  31.0s pos (+1.00,+0.23) head  +16.7 bat 0.653 T 32.1                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  32.0s pos (+1.00,+0.23) head  +16.7 bat 0.661 T 31.9                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  33.0s pos (+1.00,+0.23) head  +16.7 bat 0.669 T 31.8                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  34.0s pos (+1.00,+0.23) head  +16.7 bat 0.677 T 31.6                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  35.0s pos (+1.00,+0.23) head  +16.7 bat 0.685 T 31.5                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  36.0s pos (+1.00,+0.23) head  +16.7 bat 0.693 T 31.4                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  37.0s pos (+1.00,+0.23) head  +16.7 bat 0.700 T 31.2                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  38.0s pos (+1.00,+0.23) head  +16.7 bat 0.708 T 31.1                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  39.0s pos (+1.00,+0.23) head  +16.7 bat 0.716 T 31.0                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  40.0s pos (+1.00,+0.23) head  +16.7 bat 0.724 T 30.8                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  41.0s pos (+1.00,+0.23) head  +16.7 bat 0.732 T 30.7                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  42.0s pos (+1.00,+0.23) head  +16.7 bat 0.740 T 30.6                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  43.0s pos (+1.00,+0.23) head  +16.7 bat 0.748 T 30.5                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  44.0s pos (+1.00,+0.23) head  +16.7 bat 0.755 T 30.4                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  45.0s pos (+1.00,+0.23) head  +16.7 bat 0.763 T 30.2                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  46.0s pos (+1.00,+0.23) head  +16.7 bat 0.771 T 30.1                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  47.0s pos (+1.00,+0.23) head  +16.7 bat 0.779 T 30.0                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  48.0s pos (+1.00,+0.23) head  +16.7 bat 0.787 T 29.9                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  49.0s pos (+1.00,+0.23) head  +16.7 bat 0.795 T 29.8                  - no mat plate 0.01 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  50.0s pos (+1.00,+0.23) head  +16.7 bat 0.801 T 29.7                  - no mat plate 0.01 DARK 1 ASLEEP CHARGING walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  51.0s pos (+1.00,+0.23) head  +16.7 bat 0.800 T 29.6                  - no mat plate inf DARK 1  walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish -1.00
+  52.0s pos (+1.00,+0.23) head  +16.7 bat 0.799 T 30.2                  - no mat plate inf DARK 1  walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  53.0s pos (+1.00,+0.23) head  +16.7 bat 0.797 T 30.8                  - no mat plate inf DARK 1  walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  54.0s pos (+1.00,+0.23) head  +16.5 bat 0.795 T 31.3                  - no mat plate inf DARK 1  walls 0.6 0.9 0.6 0.6 0.8 0.9 1.0 cmd [0.0, 0.0, 0.0] wish +1.00
+  55.0s pos (+1.00,+0.23) head  +17.4 bat 0.794 T 31.8                  - no mat plate inf DARK 1  walls 0.7 0.9 0.7 0.8 0.8 0.9 1.4 cmd [1.0, 0.0, 0.0] wish -1.00
+  56.0s pos (+1.00,+0.23) head  +44.7 bat 0.792 T 32.3                  - no mat plate inf DARK 1  walls 1.0 0.7 0.8 0.8 1.7 1.7 1.8 cmd [1.0, 0.0, 1.0] wish -1.00
+  57.0s pos (+0.95,+0.25) head  +71.9 bat 0.789 T 32.8                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [1.0, 0.0, 1.0] wish -1.00
+  58.0s pos (+0.87,+0.26) head +100.0 bat 0.786 T 33.3                  - no mat plate inf DARK 1  walls 1.8 1.8 2.0 2.0 1.8 1.3 1.1 cmd [1.0, 0.0, 1.0] wish -1.00
+  59.0s pos (+0.79,+0.22) head +125.5 bat 0.784 T 33.7                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 1.2 1.1 1.0 1.1 cmd [1.0, 0.0, 1.0] wish -1.00
+  60.0s pos (+0.73,+0.16) head +154.2 bat 0.781 T 34.2                  - no mat plate inf DARK 1  walls 1.4 1.3 1.2 1.1 1.3 1.2 1.3 cmd [1.0, 0.0, 1.0] wish -1.00
+  61.0s pos (+0.71,+0.07) head +178.8 bat 0.778 T 34.6                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 0.5 cmd [1.0, 0.0, 1.0] wish -1.00
+  62.0s pos (+0.73,-0.02) head +207.8 bat 0.775 T 35.0                  - no mat plate inf DARK 1  walls 1.8 1.4 1.2 1.1 1.6 2.0 2.0 cmd [0.85, 0.89, 1.0] wish -1.00
+  63.0s pos (+0.70,-0.15) head +227.7 bat 0.772 T 35.4                  - no mat plate inf DARK 1  walls 1.1 1.2 1.8 2.0 2.0 2.0 2.0 cmd [0.14, 1.0, 0.21] wish -1.00
+  64.0s pos (+0.62,-0.32) head +235.9 bat 0.769 T 35.9                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.11, 1.0, -0.16] wish -1.00
+  65.0s pos (+0.52,-0.47) head +232.9 bat 0.766 T 36.2                  - no mat plate inf DARK 1  walls 1.4 2.0 2.0 2.0 2.0 2.0 2.0 cmd [0.08, 1.0, 0.12] wish -1.00
+  66.0s pos (+0.42,-0.63) head +242.2 bat 0.763 T 36.6                  - no mat plate inf DARK 1  walls 1.8 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.12, 1.0, -0.17] wish -1.00
+  67.0s pos (+0.33,-0.79) head +240.9 bat 0.761 T 37.0                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.28, 0.99, -0.4] wish -1.00
+  68.0s pos (+0.21,-0.93) head +238.5 bat 0.758 T 37.4                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [0.9, 0.88, 1.0] wish -1.00
+  69.0s pos (+0.19,-1.11) head +260.1 bat 0.754 T 37.8                  - no mat plate inf DARK 1  walls 1.4 1.2 2.0 2.0 2.0 2.0 2.0 cmd [0.1, 1.0, 0.15] wish -1.00
+  70.0s pos (+0.20,-1.29) head +267.3 bat 0.751 T 38.2                  - no mat plate inf DARK 1  walls 2.0 1.8 1.5 1.6 2.0 2.0 2.0 cmd [-0.24, 0.99, -0.35] wish -1.00
+  71.0s pos (+0.17,-1.48) head +260.2 bat 0.748 T 38.5                  - no mat plate inf DARK 1  walls 2.0 2.0 1.5 1.6 2.0 2.0 2.0 cmd [-0.18, 1.0, -0.26] wish -1.00
+  72.0s pos (+0.12,-1.66) head +263.1 bat 0.745 T 38.8                  - no mat plate inf DARK 1  walls 0.6 0.5 0.6 0.7 0.9 2.0 2.0 cmd [0.79, 0.91, 1.0] wish -1.00
+  73.0s pos (+0.18,-1.83) head +282.2 bat 0.742 T 39.2                  - no mat plate inf DARK 1  walls 0.5 0.5 0.6 0.8 2.0 1.5 1.6 cmd [0.55, 0.95, 0.8] wish -1.00
+  74.0s pos (+0.31,-1.97) head +301.9 bat 0.738 T 39.5                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 1.9 1.9 1.0 1.1 cmd [1.0, 0.0, 1.0] wish -1.00
+  75.0s pos (+0.41,-1.96) head +326.1 bat 0.736 T 39.8                  - no mat plate inf DARK 1  walls 2.0 1.4 0.6 0.7 0.8 1.2 1.5 cmd [1.0, 0.0, 1.0] wish -1.00
+  76.0s pos (+0.45,-1.88) head +354.2 bat 0.733 T 40.2                  - no mat plate inf DARK 1  walls 1.0 1.0 1.5 2.0 1.8 2.0 2.0 cmd [1.0, 0.0, 1.0] wish -1.00
+  77.0s pos (+0.43,-1.79) head +380.6 bat 0.730 T 40.5                  - no mat plate inf DARK 1  walls 2.0 1.8 2.0 2.0 2.0 2.0 2.0 cmd [-0.1, 1.0, -0.14] wish -1.00
+  78.0s pos (+0.54,-1.72) head +383.8 bat 0.727 T 40.8                  - no mat plate inf DARK 1  walls 1.6 2.0 2.0 2.0 2.0 2.0 2.0 cmd [0.07, 1.0, 0.11] wish -1.00
+  79.0s pos (+0.70,-1.64) head +385.2 bat 0.725 T 41.1                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.45, 0.97, -0.65] wish -1.00
+  80.0s pos (+0.87,-1.60) head +379.1 bat 0.721 T 41.4                  - no mat plate inf DARK 1  walls 1.6 1.7 1.8 2.0 2.0 1.9 1.9 cmd [-0.25, 0.99, -0.36] wish -1.00
+  81.0s pos (+1.07,-1.59) head +372.7 bat 0.718 T 41.7                  - no mat plate inf DARK 1  walls 1.3 1.6 2.0 1.9 2.0 2.0 2.0 cmd [0.19, 0.99, 0.39] wish -1.00
+  82.0s pos (+1.24,-1.52) head +383.2 bat 0.716 T 42.0                  - no mat plate inf DARK 1  walls 0.8 0.8 0.8 1.3 1.9 1.1 1.8 cmd [0.25, 0.99, 0.37] wish -1.00
+  83.0s pos (+1.39,-1.41) head +391.0 bat 0.713 T 42.3                  - no mat plate inf DARK 1  walls 2.0 1.1 1.2 1.8 1.6 1.5 1.5 cmd [-0.05, 1.0, -0.07] wish -1.00
+  84.0s pos (+1.54,-1.30) head +394.4 bat 0.710 T 42.5                  - no mat plate inf DARK 1  walls 0.9 0.8 1.0 1.4 1.3 1.3 1.3 cmd [1.0, 0.0, 0.0] wish -1.00
+  85.0s pos (+1.59,-1.26) head +417.9 bat 0.708 T 42.8                  - no mat plate inf DARK 1  walls 1.5 1.4 1.3 1.1 1.0 1.2 1.4 cmd [1.0, 0.0, 1.0] wish -1.00
+  86.0s pos (+1.54,-1.24) head +446.8 bat 0.705 T 43.1                  - no mat plate inf DARK 1  walls 1.3 1.2 1.2 1.4 2.0 2.0 2.0 cmd [0.46, 0.97, 0.66] wish -1.00
+  87.0s pos (+1.47,-1.12) head +460.1 bat 0.702 T 43.3                  - no mat plate inf DARK 1  walls 1.2 1.2 1.3 2.0 2.0 2.0 2.0 cmd [0.0, 1.0, 0.0] wish -1.00
+  88.0s pos (+1.41,-0.95) head +464.2 bat 0.699 T 43.6                  - no mat plate inf DARK 1  walls 1.0 1.0 1.1 2.0 2.0 2.0 2.0 cmd [-0.22, 0.99, -0.32] wish -1.00
+  89.0s pos (+1.39,-0.77) head +458.6 bat 0.696 T 43.8                  - no mat plate inf DARK 1  walls 0.9 0.9 1.0 2.0 2.0 2.0 2.0 cmd [0.08, 1.0, 0.11] wish -1.00
+  90.0s pos (+1.35,-0.59) head +467.9 bat 0.693 T 44.1                  - mat 1.34m +7° plate inf DARK 1  walls 0.8 0.8 2.0 2.0 2.0 2.0 2.0 cmd [-0.11, 1.0, -0.16] wish -1.00
+  91.0s pos (+1.29,-0.40) head +465.4 bat 0.691 T 44.3                  - mat 1.16m +5° plate inf DARK 1  walls 1.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.16, 1.0, -0.24] wish -1.00
+  92.0s pos (+1.26,-0.22) head +469.2 bat 0.688 T 44.5                  - mat 0.90m +10° plate inf DARK 1  walls 1.9 2.0 2.0 2.0 2.0 1.9 2.0 cmd [0.03, 1.0, 0.3] wish -1.00
+  93.0s pos (+1.18,-0.05) head +471.0 bat 0.685 T 44.8                  - mat 0.73m +12° plate inf DARK 1  walls 2.0 2.0 2.0 1.3 1.4 1.6 2.0 cmd [0.1, 1.0, 0.49] wish -1.00
+  94.0s pos (+1.07,+0.10) head +480.0 bat 0.682 T 45.0                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 1.7 1.8 cmd [-0.98, 0.86, -1.0] wish -1.00
+  95.0s pos (+1.06,+0.28) head +457.0 bat 0.678 T 45.2                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.5 1.0 cmd [-0.44, 0.97, -0.29] wish -1.00
+  96.0s pos (+1.09,+0.46) head +449.1 bat 0.675 T 45.4                  - no mat plate inf DARK 1  walls 0.5 0.9 0.8 1.1 1.1 1.1 1.9 cmd [1.0, 0.83, 1.0] wish -1.00
+  97.0s pos (+1.02,+0.61) head +470.8 bat 0.672 T 45.7                  - no mat plate inf DARK 1  walls 1.5 1.5 1.6 1.9 2.0 2.0 2.0 cmd [0.57, 0.95, 0.82] wish -1.00
+  98.0s pos (+0.87,+0.72) head +489.5 bat 0.668 T 45.9                  - no mat plate inf DARK 1  walls 1.5 1.6 0.8 0.8 1.0 1.0 1.1 cmd [-1.0, 0.0, 0.0] wish -1.00
+  99.0s pos (+0.81,+0.75) head +468.6 bat 0.666 T 46.1                  - no mat plate inf DARK 1  walls 1.5 1.5 1.7 1.5 1.0 1.0 1.0 cmd [-1.0, 0.0, -1.0] wish -1.00
+ 100.0s pos (+0.87,+0.76) head +444.4 bat 0.664 T 46.3                  - no mat plate inf DARK 1  walls 1.3 1.2 1.2 1.3 1.5 1.3 1.4 cmd [1.0, 0.0, 0.0] wish -1.00
+ 101.0s pos (+0.89,+0.77) head +462.0 bat 0.662 T 46.5                  - no mat plate inf DARK 1  walls 1.2 1.2 1.3 1.4 1.5 1.4 1.4 cmd [1.0, 0.0, 0.0] wish -1.00
+ 102.0s pos (+0.90,+0.77) head +491.2 bat 0.660 T 46.7                  - no mat plate inf DARK 1  walls 1.4 1.5 1.4 1.0 1.0 0.9 1.0 cmd [1.0, 0.0, 0.0] wish -1.00
+ 103.0s pos (+0.90,+0.77) head +519.0 bat 0.658 T 46.8                  - no mat plate inf DARK 1  walls 1.1 1.0 0.8 0.9 1.2 1.2 1.5 cmd [1.0, 0.0, 0.0] wish -1.00
+ 104.0s pos (+0.90,+0.77) head +547.3 bat 0.656 T 47.0                  - no mat plate inf DARK 1  walls 1.5 1.6 2.0 2.0 2.0 2.0 2.0 cmd [1.0, 0.0, 1.0] wish -1.00
+ 105.0s pos (+0.92,+0.72) head +574.5 bat 0.653 T 47.2                  - no mat plate inf DARK 1  walls 1.9 2.0 2.0 1.9 2.0 2.0 2.0 cmd [0.41, 0.98, 0.59] wish -1.00
+ 106.0s pos (+0.87,+0.59) head +590.2 bat 0.650 T 47.4                  - no mat plate inf DARK 1  walls 2.0 1.5 1.4 2.0 2.0 2.0 2.0 cmd [0.02, 1.0, 0.02] wish -1.00
+ 107.0s pos (+0.78,+0.44) head +591.3 bat 0.647 T 47.6                  - no mat plate inf DARK 1  walls 1.2 1.1 1.5 2.0 2.0 2.0 2.0 cmd [-0.13, 1.0, -0.19] wish -1.00
+ 108.0s pos (+0.66,+0.29) head +592.6 bat 0.644 T 47.8                  - no mat plate inf DARK 1  walls 1.0 1.1 2.0 2.0 2.0 2.0 2.0 cmd [-0.15, 1.0, -0.21] wish -1.00
+ 109.0s pos (+0.52,+0.16) head +589.6 bat 0.641 T 47.9                  - no mat plate inf DARK 1  walls 0.5 0.7 1.3 2.0 2.0 2.0 2.0 cmd [-0.12, 1.0, -0.17] wish -1.00
+ 110.0s pos (+0.39,+0.02) head +590.7 bat 0.639 T 48.1                  - no mat plate inf DARK 1  walls 0.5 0.5 1.0 2.0 2.0 2.0 2.0 cmd [-0.05, 1.0, -0.07] wish -1.00
+ 111.0s pos (+0.26,-0.12) head +589.4 bat 0.636 T 48.3                  - no mat plate inf DARK 1  walls 0.5 0.5 0.8 1.8 2.0 2.0 2.0 cmd [0.09, 1.0, 0.13] wish -1.00
+ 112.0s pos (+0.16,-0.27) head +597.9 bat 0.633 T 48.4                  - no mat plate inf DARK 1  STALL walls 0.8 0.8 1.4 2.0 2.0 2.0 2.0 cmd [1.0, 0.83, 1.0] wish -1.00
+ 113.0s pos (+0.16,-0.45) head +620.6 bat 0.629 T 48.6                  - no mat plate inf DARK 1  walls 1.4 2.0 1.9 1.9 2.0 2.0 2.0 cmd [0.54, 0.96, 1.0] wish -1.00
+ 114.0s pos (+0.24,-0.61) head +638.2 bat 0.626 T 48.7                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.0, 1.0, -0.01] wish -1.00
+ 115.0s pos (+0.30,-0.79) head +640.2 bat 0.623 T 48.9                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [-0.2, 0.99, -0.3] wish -1.00
+ 116.0s pos (+0.32,-0.98) head +639.1 bat 0.620 T 49.0                  - no mat plate inf DARK 1  walls 2.0 2.0 1.9 2.0 2.0 2.0 2.0 cmd [-0.09, 1.0, -0.13] wish -1.00
+ 117.0s pos (+0.33,-1.17) head +638.2 bat 0.617 T 49.2                  - no mat plate inf DARK 1  walls 2.0 1.5 2.0 2.0 2.0 2.0 1.8 cmd [-0.11, 1.0, -0.16] wish -1.00
+ 118.0s pos (+0.35,-1.35) head +640.1 bat 0.614 T 49.3                  - no mat plate inf DARK 1  walls 2.0 1.3 1.3 2.0 2.0 2.0 1.2 cmd [0.0, 1.0, 0.0] wish -1.00
+ 119.0s pos (+0.38,-1.54) head +638.7 bat 0.612 T 49.5                  - no mat plate inf DARK 1  walls 1.0 1.1 1.0 2.0 2.0 1.9 1.4 cmd [0.06, 1.0, 0.09] wish -1.00
+ 120.0s pos (+0.42,-1.72) head +647.5 bat 0.609 T 49.6                  - no mat plate inf DARK 1  STALL walls 0.5 0.5 0.6 2.0 2.0 1.5 1.6 cmd [-0.04, 1.0, -0.05] wish -1.00
+ 121.0s pos (+0.49,-1.91) head +647.6 bat 0.606 T 49.7                  - no mat plate inf DARK 1  walls 0.5 0.5 0.9 0.8 0.8 0.9 1.0 cmd [1.0, 0.0, -0.0] wish -1.00
+ 122.0s pos (+0.51,-1.97) head +670.7 bat 0.604 T 49.9                  - no mat plate inf DARK 1  walls 0.5 0.5 0.8 0.8 0.8 0.7 0.7 cmd [1.0, 0.0, 0.0] wish -1.00
+ 123.0s pos (+0.52,-1.97) head +698.1 bat 0.602 T 50.0                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.7 0.7 0.9 1.0 cmd [1.0, 0.0, 0.0] wish -1.00
+ 124.0s pos (+0.52,-1.97) head +727.3 bat 0.600 T 50.1                  - no mat plate inf DARK 1  walls 1.1 1.1 1.8 2.0 2.0 2.0 2.0 cmd [0.76, 0.91, 1.0] wish -1.00
+ 125.0s pos (+0.60,-1.88) head +746.1 bat 0.597 T 50.3                  - no mat plate inf DARK 1  walls 2.0 1.6 2.0 2.0 2.0 2.0 2.0 cmd [-0.05, 1.0, -0.07] wish -1.00
+ 126.0s pos (+0.75,-1.78) head +748.1 bat 0.594 T 50.4                  - no mat plate inf DARK 1  walls 1.5 2.0 2.0 2.0 2.0 2.0 2.0 cmd [1.0, 0.0, 0.0] wish -1.00
+ 127.0s pos (+0.80,-1.74) head +769.0 bat 0.592 T 50.5                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [1.0, 0.0, 0.0] wish -1.00
+ 128.0s pos (+0.81,-1.74) head +796.7 bat 0.590 T 50.6                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 2.0 cmd [1.0, 0.0, 1.0] wish -1.00
+ 129.0s pos (+0.75,-1.74) head +823.2 bat 0.587 T 50.8                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 1.7 1.5 cmd [0.4, 0.98, 0.58] wish -1.00
+ 130.0s pos (+0.65,-1.65) head +837.4 bat 0.584 T 50.9                  - no mat plate inf DARK 1  walls 2.0 2.0 1.6 1.1 1.3 1.3 1.3 cmd [-0.15, 1.0, -0.22] wish -1.00
+ 131.0s pos (+0.56,-1.49) head +834.9 bat 0.581 T 51.0                  - no mat plate inf DARK 1  walls 2.0 2.0 1.2 1.2 1.1 1.1 1.1 cmd [-0.26, 0.99, -0.39] wish -1.00
+ 132.0s pos (+0.51,-1.29) head +830.1 bat 0.578 T 51.1                  - no mat plate inf DARK 1  walls 1.6 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-0.12, 1.0, -0.18] wish -1.00
+ 133.0s pos (+0.47,-1.13) head +827.7 bat 0.576 T 51.2                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.8 0.9 cmd [-0.01, 1.0, -0.02] wish -1.00
+ 134.0s pos (+0.41,-0.95) head +835.5 bat 0.573 T 51.3                  - no mat plate inf DARK 1  walls 2.0 2.0 1.7 1.3 1.1 0.7 0.8 cmd [-0.12, 1.0, -0.18] wish -1.00
+ 135.0s pos (+0.34,-0.78) head +832.7 bat 0.571 T 51.4                  - no mat plate inf DARK 1  walls 2.0 2.0 1.9 1.6 1.8 0.6 0.6 cmd [-0.13, 1.0, -0.19] wish -1.00
+ 136.0s pos (+0.28,-0.60) head +833.8 bat 0.568 T 51.6                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 1.9 1.8 2.0 1.8 cmd [-0.1, 1.0, -0.15] wish -1.00
+ 137.0s pos (+0.22,-0.42) head +832.2 bat 0.565 T 51.7                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.6 0.5 0.5 cmd [-0.04, 1.0, -0.06] wish -1.00
+ 138.0s pos (+0.15,-0.24) head +835.0 bat 0.562 T 51.8                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.5 0.5 cmd [0.43, 0.97, 0.63] wish -1.00
+ 139.0s pos (+0.03,-0.10) head +845.7 bat 0.559 T 51.9                  - no mat plate inf DARK 1  walls 0.6 0.5 0.6 0.6 0.8 0.5 0.5 cmd [-0.08, 1.0, -0.27] wish -1.00
+ 140.0s pos (-0.08,+0.04) head +849.1 bat 0.556 T 52.0                  - no mat plate inf DARK 1  walls 0.5 0.5 0.6 0.6 0.6 0.5 0.5 cmd [-0.13, 1.0, -0.33] wish -1.00
+ 141.0s pos (-0.19,+0.21) head +851.5 bat 0.553 T 52.1                  - no mat plate inf DARK 1  walls 0.5 0.5 0.6 0.6 0.8 0.5 0.5 cmd [1.0, 0.0, 0.05] wish -1.00
+ 142.0s pos (-0.23,+0.26) head +867.7 bat 0.551 T 52.2                  - no mat plate inf DARK 1  walls 0.6 0.5 0.6 0.6 0.7 0.5 0.5 cmd [0.55, 0.95, 0.7] wish -1.00
+ 143.0s pos (-0.36,+0.29) head +867.5 bat 0.548 T 52.3                  - no mat plate inf DARK 1  walls 0.5 0.5 0.6 0.8 0.6 0.5 0.5 cmd [0.41, 0.97, 0.2] wish -1.00
+ 144.0s pos (-0.52,+0.35) head +871.7 bat 0.545 T 52.4                  - no mat plate inf DARK 1  STALL walls 0.5 0.5 0.8 0.8 0.6 0.5 0.5 cmd [1.0, 0.0, 0.05] wish -1.00
+ 145.0s pos (-0.59,+0.37) head +881.8 bat 0.543 T 52.5                  - no mat plate inf DARK 1  walls 0.5 0.5 0.8 0.6 0.6 0.7 0.7 cmd [1.0, 0.0, 1.0] wish -1.00
+ 146.0s pos (-0.60,+0.31) head +892.7 bat 0.541 T 52.6                  - no mat plate inf DARK 1  walls 1.0 0.9 0.9 0.6 1.0 0.9 0.8 cmd [1.0, 0.0, 0.8] wish -1.00
+ 147.0s pos (-0.61,+0.24) head +900.2 bat 0.538 T 52.7                  - no mat plate inf DARK 1  walls 1.0 0.9 0.7 0.8 0.9 0.7 0.5 cmd [0.55, 0.95, 0.54] wish -1.00
+ 148.0s pos (-0.72,+0.18) head +899.9 bat 0.535 T 52.7                  - no mat plate inf DARK 1  walls 0.5 0.9 0.8 0.9 1.0 1.0 0.8 cmd [0.71, 0.92, 1.0] wish -1.00
+ 149.0s pos (-0.89,+0.11) head +897.8 bat 0.531 T 52.8                  - no mat plate inf DARK 1  STALL walls 1.0 0.9 0.8 0.9 0.9 0.8 0.6 cmd [1.0, 0.0, 1.0] wish -1.00
+ 150.0s pos (-0.96,+0.03) head +902.2 bat 0.529 T 52.9                  - no mat plate inf DARK 1  walls 1.0 0.9 0.9 1.0 1.0 1.0 0.7 cmd [1.0, 0.0, 1.0] wish -1.00
+ 151.0s pos (-0.95,-0.06) head +910.0 bat 0.526 T 53.0                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 1.0 0.8 0.9 1.0 cmd [1.0, 0.0, 1.0] wish -1.00
+ 152.0s pos (-0.94,-0.15) head +913.9 bat 0.523 T 53.1                  - no mat plate inf DARK 1  walls 1.0 0.9 1.0 1.0 0.8 0.9 1.0 cmd [1.0, 0.0, 1.0] wish -1.00
+ 153.0s pos (-0.91,-0.23) head +919.3 bat 0.520 T 53.2                  - no mat plate inf DARK 1  walls 1.2 1.1 1.2 1.0 0.8 0.9 1.0 cmd [1.0, 0.0, 1.0] wish -1.00
+ 154.0s pos (-0.88,-0.31) head +920.8 bat 0.517 T 53.3                  - no mat plate inf DARK 1  walls 2.0 1.4 1.2 1.2 0.9 0.9 1.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+ 155.0s pos (-0.87,-0.34) head +898.6 bat 0.515 T 53.4                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.9 0.9 1.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+ 156.0s pos (-0.87,-0.35) head +887.6 bat 0.513 T 53.4                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+ 157.0s pos (-0.87,-0.35) head +877.0 bat 0.511 T 53.5                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, 0.0] wish -1.00
+ 158.0s pos (-0.87,-0.35) head +856.5 bat 0.509 T 53.6                  - no mat plate inf DARK 1  walls 1.8 1.6 1.2 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, 0.25] wish -1.00
+ 159.0s pos (-0.89,-0.36) head +838.3 bat 0.507 T 53.7                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, -0.8] wish -1.00
+ 160.0s pos (-0.85,-0.34) head +827.0 bat 0.505 T 53.8                  - no mat plate inf DARK 1  walls 1.4 0.9 0.8 0.8 0.8 1.1 1.0 cmd [-0.45, 0.97, -0.4] wish -1.00
+ 161.0s pos (-0.85,-0.21) head +836.8 bat 0.502 T 53.9                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-0.49, 0.96, -0.26] wish -1.00
+ 162.0s pos (-0.92,-0.06) head +848.4 bat 0.499 T 53.9                  - no mat plate inf DARK 1  walls 1.0 1.1 1.1 1.0 0.8 0.9 1.0 cmd [-1.0, 0.0, -0.85] wish -1.00
+ 163.0s pos (-0.91,+0.03) head +837.3 bat 0.497 T 54.0                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, 0.15] wish -1.00
+ 164.0s pos (-0.90,+0.04) head +822.2 bat 0.495 T 54.1                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, 0.45] wish -1.00
+ 165.0s pos (-0.93,+0.04) head +814.3 bat 0.493 T 54.1                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, -0.85] wish -1.00
+ 166.0s pos (-0.89,+0.04) head +803.8 bat 0.490 T 54.2                  - no mat plate inf DARK 1  walls 1.0 0.9 0.8 0.8 0.8 0.9 1.0 cmd [-1.0, 0.0, -1.0] wish -1.00
+ 167.0s pos (-0.81,+0.01) head +779.4 bat 0.487 T 54.3                  - no mat plate inf DARK 1  walls 2.0 2.0 2.0 2.0 2.0 2.0 1.9 cmd [0.39, 0.98, 1.0] wish -1.00
+ 168.0s pos (-0.78,+0.12) head +784.4 bat 0.484 T 54.4                  - mat 0.96m -18° plate inf DARK 1  walls 1.8 1.9 2.0 2.0 2.0 1.9 1.3 cmd [-0.28, 0.99, 0.04] wish -1.00
+ 169.0s pos (-0.72,+0.29) head +776.1 bat 0.481 T 54.4  SEEN 1 0.80m -28° mat 0.80m -28° plate 0.92 DARK 1  walls 1.2 0.6 1.2 2.0 2.0 1.8 1.0 cmd [-0.78, 0.91, -1.0] wish -1.00
+ 170.0s pos (-0.57,+0.39) head +762.0 bat 0.477 T 54.5                  - no mat plate 0.89 DARK 1  walls 1.0 0.9 0.8 0.8 0.8 1.0 1.4 cmd [-0.86, 0.89, -1.0] wish -1.00
+ 171.0s pos (-0.37,+0.40) head +738.2 bat 0.474 T 54.6                  - no mat plate 0.70 DARK 1  walls 2.0 1.0 1.0 1.2 1.2 2.0 2.0 cmd [0.67, 0.93, 0.97] wish -1.00
+ 172.0s pos (-0.23,+0.49) head +752.1 bat 0.470 T 54.6                  - no mat plate 0.52 DARK 1  walls 1.0 0.7 0.8 1.0 1.0 1.9 2.0 cmd [0.05, 0.81, 1.0] wish -1.00
+ 173.0s pos (-0.14,+0.65) head +753.9 bat 0.467 T 54.7                  - no mat plate 0.35 DARK 1  walls 0.7 0.7 0.8 0.8 1.5 1.6 1.7 cmd [-0.09, 0.64, 0.46] wish -1.00
+ 174.0s pos (-0.06,+0.77) head +754.3 bat 0.465 T 54.8                  - no mat plate 0.16 DARK 1  walls 0.6 0.9 0.8 0.7 0.9 1.0 1.3 cmd [-0.08, 0.01, -0.3] wish -1.00
+ 175.0s pos (-0.03,+0.79) head +752.7 bat 0.463 T 54.8                  - no mat plate 0.03 DARK 1  walls 0.7 0.9 0.8 0.7 1.5 1.5 1.6 cmd [-0.06, -0.25, -0.38] wish -1.00
+ 176.0s pos (-0.03,+0.76) head +752.4 bat 0.461 T 54.9                  - no mat plate 0.07 DARK 1  walls 1.0 0.7 0.8 0.8 1.7 1.7 1.7 cmd [-0.02, -0.18, -0.06] wish -1.00
+ 177.0s pos (-0.05,+0.73) head +753.4 bat 0.460 T 55.0                  - no mat plate 0.04 DARK 1 ASLEEP walls 1.0 0.9 0.8 0.8 1.7 1.7 1.8 cmd [0.0, 0.0, 0.0] wish +1.00
+ 178.0s pos (-0.05,+0.73) head +753.4 bat 0.460 T 54.4                  - no mat plate 0.02 DARK 1 ASLEEP walls 1.0 0.9 0.8 0.8 1.7 1.7 1.8 cmd [0.0, 0.0, 0.0] wish +1.00
+ 179.0s pos (-0.05,+0.73) head +753.4 bat 0.467 T 53.8                  - no mat plate 0.02 DARK 1 ASLEEP CHARGING walls 1.0 0.9 0.8 0.8 1.7 1.7 1.8 cmd [0.0, 0.0, 0.0] wish +1.00
+ 180.0s pos (-0.05,+0.73) head +753.4 bat 0.475 T 53.3                  - no mat plate 0.02 DARK 1 ASLEEP CHARGING walls 1.0 0.9 0.8 0.8 1.7 1.7 1.8 cmd [0.0, 0.0, 0.0] wish +1.00
+awake 2.08 min of 3.00, battery 0.475

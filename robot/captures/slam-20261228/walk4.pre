@@ -1,0 +1,3 @@
+servo temperatures: 29-34 °C, mean 31.3; hottest 23: 34, 3: 33, 22: 33, 9: 32
+battery: 11.99 V
+detector cv2.aruco, listening on 5005
