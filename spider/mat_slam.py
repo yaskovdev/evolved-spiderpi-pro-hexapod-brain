@@ -22,9 +22,10 @@ its position's spread grows by LOST m and its heading's by LOST_TURN, and the si
 does not fit is the mark taken for moved (an owner moved the mat) and started again from the sighting.
 
 SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
-fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py (MemoryMap.prepare, after the heading's fix). Q_WALK and
-Q_TURN were tuned on exp254's world (f4, the gyro's bias 0.02°/s, sightings off by 4° and 8 %): 99 % of the true
-positions inside the filter's 95 % ellipse after 15 min, the error 0.10 m against a claimed 0.13 m (exp260)."""
+fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py
+(MemoryMap.prepare, after the heading's fix). Q_WALK and Q_TURN were tuned on exp254's world (f4, the gyro's bias
+0.02°/s, sightings off by 4° and 8 %): 99 % of the true positions inside the filter's 95 % ellipse after 15 min, the
+error 0.10 m against a claimed 0.13 m (exp260)."""
 
 import math
 import os
