@@ -14,12 +14,13 @@ white noise, the real robot's 5 % (exp216) left 27 % of the positions outside th
 tells it, as the camera reads true distances (exp261). A step walked adds Q_WALK m² a metre to the position's
 variance; a plate seen is a vector from the position to the mark (the camera's eye ahead of the body, its bearing and
 distance, off by BEARING and DISTANCE as the real detector reads the green disc), turned by the heading's error.
-Lying down on a plate and starting to charge says the mark is under the body (within LIE m). A sighting farther than
-GATE (the chi-square of two degrees of freedom: the share 0.999) from what the filter expects is not used, and the
-brain is not told it (which -1): a mark the filter holds sure can no longer be dragged by one bad sighting. After
-REJECTS such in a row of one plate the filter first takes itself for lost (a slide or a stall the odometry missed):
-its position's spread grows by LOST m and its heading's by LOST_TURN, and the sighting is tried again. Only if it still
-does not fit is the mark taken for moved (an owner moved the mat) and started again from the sighting.
+Lying down on a plate and starting to charge says the mark is under the body (within LIE m); where the charge is
+counted from the believed place (the real robot without a contact), only docked, the body's sense of the contact, does.
+A sighting farther than GATE (the chi-square of two degrees of freedom: the share 0.999) from what the filter expects is
+not used, and the brain is not told it (which -1): a mark the filter holds sure can no longer be dragged by one bad
+sighting. After REJECTS such in a row of one plate the filter first takes itself for lost (a slide or a stall the
+odometry missed): its position's spread grows by LOST m and its heading's by LOST_TURN, and the sighting is tried again.
+Only if it still does not fit is the mark taken for moved (an owner moved the mat) and started again from the sighting.
 
 SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
 fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py
@@ -261,8 +262,12 @@ class MatSlam:
             self.mended[rows[used]] += 1
             self.refused[rows[~used]] += 1
             out[key] = np.where(np.isin(np.arange(n), rows[~used]), -1, which)
-        if "charging" in o:
-            charging = np.asarray(o["charging"]) > 0
+        # Lying on a plate as the body senses it (docked: a contact), or as the flat world charges it; not the real
+        # robot's charge counted from where the filter believes it lies (live_brain's), which would confirm the
+        # filter by itself.
+        evidence = "docked" if "docked" in o else "charging"
+        if evidence in o:
+            charging = np.asarray(o[evidence]) > 0
             for r in np.flatnonzero(charging & ~self.charging & self.known.any(axis=1)):
                 marks = self.mean[r, BASE:].reshape(-1, 2)
                 d = np.where(self.known[r], np.linalg.norm(marks - self.mean[r, :2], axis=1), np.inf)

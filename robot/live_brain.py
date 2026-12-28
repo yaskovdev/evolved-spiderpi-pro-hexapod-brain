@@ -59,15 +59,27 @@ import mat_detector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from spider import forage2d, planner2d, world2d  # noqa: E402
+from spider import forage2d, mat_slam, planner2d, world2d  # noqa: E402
 
 # How much of the pose a sighting of a known tag puts right: the camera's distance is good to a few cm, the gait's
 # model drifts a few cm a metre.
 TRUST = 0.5
 # The gait's real speeds (m/s per unit of command) on the parquet, filmed (robot/captures/live-20261212): fitted to the
 # brain's own mixed commands of the first run (run1.jsonl; full commands alone, plan.jsonl, give forward 0.173 and
-# back 0.19), well below the flat world's (world2d: 0.235, 0.19, 0.088).
-FORWARD, BACK, SIDE = 0.150, 0.128, 0.070
+# back 0.19), well below the flat world's (world2d: 0.235, 0.19, 0.088); 1.25 times those on 2026-12-28 (exp262, the
+# overhead camera's truth over 41 s of the brain's walking, 1.09 and 1.37 in two walks, the battery at 12.1 V).
+FORWARD, BACK, SIDE = 0.188, 0.160, 0.088
+# The camera's height (m) and pitch (degrees) with the arm at session.CAMERA_POSE, for the wall ranges (Eyes) and the
+# mats (mat_detector): 16.9° on 2026-12-13; on 2026-12-28 the mats' distances read 13-23 % long against the overhead
+# camera, and 19.0-19.5° fitted them (exp262), the arm held 5 units (1.2°) lower at both the shoulder and the elbow.
+CAMERA_HEIGHT, CAMERA_PITCH = 0.39, 19.0
+# The mat filter's (spider/mat_slam.py) errors on this robot, measured against the overhead camera (exp262): a mat's
+# bearing off 1-8°, its distance 3-13 % (with CAMERA_PITCH), the gait's speed 1.09-1.37 times FORWARD's of 2026-12-12
+# from walk to walk and day to day, a second's step off the model by 0.0055-0.017 m² a metre (the gait slides), the
+# heading 6° off after lying down and getting up. Run again over walk 3 (robot/pose_truth.py --replay), these keep the
+# truth inside the filter's 95 % circle 85 times in 90 (the filter's own defaults: once). SPIDER_MAT_SLAM's own
+# numbers (other than "1") take their place.
+SLAM_BEARING, SLAM_DISTANCE, SLAM_SCALE_SD, SLAM_Q_WALK, SLAM_Q_TURN = 6.0, 0.10, 0.15, 0.008, 2.0
 # A brain whose map learnt with the flat world's true walls cannot run here.
 TRUTH = ("know_walls", "clean_map")
 # The camera's wall ranges: a frame older than FRESH s is not used; the floor's colour (Eyes) is the last COLOURS
@@ -379,7 +391,11 @@ def main():
                         np.random.default_rng(args.seed))
     # With the energy score a plate gives its full rate while the battery is full (forage2d.run's offspring).
     energy = world.get("fitness") == "energy"
-    eyes = Eyes(bool(world.get("camera_near"))) if world.get("camera_walls") else None
+    eyes = Eyes(bool(world.get("camera_near")), CAMERA_HEIGHT, math.radians(CAMERA_PITCH)) \
+        if world.get("camera_walls") else None
+    if mat_slam.SLAM == "1":
+        mat_slam.BEARING, mat_slam.DISTANCE = math.radians(SLAM_BEARING), SLAM_DISTANCE
+        mat_slam.SCALE_SD, mat_slam.Q_WALK, mat_slam.Q_TURN = SLAM_SCALE_SD, SLAM_Q_WALK, math.radians(SLAM_Q_TURN) ** 2
     walls, framed, warned = None, False, False
 
     body = Body(args.robot, args.port)
@@ -449,8 +465,8 @@ def main():
                 with open(os.path.join(args.frames, saved), "wb") as f:
                     f.write(base64.b64decode(sensed["frame"]))
             if mats:
-                found = mat_detector.detect(cv2.imdecode(jpeg, cv2.IMREAD_COLOR)) if moving and jpeg is not None \
-                    else None
+                found = mat_detector.detect(cv2.imdecode(jpeg, cv2.IMREAD_COLOR), CAMERA_HEIGHT, CAMERA_PITCH) \
+                    if moving and jpeg is not None else None
                 detected = ([] if found is None else [found]) if moving else held
                 held, tags = detected, []
             else:
@@ -491,6 +507,7 @@ def main():
                      temperature=np.array([forage2d.sensed(temperature, heat)]), overheated=np.array([overheated]),
                      alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
                      asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
+                     docked=np.array([False]),  # no contact to sense: the charge is counted from the believed place
                      **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}),
                      **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
@@ -506,11 +523,17 @@ def main():
             if rising or sensed["lying"] and not lie:
                 getting_up = max(getting_up, world2d.DECIDE)  # until the body says it stands
             asleep = (asleep or lying_down) and not rising
+            walking = command
             command = np.array(decided[:3], float)
             if asleep or getting_up > 0 or overheated or args.still:
                 command[:] = 0.0
             lie = asleep or overheated
-            body.tell(command, lie)  # at once: the next tell's dt walks this command, as the flat world acts on a decision
+            told = body.tell(command, lie)  # at once: the next tell's dt walks this command, as the flat world acts on a decision
+            # While the brain thought (seconds when numba compiles), the body still walked the last command.
+            sent = time.time()
+            if moving and not (stalled and args.stall != "off"):
+                pose.walked(walking, heading, told["heading"] - heading0, sent - now, sent - start)
+            last = sent
             record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"], robot_clock=sensed.get("clock"), pos=np.round(pose.pos, 3).tolist(),
                           heading=round(pose.heading, 4), reading=reading, tags=sensed["tags"],
                           seen=bool(seen), bearing=round(bearing, 4), distance=round(distance, 3), which=int(which),

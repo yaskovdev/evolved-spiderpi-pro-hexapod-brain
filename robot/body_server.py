@@ -21,7 +21,9 @@ charge=PIN (BCM; a charging mat's contacts through an optocoupler, robot/charge_
 physics from the robot. A client that stops talking for STALE seconds gets the robot standing still; "end" or Ctrl-C
 lays it down and stops the server. The wrist (servo 24) tilts the claw's camera down so a tag 10 cm high stays in view
 from about 0.45 m (robot/drift_test.py); arm=SHOULDER:ELBOW:WRIST puts the whole arm (servos 22-24, the base 21 at 500)
-there instead: the camera's wall ranges need session.CAMERA_POSE, where its height and pitch were measured.
+there instead: the camera's wall ranges need session.CAMERA_POSE, where its height and pitch were measured. Lying down,
+the robot rests that arm on its body (camera_probe.rest_arm): held up, the elbow and shoulder stayed at 65-75 °C through
+the rests (exp262); standing up puts it back.
 """
 import base64
 import json
@@ -37,6 +39,7 @@ sys.path.append("/home/pi/spiderpi")
 from common.ros_robot_controller_sdk import Board  # noqa: E402
 from smbus2 import SMBus  # noqa: E402
 
+import camera_probe  # noqa: E402
 import charge_sense  # noqa: E402
 import sonar_probe  # noqa: E402
 import stall  # noqa: E402
@@ -128,6 +131,8 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
             if body.lie:
                 if not body.lying:
                     walk_brain.finish(board)
+                    if arm is not None:
+                        camera_probe.rest_arm(board)
                     body.lying = True
                 body.reading = sonar_probe.metres(bus)
                 time.sleep(0.2)
@@ -149,6 +154,8 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
     finally:
         if not body.lying:
             walk_brain.finish(board)
+            if arm is not None:
+                camera_probe.rest_arm(board)
         camera.close()
         if body.charge is not None:
             body.charge.close()
