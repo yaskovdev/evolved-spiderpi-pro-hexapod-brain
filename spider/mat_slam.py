@@ -22,6 +22,14 @@ sighting. After REJECTS such in a row of one plate the filter first takes itself
 odometry missed): its position's spread grows by LOST m and its heading's by LOST_TURN, and the sighting is tried again.
 Only if it still does not fit is the mark taken for moved (an owner moved the mat) and started again from the sighting.
 
+Which mat a sighting is, the filter finds itself, the same in the model and on the robot (exp264): the camera sees a
+green disc, not its name, so the world's which (and mat_which) says only that a mat is seen. A sighting is the mark
+nearest where it puts the mat (from the filter's pose) within MERGE m; else it is a mat not mapped yet (tentative): one
+mapped (the next free mark) only once seen in CONFIRM decisions, each within MERGE of the tentative's first sighting and
+no more than EXPIRE s after the one before; a single false sighting (one on the bare parquet mapped a mat the robot lay
+on: robot/captures/land-20261227) maps nothing. The brain is told the mark's index (which), -1 while tentative.
+SPIDER_MAT_CONFIRM="CONFIRM,EXPIRE[,MERGE]" sets them.
+
 SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
 fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py
 (MemoryMap.prepare, after the heading's fix). Q_WALK and Q_TURN were tuned on exp254's world (f4, the gyro's bias
@@ -53,6 +61,18 @@ REJECTS = 3
 LOST = 0.3
 LOST_TURN = math.radians(10.0)
 UNKNOWN = 1e6
+# Which mat a sighting is (see above): MERGE half the 1.5 m the flats keep their mats apart (spider/flat.py), well
+# beyond the detector's error (5-18 % long at 1-2 m, wiki experiment 245); TENTATIVE mats not mapped yet held at once.
+MERGE = 0.75
+CONFIRM = 2
+EXPIRE = 10.0
+TENTATIVE = 4
+_c = os.environ.get("SPIDER_MAT_CONFIRM")
+if _c:
+    _v = [float(v) for v in _c.split(",")]
+    CONFIRM = int(_v[0])
+    EXPIRE = _v[1] if len(_v) > 1 else EXPIRE
+    MERGE = _v[2] if len(_v) > 2 else MERGE
 
 SLAM = os.environ.get("SPIDER_MAT_SLAM")
 if SLAM:
@@ -116,12 +136,63 @@ def _start(mean, p, k, w, perp, r):
 
 
 @njit(cache=True)
+def _associate(mean, known, first, count, last, call, rows, ws, now, decision, ks, merge, confirm, expire):
+    """Which mark each robot rows[i]'s sighting (ws[i]: the vector from the filter's position to the mat) is: ks[i]
+    the nearest known within merge, else the next free one once its tentative (first, count, last, call: robot x
+    TENTATIVE) has been seen in confirm decisions, none more than expire s after the one before, else -1."""
+    limit = known.shape[1]
+    for i in range(len(rows)):
+        q = rows[i]
+        x, y = mean[q, 0] + ws[i, 0], mean[q, 1] + ws[i, 1]
+        ks[i], best = -1, merge
+        for k in range(limit):
+            if known[q, k]:
+                d = math.sqrt((mean[q, BASE + 2 * k] - x) ** 2 + (mean[q, BASE + 1 + 2 * k] - y) ** 2)
+                if d <= best:
+                    ks[i], best = k, d
+        if ks[i] >= 0:
+            continue
+        j, best, free = -1, merge, -1
+        for t in range(first.shape[1]):
+            if count[q, t] > 0 and now - last[q, t] > expire:
+                count[q, t] = 0
+            if count[q, t] == 0:
+                if free < 0 or last[q, t] < last[q, free]:
+                    free = t
+                continue
+            d = math.sqrt((first[q, t, 0] - x) ** 2 + (first[q, t, 1] - y) ** 2)
+            if d <= best:
+                j, best = t, d
+        if j < 0:
+            j = free
+            if j < 0:
+                # Every slot holds a mat seen lately: the one seen longest ago gives way.
+                j = 0
+                for t in range(first.shape[1]):
+                    if last[q, t] < last[q, j]:
+                        j = t
+            first[q, j, 0], first[q, j, 1], count[q, j], call[q, j] = x, y, 0, -1
+        if call[q, j] != decision:
+            count[q, j] += 1
+            call[q, j] = decision
+        last[q, j] = now
+        if count[q, j] >= confirm:
+            for k in range(limit):
+                if not known[q, k]:
+                    ks[i] = k
+                    count[q, j] = 0
+                    break
+
+
+@njit(cache=True)
 def _sightings(mean, p, known, rejects, rows, ks, ws, perps, rs, used, moved):
-    """Each robot rows[i]'s sighting of mark ks[i] (ws[i], perps[i], rs[i] as _update's) into the filter: used[i]
-    whether it was used (started a mark, mended, or, after REJECTS refused, mended as lost or started again: moved[q]
-    counts those)."""
+    """Each robot rows[i]'s sighting of mark ks[i] (-1: none; ws[i], perps[i], rs[i] as _update's) into the filter:
+    used[i] whether it was used (started a mark, mended, or, after REJECTS refused, mended as lost or started again:
+    moved[q] counts those)."""
     for i in range(len(rows)):
         q, k = rows[i], ks[i]
+        if k < 0:
+            continue
         if not known[q, k]:
             _start(mean[q], p[q], k, ws[i], perps[i], rs[i])
             known[q, k] = True
@@ -185,6 +256,22 @@ class MatSlam:
         self.moved = np.zeros(n, np.int64)
         self.jump = np.zeros((n, 2))
         self.turn = np.zeros(n)
+        # Mats seen not yet mapped (_associate), and the decisions made.
+        self.first = np.zeros((n, TENTATIVE, 2))
+        self.count = np.zeros((n, TENTATIVE), np.int64)
+        self.seen_last = np.full((n, TENTATIVE), -np.inf)
+        self.call = np.full((n, TENTATIVE), -1, np.int64)
+        self.decision = 0
+        self.now = -np.inf
+        # Sightings held as a mat not mapped yet, so far.
+        self.tentative = np.zeros(n, np.int64)
+        # The mark each of this decision's sightings was taken for (o's which, mat_which; -1 none or not mapped).
+        self.which = {}
+
+    def pending(self, r):
+        """Robot r's mats seen not yet mapped (and not forgotten): (sightings, position) each."""
+        return [(int(self.count[r, t]), self.first[r, t].copy()) for t in range(self.first.shape[1])
+                if self.count[r, t] > 0 and self.now - self.seen_last[r, t] <= EXPIRE]
 
     def mark(self, r, k):
         """Robot r's mark of plate k (x, y), a copy."""
@@ -239,13 +326,18 @@ class MatSlam:
             _start(self.mean[r], self.p[r], k, w, np.zeros(2), np.eye(2) * NEAREST ** 2)
             self.known[r, k] = True
         out = dict(o)
+        self.decision += 1
+        self.now = now = float(o.get("time", self.decision))
+        self.which = {}
         for key in ("which", "mat_which"):
             if key not in o:
                 continue
             which = np.asarray(o[key], np.int64)
             prefix = "" if key == "which" else "mat_"
             rows = np.flatnonzero(which >= 0)
+            self.which[key] = np.full(n, -1, np.int64)
             if not len(rows):
+                out[key] = self.which[key].copy()
                 continue
             cam = heading + np.asarray(o.get("pan", np.zeros(n)), float)
             bearing = np.asarray(o[prefix + "bearing"], float)[rows]
@@ -255,13 +347,19 @@ class MatSlam:
             c, s_ = np.cos(self.mean[rows, 2]), np.sin(self.mean[rows, 2])
             rot = np.stack([np.stack([c, -s_], -1), np.stack([s_, c], -1)], -2)
             rs = rot @ rs @ np.swapaxes(rot, 1, 2)
-            ks = np.minimum(which[rows], self.limit - 1)
+            ws = np.ascontiguousarray(ws)
+            # The world's which says only that a mat is seen: the filter finds which one it is.
+            ks = np.full(len(rows), -1, np.int64)
+            _associate(self.mean, self.known, self.first, self.count, self.seen_last, self.call, rows, ws, now,
+                       self.decision, ks, MERGE, CONFIRM, EXPIRE)
             used = np.zeros(len(rows), bool)
-            _sightings(self.mean, self.p, self.known, self.rejects, rows, ks, np.ascontiguousarray(ws),
-                       np.ascontiguousarray(perps), np.ascontiguousarray(rs), used, self.moved)
+            _sightings(self.mean, self.p, self.known, self.rejects, rows, ks, ws, np.ascontiguousarray(perps),
+                       np.ascontiguousarray(rs), used, self.moved)
             self.mended[rows[used]] += 1
-            self.refused[rows[~used]] += 1
-            out[key] = np.where(np.isin(np.arange(n), rows[~used]), -1, which)
+            self.refused[rows[(ks >= 0) & ~used]] += 1
+            self.tentative[rows[ks < 0]] += 1
+            self.which[key][rows[used]] = ks[used]
+            out[key] = self.which[key].copy()
         # Lying on a plate as the body senses it (docked: a contact), or as the flat world charges it; not the real
         # robot's charge counted from where the filter believes it lies (live_brain's), which would confirm the
         # filter by itself.

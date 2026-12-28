@@ -36,18 +36,35 @@ def test_plates_seen_again_pull_a_slid_position_back():
     assert slam.moved[0] == 0
 
 
-def test_a_sighting_far_off_is_refused_and_three_far_off_take_the_mat_for_moved():
+def test_a_sighting_far_off_is_refused_and_a_mat_moved_beyond_merge_is_mapped_anew():
     slam, mem = mat_slam.MatSlam(1, 4), memory()
     for t in range(5):
         look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 0.0), float(t))
     before = slam.mean[0, :2].copy()
-    out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 2.5), 5.0)
+    out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 0.5), 5.0)
     assert out["which"][0] == -1 and slam.refused[0] == 1
     assert np.allclose(slam.mean[0, :2], before)
-    look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 2.5), 6.0)
-    out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 2.5), 7.0)
-    assert out["which"][0] == 0
-    assert np.linalg.norm(slam.mark(0, 0) - (1.0, 2.5)) < 0.05 and slam.moved[0] == 1
+    # Moved farther than MERGE, the mat is another one to the filter (it cannot tell a mat moved from one more).
+    for t in range(2):
+        out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 1.0), 6.0 + t)
+    assert out["which"][0] == 1 and np.linalg.norm(slam.mark(0, 1) - (1.0, 1.0)) < 0.05
+    assert np.linalg.norm(slam.mark(0, 0) - (1.0, 0.0)) < 0.05 and np.allclose(slam.mean[0, :2], before)
+
+
+def test_the_filter_maps_a_mat_once_seen_in_confirm_decisions_whatever_the_world_calls_it():
+    # exp264: the camera sees a disc, not its name. A lone sighting maps nothing, and is forgotten after EXPIRE s; two
+    # within it map the filter's first free mark, and one beyond MERGE of it is another mat.
+    slam, mem = mat_slam.MatSlam(1, 4), memory()
+    assert look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 0.0), 0.0, k=3)["which"][0] == -1
+    assert not slam.known.any() and len(slam.pending(0)) == 1
+    assert look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 0.0), 1.0 + mat_slam.EXPIRE, k=3)["which"][0] == -1
+    assert not slam.known.any()
+    assert look(slam, mem, (0, 0), (0, 0), 0.0, (1.1, 0.0), 2.0 + mat_slam.EXPIRE, k=3)["which"][0] == 0
+    assert slam.known[0].tolist() == [True, False, False, False] and slam.pending(0) == []
+    for t in range(2):
+        out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 1.0), 20.0 + t, k=0)
+    assert out["which"][0] == 1 and np.linalg.norm(slam.mark(0, 1) - (1.0, 1.0)) < 0.1
+    assert slam.tentative[0] == 3
 
 
 def test_plates_far_off_after_a_stall_mend_the_position_as_lost():

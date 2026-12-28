@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from spider.forage2d import CAMERA_X  # noqa: E402
+from spider.forage2d import CAMERA_X, MAT_NEAR  # noqa: E402
 from spider.world2d import SONAR_X  # noqa: E402
 
 F = 505.0
@@ -45,7 +45,7 @@ COVER = 0.45  # the share of the mat's square (and of each side beside it) that 
 FLOOR_LIKE = 6.0  # a pixel is floor-coloured within this Mahalanobis distance of the floor beside the claws
 FLOOR_AROUND = 0.5  # the share of each side beside it that must be floor
 WEIGHTS = np.float32([0.25, 1.0, 1.0])  # L, a, b
-CLOSEST = 0.6  # m ahead: nearer, the robot's own legs and claws
+CLOSEST = MAT_NEAR  # m ahead: nearer, the robot's own legs and claws (the model's camera sees no nearer either)
 # The green disc (Bambu PLA Matte Apple Green, 25 cm: robot/captures/disc-20261227) is greener than the parquet beside
 # it: the square's mean a* (OpenCV's 8-bit Lab) at least GREEN below that of every floor side the frame sees. The disc
 # reads 15-40 below, 9-12 only at 1 m and 30 degrees in the dark exposure (exposure=100); the parquet's false mats of

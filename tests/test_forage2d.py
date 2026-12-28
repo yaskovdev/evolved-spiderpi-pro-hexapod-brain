@@ -1,4 +1,5 @@
 """forage2d's helpers that read run's record."""
+import math
 import tracemalloc
 
 import numpy as np
@@ -123,6 +124,24 @@ def test_the_camera_turned_reads_a_tag_aside_with_its_bearing_off_the_body():
     eye = forage2d.CAMERA_X * np.array([np.cos(forage2d.PAN_LIMIT), np.sin(forage2d.PAN_LIMIT)])
     assert not ahead[0][0] and turned[0][0]
     assert np.isclose(turned[1][0], np.arctan2(*(tags[0, 0] - eye)[::-1]))
+
+
+def test_a_mat_is_seen_from_mat_near_ahead_of_the_eye_along_the_camera_s_axis_as_the_detector(monkeypatch):
+    # exp264: the real detector finds no disc nearer than its CLOSEST ahead (the frame holds the legs and claws there),
+    # however near it lies to the eye; one 0.65 m off at 25 degrees is 0.59 m ahead.
+    from types import SimpleNamespace
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", math.pi)  # a mat's from any side, as SPIDER_MATS sets it
+    discs = SimpleNamespace(pos=np.zeros((1, 2)), heading=np.zeros(1), centres=np.zeros((1, 1, 2)),
+                            radii=np.zeros((1, 1)))
+    never_missed = SimpleNamespace(random=lambda shape: np.ones(shape))
+    seen = []
+    for bearing, distance in ((0.0, 0.65), (np.radians(25.0), 0.65), (np.radians(25.0), 0.7)):
+        tags = forage2d.CAMERA_X * np.array([[[1.0, 0.0]]]) + distance * np.array([[[np.cos(bearing),
+                                                                                       np.sin(bearing)]]])
+        seen.append(bool(forage2d.camera(discs, tags, np.zeros_like(tags), np.zeros((1, 1), bool), never_missed)[0][0]))
+        assert seen[-1] == forage2d.in_mat_sight(bearing, distance)
+    assert seen == [True, False, True]
 
 
 class Panning(WalkThenStop):

@@ -81,9 +81,12 @@ REACH = float(os.environ.get("SPIDER_TAG_REACH") or TAG_REACH)
 SLANT = math.radians(float(os.environ["SPIDER_TAG_SLANT"])) if os.environ.get("SPIDER_TAG_SLANT") else TAG_SLANT
 # SPIDER_MATS: the chargers are mats on the floor anywhere in a flat (spider/flat.py arena), seen by the camera with no
 # tag (experiment 215; wiki Robot-sessions, Mat session): within REACH from any side (no SLANT), not nearer than
-# MAT_NEAR (under the claws), the plate the mat itself (DOCK 0); the brain's normal is the line of sight (mat to eye).
+# MAT_NEAR ahead of the eye along the camera's axis (in_mat_sight), the plate the mat itself (DOCK 0); the brain's
+# normal is the line of sight (mat to eye). MAT_NEAR is robot/mat_detector.py's CLOSEST: nearer, the frame holds the
+# robot's own legs and claws, and the real detector finds no mat there (the disc 0.45-0.5 m ahead, big in the frame,
+# went unseen in walks 6 and 7 of exp262; exp264).
 MATS = bool(os.environ.get("SPIDER_MATS"))
-MAT_NEAR = 0.5
+MAT_NEAR = 0.6
 # SPIDER_MATS_DARK: the camera sees an emptied (dark) mat too, as a real camera sees the foil powered or not; the brain
 # is told the nearest dark mat in sight apart (mat_which, mat_bearing, mat_distance; -1 none), not that it is lit
 # (experiment 221). Its own generator, so the rest of the world draws as without it.
@@ -385,13 +388,21 @@ def roaming(seed, share=0.5):
     return bool(np.random.default_rng([seed, 47]).random() < share)
 
 
+def in_mat_sight(bearing, distance):
+    """Whether the tagless world's camera sees a mat at bearing (off the camera's axis, radians) and distance (m) from
+    its eye: in the field, MAT_NEAR or more ahead along the axis, within REACH (camera's MATS)."""
+    return abs(bearing) < FIELD and distance * math.cos(bearing) >= MAT_NEAR and distance < REACH
+
+
 def camera(discs, tags, normals, gone, rng, pan=None):
     """The nearest tag each disc's camera sees: whether, its bearing (radians, off the body's heading) and distance
     (m), and which (-1 none). pan: the camera's turn off the body's heading (radians, one a disc; None: none)."""
     heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
     if MATS:
         eye = discs.pos + CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1)
-        gone = gone | (np.linalg.norm(tags - eye[:, None], axis=2) < MAT_NEAR)
+        v = tags - eye[:, None]
+        ahead = v[..., 0] * np.cos(heading)[:, None] + v[..., 1] * np.sin(heading)[:, None]
+        gone = gone | (ahead < MAT_NEAR)
         normals = np.zeros_like(normals)  # facing 0: seen from any side
     if world2d.fast2d is not None:
         chance = rng.random(gone.shape)

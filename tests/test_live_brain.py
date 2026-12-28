@@ -98,13 +98,21 @@ def test_mat_merge_radius_is_the_poses():
 def test_with_the_mat_filter_mats_are_placed_and_matched_from_its_pose_and_marks_and_pos_stays_dead_reckoned():
     from spider import mat_slam
     pose = live_brain.Pose(confirm=1)
-    pose.saw_mats([(0.0, 1.0)])
+    *_, keys = pose.saw_mats([(0.0, 1.0)])
     slam = mat_slam.MatSlam(1, 4)
-    slam.known[0, 0] = True
-    slam.mean[0, mat_slam.BASE:mat_slam.BASE + 2] = [1.3, 0.1]
+    slam.known[0, 1] = True
+    slam.mean[0, mat_slam.BASE + 2:mat_slam.BASE + 4] = [1.3, 0.1]
     memory = types.SimpleNamespace(pos=np.array([[0.5, 0.0]]), heading=np.array([0.1]))
+    # The world's mat is the filter's mark 1 once the filter took this decision's sighting for it; till then (a mat
+    # the filter has not mapped) no charge is counted on it.
+    slam.which = {"which": np.array([-1])}
+    pose.link(keys, slam)
     pose.believe(slam, memory)
-    assert pose.tags[0][1] == pytest.approx([1.3, 0.1])
+    assert pose.charged_by() == [] and pose.tags[0][1] == pytest.approx([forage2d.CAMERA_X + 1.0, 0.0])
+    slam.which = {"which": np.array([1])}
+    pose.link(keys, slam)
+    pose.believe(slam, memory)
+    assert pose.charged_by() == [0] and pose.tags[0][1] == pytest.approx([1.3, 0.1])
     assert pose.where()[0] == pytest.approx([0.5, 0.0]) and pose.where()[1] == pytest.approx(0.1)
     *_, keys = pose.saw_mats([(0.0, 0.6)])
     assert keys == [0] and pose.pos == pytest.approx([0.0, 0.0])
