@@ -533,6 +533,21 @@ def test_way_margin_keeps_the_way_off_a_mapped_wall():
     assert length > 2.0 and direction > math.pi / 2 + 0.3
 
 
+def test_way_sight_heads_straight_from_beside_a_leg():
+    # Exp265: with a margin as wide as the body no line from beside a chair's leg is clear of the cells near it, so
+    # the way's first steps went to the next grid cell, an eighth of a turn off, and the robot zigzagged. By the way's
+    # own prices (sight) the straight line costs what the way does and it heads within 10° of the goal.
+    from spider.fast_reflex import GRID, LIMIT, cell, path
+    g = np.full(GRID * GRID, -1.0)
+    g[cell(0.0, 0.3)[0]] = LIMIT
+    px, py, tx, ty = 0.0, 0.0, 2.0, -1.0
+    straight = math.atan2(ty - py, tx - px)
+    length, grid, _ = path(g, px, py, tx, ty, 0.0, 3, 1.0, False)
+    assert grid == pytest.approx(-math.pi / 4)
+    same, sight, _ = path(g, px, py, tx, ty, 0.0, 3, 1.0, True)
+    assert same == length and abs(sight - straight) < math.radians(10)
+
+
 def test_unknown_cost_keeps_the_way_on_the_known_floor():
     # Exp103: the way priced an unseen cell as known floor, so with a doorway's cells near a stray echo it went round
     # through the unseen, where walls not yet mapped stood. A wall across the straight line, known floor round its

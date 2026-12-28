@@ -133,6 +133,7 @@ world_tags() {
   # The pad and the contact as score's --pad 0.15 and a sure, steady contact: only the camera's miss changes.
   [[ $1 =~ i([0-9.]+) ]] && tags+=(SPIDER_MAT=0.15,1,0,${BASH_REMATCH[1]})
   [[ $1 =~ p([0-9._]+) ]] && tags+=(SPIDER_MAT_CONFIRM=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ S ]] && tags+=(SPIDER_WAY_SIGHT=1)
   if [[ $1 =~ l([0-9._]*) ]]; then
     slam=${BASH_REMATCH[1]//_/,}
     tags+=(SPIDER_MAT_SLAM=${slam:-1})

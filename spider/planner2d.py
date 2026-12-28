@@ -692,7 +692,7 @@ class Reflex(Planner):
             has = (any_food > 0) | (left > 0) if self.frontier else any_food > 0
             way = fast_reflex.paths(self.grid.cpu().numpy().astype(float), pos.cpu().numpy().astype(float),
                                     heading.cpu().numpy().astype(float), goal.cpu().numpy().astype(float),
-                                    has.cpu().numpy())
+                                    has.cpu().numpy(), fast_reflex.WAY_SIGHT)
             x = torch.cat([x, torch.tensor(way, dtype=torch.float32, device=dev)], -1)
         x = torch.cat([x, self.h], -1)
         self.h = torch.tanh(torch.einsum("nij,nj->ni", self.w_in, x))

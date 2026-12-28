@@ -32,6 +32,12 @@ MAT_SLAM = bool(os.environ.get("SPIDER_MAT_SLAM"))
 # SPIDER_STICKY_WALLS: a ray's free floor never takes a cell held as an obstacle below OBSTACLE; only the body standing
 # on it does (exp222: with a drifting told position the rays wear the walls drawn before away and reopen the frontier).
 STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
+# SPIDER_WAY_SIGHT: the way's first steps go straight to the farthest of its first AHEAD cells the straight line to
+# which costs no more than the way there (path's line_cost: the way's own prices, Theta*'s line of sight in a costmap),
+# rather than the farthest the line to which crosses no cell near an obstacle (clear). With a margin as wide as the
+# body every cell round a chair or a wall is near, so from beside one no line is clear and the robot walks the grid
+# cell by cell in eighths of a turn (exp265: with margin 3 it turned sharply in 42 % of its decisions, not 25 %).
+WAY_SIGHT = bool(os.environ.get("SPIDER_WAY_SIGHT"))
 # With map_forget the map fades at most this often (s), all its cells at once.
 FORGET_EVERY = 60.0
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
@@ -188,13 +194,42 @@ def clear(g, x0, y0, x1, y1, r):
     return True
 
 
+@njit(cache=True, inline="always")
+def price_of(g, near, v, wall, r, unknown):
+    """What the way pays to step into cell v, in free steps (path's prices; near: v's cache of blocked, -1 unknown)."""
+    if near[v] < 0:
+        near[v] = 1 if blocked(g, v // GRID, v % GRID, r) else 0
+    price = (unknown if g[v] == 0.0 else 1.0) + PENALTY * near[v]
+    if wall > 0.0 and g[v] > OBSTACLE:
+        price += wall * (min(g[v], LIMIT) - OBSTACLE) / (LIMIT - OBSTACLE)
+    return price
+
+
 @njit(cache=True)
-def path(g, px, py, tx, ty, wall, r, unknown=1.0):
+def line_cost(g, near, x0, y0, x1, y1, wall, r, unknown, start):
+    """What the straight line between two points costs at the way's prices (price_of), in free steps: each cell's
+    price times the length (cells) of the line within it, sampled every half a cell; the start cell's own is not paid,
+    as the way does not pay it. Off the grid a step costs a free one."""
+    length = math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / CELL
+    steps = int(math.ceil(2 * length)) + 1
+    total = 0.0
+    for q in range(1, steps + 1):
+        t = (q - 0.5) / steps
+        k, inside = cell(x0 + t * (x1 - x0), y0 + t * (y1 - y0))
+        if k == start:
+            continue
+        total += (price_of(g, near, k, wall, r, unknown) if inside else 1.0) * length / steps
+    return total
+
+
+@njit(cache=True)
+def path(g, px, py, tx, ty, wall, r, unknown=1.0, sight=False):
     """A shortest way over the map g (one robot's grid) from (px, py) to (tx, ty) by A*: its length (m), the
     direction (world radians) of its first steps and how many of its cells are obstacles themselves, not only near
     one (more than zero: the map holds the target as cut off). wall: the wall cost (0: none, as a near cell). r: how
     many cells round an obstacle are near it (INFLATE). unknown: what a step into a cell the map holds no evidence of
-    costs, in free steps (at least 1, or A*'s guess of the rest overshoots)."""
+    costs, in free steps (at least 1, or A*'s guess of the rest overshoots). sight: the first steps by the way's prices
+    (line_cost, WAY_SIGHT), else by a line clear of near cells (clear)."""
     if clear(g, px, py, tx, ty, r):
         return math.sqrt((tx - px) ** 2 + (ty - py) ** 2), math.atan2(ty - py, tx - px), 0
     start, _ = cell(px, py)
@@ -222,11 +257,7 @@ def path(g, px, py, tx, ty, wall, r, unknown=1.0):
                 v = vi * GRID + vj
                 if done[v]:
                     continue
-                if known[v] < 0:
-                    known[v] = 1 if blocked(g, vi, vj, r) else 0
-                price = (unknown if g[v] == 0.0 else 1.0) + PENALTY * known[v]
-                if wall > 0.0 and g[v] > OBSTACLE:
-                    price += wall * (min(g[v], LIMIT) - OBSTACLE) / (LIMIT - OBSTACLE)
+                price = price_of(g, known, v, wall, r, unknown)
                 c = cost[u] + (1.4142135623730951 if di != 0 and dj != 0 else 1.0) * price
                 if c < cost[v]:
                     cost[v] = c
@@ -253,7 +284,8 @@ def path(g, px, py, tx, ty, wall, r, unknown=1.0):
     for q in range(max(m - AHEAD, 0), m):
         v = way[q]
         x, y = (v // GRID + 0.5) * CELL - EXTENT, (v % GRID + 0.5) * CELL - EXTENT
-        if clear(g, px, py, x, y, r):
+        if (line_cost(g, known, px, py, x, y, wall, r, unknown, start) <= cost[v] + 1e-9 if sight
+                else clear(g, px, py, x, y, r)):
             at = v
             break
     x, y = (at // GRID + 0.5) * CELL - EXTENT, (at % GRID + 0.5) * CELL - EXTENT
@@ -732,8 +764,8 @@ def remember_all(now, pos, heading, pan, blocked, reading, walls, which, bearing
 # 2 (food vanishes), 3, 18, 19, 20 (the look's occlusion), 4 (the camera's near limit), 5 (the sonar's cone), 7 (the
 # decisions a plate's tag goes unseen before it is found dark), 8 (dark once emptied), 15 (keep the relight), 16 (the
 # frontier along the way), 21 (the camera's margin), 28, 45 (the walls faced), 43 (look near), 47 (look reach),
-# 51 (the relight known), 52 (sticky walls), 53 (dark only lying).
-FLAGS = 54
+# 51 (the relight known), 52 (sticky walls), 53 (dark only lying); the way reads 54 (its sight, WAY_SIGHT).
+FLAGS = 55
 
 
 class MemoryMap:
@@ -744,12 +776,13 @@ class MemoryMap:
 
     def __init__(self, n, flags=None, frontier=True, faced=False, regrow=None, growth=None, map_forget=None,
                  walls=False, clean=False, cone=False, dark_after=1, emptied=False, keep_relight=False,
-                 camera_margin=0.0, know_relight=False, dark_lying=False, sticky=None):
+                 camera_margin=0.0, know_relight=False, dark_lying=False, sticky=None, sight=None):
         if flags is None:
             flags = np.zeros(FLAGS, np.int64)
             flags[2], flags[5], flags[7], flags[8] = 1, int(cone), max(int(dark_after), 1), int(emptied)
             flags[15], flags[21], flags[51] = int(keep_relight), round(1000 * camera_margin), int(know_relight)
             flags[52], flags[53] = int(STICKY_WALLS if sticky is None else sticky), int(dark_lying)
+            flags[54] = int(WAY_SIGHT if sight is None else sight)
         self.n, self.flags, self.frontier = n, flags, frontier
         self.cells, self.looked = np.zeros((n, GRID * GRID)), np.zeros((n, GRID * GRID))
         self.counts = np.zeros((n, BLOCKS * BLOCKS))
@@ -890,7 +923,7 @@ class MemoryMap:
         of its first steps and how many of its cells are obstacles."""
         x, y = self.pos[r] if start is None else start
         return path(self.cells[r], float(x), float(y), float(goal[0]), float(goal[1]), float(wall), margin,
-                    float(unknown))
+                    float(unknown), self.flags[54] == 1)
 
     def frontier(self, r=0, turn=0.0, margin=INFLATE, unknown=1.0, free=False, border=False):
         """The frontier the teacher walks to (reach, without viewpoints, from robot r's pose): the centre of the cell

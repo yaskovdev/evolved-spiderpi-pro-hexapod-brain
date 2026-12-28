@@ -28,7 +28,8 @@
 #           N chairs, legs L m across at the corners of an S m square (SPIDER_CHAIRS, exp263); uS each wall ray the
 #           nearest of S rays across its sector (SPIDER_WALL_SECTOR, exp263); iM the camera missing a mat in sight
 #           with the chance M (SPIDER_MAT's miss, the pad score's 0.15, exp264); pN_E the mat filter mapping a mat
-#           once seen in N decisions none more than E s apart (SPIDER_MAT_CONFIRM, exp264)), the
+#           once seen in N decisions none more than E s apart (SPIDER_MAT_CONFIRM, exp264); S the way's first steps
+#           by its own prices (SPIDER_WAY_SIGHT, exp266)), the
 #           name then ends in
 #           -TAGS. With ARENA (one of score's, as 133 or
 #           as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133:

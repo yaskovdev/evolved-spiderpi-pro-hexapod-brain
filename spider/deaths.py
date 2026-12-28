@@ -187,7 +187,7 @@ def aim(snap, docks, pad, half, centres, radii, lit, pos, woke=None):
         q = int(np.linalg.norm(docks - snap["food"][k, :2], axis=1).argmin())
         flags = snap["flags"]
         length, _, crossed = fast_reflex.path(snap["grid"], px, py, tx, ty, float(flags[6]), int(flags[9]),
-                                              float(flags[10]))
+                                              float(flags[10]), len(flags) > 54 and flags[54] == 1)
         row.update(goal=str(q), goal_lit="yes" if lit[q] else "no", goal_straight=straight[k], goal_way=ways[q],
                    own_way=length, crossed=int(crossed))
         if woke is not None:

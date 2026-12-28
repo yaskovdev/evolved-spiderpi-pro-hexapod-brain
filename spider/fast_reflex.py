@@ -15,9 +15,9 @@ from spider import forage2d, planner2d, world2d
 # The map and its geometry live in memory_map; they are imported here too, as every older import reads them from here.
 from spider.memory_map import (AHEAD, ARC, BLOCKS, CAMERA_STEPS, CONE, CONE_CELLS, FACE_RAYS, FORGET_EVERY, INFLATE,
                                PENALTY, POSE_FIX, SIDE_I, SIDE_J, SONAR_STEPS, STICKY_WALLS, SURFACE, TOUCHED, VIEW_AT,
-                               VIEW_FAR, VIEW_NEAR, MemoryMap, blocked, camera_ray, cell, clear, cone, evidence,
-                               face_walls, know_walls, look, mark_faced, obstacle, on_surfaces, open_beside, path, reach,
-                               reach_kept, relight_at, remember, unfaced_wall, wrap)
+                               VIEW_FAR, VIEW_NEAR, WAY_SIGHT, MemoryMap, blocked, camera_ray, cell, clear, cone,
+                               evidence, face_walls, know_walls, look, mark_faced, obstacle, on_surfaces, open_beside,
+                               path, reach, reach_kept, relight_at, remember, unfaced_wall, wrap)
 from spider.planner2d import (APPROACH, BLOCK, BLOCKED, CELL, EXTENT, FREE, GRID, GROWTH_LIMIT, KNOWN_SCALE, LIMIT,
                               MEMBERS, NEAR_SCALE, NOTICE, OBSTACLE, OCCUPIED, PATH_INPUTS, PRIOR, RADIUS, SONAR_MAX,
                               SONAR_X, TAG_LIMIT, UNLOOKED)
@@ -29,10 +29,10 @@ AMBIENT, HOT = forage2d.AMBIENT, forage2d.HOT
 
 
 @njit(cache=True, inline="always")
-def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown):
+def path_inputs(g, px, py, heading, tx, ty, has, x, at, wall, r, unknown, sight):
     """The reflex's PATH_INPUTS into x from at: which way its way's first steps go (sin, cos) and how long it is."""
     if has:
-        length, direction, _ = path(g, px, py, tx, ty, wall, r, unknown)
+        length, direction, _ = path(g, px, py, tx, ty, wall, r, unknown, sight)
         x[at], x[at + 1] = math.sin(direction - heading), math.cos(direction - heading)
         x[at + 2] = min(length, 4.0) / 4
     else:
@@ -91,12 +91,12 @@ def glance(g, faced, px, py, hd, reach=np.inf):
 
 
 @njit(cache=True, parallel=True)
-def paths(grid, pos, heading, goal, has):
-    """path_inputs for every robot (for planner2d.Reflex)."""
+def paths(grid, pos, heading, goal, has, sight):
+    """path_inputs for every robot (for planner2d.Reflex; sight: path's, WAY_SIGHT)."""
     out = np.zeros((len(pos), PATH_INPUTS))
     for r in prange(len(pos)):
         path_inputs(grid[r], pos[r, 0], pos[r, 1], heading[r], goal[r, 0], goal[r, 1], has[r], out[r], 0, 0.0,
-                    INFLATE, 1.0)
+                    INFLATE, 1.0, sight)
     return out
 
 
@@ -128,14 +128,14 @@ def rules(rule):
 
 @njit(cache=True)
 def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x, frontier_y, has_frontier, rule, out,
-         wall, margin, unknown):
+         wall, margin, unknown, sight):
     """The baseline's command (turn, forward, sideways) into out: eat what is in reach; rest when hot; when hungry go
     the way to the nearest food not gone; otherwise (or knowing of none) go the way to the nearest frontier; when hungry
     with nowhere to go, turn and look at home (where it started: free, and away from the walls); otherwise rest there
     (going back when the gait's drift has taken it off). Returns whether it gives up on the frontier it went for: the
     map holds it as cut off (as the blocks behind the arena's walls, which the camera never looks at), it is there,
-    or an echo is too near (a block in a corner). wall, margin, unknown: the way's wall cost, margin and unknown cost
-    (see path's wall, r, unknown)."""
+    or an echo is too near (a block in a corner). wall, margin, unknown, sight: the way's wall cost, margin, unknown
+    cost and sight (see path's wall, r, unknown, sight)."""
     hungry, gain, speed, align, arrive, stop, near, push, hot, scan, explore, critical = rules(rule)
     out[0], out[1], out[2] = 0.0, 0.0, 0.0
     battery, heat, seen = x[2], x[3], x[5]
@@ -165,7 +165,7 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
         return False
     else:
         tx, ty = 0.0, 0.0
-    length, direction, crossed = path(g, px, py, tx, ty, wall, margin, unknown)
+    length, direction, crossed = path(g, px, py, tx, ty, wall, margin, unknown, sight)
     if exploring and (crossed > 0 or length < 2 * RADIUS or x[1] * SONAR_MAX < near):
         if x[1] * SONAR_MAX < near:
             out[1] = -0.5 * speed
@@ -785,7 +785,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
             fx = gx if far < np.inf else 0.0
             fy = gy if far < np.inf else 0.0
             if hand(grid[r], px, py, hd, x, food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2], best,
-                    any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6]), flags[9], float(flags[10])):
+                    any_food, fx, fy, far < np.inf, rule_set[r], out, float(flags[6]), flags[9], float(flags[10]),
+                    flags[54] == 1):
                 if view[0] >= 0:
                     faced[r, view[0]] |= 1 << view[1]
                 else:
@@ -803,7 +804,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 x[19 + 4 * frontier] = GLANCE_AT / 4
             else:
                 path_inputs(grid[r], px, py, hd, tx, ty, has, x, 17 + 4 * frontier, float(flags[6]), flags[9],
-                            float(flags[10]))
+                            float(flags[10]), flags[54] == 1)
         if with_near and any_food > 0:
             at = 17 + 4 * frontier + 3 * with_path
             # The plate's frame: out from the tag's wall (the way the robot docked faces back), and along the wall.
@@ -1212,7 +1213,7 @@ class FastReflex:
                                -1 if last is None else round(1000 * last),
                                -1 if last_relight is None else round(last_relight),
                                -1 if reserve_any is None else round(1000 * reserve_any), int(know_relight),
-                               int(STICKY_WALLS), int(dark_lying)],
+                               int(STICKY_WALLS), int(dark_lying), int(WAY_SIGHT)],
                               np.int64)
         self.command = np.zeros((n, 3 + self.sleep))
         self.lead, self.taught, self.sensed = np.ones(n, bool), np.zeros((n, 3 + self.sleep)), np.zeros((n, inputs))
