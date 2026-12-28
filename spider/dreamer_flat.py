@@ -350,12 +350,12 @@ def train(args, flags, config, workers, robots, seconds, budget, eval_every):
     logger.close()
 
 
-def evaluate_saved(args, logdir, lengths, at=None):
+def evaluate_saved(args, logdir, lengths, at=None, argv=()):
     """A run's agent (its last, or the one kept at robot-seconds at) on score's arenas, at each of lengths (s), in both
-    worlds."""
+    worlds; argv: dreamerv3's flags over the run's config (--jax.platform cpu)."""
     import elements
     from spider import planner2d
-    config = elements.Config.load(str(pathlib.Path(logdir) / "config.yaml"))
+    config = elements.Flags(elements.Config.load(str(pathlib.Path(logdir) / "config.yaml"))).parse(argv)
     agent = make_agent(config)
     cp = elements.Checkpoint(elements.Path(logdir) / ("budget/" + at if at else "ckpt"))
     cp.agent = agent
@@ -384,7 +384,7 @@ def main():
     flags = rest[:split]
     args = score_args(flags)
     if ours.evaluate:
-        evaluate_saved(args, ours.logdir, ours.evaluate, ours.at)
+        evaluate_saved(args, ours.logdir, ours.evaluate, ours.at, rest[split + 1:])
         return
     config = dreamer_config(rest[split + 1:], ours.logdir)
     print(f"workers {ours.workers} of {ours.robots} robots, train seconds {ours.train_seconds}, budget "
