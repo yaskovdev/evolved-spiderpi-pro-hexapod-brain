@@ -55,6 +55,14 @@ gaits, a [MuJoCo](https://mujoco.org) model matched to the real robot.
   charger):
 
   ![The network pupil driving omni5 in MuJoCo through the home flat for six hours, docking and sleeping on the charging mats](gaits/pupil-mats-life1.gif)
+- **Knowing where it is, and how sure.** One Kalman filter over the robot's position, its heading's error and every
+  mat it has seen (landmark SLAM, `spider/mat_slam.py`) holds the position to 9 cm after two hours instead of 41,
+  with the camera's real errors in bearing and distance, and drops the mats it imagined. The lives lost to the drift
+  and to being stuck against a chair come back: 34 deaths of 1280 instead of 74 and 63, as many as with the true
+  position (exp260). Its claimed spread is honest: 97 % of the true positions lie inside its 95 % ellipse. Left
+  without the filter (dead at 45 min, the walls doubled, a doorway closed by a wall that is not there), right with it:
+
+  ![The maps of one arena without the mat filter (at its death) and with it (at two hours)](films/exp260-maps-a2000118.jpg)
 
 ## The gaits to use
 
