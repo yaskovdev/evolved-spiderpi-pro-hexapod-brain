@@ -1,6 +1,7 @@
 """robot/live_brain.py's dry plates, pose and camera walls: python -m pytest tests/test_live_brain.py (seconds)."""
 import math
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -92,3 +93,20 @@ def test_mat_merge_radius_is_the_poses():
     pose.saw_mats([(0.0, 1.0)])
     _, _, keys = pose.saw_mats([(0.0, 1.9)])
     assert keys == [0] and len(pose.tags) == 1
+
+
+def test_with_the_mat_filter_mats_are_placed_and_matched_from_its_pose_and_marks_and_pos_stays_dead_reckoned():
+    from spider import mat_slam
+    pose = live_brain.Pose(confirm=1)
+    pose.saw_mats([(0.0, 1.0)])
+    slam = mat_slam.MatSlam(1, 4)
+    slam.known[0, 0] = True
+    slam.mean[0, 3:5] = [1.3, 0.1]
+    memory = types.SimpleNamespace(pos=np.array([[0.5, 0.0]]), heading=np.array([0.1]))
+    pose.believe(slam, memory)
+    assert pose.tags[0][1] == pytest.approx([1.3, 0.1])
+    assert pose.where()[0] == pytest.approx([0.5, 0.0]) and pose.where()[1] == pytest.approx(0.1)
+    *_, keys = pose.saw_mats([(0.0, 0.6)])
+    assert keys == [0] and pose.pos == pytest.approx([0.0, 0.0])
+    record = live_brain.slam_record(slam, pose)
+    assert record["believed"] == [0.5, 0.0] and record["refused"] == 0

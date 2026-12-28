@@ -15,7 +15,9 @@ A brain of the tagless world (forage2d.MATS: run with the world's environment as
 SPIDER_MATS_DARK, SPIDER_MAT, SPIDER_POSE_FIX, SPIDER_EXTENT or SPIDER_FLAT for its map's size) charges on mats, green
 discs on the floor, found in the body's frames (robot/mat_detector.py, with the same arm): a mat found farther than
 --mat-merge from every mat mapped is mapped where it is seen once seen there in --mat-confirm decisions (none more than
---mat-expire s apart), else it puts the pose right as a known tag does (Pose.saw_mats);
+--mat-expire s apart), else it puts the pose right as a known tag does (Pose.saw_mats), or, with SPIDER_MAT_SLAM, the
+brain's mat filter (spider/mat_slam.py, exp260) mends the pose and the mats' marks, and the mats are placed and matched
+from what it believes (Pose.believe; its position, spread and refused sightings in the log);
 the brain is told the nearest lit mat in the tagless world's sight (forage2d.camera: in the field, from MAT_NEAR to
 REACH, from any side; its normal the line of sight), and with SPIDER_MATS_DARK the nearest dark one apart (mat_which);
 the robot charges asleep while its centre is within the pad (SPIDER_MAT's, else the world's) of a mat's mapped centre.
@@ -111,6 +113,10 @@ class Pose:
         self.candidates = []  # mats seen, not yet mapped: [sightings' positions, last decision, its time]
         self.decision = 0
         self.steps = []  # the walk's recent moves: (start s, end s, translation)
+        # With the brain's mat filter (SPIDER_MAT_SLAM) the position and heading it believes (believe): the mats are
+        # placed and matched, and the pad found, from those, and a sighting no longer puts pos right (pos stays the
+        # dead-reckoned one the brain is told, which the filter mends itself).
+        self.believed = None
 
     def walked(self, command, start_heading, end_heading, seconds, now=None):
         """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the
@@ -141,7 +147,23 @@ class Pose:
         self.velocity[:] = 0.0
 
     def eye(self):
-        return self.pos + forage2d.CAMERA_X * np.array([math.cos(self.heading), math.sin(self.heading)])
+        pos, heading = self.where()
+        return pos + forage2d.CAMERA_X * np.array([math.cos(heading), math.sin(heading)])
+
+    def where(self):
+        """The position and heading the mats are placed from: the filter's (believe) or the dead-reckoned ones."""
+        if self.believed is None:
+            return self.pos, self.heading
+        pos, turn = self.believed
+        return pos, self.heading + turn
+
+    def believe(self, slam, memory):
+        """Takes the brain's mat filter's position and heading (memory's, mended) and its marks of the mats mapped."""
+        self.believed = (memory.pos[0].copy(), float(memory.heading[0]) - self.heading)
+        for key, (index, _, facing) in list(self.tags.items()):
+            k = min(index, slam.limit - 1)
+            if slam.known[0, k]:
+                self.tags[key] = (index, slam.mean[0, 3 + 2 * k:5 + 2 * k].copy(), facing)
 
     def saw(self, tags, hidden=()):
         """Maps new tags, puts the pose right by known ones; returns the nearest one the flat world's camera would see
@@ -197,7 +219,7 @@ class Pose:
         lit = dark = (False, 0.0, 0.0, -1, np.zeros(2))
         keys = []
         for bearing, distance in found:
-            angle = self.heading + bearing
+            angle = self.where()[1] + bearing
             v = distance * np.array([math.cos(angle), math.sin(angle)])
             at = self.eye() + v
             key, gap = min(((k, float(np.linalg.norm(p - at))) for k, (_, p, _) in self.tags.items()),
@@ -206,7 +228,7 @@ class Pose:
                 key = self.candidate(at, now, new)
                 if key is None:
                     continue
-            else:
+            elif self.believed is None:
                 self.pos += TRUST * (self.tags[key][1] - at)
             keys.append(key)
             if abs(bearing) < forage2d.FIELD and forage2d.MAT_NEAR <= distance < forage2d.REACH:
@@ -216,6 +238,17 @@ class Pose:
                 else:
                     lit = sight if not lit[0] or distance < lit[2] else lit
         return lit, dark, keys
+
+
+def slam_record(slam, pose):
+    """The mat filter's part of a decision's log line (none without SPIDER_MAT_SLAM): the position and heading it
+    believes, the position's spread (m), the sightings it used and refused so far and the mats it took for moved."""
+    if slam is None or pose.believed is None:
+        return {}
+    pos, heading = pose.where()
+    return dict(believed=np.round(pos, 3).tolist(), believed_heading=round(heading, 4),
+                spread=round(float(slam.spread()[0]), 3), mended=int(slam.mended[0]), refused=int(slam.refused[0]),
+                moved=int(slam.moved[0]))
 
 
 def walls_of(rays, near):
@@ -445,7 +478,7 @@ def main():
                 seen, bearing, distance, which, normal = pose.saw(tags, hidden=dark)
             lit = [(i, at + dock_out * np.array([math.cos(f), math.sin(f)])) for i, (_, at, f) in pose.tags.items()
                    if i not in dark]
-            on, near = min(((i, float(np.linalg.norm(pose.pos - p))) for i, p in lit), key=lambda x: x[1],
+            on, near = min(((i, float(np.linalg.norm(pose.where()[0] - p))) for i, p in lit), key=lambda x: x[1],
                            default=(None, math.inf))
             was = charging
             charging = asleep and since >= delay and near < pad
@@ -463,6 +496,8 @@ def main():
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
                         if forage2d.MATS_DARK else {}))
             decided = brain(o)[0]
+            if brain.memory.mat_slam is not None:
+                pose.believe(brain.memory.mat_slam, brain.memory)
             wish = len(decided) > 3 and decided[3] > 0
             lying_down = not asleep and getting_up <= 0 and wish
             rising = asleep and not wish
@@ -492,7 +527,7 @@ def main():
                           candidates=[[len(c[0]), np.round(np.mean(c[0], 0), 3).tolist()] for c in pose.candidates]
                           if mats else None,
                           frame=saved, frame_age=sensed.get("frame_age"), stalled=stalled,
-                          pitch_spread=sensed.get("pitch_spread"))
+                          pitch_spread=sensed.get("pitch_spread"), **slam_record(brain.memory.mat_slam, pose))
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \
