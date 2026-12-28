@@ -312,6 +312,47 @@ def test_digest_teacher_harvests(case, sleep):
     assert out[3] == sleep
 
 
+def test_skill_results_follow_the_executed_command_and_measure_cost():
+    from spider.fast_reflex import DOCK, EXPLORE, GO_TO, RUNNING, SUCCEEDED, WAIT, teach, tutor_state
+
+    state, out, x = tutor_state(1)[0], np.zeros(4), np.zeros(31)
+    x[1], x[2], x[17], x[22] = 1, 0.9, 1, 1
+    teach(x, 21, 29, state, out, 10)
+    x[2], x[8], x[9], state[4] = 0.87, 1, 0.5, 1
+    explored = teach(x, 21, 29, state, out, 13, 2)
+    assert (explored.skill, explored.outcome, explored.confidence) == (EXPLORE, SUCCEEDED, 1)
+    assert (explored.seconds, explored.energy) == pytest.approx((3, 0.03))
+    x[2], x[9] = 0.82, 0.01
+    arrived = teach(x, 21, 29, state, out, 20, 2)
+    assert (arrived.skill, arrived.target, arrived.outcome) == (GO_TO, 2, SUCCEEDED)
+    assert (arrived.seconds, arrived.energy, arrived.confidence) == pytest.approx((7, 0.05, 1))
+    assert out[3] > 0
+    x[29], x[8] = 1, 0
+    assert teach(x, 21, 29, state, out, 21).outcome == RUNNING
+    x[30], x[2] = 1, 0.83
+    landed = teach(x, 21, 29, state, out, 22)
+    assert (landed.skill, landed.target, landed.outcome) == (DOCK, 2, SUCCEEDED)
+    assert (landed.seconds, landed.energy, landed.confidence) == pytest.approx((2, -0.01, 1))
+    x[2] = 0.84
+    waited = teach(x, 21, 29, state, out, 23)
+    assert (waited.skill, waited.outcome) == (WAIT, SUCCEEDED)
+    assert (waited.seconds, waited.energy, waited.confidence) == pytest.approx((1, -0.01, 1))
+
+
+def test_dock_does_not_claim_success_or_a_dark_mat_from_sleep_alone():
+    from spider.fast_reflex import DOCK, NO_CONTACT, RUNNING, SETTLE, teach, tutor_state
+
+    state, out, x = tutor_state(1)[0], np.zeros(4), np.zeros(31)
+    x[8], x[9] = 1, 0.02
+    teach(x, 21, 29, state, out, 0, 3)
+    x[29], x[8] = 1, 0
+    for t in range(1, SETTLE):
+        assert teach(x, 21, 29, state, out, t).outcome == RUNNING
+    result = teach(x, 21, 29, state, out, SETTLE)
+    assert (result.skill, result.target, result.outcome) == (DOCK, 3, NO_CONTACT)
+    assert 0 < result.confidence < 1 and out[3] > 0
+
+
 def test_digest_teacher_lies_down_only_within_lie_within_of_the_plate():
     # Experiment 248: awake, facing a plate held lit 5 cm ahead, the teacher lies down at the default ON_PLATE (0.1)
     # but steps on with --teach-lie-within 0.02.

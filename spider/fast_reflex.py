@@ -7,6 +7,7 @@ frontier brain's) score exactly the same, and the mean fitness differs by 0.5 ±
 planner2d.make_reflex picks it on the CPU when numba is installed.
 """
 import math
+from typing import NamedTuple
 
 import numpy as np
 from numba import njit, prange
@@ -198,7 +199,12 @@ def hand(g, px, py, hd, x, food_x, food_y, food_face, best, any_food, frontier_x
 # decision; --dark-lasts; experiment 152); and the battery above which it waits on a plate for it to relight when the
 # plate it would get up for lies 4 m or farther along its way (--teach-wait-far; experiment 183); and how near (m) the
 # centre it believes a plate's it must be to lie down on it (ON_PLATE, or --teach-lie-within; experiment 248).
-TUTOR = 18
+# The remaining slots track one active skill, not the goal selector's history.
+ACTIVE, TARGET, STARTED, INITIAL_BATTERY, INITIAL_PLATES, ASKED = range(18, 24)
+TUTOR = 24
+IDLE, GO_TO, DOCK, EXPLORE, WAIT = range(5)
+RUNNING, SUCCEEDED, INTERRUPTED, BLOCKED_WAY, NO_CONTACT = range(5)
+EAT, DISCOVER, REST = range(3)
 NEVER = 2.0
 # The plate's distance sensed (x[9], a quarter of the metres) at its most: 4 m or farther, how far unknown.
 FAR = 1.0
@@ -221,22 +227,80 @@ FOUND_DARK = 0.5
 SETTLE = 4
 
 
+class Estimate(NamedTuple):
+    plate: bool
+    distance: float
+    face: float
+    frontier: bool
+    far: bool
+    battery: float
+    asleep: bool
+    charging: bool
+
+
+class SkillResult(NamedTuple):
+    """Feedback for the command just observed. Energy is net battery spent, confidence in the outcome, not the map."""
+    skill: int
+    target: int
+    outcome: int
+    seconds: float
+    energy: float
+    confidence: float
+
+
 @njit(cache=True)
-def head(err, x, out):
-    """Walks towards err (rad off the heading): turning on the spot first if far off, backing off an echo too near,
-    pushed sideways by the map's danger at its sides."""
+def estimate(x, at_path, at_sleep):
+    return Estimate(x[8] > 0, 4.0 * x[9], math.pi * x[12], x[17] > 0, x[at_path + 2] >= FAR,
+                    x[2], x[at_sleep] > 0, x[at_sleep + 1] > 0)
+
+
+@njit(cache=True)
+def skill_result(state, obs, now, target, blocked):
+    """Evaluate the previous skill against fresh senses, before replacing its target or resetting its clock."""
+    skill, old = int(state[ACTIVE]), int(state[TARGET])
+    outcome, confidence = RUNNING, 0.0
+    if skill == IDLE:
+        return SkillResult(IDLE, -1, RUNNING, 0.0, 0.0, 0.0)
+    if skill == DOCK and obs.charging:
+        outcome, confidence = SUCCEEDED, 1.0
+    elif skill == DOCK and state[ASKED] and obs.asleep:
+        # We know there is no contact, not whether the mat is empty or the landing missed.
+        if state[0] + 1 >= SETTLE and not state[9]:
+            outcome, confidence = NO_CONTACT, 0.5
+    elif skill == WAIT and obs.asleep:
+        outcome, confidence = SUCCEEDED, 1.0
+    elif skill == EXPLORE and (state[4] > state[INITIAL_PLATES] or not obs.frontier):
+        outcome, confidence = SUCCEEDED, 1.0
+    elif skill in (GO_TO, DOCK) and (not obs.plate or old != target):
+        outcome, confidence = INTERRUPTED, 1.0
+    elif skill == GO_TO and obs.distance < NEAR_DOCK:
+        outcome, confidence = SUCCEEDED, 1.0
+    elif blocked and not obs.asleep and skill != WAIT:
+        outcome, confidence = BLOCKED_WAY, 1.0
+    return SkillResult(skill, old, outcome, now - state[STARTED], state[INITIAL_BATTERY] - obs.battery, confidence)
+
+
+@njit(cache=True)
+def walk(err, out):
     out[0] = max(-1.0, min(1.0, err / (TURN * DECIDE)))
     out[1] = max(0.0, math.cos(err)) if abs(err) < TURN_FIRST else 0.0
     out[2] = max(-1.0, min(1.0, math.sin(err) * FORWARD / SIDE)) if abs(err) < 1.0 else 0.0
-    if x[1] * SONAR_MAX < TOO_NEAR:
-        out[1] = -0.5
-    out[2] = max(-1.0, min(1.0, out[2] + PUSH * (x[16] - x[14])))
 
 
 @njit(cache=True)
-def teach(x, at_path, at_sleep, state, out):
-    """The digest teacher's command (turn, forward, sideways, sleep) into out, from the network's inputs x and its own
-    state (TUTOR numbers, kept from decision to decision). It harvests as the oracles do under the energy score: asleep,
+def reflexes(skill, x, glancing, out):
+    """The old way-following reflexes, not applied to a final slide onto a plate."""
+    if skill == GO_TO or skill == EXPLORE:
+        if x[1] * SONAR_MAX < TOO_NEAR:
+            out[1] = -0.5
+        out[2] = max(-1.0, min(1.0, out[2] + PUSH * (x[16] - x[14])))
+    if glancing:
+        out[1], out[2] = 0.0, 0.0
+
+
+@njit(cache=True)
+def choose_goal(obs, state):
+    """The digest teacher's goal. It harvests as the oracles do under the energy score: asleep,
     it sleeps on while charging, and when not (its plate dark, or none under it) gets up only for a plate its memory
     holds lit elsewhere. Awake, it goes to the plate its memory holds lit (along the way, then straight on, turning to
     face its tag) and lies down on it; that plate gone from the memory as it got there (found dark), or every plate it
@@ -259,54 +323,87 @@ def teach(x, at_path, at_sleep, state, out):
     battery for a walk it cannot tell the length of (experiment 142's deaths). With state[15] (--dark-lasts: the senses
     hid every plate held dark, its battery lasting the wait at none) it explores at any battery while a frontier is
     left, rather than lie down to die waiting (experiment 152)."""
-    out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
-    food = x[8] > 0
-    roam = not food and x[17] > 0 and ((x[2] > state[3] and state[4] < state[5]) or
-                                       (x[2] > state[6] and state[4] < state[7]) or state[15] > 0)
-    dist = 4.0 * x[9]
+    food, dist = obs.plate, obs.distance
+    roam = not food and obs.frontier and ((obs.battery > state[3] and state[4] < state[5]) or
+                                          (obs.battery > state[6] and state[4] < state[7]) or state[15] > 0)
     last = state[1]
     state[1] = dist if food else np.inf
     if food:
         state[2] = 1.0
-    if x[at_sleep] > 0:
+    if obs.asleep:
         state[0] += 1
-        charging = x[at_sleep + 1] > 0
+        charging = obs.charging
         stopped = state[10] > 0 and not charging
         state[10] = 1.0 if charging else 0.0
         if charging:
             state[9], state[12] = 1.0, 0.0
         held = state[12] > 0
         state[12] = max(state[12] - 1.0, 0.0)
-        far = food and x[at_path + 2] >= FAR
-        wait = state[9] > 0 and not stopped and not held and x[2] > (state[16] if far else state[8])
+        far = food and obs.far
+        wait = state[9] > 0 and not stopped and not held and obs.battery > (state[16] if far else state[8])
         if food and dist < state[17]:
             state[14] = 1.0
-        stay = state[14] > 0 and not charging and food and x[9] >= FAR and x[2] < state[13]
+        stay = state[14] > 0 and not charging and food and dist >= 4 * FAR and obs.battery < state[13]
         if charging or state[0] < SETTLE or (not food and not roam) or (food and dist < state[17]) or wait or stay:
-            out[3] = 1.0
-        elif stopped:
+            return REST
+        if stopped:
             state[12] = state[11]
-        return
+        return EAT if food else DISCOVER
     state[0], state[9], state[10], state[12], state[14] = 0.0, 0.0, 0.0, 0.0, 0.0
     if food:
-        face = math.pi * x[12]
-        if dist < state[17] and abs(face) < FACE_OK:
-            out[3] = 1.0
-            return
-        if dist < NEAR_DOCK:
-            # The plate's centre ahead and to the left (m), in the robot's frame.
-            f, l = dist * x[11], dist * x[10]
-            ahead, side = f / (FORWARD * DECIDE), l / (SIDE * DECIDE)
-            scale = max(1.0, abs(ahead), abs(side))
-            out[0] = max(-1.0, min(1.0, face / (TURN * DECIDE)))
-            out[1], out[2] = ahead / scale, side / scale
-        else:
-            head(math.atan2(x[at_path], x[at_path + 1]), x, out)
-        return
-    if not roam and (last < FOUND_DARK or state[2] > 0 or x[17] <= 0):
+        return EAT
+    if not roam and (last < FOUND_DARK or state[2] > 0 or not obs.frontier):
+        return REST
+    return DISCOVER
+
+
+@njit(cache=True)
+def dock(obs, x, within, out):
+    if obs.distance < within and abs(obs.face) < FACE_OK:
         out[3] = 1.0
         return
-    head(math.atan2(x[at_path], x[at_path + 1]), x, out)
+    f, l = obs.distance * x[11], obs.distance * x[10]
+    ahead, side = f / (FORWARD * DECIDE), l / (SIDE * DECIDE)
+    scale = max(1.0, abs(ahead), abs(side))
+    out[0] = max(-1.0, min(1.0, obs.face / (TURN * DECIDE)))
+    out[1], out[2] = ahead / scale, side / scale
+
+
+@njit(cache=True)
+def execute(goal, obs, x, at_path, state, out, now, target, result):
+    """One skill at a time. Going to a plate hands off to docking, which lasts through settling."""
+    out[0], out[1], out[2], out[3] = 0.0, 0.0, 0.0, -1.0
+    if goal == REST:
+        skill = DOCK if result.skill == DOCK and state[ASKED] and result.outcome == RUNNING else WAIT
+        out[3] = 1.0
+    elif goal == EAT and (obs.distance < NEAR_DOCK or
+                          (obs.distance < state[17] and abs(obs.face) < FACE_OK)):
+        skill = DOCK
+        if not obs.asleep:
+            dock(obs, x, state[17], out)
+    else:
+        skill = GO_TO if goal == EAT else EXPLORE
+        if not obs.asleep:
+            walk(math.atan2(x[at_path], x[at_path + 1]), out)
+    if skill == DOCK and obs.asleep and goal == REST:
+        target = result.target
+    elif skill == WAIT or skill == EXPLORE:
+        target = -1
+    if skill != result.skill or target != result.target or result.outcome != RUNNING:
+        state[STARTED], state[INITIAL_BATTERY], state[INITIAL_PLATES] = now, obs.battery, state[4]
+    state[ACTIVE], state[TARGET], state[ASKED] = skill, target, out[3] > 0
+    return skill
+
+
+@njit(cache=True)
+def teach(x, at_path, at_sleep, state, out, now=0.0, target=0, blocked=False, glancing=False):
+    """Return the last skill's measured result and write the next command, using only the robot's senses."""
+    obs = estimate(x, at_path, at_sleep)
+    result = skill_result(state, obs, now, target, blocked)
+    goal = choose_goal(obs, state)
+    skill = execute(goal, obs, x, at_path, state, out, now, target, result)
+    reflexes(skill, x, glancing, out)
+    return result
 
 
 def tutor_state(n, explore=None, until=None, fed=None, fed_until=None, wait=None, hold=0, stay=None, wait_far=None,
@@ -382,7 +479,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
          with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept,
-         pan, relight):
+         pan, relight, reports):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -839,10 +936,10 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if tutor.shape[1] > 0:
             tutor[r, 4] = plates
             tutor[r, 15] = 1.0 if too_long and best == np.inf else 0.0
-            teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near, tutor[r], taught[r])
-            # Glancing, it turns on the spot: the way's target is no place to walk to.
-            if glancing and any_food == 0:
-                taught[r, 1], taught[r, 2] = 0.0, 0.0
+            result = teach(x, 17 + 4 * frontier, 17 + 4 * frontier + 3 * with_path + 5 * with_near,
+                           tutor[r], taught[r], now, nearest, blocked, glancing and any_food == 0)
+            reports[r, 0], reports[r, 1], reports[r, 2] = result.skill, result.target, result.outcome
+            reports[r, 3], reports[r, 4], reports[r, 5] = result.seconds, result.energy, result.confidence
         if pupil or not teacher:
             for i in range(inputs):
                 sensed[r, i] = x[i]
@@ -1222,6 +1319,7 @@ class FastReflex:
         self.aim = np.tile([np.nan, np.nan, AIM_NONE], (n, 1))
         self.tutor = (tutor_state(n, explore, until, fed, fed_until, wait, hold, stay, wait_far, lie_within) if tutor
                       else np.zeros((n, 0)))
+        self.reports = np.zeros((n, len(SkillResult._fields) if tutor else 0))
         self.explored = np.zeros((n, 3))
         self.explored[:, 2] = np.inf
         self.renew = np.tile([0.0, -np.inf, 0.0], (n, 1))
@@ -1255,7 +1353,7 @@ class FastReflex:
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
              self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept,
-             f("pan") if "pan" in o else np.zeros(len(self.h)), relight)
+             f("pan") if "pan" in o else np.zeros(len(self.h)), relight, self.reports)
         self.flags[:2] = 1
         if self.pan > 0:
             return np.concatenate([self.command, self.panned(o)[:, None]], axis=1)
