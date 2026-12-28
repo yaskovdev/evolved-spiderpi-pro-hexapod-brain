@@ -279,7 +279,8 @@ class Eyes:
     """The camera's wall ranges from the body's frames: where the floor ends along each of the WALL_RAYS rays
     (eyes_video.rays; the floor SegFormer's with the colour model's band nearer than floor_seg.BAND, as tuned:
     floor_seg.Learned), seen from the height h (m) and pitch (radians) measured with the arm at session.CAMERA_POSE.
-    The pitch stays fixed (following the body's tilt changed the Ranges session's bench by half a point)."""
+    The pitch stays fixed (following the body's tilt changed the Ranges session's bench by half a point). Each ray
+    reads its whole sector as the model's do (forage2d.WALL_SECTOR, SPIDER_WALL_SECTOR)."""
 
     def __init__(self, near, h=0.39, pitch=math.radians(16.9)):
         self.near, self.h, self.pitch = near, h, pitch
@@ -294,7 +295,7 @@ class Eyes:
             self.learned.colour = eyes_video.floor_model(self.recent)
         self.count += 1
         frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
-        return walls_of(eyes_video.rays(frame, self.h, self.pitch, self.learned), self.near)
+        return walls_of(eyes_video.rays(frame, self.h, self.pitch, self.learned, forage2d.WALL_SECTOR), self.near)
 
 
 class Plates:

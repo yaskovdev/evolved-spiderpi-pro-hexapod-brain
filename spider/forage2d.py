@@ -498,6 +498,12 @@ WALL_RAYS = 7
 WALL_ANGLES = np.linspace(-FIELD, FIELD, WALL_RAYS)
 WALL_REACH = TAG_REACH
 WALL_NOISE = 0.05
+# SPIDER_WALL_SECTOR=S: each ray reads the nearest wall or obstacle anywhere in its sector (its share of the FIELD, out
+# to halfway to its neighbours), found by S sub-rays across it, instead of along its middle line alone: a chair's leg
+# between two rays no longer goes unseen (the real robot walked into them, exp262; exp263). The real camera reads the
+# same (robot/eyes_video.rays): the nearest thing in the sector at least a sub-ray's spacing wide. Unset or 1: the
+# middle line alone.
+WALL_SECTOR = int(os.environ.get("SPIDER_WALL_SECTOR") or 1)
 # The real camera cannot see the floor near the robot (robot session of 2026-12-13, the arm at 550:91:450 standing):
 # below the frame it ends WALL_NEAR_SIDE m ahead, and behind the claws, which hide the middle WALL_CLAWS either side,
 # WALL_NEAR_CLAWS m. A wall nearer than that shows no floor before it: the camera only tells it is that near or nearer.
@@ -559,13 +565,49 @@ class CameraErrors:
         return np.where((true < WALL_REACH) & ~missed, true * (1 + error), WALL_REACH)
 
 
-def wall_ranges(discs, rng, near=False, measured=None, pan=None):
+def sub_angles(sector=WALL_SECTOR):
+    """The sub-rays' angles off the heading (rays x sector): sector of them across each ray's share of the FIELD,
+    each in the middle of its own part."""
+    step = 2 * FIELD / (WALL_RAYS - 1)
+    return WALL_ANGLES[:, None] + ((np.arange(sector) + 0.5) / sector - 0.5) * step
+
+
+def wall_ranges(discs, rng, near=False, measured=None, pan=None, sector=None):
     """How far the walls and obstacles are along the camera's WALL_RAYS rays (robots x rays, m; WALL_REACH: none);
     with near, no nearer than WALL_NEAR (see wall_bound); with measured (a CameraErrors), off as the real camera's
     measured errors (see MEASURED_BIAS), else by WALL_NOISE. pan: the camera's turn off the body's heading (radians,
-    one a robot; None: none)."""
+    one a robot; None: none). sector (default WALL_SECTOR): above 1, each ray the nearest of its sector's sub-rays
+    (sub_angles), the error then drawn once for the ray at that hit."""
+    sector = WALL_SECTOR if sector is None else sector
     n = len(discs.pos)
     heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
+    if sector > 1:
+        angles = sub_angles(sector)
+        if world2d.fast2d is not None:
+            flat_angles = angles.ravel()
+            none = np.zeros((0, 0, 0))
+            true = world2d.fast2d.walls(discs.pos, heading, discs.half, discs.centres, discs.radii, flat_angles,
+                                        np.zeros((len(flat_angles), n)), 0.0, WALL_REACH, np.zeros((0, 0)),
+                                        np.zeros((0, 0)), none, none, 0.0, MEASURED_CELL, 0.0, 0.0, 0.0, 0.0, 0.0,
+                                        *world2d.grid_of(discs)).reshape(n, WALL_RAYS, sector)
+        else:
+            true = np.stack([np.stack([world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres,
+                                                           discs.radii, np.zeros(n)) for a in row], 1)
+                             for row in angles], 1)
+        which = true.argmin(axis=2)
+        best = np.take_along_axis(true, which[..., None], 2)[..., 0]
+        along = angles[np.arange(WALL_RAYS)[None], which]
+        out = np.empty((n, WALL_RAYS))
+        for k in range(WALL_RAYS):
+            if measured is None:
+                out[:, k] = np.where(best[:, k] < WALL_REACH, best[:, k] * (1 + WALL_NOISE * rng.normal(size=n)),
+                                     WALL_REACH)
+            else:
+                a = heading + along[:, k]
+                hit = discs.pos + np.minimum(best[:, k], WALL_REACH)[:, None] * np.stack([np.cos(a), np.sin(a)], 1)
+                out[:, k] = measured.read(best[:, k], hit, rng)
+        out = np.clip(out, 0.02, WALL_REACH)
+        return np.maximum(out, WALL_NEAR) if near else out
     if world2d.fast2d is not None:
         # The normal numbers ray by ray as the loop below draws them (a Generator's draws do not depend on the batch).
         z = rng.normal(size=(WALL_RAYS, n))

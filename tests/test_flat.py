@@ -168,3 +168,21 @@ def test_the_film_camera_backs_off_until_the_whole_flat_is_in_the_picture():
     assert np.all(np.abs(y) <= half_y + 1e-9) and np.all(np.abs(x) <= half_y * aspect + 1e-9)
     # and no farther than it needs: some corner touches the picture's room
     assert max(np.max(np.abs(y)) / half_y, np.max(np.abs(x)) / (half_y * aspect)) > 1 - 1e-9
+
+
+def test_chairs_stand_clear_of_the_posts_and_leave_every_mat_reachable(monkeypatch):
+    # exp263: chairs' legs, the thin things the real robot walked into (exp262).
+    from spider import flat
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    monkeypatch.setattr(forage2d, "MATS", True)
+    plain = flat.arena(flat.load("worlds/flat.json"), 2000000, 4)
+    monkeypatch.setenv("SPIDER_CHAIRS", "3")
+    (half, centres, radii), mats, _, start = flat.arena(flat.load("worlds/flat.json"), 2000000, 4)
+    assert np.array_equal(mats, plain[1]) and np.array_equal(start, plain[3])
+    legs, posts = centres[len(plain[0][1]):], plain[0][1]
+    assert len(legs) == 12 and (radii[len(posts):] == flat.CHAIR_LEG).all()
+    assert (flat.clearance(legs, posts, plain[0][2]) >= flat.CHAIR_LEG + 0.02).all()
+    assert (np.linalg.norm(legs, axis=1) > flat.CHAIR_CLEAR - flat.CHAIR_SIDE).all()
+    low, _, seen = flat.reachable(flat.load("worlds/flat.json"), centres + start, radii, start)
+    index = np.floor((mats + start - low) / flat.CHECK).astype(int)
+    assert seen[index[:, 0], index[:, 1]].all()

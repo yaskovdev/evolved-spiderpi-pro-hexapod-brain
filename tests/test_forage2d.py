@@ -412,3 +412,24 @@ def test_a_door_is_in_the_sonar_while_shut_and_never_shuts_on_the_robot(monkeypa
     discs.pos[:] = [0.0, 0.0]
     doors.step(discs, step * world2d.DT)
     assert doors.shut[0, 0] and (discs.radii == 0.05).all()
+
+
+def test_a_sector_of_rays_sees_a_chair_s_leg_between_the_middle_lines():
+    # exp263: the real robot walked into chair legs that fell between its camera's rays (exp262).
+    from types import SimpleNamespace
+
+    from spider import world2d
+    between = (forage2d.WALL_ANGLES[3] + forage2d.WALL_ANGLES[4]) / 2
+    leg = 0.6 * np.array([np.cos(between), np.sin(between)])
+    discs = SimpleNamespace(pos=np.zeros((1, 2)), heading=np.zeros(1), half=np.full(1, 5.0),
+                            centres=leg[None, None], radii=np.full((1, 1), 0.015))
+    for fast in (world2d.fast2d, None):
+        world2d.fast2d, saved = fast, world2d.fast2d
+        try:
+            thin = forage2d.wall_ranges(discs, np.random.default_rng(0), sector=1)[0]
+            wide = forage2d.wall_ranges(discs, np.random.default_rng(0), sector=9)[0]
+        finally:
+            world2d.fast2d = saved
+        assert (thin == forage2d.WALL_REACH).all()
+        assert wide[3] < 0.7 and wide[4] < 0.7, wide
+        assert (np.delete(wide, [3, 4]) == forage2d.WALL_REACH).all()

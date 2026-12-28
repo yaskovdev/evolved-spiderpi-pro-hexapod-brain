@@ -121,6 +121,8 @@ world_tags() {
   [[ $1 =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
   [[ $1 =~ e(-?[0-9._]+) ]] && tags+=(SPIDER_GYRO_SCALE=${BASH_REMATCH[1]//_/,})
   [[ $1 =~ t([0-9._]+) ]] && tags+=(SPIDER_STALL=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ k([0-9._]+) ]] && tags+=(SPIDER_CHAIRS=${BASH_REMATCH[1]//_/,})
+  [[ $1 =~ u([0-9]+) ]] && tags+=(SPIDER_WALL_SECTOR=${BASH_REMATCH[1]})
   if [[ $1 =~ l([0-9._]*) ]]; then
     slam=${BASH_REMATCH[1]//_/,}
     tags+=(SPIDER_MAT_SLAM=${slam:-1})

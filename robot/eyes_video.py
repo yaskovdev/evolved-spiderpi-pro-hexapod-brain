@@ -83,12 +83,59 @@ def floor_distance(row, h, pitch):
     return h / math.tan(a) if a > 0 else math.inf
 
 
-def rays(frame, h, pitch, model):
+def floor_ends(m, gap, horizon):
+    """Per column of the floor mask m: the row where the floor going up from the frame's foot ends (over gaps up to
+    gap px), and whether no floor is in sight there at all (the row is then the foot's)."""
+    width = m.shape[1]
+    floor = cv2.blur(m.astype(np.float32), (3, 1)) > 0.5
+    x = np.arange(width)
+    bottom = np.where((CLAWS[1] <= x) & (x <= CLAWS[2]), CLAWS[0], m.shape[0] - 1)
+    bound = ~floor[bottom, x]
+    row = bottom.copy()
+    for r in range(m.shape[0] - 2, max(int(math.floor(horizon)), -1), -1):
+        go = ~bound & (r < bottom) & (r + 1 > horizon) & (row - (r + 1) <= gap) & floor[r]
+        row[go] = r
+    return row, bound
+
+
+def sector_rays(m, gap, h, pitch, sector):
+    """rays with each ray the nearest thing anywhere in its sector (forage2d.WALL_SECTOR, sub_angles' span) at least
+    a sub-ray's spacing wide (narrower: the mask's specks), as the model's sector of sub-rays reads it."""
+    horizon = CY - F * math.tan(pitch)
+    row, bound = floor_ends(m, gap, horizon)
+    x = np.arange(m.shape[1])
+    angle = np.arctan((CX - x) / F)
+    with np.errstate(divide="ignore"):
+        d = np.array([floor_distance(r, h, pitch) for r in row]) / np.cos(angle)
+    nothing = (d >= WALL_REACH) | (row <= horizon + 1)
+    d = np.where(nothing, np.inf, d)
+    step = 2 * FIELD / (WALL_RAYS - 1)
+    k = max(1, int(round(F * math.tan(step / sector))))
+    # The nearest a thing k columns wide can be: each window's farthest column, the window counted in the sector its
+    # middle column lies in (a thing on the border between two is in both, as the model's sub-rays either side hit it).
+    windows = np.lib.stride_tricks.sliding_window_view(d, k).max(axis=1)
+    blind = np.lib.stride_tricks.sliding_window_view(bound, k).all(axis=1)
+    out = []
+    for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
+        lo = int(round(CX - F * math.tan(min(a + step / 2, FIELD))))
+        hi = int(round(CX - F * math.tan(max(a - step / 2, -FIELD))))
+        lo, hi = max(lo - k // 2, 0), min(hi - k // 2, len(windows) - 1)
+        j = lo + int(np.argmin(windows[lo:hi + 1]))
+        c = j + int(np.argmax(d[j:j + k]))
+        dist = float(windows[j])
+        out.append((a, c, int(row[c]), min(dist, WALL_REACH), bool(blind[j]), not math.isfinite(dist)))
+    return out
+
+
+def rays(frame, h, pitch, model, sector=1):
     """Per ray (left first, as in the simulation: angles from FIELD to -FIELD... reversed below): the row where the
     floor ends, the distance and whether it is only an upper bound (no floor in sight). The floor is the film's colour
     model's (floor_model), or a detector's (mask(frame, pitch); floor_seg.Learned), going on over gaps up to its gap
-    px."""
+    px. sector above 1 (forage2d.WALL_SECTOR): each ray the nearest thing in its sector (sector_rays), else along its
+    middle line."""
     m, gap = (model.mask(frame, pitch), model.gap) if hasattr(model, "mask") else (floor_mask(frame, model), 0)
+    if sector > 1:
+        return sector_rays(m, gap, h, pitch, sector)
     out = []
     horizon = CY - F * math.tan(pitch)
     for a in np.linspace(-FIELD, FIELD, WALL_RAYS):

@@ -204,9 +204,49 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
                   f"1.5 m apart", file=sys.stderr)
     if best is None:
         raise ValueError(f"no {foods} places for tags in the flat")
+    if os.environ.get("SPIDER_CHAIRS"):
+        plates = points[best] + (0.0 if os.environ.get("SPIDER_MATS") else dock) * normals[best]
+        centres, radii = chairs(flat, seed, centres, radii, cells, start, plates)
     centres = centres - start
     half = np.abs(centres).max() + 0.3
     return (half, centres, radii), points[best] - start, normals[best], start
+
+
+# SPIDER_CHAIRS=N[,SIDE,LEG]: N chairs in each arena, each four legs LEG m in radius at the corners of a square SIDE m
+# across (default 0.40 and 0.015, a dining chair's), turned at random: thin things the camera's rays pass between
+# (exp262's robot walked into them; exp263) and the robot (2 RADIUS across) does not fit between. Each stands where
+# a start may be, CHAIR_CLEAR from the start and the plates, its legs clear of the posts, and every plate still
+# reachable from the start; drawn again (CHAIR_TRIES at most) till so.
+CHAIR_SIDE, CHAIR_LEG = 0.40, 0.015
+CHAIR_CLEAR = 0.7
+CHAIR_TRIES = 30
+
+
+def chairs(flat, seed, centres, radii, cells, start, plates):
+    """centres and radii (the flat's frame) with SPIDER_CHAIRS's chairs' legs added (see CHAIR_SIDE)."""
+    given = [float(v) for v in os.environ["SPIDER_CHAIRS"].split(",")]
+    count = int(given[0])
+    side, leg = (given[1:3] + [CHAIR_SIDE, CHAIR_LEG][len(given) - 1:])[:2]
+    rng = np.random.default_rng([seed, 17, 3])
+    corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * side / 2
+    keep = np.linalg.norm(cells - start, axis=1) > CHAIR_CLEAR
+    keep &= (np.linalg.norm(cells[:, None] - plates[None], axis=2) > CHAIR_CLEAR).all(axis=1)
+    where = cells[keep]
+    for _ in range(CHAIR_TRIES):
+        legs = []
+        for at in where[rng.choice(len(where), count, replace=False)] if count and len(where) >= count else []:
+            a = rng.uniform(0, math.pi / 2)
+            turn = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+            legs.extend(at + corners @ turn.T)
+        legs = np.array(legs).reshape(-1, 2)
+        if len(legs) and clearance(legs, centres, radii).min() < leg + 0.02:
+            continue
+        c, r = np.concatenate([centres, legs]), np.concatenate([radii, np.full(len(legs), leg)])
+        low, _, seen = reachable(flat, c, r, start)
+        index = np.floor((plates - low) / CHECK).astype(int)
+        if seen[index[:, 0], index[:, 1]].all():
+            return c, r
+    raise ValueError(f"no place for {count} chairs in arena {seed} that leaves every plate reachable")
 
 
 _places = {}
