@@ -27,7 +27,8 @@ robot charges asleep while its centre is within the pad (SPIDER_MAT's, else the 
 
 The body tells a stall (robot/stall.py: the pitch calm under a forward command, found ~2 s after the contact): with
 --stall hold the pose does not advance while it lasts, with --stall rewind it also takes back the walk of the last
---stall-rewind s as the stall is found (the model's SPIDER_STALL, wiki experiment 256); off (the default) only logs it.
+--stall-rewind s as the stall is found (the model's SPIDER_STALL, wiki experiment 256); off only logs it. hold is the
+default, as the model's world decided (experiment 258: SPIDER_STALL=2.2,0,0.3).
 
     python robot/live_brain.py runs/exp64-sleep-place-at-once-seed1/champion.npz --robot 192.168.1.161
         [--seconds 900] [--battery 0.5] [--seed 0] [--still] [--out live.jsonl] [--world-args "FLAGS"] [--frames DIR]
@@ -378,7 +379,7 @@ def main():
     parser.add_argument("--mat-expire", type=float, default=EXPIRE,
                         help="s: a mat not yet mapped is forgotten when unseen this long (default %(default)s; with "
                              "SPIDER_MAT_SLAM the filter's)")
-    parser.add_argument("--stall", choices=("off", "hold", "rewind"), default="off",
+    parser.add_argument("--stall", choices=("off", "hold", "rewind"), default="hold",
                         help="a stall the body tells: only logged, the pose held while it lasts, or held and its walk "
                              "taken back (default %(default)s)")
     parser.add_argument("--stall-rewind", type=float, default=REWIND,
