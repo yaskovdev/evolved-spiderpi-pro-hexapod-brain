@@ -109,8 +109,8 @@ for x in "${xs[@]}"; do
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
       n=$OUT-X0U3WF8DKCR$arm-$f-k$a-s$LEN
-      cmd=(SPIDER_FLAT=$flat spider.planner2d score runs/exp93-memory/champion.npz --teach $(teacher $arm) $(score_of $arm)
-           --seconds $LEN --know-chargers $kc --each runs/$OUT/$n.tsv)
+      cmd=(SPIDER_FLAT=$flat spider.planner2d score runs/exp93-memory/champion.npz --teach $(teacher $arm)
+           $(score_of $arm) --seconds $LEN --know-chargers $kc --each runs/$OUT/$n.tsv)
       t=4 ;;
     maps)
       d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}-maps
