@@ -36,16 +36,18 @@
 #           run's; a film is.
 #   films:  the film (trace) of each ARM:FLAT:ARENA (as in deaths; the name has the seed, -a2000133) over FLEN s
 #           (default 1800) to runs/OUT, nominal; FILM_WORLD=robust films the robust world, the name then ends in
-#           -robust. MAP_AT="S..." also saves the robot's memory (map, cells looked at, walls faced) at the decisions
-#           nearest those seconds to runs/OUT, .npz. TAGS as in deaths, the name then has -TAGS before -aARENA; KNOW as
-#           in deaths, the name then has -kKNOW after the flat (none at 0).
+#           -robust. GIF=1 also draws it to runs/OUT, .gif, a frame every EVERY decisions (default 6), on the
+#           machine whose bits the run's were. MAP_AT="S..." also saves the robot's memory (map, cells looked at, walls
+#           faced) at the decisions nearest those seconds to runs/OUT, .npz. TAGS as in deaths, the name then has -TAGS
+#           before -aARENA; KNOW as in deaths, the name then has -kKNOW after the flat (none at 0).
 #   cells:  planner2d score of each ARM:FLAT at k0 and k0.5 (KS, default "0 05") over LEN s with --each tables (exp149's
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 #   maps:   spider.map_eval of each ARM:FLAT over LEN s (the memory map against the truth; Plan 27), TAGS and KNOW as
 #           in deaths, to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-maps.tsv.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
-#        OUT=.. [FLEN=..] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP ARM:FLAT:ARENA...
+#        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
+#            ARM:FLAT:ARENA...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 #        OUT=.. [LEN=..] [TAGS=..] pc/teacher.sh maps HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
@@ -101,7 +103,8 @@ for x in "${xs[@]}"; do
       seed=$((BASE + a))
       n=$OUT-X0U3WF8DKCR$arm-$f$k${TAGS:+-$TAGS}-a$seed$suffix
       F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
-      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.planner2d film runs/exp93-memory/champion.npz $seed - --trace runs/$OUT/$n.csv
+      cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.planner2d film runs/exp93-memory/champion.npz $seed
+           $([[ -n $GIF ]] && echo "runs/$OUT/$n.gif --every ${EVERY:-6}" || echo -) --trace runs/$OUT/$n.csv
            --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers $KNOW
            $world)
       [[ -n $MAP_AT ]] && cmd+=(--maps runs/$OUT/$n.npz --map-at $MAP_AT)
