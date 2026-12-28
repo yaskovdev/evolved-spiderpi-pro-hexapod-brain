@@ -101,7 +101,7 @@ def test_with_the_mat_filter_mats_are_placed_and_matched_from_its_pose_and_marks
     pose.saw_mats([(0.0, 1.0)])
     slam = mat_slam.MatSlam(1, 4)
     slam.known[0, 0] = True
-    slam.mean[0, 3:5] = [1.3, 0.1]
+    slam.mean[0, mat_slam.BASE:mat_slam.BASE + 2] = [1.3, 0.1]
     memory = types.SimpleNamespace(pos=np.array([[0.5, 0.0]]), heading=np.array([0.1]))
     pose.believe(slam, memory)
     assert pose.tags[0][1] == pytest.approx([1.3, 0.1])

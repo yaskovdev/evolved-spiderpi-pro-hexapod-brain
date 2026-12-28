@@ -32,7 +32,7 @@ def test_plates_seen_again_pull_a_slid_position_back():
         look(slam, mem, (0.0, 0.2), (0.0, 0.0), 0.0, ahead, 10.0 + 2 * t)
         out = look(slam, mem, (0.0, 0.2), (0.0, 0.0), math.pi / 2, left, 11.0 + 2 * t, k=1)
     assert np.linalg.norm(out["pos"][0]) < 0.05
-    assert np.linalg.norm(slam.mean[0, 3:5] - ahead) < 0.05 and np.linalg.norm(slam.mean[0, 5:7] - left) < 0.05
+    assert np.linalg.norm(slam.mark(0, 0) - ahead) < 0.05 and np.linalg.norm(slam.mark(0, 1) - left) < 0.05
     assert slam.moved[0] == 0
 
 
@@ -47,7 +47,7 @@ def test_a_sighting_far_off_is_refused_and_three_far_off_take_the_mat_for_moved(
     look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 2.5), 6.0)
     out = look(slam, mem, (0, 0), (0, 0), 0.0, (1.0, 2.5), 7.0)
     assert out["which"][0] == 0
-    assert np.linalg.norm(slam.mean[0, 3:5] - (1.0, 2.5)) < 0.05 and slam.moved[0] == 1
+    assert np.linalg.norm(slam.mark(0, 0) - (1.0, 2.5)) < 0.05 and slam.moved[0] == 1
 
 
 def test_plates_far_off_after_a_stall_mend_the_position_as_lost():
@@ -61,5 +61,19 @@ def test_plates_far_off_after_a_stall_mend_the_position_as_lost():
         look(slam, mem, (0.5, 0.0), (0.0, 0.0), 0.0, ahead, 10.0 + 2 * t)
         out = look(slam, mem, (0.5, 0.0), (0.0, 0.0), math.pi / 2, left, 11.0 + 2 * t, k=1)
     assert np.linalg.norm(out["pos"][0]) < 0.05
-    assert np.linalg.norm(slam.mean[0, 3:5] - ahead) < 0.05 and np.linalg.norm(slam.mean[0, 5:7] - left) < 0.05
+    assert np.linalg.norm(slam.mark(0, 0) - ahead) < 0.05 and np.linalg.norm(slam.mark(0, 1) - left) < 0.05
     assert slam.moved[0] == 0
+
+
+def test_a_step_told_too_long_is_learnt_from_a_plate_seen_near_and_far():
+    # The camera reads true distances, the steps are told 10 % long: the same plate seen from 0.8 and from 2.0 m
+    # further tells the scale.
+    slam, mem = mat_slam.MatSlam(1, 4), memory()
+    t = 0.0
+    for _ in range(12):
+        for x in (0.0, 2.0):
+            for _ in range(3):
+                out = look(slam, mem, (1.1 * x, 0.0), (x, 0.0), 0.0, (2.8, 0.0), t)
+                t += 1.0
+    assert abs(slam.mean[0, 3] - (1 / 1.1 - 1)) < 0.02
+    assert np.linalg.norm(out["pos"][0] - (2.0, 0.0)) < 0.05

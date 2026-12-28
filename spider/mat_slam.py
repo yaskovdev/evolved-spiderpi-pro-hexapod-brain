@@ -9,9 +9,11 @@ every mark at once, through their covariances, so the marks move with the positi
 The heading is the brain's (f4's) plus an error the filter keeps in its state (started at f4's spread, wandering
 Q_TURN rad² a metre walked): a heading a few degrees off moves the position more with every metre, an error that white
 noise a step would understate (a first version so was sure of positions it had lost: a quarter of them outside its 95 %
-ellipse after 15 min). A step walked adds Q_WALK m² a metre to the position's variance; a plate seen is a vector from
-the position to the mark (the camera's eye ahead of the body, its bearing and distance, off by BEARING and DISTANCE as
-the real detector reads the green disc), turned by the heading's error.
+ellipse after 15 min). The step's scale error is in the state too (SCALE_SD, wandering Q_SCALE a metre): taken for
+white noise, the real robot's 5 % (exp216) left 27 % of the positions outside the ellipse; a plate seen near and far
+tells it, as the camera reads true distances (exp261). A step walked adds Q_WALK m² a metre to the position's
+variance; a plate seen is a vector from the position to the mark (the camera's eye ahead of the body, its bearing and
+distance, off by BEARING and DISTANCE as the real detector reads the green disc), turned by the heading's error.
 Lying down on a plate and starting to charge says the mark is under the body (within LIE m). A sighting farther than
 GATE (the chi-square of two degrees of freedom: the share 0.999) from what the filter expects is not used, and the
 brain is not told it (which -1): a mark the filter holds sure can no longer be dragged by one bad sighting. After
@@ -19,8 +21,8 @@ REJECTS such in a row of one plate the filter first takes itself for lost (a sli
 its position's spread grows by LOST m and its heading's by LOST_TURN, and the sighting is tried again. Only if it still
 does not fit is the mark taken for moved (an owner moved the mat) and started again from the sighting.
 
-SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN" (degrees, a fraction, m² a metre, degrees² a metre; any may go, "1"
-alone the defaults) turns it on in spider/memory_map.py (MemoryMap.prepare, after the heading's fix). Q_WALK and
+SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
+fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py (MemoryMap.prepare, after the heading's fix). Q_WALK and
 Q_TURN were tuned on exp254's world (f4, the gyro's bias 0.02°/s, sightings off by 4° and 8 %): 99 % of the true
 positions inside the filter's 95 % ellipse after 15 min, the error 0.10 m against a claimed 0.13 m (exp260)."""
 
@@ -35,6 +37,10 @@ DISTANCE = 0.08
 Q_WALK = 0.001
 # The heading's error (left by the heading's fix) wanders this much (rad²) a metre walked.
 Q_TURN = math.radians(0.5) ** 2
+# The step's scale error (a fraction: the told step is 1 + s times too long): its prior spread and how much (squared)
+# it wanders a metre walked. The real robot's step was measured 5 % off (exp216); 0 leaves it out.
+SCALE_SD = 0.05
+Q_SCALE = 1e-6
 # A heading's spread when the brain keeps none (no Kalman heading fix): about f4's median error (exp254).
 HEADING_SD = math.radians(3.5)
 NEAREST = 0.05
@@ -53,6 +59,9 @@ if SLAM:
     DISTANCE = _v[1] if len(_v) > 1 else DISTANCE
     Q_WALK = _v[2] if len(_v) > 2 else Q_WALK
     Q_TURN = math.radians(_v[3]) ** 2 if len(_v) > 3 else Q_TURN
+    SCALE_SD = _v[4] if len(_v) > 4 else SCALE_SD
+# The state: the position (x, y), the heading's error, the step's scale error, then each plate's mark (x, y).
+BASE = 4
 
 
 @njit(cache=True)
@@ -60,7 +69,7 @@ def _update(mean, p, k, w, perp, r):
     """One plate's reading into one robot's mean and p: w (2) the vector from the position to mark k as read (turned
     by the heading's error the filter holds), perp (2) its derivative by that error, r (2 x 2) its covariance. Returns
     the reading's squared Mahalanobis distance before the update (not updated if over GATE)."""
-    m = 3 + 2 * k
+    m = BASE + 2 * k
     # ph = p @ H.T with H = [-I, -perp, I] on (position, heading's error, mark).
     ph = p[:, m:m + 2] - p[:, :2]
     ph[:, 0] -= perp[0] * p[:, 2]
@@ -89,7 +98,7 @@ def _update(mean, p, k, w, perp, r):
 def _start(mean, p, k, w, perp, r):
     """Mark k started from a reading (w, perp, r as _update's): as sure as the position, the heading and the
     reading."""
-    m = 3 + 2 * k
+    m = BASE + 2 * k
     p[m:m + 2, :] = 0.0
     p[:, m:m + 2] = 0.0
     mean[m:m + 2] = mean[:2] + w
@@ -163,8 +172,8 @@ class MatSlam:
 
     def __init__(self, n, limit):
         self.n, self.limit = n, limit
-        self.mean = np.zeros((n, 3 + 2 * limit))
-        self.p = np.zeros((n, 3 + 2 * limit, 3 + 2 * limit))
+        self.mean = np.zeros((n, BASE + 2 * limit))
+        self.p = np.zeros((n, BASE + 2 * limit, BASE + 2 * limit))
         self.known = np.zeros((n, limit), bool)
         self.rejects = np.zeros((n, limit), np.int64)
         self.last = None
@@ -174,6 +183,10 @@ class MatSlam:
         self.moved = np.zeros(n, np.int64)
         self.jump = np.zeros((n, 2))
         self.turn = np.zeros(n)
+
+    def mark(self, r, k):
+        """Robot r's mark of plate k (x, y), a copy."""
+        return self.mean[r, BASE + 2 * k:BASE + 2 + 2 * k].copy()
 
     def spread(self):
         """The position's spread (m, the root of its covariance's larger eigenvalue), one a robot."""
@@ -191,24 +204,30 @@ class MatSlam:
         if self.last is None:
             self.mean[:, :2] = pos
             self.last = pos.copy()
-            self.p[:, :3, :3] = 0.0
+            self.p[:, :BASE, :BASE] = 0.0
             self.p[:, 2, 2] = spread ** 2
+            self.p[:, 3, 3] = SCALE_SD ** 2
             for k in range(self.limit):
-                self.p[:, 3 + 2 * k, 3 + 2 * k] = self.p[:, 4 + 2 * k, 4 + 2 * k] = UNKNOWN
+                self.p[:, BASE + 2 * k, BASE + 2 * k] = self.p[:, BASE + 1 + 2 * k, BASE + 1 + 2 * k] = UNKNOWN
         step, perp = turned(pos - self.last, self.mean[:, 2])
         self.last = pos.copy()
         walked = np.linalg.norm(step, axis=1)
         before = self.mean[:, 2].copy()
-        self.mean[:, :2] += step
-        # p = F p F.T with F the identity but d(position)/d(heading's error) = perp.
-        self.p[:, 0, :] += perp[:, 0, None] * self.p[:, 2, :]
-        self.p[:, 1, :] += perp[:, 1, None] * self.p[:, 2, :]
-        self.p[:, :, 0] += perp[:, 0, None] * self.p[:, :, 2]
-        self.p[:, :, 1] += perp[:, 1, None] * self.p[:, :, 2]
+        gain = 1.0 + self.mean[:, 3]
+        self.mean[:, :2] += gain[:, None] * step
+        # p = F p F.T with F the identity but d(position)/d(heading's error) = (1 + s) perp, d(position)/d(s) = step.
+        for j in range(2):
+            a, b = gain * perp[:, j], step[:, j]
+            self.p[:, j, :] += a[:, None] * self.p[:, 2, :] + b[:, None] * self.p[:, 3, :]
+        for j in range(2):
+            a, b = gain * perp[:, j], step[:, j]
+            self.p[:, :, j] += a[:, None] * self.p[:, :, 2] + b[:, None] * self.p[:, :, 3]
         q = Q_WALK * walked
         self.p[:, 0, 0] += q
         self.p[:, 1, 1] += q
         self.p[:, 2, 2] += Q_TURN * walked
+        if SCALE_SD > 0:
+            self.p[:, 3, 3] += Q_SCALE * walked
         predicted = self.mean[:, :2].copy()
         # Plates the memory knows from the start (forage2d.run's known) or knew before the filter: as sure as the
         # position.
@@ -244,7 +263,7 @@ class MatSlam:
         if "charging" in o:
             charging = np.asarray(o["charging"]) > 0
             for r in np.flatnonzero(charging & ~self.charging & self.known.any(axis=1)):
-                marks = self.mean[r, 3:].reshape(-1, 2)
+                marks = self.mean[r, BASE:].reshape(-1, 2)
                 d = np.where(self.known[r], np.linalg.norm(marks - self.mean[r, :2], axis=1), np.inf)
                 k = int(d.argmin())
                 if d[k] < LIE_REACH:
@@ -257,6 +276,6 @@ class MatSlam:
         out["pos"] = self.mean[:, :2].copy()
         out["heading"] = heading + self.mean[:, 2]
         both = memory.known & self.known
-        marks = self.mean[:, 3:].reshape(n, self.limit, 2)
+        marks = self.mean[:, BASE:].reshape(n, self.limit, 2)
         memory.food[:, :, :2] = np.where(both[..., None], marks, memory.food[:, :, :2])
         return out

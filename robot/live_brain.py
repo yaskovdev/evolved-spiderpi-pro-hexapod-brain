@@ -163,7 +163,7 @@ class Pose:
         for key, (index, _, facing) in list(self.tags.items()):
             k = min(index, slam.limit - 1)
             if slam.known[0, k]:
-                self.tags[key] = (index, slam.mean[0, 3 + 2 * k:5 + 2 * k].copy(), facing)
+                self.tags[key] = (index, slam.mark(0, k), facing)
 
     def saw(self, tags, hidden=()):
         """Maps new tags, puts the pose right by known ones; returns the nearest one the flat world's camera would see
