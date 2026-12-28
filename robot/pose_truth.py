@@ -105,6 +105,25 @@ def replay(log, frames, used, config, truth, verbose=False):
           f"{None if mark is None else mark.round(2)}, refused {slam.refused[0]}")
 
 
+def in_view(v, heading, h=0.39, pitch=19.0):
+    """Where the disc's centre v (m from the eye, in the start's frame) lies for the mat detector at the true heading:
+    "view" where it looks (in the frame, not under the claws, mat_detector.CLOSEST to its FAR ahead), "near" in its
+    blind zone ahead (within the frame's width, nearer than CLOSEST: under the claws, or below the frame), else "out"."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    import mat_detector as m
+    x = math.cos(heading) * v[0] + math.sin(heading) * v[1]
+    y = -math.sin(heading) * v[0] + math.cos(heading) * v[1]
+    if x <= 0.05:
+        return "out"
+    u, w = m.ground_to_image(x, y, h, math.radians(pitch))
+    if not 0 <= u < 640:
+        return "out"
+    claws = w >= m.CLAWS[0] and m.CLAWS[1] <= u < m.CLAWS[2]
+    if x < m.CLOSEST or w >= 480 or claws:
+        return "near"
+    return "view" if x <= m.FAR else "out"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("walk")
@@ -185,7 +204,7 @@ def main():
     # Each mat sighting against the truth at the frame's moment (the decision's less the frame's age): the detector's
     # own errors, and the world bearing's error as the brain took it (its heading at the decision, not at the frame).
     eye = CAMERA_X
-    rows_, shots = [], []
+    rows_, shots, looks = [], [], []
     for x in log:
         if x["lying"] or x.get("getting_up"):
             continue
@@ -200,6 +219,8 @@ def main():
         # The frames the disc lies in, as far as the detector looks (its CLOSEST to 2 m, the camera's ±25°).
         if args.frames and x.get("frame") and 0.6 < np.linalg.norm(v) < 2.0 and abs(true_b) < math.radians(25):
             shots.append((os.path.join(args.frames, x["frame"]), true_b, float(np.linalg.norm(v))))
+        if x.get("frame") and (x.get("frame_age") or 0.0) < 0.5 and x.get("mats") is not None:
+            looks.append((float(np.linalg.norm(v)), true_b, in_view(v, true_h), bool(x["mats"])))
         for b_, d_, _ in x.get("mats") or ():
             rows_.append((x["time"], math.remainder(b_ - true_b, math.tau), d_ / np.linalg.norm(v) - 1,
                           np.linalg.norm(v), math.remainder(x["heading"] - true_h, math.tau)))
@@ -213,6 +234,18 @@ def main():
         print(f"mat sightings {len(r)}: bearing error sd {math.degrees(np.std(r[:, 1])):.1f}° (median "
               f"{math.degrees(np.median(r[:, 1])):+.1f}°), distance error sd {100 * np.std(r[:, 2]):.0f} % (median "
               f"{100 * np.median(r[:, 2]):+.0f} %), the brain's heading at them sd {math.degrees(np.std(eh)):.1f}°")
+
+    if looks:
+        # The detector's recall against the truth: of the fresh frames the disc lay where it looks, the share it found,
+        # by the distance; and how often the disc lay in its blind zone ahead.
+        bins = ((0.6, 1.0), (1.0, 1.5), (1.5, 2.0), (2.0, 3.6))
+        parts = []
+        for lo, hi in bins:
+            n = [found for d, _, where, found in looks if where == "view" and lo <= d < hi]
+            parts.append(f"{lo}-{hi} m {sum(n)}/{len(n)}")
+        near = [found for _, _, where, found in looks if where == "near"]
+        print(f"mat recall where the detector looks: {', '.join(parts)}; in its blind zone ahead {len(near)} frames, "
+              f"found in {sum(near)}; out of view {sum(1 for *_, w, _ in looks if w == 'out')}")
 
     if shots and args.replay is None:
         fit_camera(shots)
