@@ -92,7 +92,7 @@ for x in "${xs[@]}"; do
     deaths)
       d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}${a:+-a$a}
       n=$OUT-$d
-      S=$SCORE t=4
+      S=$(score_of $arm) t=4
       if [[ -n $a ]]; then S="${S/--threads 4/--threads 1}"; S="${S/--episodes 64/--episodes 1}"; S="${S/--first 100/--first $a}"; t=1; fi
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.deaths runs/$OUT/$d runs/exp93-memory/champion.npz --teach
            $(teacher $arm) $S --seconds $LEN --know-chargers $KNOW) ;;
@@ -100,7 +100,7 @@ for x in "${xs[@]}"; do
       k=; [[ $KNOW != 0 ]] && k=-k$KNOW
       seed=$((BASE + a))
       n=$OUT-X0U3WF8DKCR$arm-$f$k${TAGS:+-$TAGS}-a$seed$suffix
-      F="${SCORE/--threads 4/--threads 1}"
+      F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.planner2d film runs/exp93-memory/champion.npz $seed - --trace runs/$OUT/$n.csv
            --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers $KNOW
            $world)
@@ -109,14 +109,14 @@ for x in "${xs[@]}"; do
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
       n=$OUT-X0U3WF8DKCR$arm-$f-k$a-s$LEN
-      cmd=(SPIDER_FLAT=$flat spider.planner2d score runs/exp93-memory/champion.npz --teach $(teacher $arm) $SCORE
+      cmd=(SPIDER_FLAT=$flat spider.planner2d score runs/exp93-memory/champion.npz --teach $(teacher $arm) $(score_of $arm)
            --seconds $LEN --know-chargers $kc --each runs/$OUT/$n.tsv)
       t=4 ;;
     maps)
       d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}-maps
       n=$OUT-$d
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" spider.map_eval runs/$OUT/$d.tsv score runs/exp93-memory/champion.npz --teach
-           $(teacher $arm) $SCORE --seconds $LEN --know-chargers $KNOW)
+           $(teacher $arm) $(score_of $arm) --seconds $LEN --know-chargers $KNOW)
       t=4 ;;
     *) usage ;;
   esac

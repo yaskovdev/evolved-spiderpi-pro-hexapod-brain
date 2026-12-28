@@ -87,7 +87,7 @@ done
 for f in ${TEACHER_FLATS:-$FLATS}; do
   n=${EXP}d-X0U3WF8DKCR$arm-$f-k0$ws
   d=$(submit $TEACHER_HOST -p $PRIO -l $n -o runs/${EXP}d/$n.txt SPIDER_FLAT=worlds/train/$f.json "${tags[@]}" \
-    spider.deaths runs/${EXP}d/X0U3WF8DKCR$arm-$f-k0$ws runs/exp93-memory/champion.npz --teach $(teacher $arm) $SCORE \
+    spider.deaths runs/${EXP}d/X0U3WF8DKCR$arm-$f-k0$ws runs/exp93-memory/champion.npz --teach $(teacher $arm) $(score_of $arm) \
     --seconds 21600 --know-chargers 0)
   echo "deaths X0U3WF8DKCR$arm flat $f on $TEACHER_HOST: $d"
 done

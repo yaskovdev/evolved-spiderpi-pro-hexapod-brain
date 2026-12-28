@@ -22,13 +22,14 @@ world=worlds/train/$flat.json
 rm -rf "$OUT/old" "$OUT/new" "$OUT/old.txt" "$OUT/new.txt"
 mkdir -p "$OUT"
 ids=()
+S=$(score_of "$arm")
 for side in old new; do
   code=${trees[0]}
   [[ $side == new ]] && code=${trees[1]}
   for link in .venv runs; do [[ -e $code/$link ]] || ln -s "$main/$link" "$code/$link"; done
   ids+=($(bash "$code/pc/submit.sh" mac -l "same-bits-$side" -t "$threads" -p "${P:-1}" -o "$OUT/$side.txt" \
     SPIDER_FLAT=$world spider.deaths "$OUT/$side" runs/exp93-memory/champion.npz --teach $(teacher "$arm") \
-    ${SCORE/--threads 4/--threads $threads} --seconds "$seconds" --know-chargers 0 |
+    ${S/--threads 4/--threads $threads} --seconds "$seconds" --know-chargers 0 |
     sed -n 's/.*(id \([0-9]*\)).*/\1/p'))
 done
 [[ ${#ids[@]} == 2 ]] || { echo "not queued" >&2; exit 1; }

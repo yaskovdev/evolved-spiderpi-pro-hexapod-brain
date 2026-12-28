@@ -37,15 +37,21 @@
 #           relight (experiment 206)
 #   in      --teach-lie-within n/100: it lies down only within n cm of where it believes a plate's centre is (else
 #           10; experiment 248)
+#   mn      --way-margin n: its way keeps n cells (0.1 m) off what its map holds occupied (else SCORE's 2, 0.22 m,
+#           less than the body's radius; 3 holds the body's 0.28 m: experiment 265); score_of puts it in SCORE
 #   y       --dark-lying: the memory finds a plate dark by its tag unseen there only lying on it (experiment 250)
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h,
-# i, l, n, o, p, r, s, t, u, v, w, y are lower case).
+# i, l, m, n, o, p, r, s, t, u, v, w, y are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
 SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
   --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 1200 2400 --threads 4 --episodes 64
   --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1
   --camera-walls --camera-near --frontier-reach $WORLD"
+
+score_of() {  # ARM: SCORE with the arm's own way margin (mn), which SCORE, coming after the teacher's flags, would undo
+  if [[ $1 =~ m([0-9]+) ]]; then echo "${SCORE/--way-margin 2/--way-margin ${BASH_REMATCH[1]}}"; else echo "$SCORE"; fi
+}
 
 teacher() {  # ARM: the teacher's flags
   local until=4 extra=""
@@ -85,6 +91,7 @@ teacher() {  # ARM: the teacher's flags
   [[ $1 =~ h([0-9]+) ]] && extra="$extra --dark-reserve-any 0.${BASH_REMATCH[1]}"
   [[ $1 == *o* ]] && extra="$extra --know-relight"
   [[ $1 == *y* ]] && extra="$extra --dark-lying"
+  [[ $1 =~ m([0-9]+) ]] && extra="$extra --way-margin ${BASH_REMATCH[1]}"
   [[ $1 =~ i([0-9]+) ]] && extra="$extra --teach-lie-within $((10#${BASH_REMATCH[1]} / 100)).$(printf %02d $((10#${BASH_REMATCH[1]} % 100)))"
   if [[ $1 =~ a([0-9]+)(s([0-9]+))? ]]; then
     extra="$extra --glance ${BASH_REMATCH[1]}"
