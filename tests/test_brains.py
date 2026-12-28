@@ -288,7 +288,7 @@ def test_oracle_holds_its_spot_where_it_counts_as_on_the_plate():
     assert clear and np.hypot(*spot) + HOLD * pad <= ON * pad
 
 
-FLAT_PIN = [12.650000000001734, 10.481754268590462]
+FLAT_PIN = [12.866666666668449, 10.07825486377665]
 ORACLE_PIN = [9.016666666667573]
 
 

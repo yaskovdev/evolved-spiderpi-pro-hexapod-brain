@@ -36,8 +36,9 @@ STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
 # which costs no more than the way there (path's line_cost: the way's own prices, Theta*'s line of sight in a costmap),
 # rather than the farthest the line to which crosses no cell near an obstacle (clear). With a margin as wide as the
 # body every cell round a chair or a wall is near, so from beside one no line is clear and the robot walks the grid
-# cell by cell in eighths of a turn (exp265: with margin 3 it turned sharply in 42 % of its decisions, not 25 %).
-WAY_SIGHT = bool(os.environ.get("SPIDER_WAY_SIGHT"))
+# cell by cell in eighths of a turn (exp265: with margin 3 it turned sharply in 42 % of its decisions, not 25 %). On
+# since exp266 (with margin 3 it took back 36 of the 126 lives the margin cost); SPIDER_WAY_SIGHT=0 the old rule.
+WAY_SIGHT = os.environ.get("SPIDER_WAY_SIGHT", "1") != "0"
 # With map_forget the map fades at most this often (s), all its cells at once.
 FORGET_EVERY = 60.0
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
