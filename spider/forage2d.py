@@ -95,6 +95,13 @@ MATS_MOVE = [float(v) for v in os.environ["SPIDER_MATS_MOVE"].split(",")] if os.
     else None
 if MATS:
     SLANT, DOCK = math.pi, 0.0
+# SPIDER_MAT_NOISE="BEARING,DISTANCE" (with SPIDER_MATS): the brain is told each mat it sees (lit or dark) off by a
+# normal error, BEARING degrees and DISTANCE a fraction of the distance (sds), as the real detector reads the green disc
+# (exp245: bearing within 4°, distance within 8 %); its own generator, so the rest of the world draws as without it.
+# Unset: told exactly.
+MAT_NOISE = tuple(float(v) for v in os.environ["SPIDER_MAT_NOISE"].split(",")) \
+    if os.environ.get("SPIDER_MAT_NOISE") else None
+assert MAT_NOISE is None or (MATS and len(MAT_NOISE) == 2), "SPIDER_MAT_NOISE takes a bearing and a distance, with mats"
 # SPIDER_ODOMETRY="SCALE,GYRO,CREEP": the brain is told its pose dead-reckoned, not the true one (experiment 216): each
 # arena draws its step's scale error (normal, SCALE a fraction), its gyro's bias (normal, GYRO in °/s; measured after
 # standing still 0.08 °/s, wiki Robot-sessions, Camera session) and a creep the step count misses (normal, CREEP m/s
@@ -415,6 +422,17 @@ def camera(discs, tags, normals, gone, rng, pan=None):
     which = np.where(seen[rows, nearest], nearest, -1)
     bearing = bearing[rows, nearest]
     return which >= 0, bearing if pan is None else bearing + pan, distance[rows, nearest], which
+
+
+def told_sight(sight, rng):
+    """A camera's sight (seen, bearing, distance, which) as the brain is told it: with MAT_NOISE the bearing and the
+    distance off by its errors (rng draws for every robot, seen or not, so the draws do not depend on the sight)."""
+    if MAT_NOISE is None:
+        return sight
+    seen, bearing, distance, which = sight
+    e = rng.normal(size=(2, len(seen)))
+    return (seen, bearing + math.radians(MAT_NOISE[0]) * e[0] * seen,
+            np.maximum(distance * (1.0 + MAT_NOISE[1] * e[1] * seen), 0.0), which)
 
 
 def sight_normal(discs, tags, normals, which, pan=None):
@@ -902,6 +920,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     absent = np.tile(absent, (b, 1))
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     mat_rng = np.random.default_rng([seeds[0], len(seeds), 83])
+    noise_rng = np.random.default_rng([seeds[0], len(seeds), 103])
     if MAT is not None:
         pad, reliability = MAT[0], MAT[1]
         flicker_rng = np.random.default_rng([seeds[0], len(seeds), 97])
@@ -1074,9 +1093,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 command = np.tanh(np.einsum("nij,nj->ni", w_out, np.concatenate([np.ones((n, 1)), h], axis=1)))
             else:
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
+                _, told_bearing, told_distance, _ = told_sight((seen, bearing, distance, which), noise_rng)
                 command = np.asarray(agent(dict(
-                    time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(), seen=seen, bearing=bearing,
-                    distance=distance, which=which,
+                    time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(),
+                    seen=seen, bearing=told_bearing, distance=told_distance, which=which,
                     normal=sight_normal(discs, tags, normals, which, looked) if ODOMETRY is None else
                     turned(sight_normal(discs, tags, normals, which, looked), odo_heading - discs.heading),
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
@@ -1087,7 +1107,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     pan=np.zeros(n) if pan is None else pan.copy(),
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
                     **(dict(zip(("mat_seen", "mat_bearing", "mat_distance", "mat_which"),
-                                camera(discs, tags, normals, (gone > 0) | ~dark, mat_rng, pan))) if MATS_DARK else {}),
+                                told_sight(camera(discs, tags, normals, (gone > 0) | ~dark, mat_rng, pan),
+                                           noise_rng))) if MATS_DARK else {}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
                     score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, hits,

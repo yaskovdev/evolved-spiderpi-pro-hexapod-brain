@@ -22,7 +22,10 @@
 #           gyro's turn scale (exp228); qQ the Kalman filter's gate widening to Q times its spread,
 #           SPIDER_POSE_GATE; xR_G[_L[_C]] f2/f7's
 #           shift: its reach R m, gain G, least gain L and cost C, SPIDER_POSE_SHIFT, exp225; aR_G f3/f6's anchor:
-#           its reach R m and the share G of the way to the mark, SPIDER_POSE_ANCHOR, exp226), the name then ends in
+#           its reach R m and the share G of the way to the mark, SPIDER_POSE_ANCHOR, exp226; l the position and the
+#           plates' marks estimated together, SPIDER_MAT_SLAM, exp260 (lB_D_W_T its errors, spider/mat_slam.py);
+#           nB_D the plates' sightings off by B° in bearing and D of their distance (sd), SPIDER_MAT_NOISE), the
+#           name then ends in
 #           -TAGS. With ARENA (one of score's, as 133 or
 #           as its seed 2000133) only that arena, both worlds, at 1 thread (a smoke run), the name then ends in -a133:
 #           alone it draws other noise than in score's batch (planner2d.score_batch), so its rows are not the full

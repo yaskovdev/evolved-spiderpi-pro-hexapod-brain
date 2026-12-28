@@ -27,6 +27,8 @@ CAMERA_X, FIELD, REACH, SLANT = forage2d.CAMERA_X, forage2d.FIELD, forage2d.REAC
 # 5: the walls read, nothing mended (a control); 6: 4 and 3's marks (exp221); 7: 4 and 2's position (exp222);
 # 8: 4 with a bias for each kind of walking (exp224); 9: 4 with the gyro's turn scale (exp228).
 POSE_FIX = int(os.environ.get("SPIDER_POSE_FIX") or 0)
+# SPIDER_MAT_SLAM: the position and the plates' marks estimated together (spider/mat_slam.py; Plan item 30, exp260).
+MAT_SLAM = bool(os.environ.get("SPIDER_MAT_SLAM"))
 # SPIDER_STICKY_WALLS: a ray's free floor never takes a cell held as an obstacle below OBSTACLE; only the body standing
 # on it does (exp222: with a drifting told position the rays wear the walls drawn before away and reopen the frontier).
 STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
@@ -764,6 +766,7 @@ class MemoryMap:
         self.map_forget, self.forgot = map_forget, -np.inf
         self.true_walls, self.clean = walls, clean
         self.pose_fix = None
+        self.mat_slam = None
         self.pos, self.heading, self.now = np.zeros((n, 2)), np.zeros(n), 0.0
 
     def prepare(self, o):
@@ -777,7 +780,7 @@ class MemoryMap:
                                         kalman=POSE_FIX in (4, 6, 7), still=POSE_FIX == 5,
                                         kinds=POSE_FIX == 8, scale=POSE_FIX == 9)
             o = self.pose_fix(o, self)
-        if "mat_which" in o:
+        if "mat_which" in o and not MAT_SLAM:
             self.remark(o)
         if not self.flags[1] and self.true_walls:
             know_walls(self.cells, np.ascontiguousarray(o["truth"]["centres"], float),
@@ -795,6 +798,14 @@ class MemoryMap:
                 self.known[rows, k] = True
         self.flags[2] = o.get("vanishes", True)
         self.flags[4] = o.get("walls_near", False)
+        if MAT_SLAM:
+            # The position and the plates' marks estimated together (spider/mat_slam.py, Plan item 30), after the
+            # heading's fix, whose spread it takes.
+            if self.mat_slam is None:
+                from spider.mat_slam import MatSlam
+                self.mat_slam = MatSlam(self.n, TAG_LIMIT)
+            fix = self.pose_fix
+            o = self.mat_slam(o, self, np.sqrt(fix.p[:, 0, 0]) if fix is not None and fix.kalman else None)
         if self.map_forget is not None:
             self.forget(float(o["time"]))
         self.now = float(o["time"])

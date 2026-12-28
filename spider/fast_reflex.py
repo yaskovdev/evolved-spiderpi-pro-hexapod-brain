@@ -1235,6 +1235,9 @@ class FastReflex:
 
     def __call__(self, o):
         o = self.memory.prepare(o)
+        if self.memory.mat_slam is not None:
+            self.last_pos += self.memory.mat_slam.jump
+            self.last_heading += self.memory.mat_slam.turn
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         if not self.flags[1] and self.flags[36] >= 0:
             from spider import flat

@@ -121,6 +121,11 @@ world_tags() {
   [[ $1 =~ a([0-9._]+) ]] && tags+=(SPIDER_POSE_ANCHOR=${BASH_REMATCH[1]//_/,})
   [[ $1 =~ e(-?[0-9._]+) ]] && tags+=(SPIDER_GYRO_SCALE=${BASH_REMATCH[1]//_/,})
   [[ $1 =~ t([0-9._]+) ]] && tags+=(SPIDER_STALL=${BASH_REMATCH[1]//_/,})
+  if [[ $1 =~ l([0-9._]*) ]]; then
+    slam=${BASH_REMATCH[1]//_/,}
+    tags+=(SPIDER_MAT_SLAM=${slam:-1})
+  fi
+  [[ $1 =~ n([0-9.]+_[0-9.]+) ]] && tags+=(SPIDER_MAT_NOISE=${BASH_REMATCH[1]//_/,})
   if [[ $1 =~ h([0-9.]+)w([0-9.]+)(b([0-9.]+))? ]]; then
     tags+=(SPIDER_POSE_Q=${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[4]:+,${BASH_REMATCH[4]}})
   fi
