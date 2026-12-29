@@ -895,6 +895,22 @@ def ring_seen(known, time=0.0):
                       "normals": np.array([[[1.0, 0.0], [-1.0, 0.0]]])}}
 
 
+def test_teacher_follows_a_refused_sighting_without_mapping_a_plate(monkeypatch):
+    from spider import forage2d
+    from spider.fast_reflex import AIM_PLATE
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setenv("SPIDER_LOCAL_MAT", "refused")
+    agent = ring_reflex([True, False], teach=True)
+    old = agent.food.copy()
+    o = dict(ring_seen([True, False], 1.), seen=[True], which=[-1], distance=[0.7], dock_out=0.)
+    assert agent(o)[0, 1] > 0
+    np.testing.assert_allclose(agent.aim[0], [0.8, 0., AIM_PLATE])
+    np.testing.assert_array_equal(agent.food, old)
+    assert agent.known.sum() == 1
+    agent(dict(o, time=2., seen=[False], pos=[[0.3, 0.]]))
+    np.testing.assert_allclose(agent.aim[0], [0.8, 0., AIM_PLATE])
+
+
 def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
     # Experiments 151 to 157: knowing every plate, the teacher facing the walls walked on to the viewpoints for hours.
     # In the ring only viewpoints are frontier. With --face-until 2 it senses one knowing 1 plate and none knowing 2;

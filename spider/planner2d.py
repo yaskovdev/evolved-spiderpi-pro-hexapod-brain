@@ -1083,6 +1083,8 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
     else:
         planner = make_planner(model, params, seeds, args.life, device, getattr(args, "horizon", HORIZON),
                                getattr(args, "forget", False))
+    if stats is not None and getattr(planner, "local", None) is not None:
+        stats.update(looks=planner.local.looks, unmatched=planner.local.unmatched, steered=planner.steered)
     if aims is not None and hasattr(planner, "aim"):
         planner = Aiming(planner, aims, keep, maps)
     return forage2d.run(None, 0, seeds, record=record, keep=keep, robust=robust, regrow=args.regrow, margin=args.margin,

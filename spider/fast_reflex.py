@@ -7,6 +7,7 @@ frontier brain's) score exactly the same, and the mean fitness differs by 0.5 ±
 planner2d.make_reflex picks it on the CPU when numba is installed.
 """
 import math
+import os
 
 import numpy as np
 from numba import njit, prange
@@ -382,7 +383,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
          with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept,
-         pan, relight):
+         pan, relight, local, steered):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -405,7 +406,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     is still left (1) or not (0). kept (n x 2 x 5): each robot's last frontier found (reach_kept). pan (n): the
     camera's turn off the body's heading as it looked (forage2d.PAN_LIMIT): the camera's rays, its look, the walls
     it faces and a tag's absence at a plate go by it, while bearing is off the body's heading. relight (n x TAG_LIMIT
-    with flags[51], else n x 0): when (s) each plate truly relights, 0 if lit."""
+    with flags[51], else n x 0): when (s) each plate truly relights, 0 if lit. local (n x 4 or n x 0):
+    the short target (x, y, facing, unassociated) for the digest teacher only. steered counts its uses."""
     n = len(pos)
     has_expected = flags[0] == 1
     # flags[47] above 0 (--look-reach): the thousandths of a metre within which the brain takes the camera to read the
@@ -763,16 +765,24 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 if cost < least:
                     nearest, best, least = k, d, cost
                     early = kind == 1
+        tx, ty, facing = food[r, nearest, 0], food[r, nearest, 1], food[r, nearest, 2]
+        # Steer without inventing a mark or moving one, including through the camera's blind zone.
+        close_in = local.shape[1] > 0 and np.isfinite(local[r, 0]) and (
+            local[r, 3] > 0 or (best < np.inf and until[r, nearest] <= now))
+        if close_in:
+            tx, ty, facing = local[r, 0], local[r, 1], local[r, 2]
+            best = math.sqrt((tx - px) ** 2 + (ty - py) ** 2)
+            steered[r] += 1
         any_food = 1.0 if best < np.inf else 0.0
-        towards = wrap(math.atan2(food[r, nearest, 1] - py, food[r, nearest, 0] - px) - hd)
-        face = wrap(food[r, nearest, 2] - hd)
+        towards = wrap(math.atan2(ty - py, tx - px) - hd)
+        face = wrap(facing - hd)
         x[8] = any_food
         x[9] = any_food * min(best, 4.0) / 4 if any_food > 0 else 0.0
         x[10], x[11], x[12] = any_food * math.sin(towards), any_food * math.cos(towards), any_food * face / math.pi
         goal[r, 0], goal[r, 1] = (gx, gy) if far < np.inf else (np.nan, np.nan)
         if any_food > 0:
-            aim[r, 0], aim[r, 1] = food[r, nearest, 0], food[r, nearest, 1]
-            aim[r, 2] = AIM_LAST if last_walk else AIM_PLATE if until[r, nearest] <= now else \
+            aim[r, 0], aim[r, 1] = tx, ty
+            aim[r, 2] = AIM_PLATE if close_in else AIM_LAST if last_walk else AIM_PLATE if until[r, nearest] <= now else \
                 AIM_EARLY if early else AIM_DARK
         elif far < np.inf:
             aim[r, 0], aim[r, 1], aim[r, 2] = gx, gy, AIM_GLANCE if glancing else AIM_FRONTIER
@@ -796,7 +806,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
                 command[r, a] = out[a] * stopped
                 taught[r, a] = command[r, a]
         if with_path and (pupil or not teacher):
-            tx, ty, has = food[r, nearest, 0], food[r, nearest, 1], any_food > 0
+            has = any_food > 0
             if not has and frontier and far < np.inf:
                 tx, ty, has = gx, gy, True
             if glancing and any_food == 0:
@@ -808,8 +818,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if with_near and any_food > 0:
             at = 17 + 4 * frontier + 3 * with_path
             # The plate's frame: out from the tag's wall (the way the robot docked faces back), and along the wall.
-            ox, oy = -math.cos(food[r, nearest, 2]), -math.sin(food[r, nearest, 2])
-            dx, dy = px - food[r, nearest, 0], py - food[r, nearest, 1]
+            ox, oy = -math.cos(facing), -math.sin(facing)
+            dx, dy = px - tx, py - ty
             x[at] = min(max(best * math.cos(towards) / NEAR_SCALE, -1.0), 1.0)
             x[at + 1] = min(max(best * math.sin(towards) / NEAR_SCALE, -1.0), 1.0)
             x[at + 2] = min(max(dx * ox + dy * oy + approach, 0.0), 1.0)
@@ -1230,12 +1240,27 @@ class FastReflex:
                                 regrow=regrow, growth=growth, map_forget=map_forget, walls=walls, clean=clean)
         if tutor and not (self.frontier and self.path and self.near and self.sleep and self.rules.shape[1] == 0):
             raise ValueError("the digest teacher reads the frontier, the way, the plate near and the sleep, alone")
+        self.local_mode = os.environ.get("SPIDER_LOCAL_MAT") if tutor else None
+        self.local = None
+        self.no_target = np.empty((n, 0))
+        self.steered = np.zeros(n, int)
+        if self.local_mode:
+            from spider.local_mat import LocalMat
+            if not forage2d.MATS or self.local_mode not in ("audit", "sight", "refused"):
+                raise ValueError("SPIDER_LOCAL_MAT needs mats and audit, sight or refused")
+            self.local = LocalMat(n)
 
     # A dark mat seen marked again: it reads only food and known, which FastReflex hands through to its memory.
     remark = MemoryMap.remark
 
     def __call__(self, o):
+        raw = o
         o = self.memory.prepare(o)
+        local = self.no_target
+        if self.local is not None:
+            target = self.local.target(raw, o, self.local_mode)
+            if self.local_mode != "audit":
+                local = target
         if self.memory.mat_slam is not None:
             self.last_pos += self.memory.mat_slam.jump
             self.last_heading += self.memory.mat_slam.turn
@@ -1255,7 +1280,7 @@ class FastReflex:
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
              self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept,
-             f("pan") if "pan" in o else np.zeros(len(self.h)), relight)
+             f("pan") if "pan" in o else np.zeros(len(self.h)), relight, local, self.steered)
         self.flags[:2] = 1
         if self.pan > 0:
             return np.concatenate([self.command, self.panned(o)[:, None]], axis=1)
