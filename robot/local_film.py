@@ -70,27 +70,36 @@ def attempt(directory, seed):
             def xy(p):
                 return left + 36 + 56 * p[0], 179 - 56 * p[1]
 
-            d.rectangle((left + 5, 32, left + 295, 328), fill=FAINT)
-            d.text((left + 12, 40), names[key], font=FONT, fill=INK)
             p, h = track["pos"][t], track["yaw"][t]
+            panel = Image.new("RGB", (290, 232), FAINT)
             if not track["asleep"][t]:
-                for side in (-1, 1):
-                    angle = h + side * forage2d.FIELD
-                    end = p + 2 * np.array([math.cos(angle), math.sin(angle)])
-                    d.line((xy(p), xy(end)), fill="#c1d3e3")
+                rays = np.pad(np.linspace(-forage2d.FIELD, forage2d.FIELD, 30), 1, mode="edge")
+                ranges = np.full_like(rays, forage2d.REACH)
+                ranges[[0, -1]] = forage2d.MAT_NEAR / math.cos(forage2d.FIELD)
+                eye = p + forage2d.CAMERA_X * np.array([math.cos(h), math.sin(h)])
+                edges = eye + ranges[:, None] * np.column_stack((np.cos(h + rays), np.sin(h + rays)))
+                region = [(x - left - 5, y - 60) for x, y in map(xy, edges)]
+                ImageDraw.Draw(panel).polygon(region, fill="#d1e4ee")
+            d.rectangle((left + 5, 32, left + 295, 328), fill=FAINT)
+            image.paste(panel, (left + 5, 60))
+            d.text((left + 12, 40), names[key], font=FONT, fill=INK)
             if t:
                 d.line([xy(q) for q in track["pos"][:t + 1]], fill=BLUE, width=2)
             d.circle(xy((3., 0.)), 8.4, fill=GREEN)
             x, y = xy(track["memory"])
             d.line((x - 7, y, x + 7, y), INK, 2)
             d.line((x, y - 7, x, y + 7), INK, 2)
-            d.circle(xy(track["target"][t]), 6, outline=RED, width=2)
+            if not track["asleep"][t]:
+                d.circle(xy(track["target"][t]), 6, outline=RED, width=2)
             d.circle(xy(p), 15, outline=BLUE, width=3)
             d.circle(xy(p), 3, fill=BLUE)
             note = ("down" if track["asleep"][t] else "sees mat" if track["seen"][t] else
-                    "blind, tracking" if track["use"][t] else "blind, old memory")
+                    "blind, old memory")
+            if track["use"][t] and not track["seen"][t] and not track["asleep"][t]:
+                age = t - np.flatnonzero(track["seen"][:t])[-1]
+                note = f"tracking, last seen {age} s ago"
             d.text((left + 12, 298), f"{note}   |   {np.linalg.norm(p - (3., 0.)):.2f} m", fill=INK, font=FONT)
-        d.text((12, 339), "Disc: 15 cm contact tolerance. Distance is centre to centre. Side lines: field of view.",
+        d.text((12, 339), "Disc: 15 cm tolerance. Distance is centre to centre. Shaded sector: where a mat can be seen.",
                fill=INK, font=FONT)
         frames.append(image)
         if all(s["asleep"][t] for s in tracks.values()):
