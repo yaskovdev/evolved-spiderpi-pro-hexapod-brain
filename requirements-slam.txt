@@ -1,0 +1,2 @@
+# Optional hybrid estimator (SPIDER_MAT_BELIEF=1), in addition to requirements.txt.
+gtsam==4.3.0

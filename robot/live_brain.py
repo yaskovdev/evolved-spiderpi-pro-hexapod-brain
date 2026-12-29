@@ -269,9 +269,14 @@ def slam_record(slam, pose):
     if slam is None or pose.believed is None:
         return {}
     pos, heading = pose.where()
-    return dict(believed=np.round(pos, 3).tolist(), believed_heading=round(heading, 4),
-                spread=round(float(slam.spread()[0]), 3), mended=int(slam.mended[0]), refused=int(slam.refused[0]),
-                moved=int(slam.moved[0]))
+    record = dict(believed=np.round(pos, 3).tolist(), believed_heading=round(heading, 4),
+                  spread=round(float(slam.spread()[0]), 3), mended=int(slam.mended[0]), refused=int(slam.refused[0]),
+                  moved=int(slam.moved[0]))
+    if slam.belief is not None:
+        record["hypotheses"] = [dict(time=t, modes=[dict(mark=m.mark, weight=m.weight, pos=m.position.tolist(),
+                                                        point=m.point.tolist(), pairs=m.pairs) for m in modes])
+                                for t, modes in slam.hypotheses(0)]
+    return record
 
 
 def walls_of(rays, near):
@@ -526,6 +531,8 @@ def main():
                      alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
                      asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
                      docked=np.array([False]),  # no contact to sense: the charge is counted from the believed place
+                     frame_fresh=np.array([moving and jpeg is not None]),
+                     sonar_fresh=np.array([sensed["reading"] is not None]),
                      **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}),
                      **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))

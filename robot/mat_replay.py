@@ -42,13 +42,16 @@ def reading(t, pos, heading, bearing=0., distance=0.):
                 bearing=np.broadcast_to(bearing, n), distance=distance, docked=np.zeros(n, bool))
 
 
-def estimate(inputs, arm):
+def estimate(inputs, arm, decisions=None):
     n = len(inputs[0]["pos"])
-    slam = mat_slam.MatSlam(n, 4, merge=1.25 if arm == "W" else 0.75, revisit=arm == "H", confirm=2)
+    slam = mat_slam.MatSlam(n, 4, merge=1.25 if arm == "W" else 0.75, revisit=arm == "H", confirm=2,
+                           belief=arm == "B")
     memory = SimpleNamespace(known=np.zeros_like(slam.known), food=np.zeros((n, slam.limit, 3)))
     trace, last = [], np.full(n, -1)
     for o in inputs:
         out = slam(o, memory)
+        if decisions is not None:
+            decisions.append({} if slam.belief is None else slam.belief.modes)
         match = out["which"]
         last = np.where(match >= 0, match, last)
         marks = slam.mean[:, mat_slam.BASE:].reshape(n, slam.limit, 2).copy()
@@ -209,7 +212,7 @@ def distinct_film(out, seed):
          [FIRST_DISC, second[0]])
 
 
-def film(path, title, inputs, traces, truth, discs):
+def film(path, title, inputs, traces, truth, discs, *, labels=None, decisions=None):
     from PIL import Image, ImageDraw, ImageFont
     from spider.show import save_gif
 
@@ -224,22 +227,23 @@ def film(path, title, inputs, traces, truth, discs):
     scale = (width - 42) / max(1., (hi - lo).max())
     font = ImageFont.load_default(14)
     blue, green, red, ink = "#146cb0", "#008465", "#c24a0a", "#202c3f"
-    titles = ("A    within 0.75 m", "W    within 1.25 m", "H    two compatible looks")
+    if labels is None:
+        labels = dict(zip(ARMS, ("A    within 0.75 m", "W    within 1.25 m", "H    two compatible looks")))
     circle = np.stack((np.cos(np.arange(65) * math.tau / 64), np.sin(np.arange(65) * math.tau / 64)))
     frames = []
     for t, o in enumerate(inputs):
-        image = Image.new("RGB", (3 * width, width + 120), "#ffffff")
+        image = Image.new("RGB", (len(labels) * width, width + (145 if decisions else 120)), "#ffffff")
         d = ImageDraw.Draw(image)
         mat = discs[-1] if t >= len(inputs) - 2 else discs[0]
         d.text((12, 7), f"{title}    |    {o['time']:.0f} s", fill=ink, font=font)
         d.text((340, 7), "true position", fill=blue, font=font)
         d.text((485, 7), "disc", fill=green, font=font)
         d.text((560, 7), "estimate + 95% ellipse    /    ring = mark", fill=red, font=font)
-        for j, arm in enumerate(ARMS):
+        for j, (arm, caption) in enumerate(labels.items()):
             sample = traces[arm][t]
             left = j * width
             d.rectangle((left + 4, 60, left + width - 5, width + 60), fill="#f5f7fa")
-            d.text((left + 12, 36), titles[j], fill=ink, font=font)
+            d.text((left + 12, 36), caption, fill=ink, font=font)
 
             def xy(p):
                 x, y = (p - centre) * scale
@@ -274,6 +278,15 @@ def film(path, title, inputs, traces, truth, discs):
                 label += f"    mat vector {e['vector']:.2f} m"
             d.text((left + 12, width + 68), f"{e['marks']} mapped    |    {action}", fill=ink, font=font)
             d.text((left + 12, width + 92), label, fill=ink, font=font)
+            if decisions:
+                modes = decisions[arm][t].get(("which", 0))
+                if modes:
+                    m = max(modes[:-1], key=lambda mode: mode.weight)
+                    text = f"old {1 - modes[-1].weight:.2f}   new {modes[-1].weight:.2f}   beams {m.pairs}"
+                    d.text((left + 12, width + 116), text, fill=ink, font=font)
+                    if k < 0:
+                        for mode in modes:
+                            d.circle(xy(mode.position), 4, outline="#8134aa", width=2)
         frames.extend([image] * (25 if t == len(inputs) - 1 else 8 if o["which"][0] >= 0 else 1))
     save_gif(frames, path, fps=10)
 

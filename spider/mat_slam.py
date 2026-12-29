@@ -34,6 +34,9 @@ SPIDER_MAT_REVISIT=1 (exp270) asks whether a distant sighting could be a known m
 keeps the marks passing the joint gate on every look. Use a unique survivor after at least two decisions, wait if
 several remain, or apply the usual birth rule if none remain. Only the deciding look enters the filter.
 
+SPIDER_MAT_BELIEF=1 (exp271, requirements-slam.txt) instead keeps the alternatives for doubtful readings,
+using a separate sonar history to check a return before it moves the map (spider/mat_belief.py).
+
 SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
 fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py
 (MemoryMap.prepare, after the heading's fix). Q_WALK and Q_TURN were tuned on exp254's world (f4, the gyro's bias
@@ -140,6 +143,26 @@ def _start(mean, p, k, w, perp, r):
 
 
 @njit(cache=True)
+def _candidate(first, count, last, call, q, x, y, now, merge, expire):
+    """The nearest live tentative mark or a fresh slot, evicting the oldest only when full."""
+    j, best, free = -1, merge, -1
+    for t in range(first.shape[1]):
+        if count[q, t] > 0 and now - last[q, t] > expire:
+            count[q, t] = 0
+        if count[q, t] == 0:
+            if free < 0 or last[q, t] < last[q, free]:
+                free = t
+            continue
+        d = math.sqrt((first[q, t, 0] - x) ** 2 + (first[q, t, 1] - y) ** 2)
+        if d <= best:
+            j, best = t, d
+    if j < 0:
+        j = free if free >= 0 else np.argmin(last[q])
+        first[q, j, 0], first[q, j, 1], count[q, j], call[q, j] = x, y, 0, -1
+    return j
+
+
+@njit(cache=True)
 def _associate(mean, known, first, count, last, call, rows, ws, now, decision, ks, merge, confirm, expire,
                p, perps, rs, possible):
     """Which mark each robot rows[i]'s sighting (ws[i]: the vector from the filter's position to the mat) is: ks[i]
@@ -157,26 +180,7 @@ def _associate(mean, known, first, count, last, call, rows, ws, now, decision, k
                     ks[i], best = k, d
         if ks[i] >= 0:
             continue
-        j, best, free = -1, merge, -1
-        for t in range(first.shape[1]):
-            if count[q, t] > 0 and now - last[q, t] > expire:
-                count[q, t] = 0
-            if count[q, t] == 0:
-                if free < 0 or last[q, t] < last[q, free]:
-                    free = t
-                continue
-            d = math.sqrt((first[q, t, 0] - x) ** 2 + (first[q, t, 1] - y) ** 2)
-            if d <= best:
-                j, best = t, d
-        if j < 0:
-            j = free
-            if j < 0:
-                # Every slot holds a mat seen lately: the one seen longest ago gives way.
-                j = 0
-                for t in range(first.shape[1]):
-                    if last[q, t] < last[q, j]:
-                        j = t
-            first[q, j, 0], first[q, j, 1], count[q, j], call[q, j] = x, y, 0, -1
+        j = _candidate(first, count, last, call, q, x, y, now, merge, expire)
         if call[q, j] != decision:
             # Test only the old marks that also fitted all earlier looks at this tentative.
             for k in range(possible.shape[2]):
@@ -263,12 +267,20 @@ class MatSlam:
     """The filter for n robots and up to limit plates each (memory_map's TAG_LIMIT). The state: the position (x, y),
     the heading's error left by the heading's fix (rad, added to it) and each plate's mark (x, y)."""
 
-    def __init__(self, n, limit, *, revisit=None, merge=None, confirm=None):
+    def __init__(self, n, limit, *, revisit=None, merge=None, confirm=None, belief=None):
         self.n, self.limit = n, limit
         self.merge = MERGE if merge is None else merge
         self.confirm = CONFIRM if confirm is None else confirm
         if revisit is None:
             revisit = os.environ.get("SPIDER_MAT_REVISIT") == "1"
+        if belief is None:
+            belief = os.environ.get("SPIDER_MAT_BELIEF") == "1"
+        self.belief = None
+        if belief:
+            if revisit:
+                raise ValueError("select either SPIDER_MAT_REVISIT or SPIDER_MAT_BELIEF")
+            from spider.mat_belief import MatBelief
+            self.belief = MatBelief(n, limit)
         self.possible = np.zeros((n, TENTATIVE, limit if revisit else 0), bool)
         self.mean = np.zeros((n, BASE + 2 * limit))
         self.p = np.zeros((n, BASE + 2 * limit, BASE + 2 * limit))
@@ -297,6 +309,13 @@ class MatSlam:
         """Robot r's mats seen not yet mapped (and not forgotten): (sightings, position) each."""
         return [(int(self.count[r, t]), self.first[r, t].copy()) for t in range(self.first.shape[1])
                 if self.count[r, t] > 0 and self.now - self.seen_last[r, t] <= EXPIRE]
+
+    def hypotheses(self, r):
+        """Unresolved associations at their last sighting, as (time, modes) for each live tentative."""
+        if self.belief is None:
+            return []
+        return [(self.seen_last[r, t], modes) for t, modes in enumerate(self.belief.pending[r])
+                if modes and self.count[r, t] > 0 and self.now - self.seen_last[r, t] <= EXPIRE]
 
     def mark(self, r, k):
         """Robot r's mark of plate k (x, y), a copy."""
@@ -354,12 +373,16 @@ class MatSlam:
         self.decision += 1
         self.now = now = float(o.get("time", self.decision))
         self.which = {}
+        if self.belief is not None:
+            self.belief.begin(self, heading, o.get("reading"), o.get("sonar_fresh"))
         for key in ("which", "mat_which"):
             if key not in o:
                 continue
             which = np.asarray(o[key], np.int64)
             prefix = "" if key == "which" else "mat_"
             rows = np.flatnonzero(which >= 0)
+            if self.belief is not None and "frame_fresh" in o:
+                rows = rows[np.asarray(o["frame_fresh"], bool)[rows]]
             self.which[key] = np.full(n, -1, np.int64)
             if not len(rows):
                 out[key] = self.which[key].copy()
@@ -376,10 +399,17 @@ class MatSlam:
             # The world's which says only that a mat is seen: the filter finds which one it is.
             ks = np.full(len(rows), -1, np.int64)
             perps, rs = np.ascontiguousarray(perps), np.ascontiguousarray(rs)
-            _associate(self.mean, self.known, self.first, self.count, self.seen_last, self.call, rows, ws, now,
-                       self.decision, ks, self.merge, self.confirm, EXPIRE, self.p, perps, rs, self.possible)
+            if self.belief is None:
+                _associate(self.mean, self.known, self.first, self.count, self.seen_last, self.call, rows, ws, now,
+                           self.decision, ks, self.merge, self.confirm, EXPIRE, self.p, perps, rs, self.possible)
+            else:
+                for i, q in enumerate(rows):
+                    ks[i] = self.belief.associate(self, key, q, ws[i], perps[i], rs[i])
             used = np.zeros(len(rows), bool)
             _sightings(self.mean, self.p, self.known, self.rejects, rows, ks, ws, perps, rs, used, self.moved)
+            if self.belief is not None:
+                for i in np.flatnonzero(used):
+                    self.belief.remember(self, rows[i], ks[i])
             self.mended[rows[used]] += 1
             self.refused[rows[(ks >= 0) & ~used]] += 1
             self.tentative[rows[ks < 0]] += 1
