@@ -15,6 +15,15 @@ def test_replay_does_not_confirm_a_held_frame_or_use_the_drivers_map_or_charge()
         assert not sample.known.any() and np.allclose(sample.pos, 0.)
 
 
+def test_replay_keeps_a_repeated_range_only_when_the_body_read_it_again():
+    row = dict(pos=[0., 0.], heading=0., lying=False, frame_age=0.1, mats=[[0., 1., 0.9]], reading=1.2)
+    log = [dict(row, time=1.), dict(row, time=2.), dict(row, time=3., sonar_fresh=True, frame_fresh=False),
+           dict(row, time=4., reading=0.9, sonar_fresh=False, frame_fresh=True)]
+    inputs = replay.measurements(log, sonar=True)
+    assert [o.get("reading") for o in inputs] == [[1.2], None, [1.2], None]
+    assert [o["which"][0] for o in inputs] == [0, 0, -1, 0]
+
+
 def test_estimator_cannot_use_the_cause_of_a_slip_or_the_worlds_mat_numbers():
     slip, a, mat = replay.histories("return", range(3))
     moved, b, other = replay.histories("twin", range(3))

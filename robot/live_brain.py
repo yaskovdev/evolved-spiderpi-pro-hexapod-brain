@@ -432,7 +432,7 @@ def main():
     overheated = asleep = charging = False
     since = getting_up = 0.0
     command = np.zeros(3)
-    reading = world2d.SONAR_MAX
+    reading, last_echo = world2d.SONAR_MAX, None
     sensed = body.tell(command, lie=True)
     start = last = time.time()
     heading0 = sensed["heading"]
@@ -474,6 +474,10 @@ def main():
                 temperature = room + fast + slow
             overheated = temperature > cooled if overheated else temperature >= hot
             awake += dt * (not (asleep or getting_up > 0))
+            # Older bodies report only the latest range. Do not count a possibly held echo twice.
+            echo = sensed.get("sonar_seq", sensed["reading"])
+            sonar_fresh = sensed["reading"] is not None and echo != last_echo
+            last_echo = echo
             if sensed["reading"] is not None:
                 # As the flat world's sonar: no echo (the board's 65.535 m) reads its reach.
                 reading = min(max(sensed["reading"], 0.02), world2d.SONAR_MAX)
@@ -482,6 +486,7 @@ def main():
             # The mats as the tags, found in the latest frame (the detector's geometry is the standing body's).
             jpeg = np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8) \
                 if "frame" in sensed and sensed["frame_age"] < FRESH else None
+            frame_fresh = moving and (jpeg is not None if mats else bool(sensed["tags"]))
             saved = None
             if args.frames and "frame" in sensed:
                 saved = f"{decision:05d}-{now - start:07.2f}.jpg"
@@ -531,8 +536,7 @@ def main():
                      alive=np.array([True]), pos=pose.pos[None].copy(), heading=np.array([pose.heading]),
                      asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
                      docked=np.array([False]),  # no contact to sense: the charge is counted from the believed place
-                     frame_fresh=np.array([moving and jpeg is not None]),
-                     sonar_fresh=np.array([sensed["reading"] is not None]),
+                     frame_fresh=np.array([frame_fresh]), sonar_fresh=np.array([sonar_fresh]),
                      **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}),
                      **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
@@ -563,6 +567,7 @@ def main():
             last = sent
             record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"], robot_clock=sensed.get("clock"), pos=np.round(pose.pos, 3).tolist(),
                           heading=round(pose.heading, 4), reading=reading, tags=sensed["tags"],
+                          frame_fresh=frame_fresh, sonar_fresh=sonar_fresh,
                           seen=bool(seen), bearing=round(bearing, 4), distance=round(distance, 3), which=int(which),
                           map={str(i): [k, np.round(at, 3).tolist(), round(f, 3)] for i, (k, at, f) in pose.tags.items()},
                           battery=round(battery, 4), temperature=round(temperature, 2), overheated=overheated,

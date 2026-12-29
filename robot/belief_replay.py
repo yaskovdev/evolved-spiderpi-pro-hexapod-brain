@@ -120,10 +120,7 @@ def walks(out, films):
     for walk in range(2, 7):
         with (replay.CAPTURES / f"walk{walk}.jsonl").open() as f:
             log = [json.loads(line) for line in f]
-        inputs = replay.measurements(log)
-        for t, (o, row) in enumerate(zip(inputs, log, strict=True)):
-            if row["reading"] is not None and (not t or row["reading"] != log[t - 1]["reading"]):
-                o["reading"] = [row["reading"]]
+        inputs = replay.measurements(log, sonar=True)
         traces, decisions = compare(inputs)
         track = pose_truth.align(log, replay.CAPTURES / f"walk{walk}-pair.csv")
         mat = track.local(track.disc)

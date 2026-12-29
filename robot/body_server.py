@@ -10,7 +10,7 @@ Hiwonder service first: sudo systemctl stop spiderpi.
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
 the gyro's yaw summed since the start (radians, left positive, walk_brain.GYRO_SCALE off), "reading": the latest sonar
-range (m) or null, "tags":
+range (m) or null, "sonar_seq": the number of sonar reads, "tags":
 [[id, bearing, distance, normal]] (tag_camera.posed, the distance by the tag's size from sizes=id:side, m), "lying":
 bool, "stalled": the walk is a stall now (stall.py: the pitch calm under a forward command), "pitch_spread": the
 pitch rate's spread over its window (°/s) or null}. A message with "frame": true gets the camera's latest frame too, as "frame" (a JPEG of quality 85, as
@@ -57,6 +57,7 @@ class Body:
         self.charge = charge
         self.command, self.lie, self.end, self.heard = [0.0, 0.0, 0.0], True, False, time.time()
         self.heading, self.reading, self.lying, self.bias = 0.0, None, True, None
+        self.sonar_seq = 0
         self.sizes = sizes
         self.start = time.time()
         self.stall = stall.Stall()
@@ -69,7 +70,8 @@ class Body:
             tags = [[int(i), b, d * self.sizes.get(int(i), camera.size) / camera.size, n]
                     for i, b, d, n in camera.poses(within=RECENT)]
             answer = {"time": round(time.time() - self.start, 3), "clock": time.time(), "heading": self.heading,
-                      "reading": self.reading, "tags": tags, "lying": self.lying, "frames": camera.frames,
+                      "reading": self.reading, "sonar_seq": self.sonar_seq, "tags": tags, "lying": self.lying,
+                      "frames": camera.frames,
                       "hits": camera.hits, "stalled": self.stall.stalled,
                       "pitch_spread": None if self.stall.spread is None else round(self.stall.spread, 2)}
         if self.charge is not None:
@@ -80,6 +82,13 @@ class Body:
             answer["frame"] = base64.b64encode(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1]).decode()
             answer["frame_age"] = round(time.time() - taken, 3)
         return answer
+
+    def sonar(self, bus):
+        reading = sonar_probe.metres(bus)
+        with self.lock:
+            self.reading = reading
+            self.sonar_seq += 1
+        return reading
 
     def turned(self, sample, period):
         if sample is not None and self.bias is not None:
@@ -120,7 +129,6 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
 
     def commands(k, reading):
         with body.lock:
-            body.reading = reading
             if body.lie or body.end:
                 return None
             return body.command if time.time() - body.heard < STALE else [0.0, 0.0, 0.0]
@@ -134,7 +142,7 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
                     if arm is not None:
                         camera_probe.rest_arm(board)
                     body.lying = True
-                body.reading = sonar_probe.metres(bus)
+                body.sonar(bus)
                 time.sleep(0.2)
                 continue
             body.bias = walk_brain.stand_up(board)
@@ -144,7 +152,7 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
             board.bus_servo_set_position(0.5, pose)
             body.lying = False
             began = time.time()
-            log = walk_brain.walk(board, brain, 1e6, commands, body.bias, sonar=lambda: sonar_probe.metres(bus),
+            log = walk_brain.walk(board, brain, 1e6, commands, body.bias, sonar=lambda: body.sonar(bus),
                                   on_sample=body.turned)
             walks += 1
             with open(f"body-walk-{walks}.json", "w") as f:

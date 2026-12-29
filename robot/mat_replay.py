@@ -59,17 +59,21 @@ def estimate(inputs, arm, decisions=None):
     return trace
 
 
-def measurements(log):
+def measurements(log, *, sonar=False):
     inputs = []
     previous = {}
     for x in log:
         moving = not (previous.get("lie") or x["lying"] or previous.get("getting_up"))
+        fresh = x.get("frame_fresh", moving and x["frame_age"] is not None and x["frame_age"] < 0.5)
         b, d = 0., 0.
-        if moving and x["mats"] and x["frame_age"] is not None and x["frame_age"] < 0.5:
+        if fresh and x["mats"]:
             angle, distance, _ = x["mats"][0]
             if forage2d.in_mat_sight(angle, distance):
                 b, d = angle, distance
-        inputs.append(reading(x["time"], x["pos"], x["heading"], b, d))
+        o = reading(x["time"], x["pos"], x["heading"], b, d)
+        if sonar and x["reading"] is not None and x.get("sonar_fresh", x["reading"] != previous.get("reading")):
+            o["reading"] = [x["reading"]]
+        inputs.append(o)
         previous = x
     return inputs
 
