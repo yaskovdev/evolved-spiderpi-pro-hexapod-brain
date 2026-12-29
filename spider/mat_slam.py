@@ -30,6 +30,10 @@ no more than EXPIRE s after the one before; a single false sighting (one on the 
 on: robot/captures/land-20261227) maps nothing. The brain is told the mark's index (which), -1 while tentative.
 SPIDER_MAT_CONFIRM="CONFIRM,EXPIRE[,MERGE]" sets them.
 
+SPIDER_MAT_REVISIT=1 (exp270) asks whether a distant sighting could be a known mark after a poor walk. A tentative
+keeps the marks passing the joint gate on every look. Use a unique survivor after at least two decisions, wait if
+several remain, or apply the usual birth rule if none remain. Only the deciding look enters the filter.
+
 SPIDER_MAT_SLAM="BEARING,DISTANCE,Q_WALK,Q_TURN,SCALE_SD" (degrees, a fraction, m² a metre, degrees² a metre, a
 fraction, 0 leaving the scale out; any may go, "1" alone the defaults) turns it on in spider/memory_map.py
 (MemoryMap.prepare, after the heading's fix). Q_WALK and Q_TURN were tuned on exp254's world (f4, the gyro's bias
@@ -87,10 +91,10 @@ BASE = 4
 
 
 @njit(cache=True)
-def _update(mean, p, k, w, perp, r):
+def _update(mean, p, k, w, perp, r, apply=True):
     """One plate's reading into one robot's mean and p: w (2) the vector from the position to mark k as read (turned
     by the heading's error the filter holds), perp (2) its derivative by that error, r (2 x 2) its covariance. Returns
-    the reading's squared Mahalanobis distance before the update (not updated if over GATE)."""
+    the reading's squared Mahalanobis distance before the update (not updated if over GATE or just testing a match)."""
     m = BASE + 2 * k
     # ph = p @ H.T with H = [-I, -perp, I] on (position, heading's error, mark).
     ph = p[:, m:m + 2] - p[:, :2]
@@ -106,7 +110,7 @@ def _update(mean, p, k, w, perp, r):
     inv[0, 0], inv[0, 1], inv[1, 0], inv[1, 1] = s[1, 1] / det, -s[0, 1] / det, -s[1, 0] / det, s[0, 0] / det
     v = w - (mean[m:m + 2] - mean[:2])
     d2 = v[0] * (inv[0, 0] * v[0] + inv[0, 1] * v[1]) + v[1] * (inv[1, 0] * v[0] + inv[1, 1] * v[1])
-    if d2 > GATE:
+    if not apply or d2 > GATE:
         return d2
     gain = ph @ inv
     mean += gain @ v
@@ -136,7 +140,8 @@ def _start(mean, p, k, w, perp, r):
 
 
 @njit(cache=True)
-def _associate(mean, known, first, count, last, call, rows, ws, now, decision, ks, merge, confirm, expire):
+def _associate(mean, known, first, count, last, call, rows, ws, now, decision, ks, merge, confirm, expire,
+               p, perps, rs, possible):
     """Which mark each robot rows[i]'s sighting (ws[i]: the vector from the filter's position to the mat) is: ks[i]
     the nearest known within merge, else the next free one once its tentative (first, count, last, call: robot x
     TENTATIVE) has been seen in confirm decisions, none more than expire s after the one before, else -1."""
@@ -173,9 +178,24 @@ def _associate(mean, known, first, count, last, call, rows, ws, now, decision, k
                         j = t
             first[q, j, 0], first[q, j, 1], count[q, j], call[q, j] = x, y, 0, -1
         if call[q, j] != decision:
+            # Test only the old marks that also fitted all earlier looks at this tentative.
+            for k in range(possible.shape[2]):
+                if count[q, j] == 0 or possible[q, j, k]:
+                    possible[q, j, k] = known[q, k] and _update(
+                        mean[q], p[q], k, ws[i], perps[i], rs[i], False) <= GATE
             count[q, j] += 1
             call[q, j] = decision
         last[q, j] = now
+        matches, old = 0, -1
+        for k in range(possible.shape[2]):
+            if possible[q, j, k]:
+                matches += 1
+                old = k
+        if matches:
+            if matches == 1 and count[q, j] >= 2:
+                ks[i] = old
+                count[q, j] = 0
+            continue
         if count[q, j] >= confirm:
             for k in range(limit):
                 if not known[q, k]:
@@ -243,8 +263,13 @@ class MatSlam:
     """The filter for n robots and up to limit plates each (memory_map's TAG_LIMIT). The state: the position (x, y),
     the heading's error left by the heading's fix (rad, added to it) and each plate's mark (x, y)."""
 
-    def __init__(self, n, limit):
+    def __init__(self, n, limit, *, revisit=None, merge=None, confirm=None):
         self.n, self.limit = n, limit
+        self.merge = MERGE if merge is None else merge
+        self.confirm = CONFIRM if confirm is None else confirm
+        if revisit is None:
+            revisit = os.environ.get("SPIDER_MAT_REVISIT") == "1"
+        self.possible = np.zeros((n, TENTATIVE, limit if revisit else 0), bool)
         self.mean = np.zeros((n, BASE + 2 * limit))
         self.p = np.zeros((n, BASE + 2 * limit, BASE + 2 * limit))
         self.known = np.zeros((n, limit), bool)
@@ -350,11 +375,11 @@ class MatSlam:
             ws = np.ascontiguousarray(ws)
             # The world's which says only that a mat is seen: the filter finds which one it is.
             ks = np.full(len(rows), -1, np.int64)
+            perps, rs = np.ascontiguousarray(perps), np.ascontiguousarray(rs)
             _associate(self.mean, self.known, self.first, self.count, self.seen_last, self.call, rows, ws, now,
-                       self.decision, ks, MERGE, CONFIRM, EXPIRE)
+                       self.decision, ks, self.merge, self.confirm, EXPIRE, self.p, perps, rs, self.possible)
             used = np.zeros(len(rows), bool)
-            _sightings(self.mean, self.p, self.known, self.rejects, rows, ks, ws, np.ascontiguousarray(perps),
-                       np.ascontiguousarray(rs), used, self.moved)
+            _sightings(self.mean, self.p, self.known, self.rejects, rows, ks, ws, perps, rs, used, self.moved)
             self.mended[rows[used]] += 1
             self.refused[rows[(ks >= 0) & ~used]] += 1
             self.tentative[rows[ks < 0]] += 1

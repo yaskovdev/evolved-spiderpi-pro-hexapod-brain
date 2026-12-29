@@ -82,6 +82,53 @@ def test_plates_far_off_after_a_stall_mend_the_position_as_lost():
     assert slam.moved[0] == 0
 
 
+def test_a_distant_revisit_needs_two_decisions_even_when_one_look_can_start_a_mark():
+    slam, mem = mat_slam.MatSlam(1, 4, revisit=True, confirm=1), memory()
+    look(slam, mem, (0, 0), (0, 0), 0.0, (1, 0), 0.0)
+    slam.p[0, 0, 0] += 0.4 ** 2  # a slide after the first sighting
+    o = dict(time=1.0, pos=np.array([[1., 0.]]), heading=np.zeros(1), which=np.array([3]),
+             bearing=np.zeros(1), distance=np.array([1.0 - forage2d.CAMERA_X]))
+    out = slam(dict(o, mat_which=o["which"], mat_bearing=o["bearing"], mat_distance=o["distance"]), mem)
+    assert out["which"][0] == out["mat_which"][0] == -1
+    assert out["pos"][0, 0] == 1.0
+    out = slam(dict(o, time=2.0), mem)
+    assert out["which"][0] == 0 and out["pos"][0, 0] < 0.15
+    assert slam.known.sum() == 1
+
+
+def test_revisit_does_not_merge_a_distant_mat_when_the_robot_knows_its_place():
+    slam, mem = mat_slam.MatSlam(1, 4, revisit=True, confirm=1), memory()
+    for t, y in enumerate((0.0, 1.0)):
+        out = look(slam, mem, (0, 0), (0, 0), 0.0, (1, y), float(t))
+        assert out["which"][0] == t
+    assert np.allclose(slam.mark(0, 0), (1, 0)) and np.allclose(slam.mark(0, 1), (1, 1))
+
+
+def test_two_compatible_old_marks_defer_the_match_and_an_expired_look_cannot_confirm():
+    slam, mem = mat_slam.MatSlam(1, 4, revisit=True, confirm=1), memory()
+    for t, y in enumerate((-1., 1.)):
+        look(slam, mem, (0, 0), (0, 0), 0.0, (1, y), float(t))
+    slam.p[0, 1, 1] += 0.4 ** 2
+    for t in (2., 3.):
+        out = look(slam, mem, (0, 0), (0, 0), 0.0, (1, 0), t)
+        assert out["which"][0] == -1 and slam.known.sum() == 2
+    out = look(slam, mem, (0, 0), (0, 0), 0.0, (1, 2), 5.)
+    assert out["which"][0] == -1
+    out = look(slam, mem, (0, 0), (0, 0), 0.0, (1, 2), 6. + mat_slam.EXPIRE)
+    assert out["which"][0] == -1
+
+
+def test_a_revisit_must_fit_the_first_look_as_well_as_the_last():
+    slam, mem = mat_slam.MatSlam(1, 4, revisit=True), memory()
+    for t in (0., 1.):
+        look(slam, mem, (0, 0), (0, 0), 0.0, (1, 0), t)
+    slam.p[0, 1, 1] += 0.25 ** 2
+    for t, y in enumerate((1.4, 0.85), 2):
+        out = look(slam, mem, (0, 0), (0, 0), 0.0, (1, y), float(t))
+    assert out["which"][0] == 1 and slam.known.sum() == 2
+    assert np.allclose(out["pos"], 0.)
+
+
 def test_a_step_told_too_long_is_learnt_from_a_plate_seen_near_and_far():
     # The camera reads true distances, the steps are told 10 % long: the same plate seen from 0.8 and from 2.0 m
     # further tells the scale.

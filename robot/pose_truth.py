@@ -17,6 +17,7 @@ import json
 import math
 import os
 import sys
+from collections import namedtuple
 
 import numpy as np
 
@@ -124,7 +125,7 @@ def in_view(v, heading, h=0.39, pitch=19.0):
     return "view" if x <= m.FAR else "out"
 
 
-def main():
+def arguments():
     parser = argparse.ArgumentParser()
     parser.add_argument("walk")
     parser.add_argument("track")
@@ -139,10 +140,16 @@ def main():
                              "again for more")
     parser.add_argument("--frames", help="the walk's frames (live_brain's --frames): fit the mat detector's camera to "
                                          "the truth")
-    args = parser.parse_args()
-    log = [json.loads(line) for line in open(args.walk)]
+    return parser.parse_args()
+
+
+Alignment = namedtuple("Alignment", "at local disc positions headings lag start yaw")
+
+
+def align(log, track):
+    """Pair decision times with the overhead track and tie its axes to the start. For scoring only."""
     t0 = log[0]["wall"] - log[0]["time"]
-    with open(args.track) as f:
+    with open(track) as f:
         head = f.readline().split()
         disc = np.array([float(head[2]), float(head[3])])
         rows = [r for r in csv.DictReader(f) if r["found"] != "0"]
@@ -165,7 +172,6 @@ def main():
         return float(np.median(abs(d - np.median(d)))) if len(d) > 10 else math.inf
     shifts = np.arange(-1.0, 2.01, 0.05)
     lag = float(shifts[int(np.argmin([misfit(x) for x in shifts]))])
-    print(f"the film lags the Mac by {lag:.2f} s")
 
     moved = next((x["time"] for x in log if x["pos"] != [0.0, 0.0] or abs(x["heading"]) > 0.02), log[-1]["time"])
     still = [j for j in range(len(T)) if T[j] < moved - 0.3]
@@ -181,6 +187,15 @@ def main():
         d = np.asarray(p) - p0
         return np.array([c * d[..., 0] - s * d[..., 1], s * d[..., 0] + c * d[..., 1]]).T
 
+    return Alignment(at, local, disc, P, H, lag, p0, h0)
+
+
+def main():
+    args = arguments()
+    with open(args.walk) as f:
+        log = [json.loads(line) for line in f]
+    at, local, disc, P, H, lag, p0, h0 = align(log, args.track)
+    print(f"the film lags the Mac by {lag:.2f} s")
     print(f"start {p0.round(3)} m, heading {math.degrees(h0):.1f}°; the disc at {local(disc).round(3)} from the start")
     errors, inside = [], 0
     for x in log:
