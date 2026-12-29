@@ -24,6 +24,12 @@ HIT = 0.25
 HALF_SECTOR = forage2d.FIELD / (forage2d.WALL_RAYS - 1)
 
 
+def green_pixels(frame):
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    green = cv2.inRange(hsv, (30, 32, 40), (90, 255, 255))
+    return cv2.morphologyEx(green, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+
+
 def masked(frame, mats):
     """Veto whole rays near a reported disc or a green patch, even if the detector missed it (#74)."""
     angles = forage2d.WALL_ANGLES
@@ -31,10 +37,7 @@ def masked(frame, mats):
     for bearing, distance, _ in mats:
         radius = math.asin(0.18 / distance) if distance > 0.18 else math.pi
         veto |= abs(angles - bearing) <= HALF_SECTOR + radius
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (30, 32, 40), (90, 255, 255))
-    green = cv2.morphologyEx(green, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    columns = np.flatnonzero(green.any(axis=0))
+    columns = np.flatnonzero(green_pixels(frame).any(axis=0))
     bearings = np.arctan((mat_detector.CX - columns) / mat_detector.F)
     return veto | (abs(angles[:, None] - bearings) <= HALF_SECTOR).any(axis=1)
 
