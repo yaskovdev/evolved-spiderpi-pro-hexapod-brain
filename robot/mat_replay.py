@@ -22,6 +22,7 @@ from spider import forage2d, mat_slam
 CAPTURES = Path(__file__).parent / "captures" / "slam-20261228"
 ARMS = ("A", "W", "H")
 SEEDS = range(270000, 270256)
+FIRST_DISC = np.array([1.0 + forage2d.CAMERA_X, 0.])
 
 
 class Estimate(NamedTuple):
@@ -109,8 +110,8 @@ def histories(case, seeds=SEEDS):
     slip = length[:, None] * np.column_stack((np.cos(direction), np.sin(direction)))
     n = len(seeds)
     start = np.zeros((n, 2))
-    radius = 1.0 + forage2d.CAMERA_X
-    disc = start + [radius, 0.]
+    radius = FIRST_DISC[0]
+    disc = start + FIRST_DISC
     end, target, told, heading = start, disc, start, np.zeros(n)
     if case in ("return", "twin"):
         told = slip
@@ -195,15 +196,24 @@ def walks(out, films):
                   f"  vector {np.median(vector) if vector else math.nan:.3f} ({len(vector)}/{len(visible)})"
                   f"  marks {traces[arm][-1].known.sum()}")
         if walk in films:
-            film(out / f"exp270-walk{walk}.gif", walk, inputs, traces, truth, mat)
+            film(out / f"exp270-walk{walk}.gif", f"Walk {walk}    |    one disc", inputs, traces, truth, [mat])
     write(out / "walks.tsv", rows)
 
 
-def film(path, walk, inputs, traces, truth, mat):
+def distinct_film(out, seed):
+    inputs, _, second = histories("distinct", [seed])
+    traces = {arm: estimate(inputs, arm) for arm in ARMS}
+    # The two-disc control has exact odometry.
+    truth = [o["pos"][0] for o in inputs]
+    film(out / f"exp270-distinct-{seed}.gif", f"Two discs    |    seed {seed}", inputs, traces, truth,
+         [FIRST_DISC, second[0]])
+
+
+def film(path, title, inputs, traces, truth, discs):
     from PIL import Image, ImageDraw, ImageFont
     from spider.show import save_gif
 
-    points = [mat] + [p for p in truth if p is not None]
+    points = discs + [p for p in truth if p is not None]
     for trace in traces.values():
         for s in trace:
             points.extend(s.pos)
@@ -220,8 +230,9 @@ def film(path, walk, inputs, traces, truth, mat):
     for t, o in enumerate(inputs):
         image = Image.new("RGB", (3 * width, width + 120), "#ffffff")
         d = ImageDraw.Draw(image)
-        d.text((12, 7), f"Walk {walk}    {o['time']:.0f} s    |    one real disc", fill=ink, font=font)
-        d.text((340, 7), "overhead robot", fill=blue, font=font)
+        mat = discs[-1] if t >= len(inputs) - 2 else discs[0]
+        d.text((12, 7), f"{title}    |    {o['time']:.0f} s", fill=ink, font=font)
+        d.text((340, 7), "true position", fill=blue, font=font)
         d.text((485, 7), "disc", fill=green, font=font)
         d.text((560, 7), "estimate + 95% ellipse    /    ring = mark", fill=red, font=font)
         for j, arm in enumerate(ARMS):
@@ -244,7 +255,10 @@ def film(path, walk, inputs, traces, truth, mat):
             for a, b in zip(line, line[1:]):
                 if all(left + 5 <= x < left + width - 5 and 60 <= y < width + 60 for x, y in (a, b)):
                     d.line((a, b), fill="#d89875")
-            d.circle(xy(mat), 8, fill=green)
+            if len(discs) > 1 and o["which"][0] >= 0:
+                d.line((xy(truth[t]), xy(mat)), fill=blue, width=2)
+            for p in discs:
+                d.circle(xy(p), 8, fill=green)
             for p in sample.marks[sample.known]:
                 d.circle(xy(p), 10, outline=red, width=2)
             if truth[t] is not None:
@@ -255,10 +269,12 @@ def film(path, walk, inputs, traces, truth, mat):
                 d.line((xy(sample.pos[0]), xy(sample.marks[0, k])), fill=red, width=2)
             action = "no sighting" if o["which"][0] < 0 else "not used" if k < 0 else f"used mark {k + 1}"
             e = errors(sample, 0, truth[t], mat)
-            label = "outside overhead view" if e["pose"] is None else f"position error {e['pose']:.2f} m"
+            label = "outside overhead view" if e["pose"] is None else f"error: robot {e['pose']:.2f} m"
+            if e["vector"] is not None:
+                label += f"    mat vector {e['vector']:.2f} m"
             d.text((left + 12, width + 68), f"{e['marks']} mapped    |    {action}", fill=ink, font=font)
             d.text((left + 12, width + 92), label, fill=ink, font=font)
-        frames.extend([image] * (6 if o["which"][0] >= 0 or t == len(inputs) - 1 else 1))
+        frames.extend([image] * (25 if t == len(inputs) - 1 else 8 if o["which"][0] >= 0 else 1))
     save_gif(frames, path, fps=10)
 
 
@@ -266,12 +282,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--film", nargs="+", type=int, default=[], choices=range(2, 7))
+    parser.add_argument("--distinct-film", type=int, metavar="SEED", help="also film one two-disc control")
     args = parser.parse_args()
     if mat_slam.SLAM != "6,0.10,0.008,2,0.15" or mat_slam.EXPIRE != 10.:
         parser.error("use SPIDER_MAT_SLAM=6,0.10,0.008,2,0.15 with the default expiry (10 s)")
     args.out.mkdir(parents=True, exist_ok=True)
     walks(args.out, args.film)
     controls(args.out)
+    if args.distinct_film is not None:
+        distinct_film(args.out, args.distinct_film)
 
 
 if __name__ == "__main__":
