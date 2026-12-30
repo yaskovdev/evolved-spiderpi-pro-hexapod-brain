@@ -15,7 +15,7 @@ ARMS = ("stock", "slow", "passive", "wait", "look")
 
 class Room:
     def __init__(self, seeds, layout, errors):
-        if layout not in LAYOUTS or errors not in ERRORS:
+        if layout not in LAYOUTS or errors not in (*ERRORS, "silent"):
             raise ValueError((layout, errors))
         n = len(seeds)
         u, v, w, z = np.array([np.random.default_rng([s, 303]).random(4) for s in seeds]).T
@@ -41,7 +41,8 @@ class Room:
         self.camera = forage2d.CameraErrors(seeds, self.half)
         self.rng = np.random.default_rng([seeds[0], n, 303])
         faults = np.random.default_rng([seeds[0], n, 303, 1]).random((LIMIT, n, 2)) < .5
-        if errors == "persistent":
+        self.silent = errors == "silent"
+        if errors in ("persistent", "silent"):
             faults[:] = faults[0]
         elif errors == "measured":
             faults[:] = False
@@ -49,7 +50,12 @@ class Room:
 
     def observe(self, t):
         body = self.body
-        echo = body.sense()
+        if self.silent:
+            # Suppress interior echoes only. Keep the same walls, clock noise, occlusions and contacts.
+            echo = world2d.sonar(body.pos, body.heading, body.half, body.centres, np.zeros_like(body.radii),
+                                 body.rng, body.sensor, body.grid)
+        else:
+            echo = body.sense()
         view = forage2d.camera(body, self.disc[:, None], np.zeros_like(self.disc[:, None]),
                                np.zeros((len(echo), 1), bool), self.rng)
         seen, angle, distance, _ = forage2d.told_sight(view, self.rng)
@@ -117,14 +123,16 @@ def sent(teacher, o, previous, command):
     return changed
 
 
-def run(make, speeds, seeds, layout, errors, arm, *, rest=None):
+def run(make, speeds, seeds, layout, errors, arm, *, rest=None, policy=None):
     """One batch. Keep drawing for stopped robots so two divergent histories share the same clock noise."""
     n = len(seeds)
     room = Room(seeds, layout, errors)
     body = room.body
     pose = Odometry(n, speeds)
     bias = np.radians(.02 * np.array([np.random.default_rng([s, 79]).normal(size=2)[1] for s in seeds]))
-    teacher, policy = make(n), belief_step.Policy(n, arm)
+    teacher = make(n)
+    if policy is None:
+        policy = belief_step.Policy(n, arm)
     asleep, touching = np.zeros(n, bool), np.zeros(n, bool)
     battery = np.full(n, .60)
     track = []

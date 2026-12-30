@@ -41,16 +41,19 @@ def summary(data):
                 **{k: data[k].mean() for k in MEANS}, charged=int((data["taken"] > 0.).sum()))
 
 
-def report(directory, *, arms=trial.ARMS, regimes=trial.ERRORS, first=trial.FIRST, pairs=None):
+def report(directory, *, arms=trial.ARMS, regimes=trial.ERRORS, first=trial.FIRST, pairs=None, obstacles=False):
     rows = guard_report.read(directory / "returns.tsv")
     if len(rows) != len(arms) * len(trial.LAYOUTS) * len(regimes) * trial.COUNT:
         raise ValueError("unexpected number of returns")
     if pairs is None:
         pairs = {base: arms[i + 1:] for i, base in enumerate(arms[:-1])}
     totals, contrasts, faults = [], [], []
+    layouts = [("all", slice(None)), ("clear", [0]), ("post", [1]), ("wall", [2])]
+    if obstacles:
+        layouts.append(("obstacles", [1, 2]))
     for errors in regimes:
         block = groups(rows, errors, arms, first)
-        for layout, places in (("all", slice(None)), ("clear", [0]), ("post", [1]), ("wall", [2])):
+        for layout, places in layouts:
             for start, seeds in (("all", slice(None)), ("short", slice(None, None, 2)), ("long", slice(1, None, 2))):
                 tag = dict(errors=errors, layout=layout, start=start)
                 subset = {}
@@ -61,7 +64,7 @@ def report(directory, *, arms=trial.ARMS, regimes=trial.ERRORS, first=trial.FIRS
                     totals.append(dict(**tag, arm=arm, **row))
                     if layout == start == "all":
                         print(errors, arm, *(f"{k} {row[k]:.4g}" for k in (*COUNTS, "seconds", "push", "net")))
-                    if errors == "persistent" and layout != "all" and start == "all":
+                    if errors == "persistent" and layout in trial.LAYOUTS and start == "all":
                         for hidden in (0, 1):
                             for ghost in (0, 1):
                                 mask = (d["hidden"] == hidden) & (d["ghost"] == ghost)
