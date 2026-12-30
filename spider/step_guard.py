@@ -19,11 +19,11 @@ LEG_EDGE = (np.sqrt(world2d.RADIUS**2 - (forage2d.CAMERA_X * np.sin(forage2d.WAL
 
 
 @njit(cache=True)
-def clearance(points, previous, turn, forward, side):
-    """Sweep the leg disc to the next decision and through braking. Allow escape from an existing overlap."""
+def clearance(points, previous, turn, forward, side, quarters=4):
+    """Sweep one lag, then hold this command for quarters of a decision. Include the braking reserve."""
     x = y = yaw = 0.
     end = np.inf
-    for j in range(5):
+    for j in range(quarters + 1):
         if j == 0:
             t, f, s = previous[0], previous[1], previous[2]
             dt = LAG
@@ -46,7 +46,7 @@ def clearance(points, previous, turn, forward, side):
             # The old command's remaining travel cannot be undone. Never move further into the obstacle.
             if j and gap2 < min(radius * radius, u * u + v * v) - 1e-10:
                 return -np.inf
-            if j == 4:
+            if j == quarters:
                 end = min(end, math.hypot(u - dx, v - dy) - radius)
         x, y = x + dx, y + dy
     return end

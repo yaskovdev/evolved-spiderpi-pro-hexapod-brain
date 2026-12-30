@@ -60,7 +60,7 @@ def panel(name, room, t, eye, step, gap):
     return image
 
 
-def clip(name, steps, event, runs, overhead):
+def clip(name, steps, event, runs, overhead, *, render=panel):
     if event:
         w = name[1:]
         movie, frames = overhead / f"walk{w}.mov", mat_replay.CAPTURES / f"frames{w}"
@@ -100,12 +100,22 @@ def clip(name, steps, event, runs, overhead):
             else:
                 room = frame[362:1160, :1064]
                 room[:64, 638:918] = cv2.GaussianBlur(room[:64, 638:918], (41, 41), 10)
-            images.append(panel(name, room, t, eye, step if t < rest else None, gap))
+            images.append(render(name, room, t, eye, step if t < rest else None, gap))
             if t >= end:
                 return images
     finally:
         cap.release()
     raise ValueError(f"missing end of {movie}")
+
+
+def save(images, path, fps=5):
+    # Keep the green disc visible in shadow, as in the exp297 overhead films.
+    size = f"{images[0].width}x{images[0].height}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size,
+                    "-r", str(fps), "-i", "-", "-filter_complex",
+                    "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
+                    "-final_delay", "120", str(path)],
+                   input=b"".join(image.tobytes() for image in images), check=True)
 
 
 def main(runs, overhead, out):
@@ -114,12 +124,7 @@ def main(runs, overhead, out):
     for name in LABELS:
         sent = [s for s in steps if s["action"] == "sent" and s["walk"] == name]
         images = clip(name, sent, labels.get(name), runs, overhead)
-        # Keep the green disc visible in shadow, as in the exp297 overhead films.
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "876x332",
-                        "-r", "5", "-i", "-", "-filter_complex",
-                        "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
-                        "-final_delay", "120", str(out / f"exp298-{name}.gif")],
-                       input=b"".join(image.tobytes() for image in images), check=True)
+        save(images, out / f"exp298-{name}.gif")
 
 
 if __name__ == "__main__":

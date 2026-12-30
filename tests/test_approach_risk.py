@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from robot import approach_risk as risk
+from robot import approach_risk as risk, edge_evidence as edge
 from spider import forage2d, world2d
 
 
@@ -46,6 +46,15 @@ def test_held_echo_expires_and_zero_translation_does_not_refresh_it():
     assert not any(still[key] for key in risk.METHODS)
     assert moving["sweep"] and moving["sweep_when"] == 1.
     assert expired["sonar"] and not expired["sweep"]
+
+
+def test_horizon_uses_the_current_command_not_the_next_observation_or_action():
+    now = frame(1., reading=.45)
+    future = frame(2., reading=.15, command=[1., -.5, 0.], heading=math.pi)
+    short, = edge.replay("w", [now], "walls", 0, "sent")
+    long, = edge.replay("w", [now], "walls", 0, "sent", quarters=8)
+    assert not short["echo"] and long["echo"]
+    assert next(edge.replay("w", [now, future], "walls", 0, "sent", quarters=8)) == long
 
 
 def test_warning_must_precede_the_gap_not_the_push_and_clock_error_can_change_the_verdict():

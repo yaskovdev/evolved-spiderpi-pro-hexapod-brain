@@ -80,20 +80,20 @@ def relative(hit, r, walked):
 
 
 @njit(cache=True)
-def conflicts(points, previous, command):
+def conflicts(points, previous, command, quarters=4):
     count = 0
     for i in range(len(points)):
-        gap = step_guard.clearance(points[i:i+1], previous, command[0], command[1], command[2])
+        gap = step_guard.clearance(points[i:i+1], previous, command[0], command[1], command[2], quarters)
         if gap == -np.inf:
             count += 1
     return count
 
 
-def sweep(history, r, walked, previous, command, *, scores=None):
+def sweep(history, r, walked, previous, command, *, scores=None, quarters=4):
     best, source, when = 0, "", None
     if command[1] or command[2]:
         for hit in history:
-            count = conflicts(relative(hit, r, walked), previous, command)
+            count = conflicts(relative(hit, r, walked), previous, command, quarters)
             if scores is not None:
                 scores[hit.time, hit.source] = count
             if count > best:

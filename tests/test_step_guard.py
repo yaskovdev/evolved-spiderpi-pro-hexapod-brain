@@ -3,7 +3,7 @@ import math
 import numpy as np
 
 from robot import guard_replay, guard_report
-from spider import forage2d, step_guard
+from spider import forage2d, step_guard, world2d
 
 
 def check(guard, t=0., *, echo=4., walls=None, heading=0., x=0., age=0., stalled=False, pan=0.,
@@ -15,6 +15,33 @@ def check(guard, t=0., *, echo=4., walls=None, heading=0., x=0., age=0., stalled
     new = np.array([[*command, -1.]])
     step_guard.apply(new, old, points, stop)
     return new[0]
+
+
+def test_extended_sweep_includes_one_lag_and_the_braking_reserve_only_once():
+    turn = -world2d.REAL_CURVE / (step_guard.TURN + world2d.REAL_TURN_SKEW)
+    straight = np.array([turn, 1., 0.])
+
+    def gap(x, quarters, previous=straight):
+        return step_guard.clearance(np.array([[x, 0., step_guard.RADIUS]]), previous, *straight, quarters)
+
+    edge = (2. + step_guard.LAG) * step_guard.FORWARD + step_guard.RADIUS
+    assert gap(edge - .001, 7) > 0.
+    assert gap(edge - .001, 8, np.zeros(3)) > 0.
+    assert gap(edge - .001, 8) == -np.inf
+    assert np.isclose(gap(edge + .001, 8), .001)
+
+
+def test_extended_sweep_follows_the_turn_and_allows_escape_from_existing_contact():
+    def hits(x, y, command, quarters=12):
+        point = np.array([[x, y, step_guard.RADIUS]])
+        return step_guard.clearance(point, np.zeros(3), *command, quarters) == -np.inf
+
+    assert not hits(.36, .475, (1., 1., 0.), 8)
+    assert hits(.36, .475, (1., 1., 0.))
+    assert not hits(.36, .475, (-1., 1., 0.))
+    assert hits(0., .44, (0., 0., 1.))
+    assert not hits(0., .27, (0., 0., -1.))
+    assert hits(0., .27, (0., 0., 1.))
 
 
 def test_a_dropout_does_not_erase_an_echo_and_a_turn_leaves_the_old_obstacle_behind():

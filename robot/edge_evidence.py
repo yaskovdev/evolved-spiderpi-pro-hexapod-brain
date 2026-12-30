@@ -49,7 +49,7 @@ def patch(label, m, distance, sectors):
                 supported=",".join(str(s["ray"]) for s in hits if not s["veto"]))
 
 
-def replay(name, log, view, veto, action, *, direct=False, trace=False):
+def replay(name, log, view, veto, action, *, direct=False, trace=False, quarters=4):
     """Keep lifetimes from the complete groups. Dropping a neighbour must not extend a return's life."""
     camera, echoes = [], []
     walked, last = 0., None
@@ -76,7 +76,7 @@ def replay(name, log, view, veto, action, *, direct=False, trace=False):
             step["sources"] = {}
         for key, history in (("camera", camera), ("echo", echoes)):
             scores = step.get("sources") if key == "camera" else None
-            count, source, when = risk.sweep(history, r, walked, previous, command, scores=scores)
+            count, source, when = risk.sweep(history, r, walked, previous, command, scores=scores, quarters=quarters)
             step[key + "_count"] = count
             step[key + "_source"] = source
             step[key + "_when"] = when
