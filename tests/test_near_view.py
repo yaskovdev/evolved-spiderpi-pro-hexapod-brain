@@ -44,6 +44,19 @@ def test_same_tilt_with_old_blind_limit_and_pitch_errors_of_both_signs():
     assert look("D45")[2][0] < 0.4 < look("D55")[2][0]
 
 
+def test_finish_keeps_the_measured_point_past_expiry_and_counts_only_the_two_stationary_looks():
+    for arm, expected in (("P", 0.80), ("M", 0.85)):
+        trial = Trial(1, arm, False)
+        for t, distance in ((0, 0.7), (1, 0.725), (2, 0.825), (15, 1.2)):
+            pos = np.array([[0.4 if t == 15 else 0., 0.]])
+            target, use = trial.finish(t, pos, np.zeros(1), np.array([True]), np.zeros(1), np.array([distance]),
+                                       np.array([[0.80, 0.]]) if t == 0 else np.full((1, 2), np.nan),
+                                       np.array([t == 0]))
+            trial.act(t, use, target, np.ones((1, 4)))
+        assert use[0]
+        np.testing.assert_allclose(target, [[expected - 0.4, 0.]])
+
+
 def test_slip_counts_attempted_distance_only_once_and_preserves_direction():
     trial = Trial(1, "L", True)
     pos = np.array([[0., 0.]])

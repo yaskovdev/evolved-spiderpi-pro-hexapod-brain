@@ -61,6 +61,8 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None):
         local = tracker.update(dict(time=t, pos=odom, heading=heading, seen=seen, bearing=bearing,
                                     distance=distance, asleep=asleep), False)
         use = np.zeros(n, bool) if arm == "memory" else seen if arm == "visible" else tracker.valid
+        if trial is not None:
+            local, use = trial.finish(t, odom, heading, seen, bearing, distance, local, use)
         target = np.where(use[:, None], local, loose - odom)
         command = approach(target, np.where(use, tracker.face, original_face), heading, state)
         if trial is not None:

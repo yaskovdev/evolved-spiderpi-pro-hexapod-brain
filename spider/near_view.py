@@ -7,7 +7,7 @@ import numpy as np
 
 from robot import mat_detector as eye
 from robot.mat_replay import write
-from spider import forage2d, mat_return
+from spider import forage2d, mat_return, mat_slam
 from spider.landing import overlap
 
 ARMS = ("L", "P", "M", "C", "D", "D45", "D55")
@@ -36,6 +36,8 @@ class Trial:
         self.pitch = math.radians({"D45": 45, "D55": 55}.get(arm, 50))
         self.remaining = np.full(n, 0.40 if slip else 0.)
         self.on_patch = np.zeros(n, bool)
+        self.point = np.zeros((n, 2))
+        self.count = np.ones(n, int)
 
     def down(self, t):
         return (self.start >= 0) & (t >= self.start + 2) & (self.arm == "C" or self.arm.startswith("D"))
@@ -53,6 +55,19 @@ class Trial:
             seen &= ~after | self.down(t)
             return tilted(view, self.down(t), self.pitch)
         return seen, angle, distance, np.where(seen, which, -1)
+
+    def finish(self, t, pos, heading, seen, bearing, distance, local, use):
+        """P and M finish in odometry even when the rolling track would time out."""
+        if self.arm not in ("P", "M"):
+            return local, use
+        held = self.start >= 0
+        self.point[~held] = pos[~held] + local[~held]
+        add = held & seen & (self.arm == "M") & (t <= self.start + 2)
+        if add.any():
+            vector, _ = mat_slam.reading(forage2d.CAMERA_X, heading[add], heading[add], bearing[add], distance[add])
+            self.count[add] += 1
+            self.point[add] += (pos[add] + vector - self.point[add]) / self.count[add, None]
+        return np.where(held[:, None], self.point - pos, local), use | held
 
     def act(self, t, local, vector, command):
         if self.arm == "L":
@@ -93,6 +108,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--batch", type=int, choices=range(BATCHES))
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
     args = parser.parse_args()
     if not forage2d.MATS or forage2d.MAT_NOISE != (4., 0.08) or forage2d.MISS != 0.45:
         parser.error("use SPIDER_MATS=1 SPIDER_MAT_NOISE=4,0.08 SPIDER_MAT=0.15,1,0,0.45")
@@ -110,7 +126,7 @@ def main():
     seeds = range(first, first + BATCH)
     rows = []
     for slip in (False, True):
-        for arm in ARMS:
+        for arm in args.arms:
             sample, track = returns(seeds, arm, slip)
             rows.extend(sample)
             np.savez_compressed(args.out / f"{first}-{int(slip)}-{arm}.npz", **track)
