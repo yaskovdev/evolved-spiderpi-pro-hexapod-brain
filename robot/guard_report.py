@@ -60,6 +60,14 @@ def approaches(directory):
     print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
 
 
+def net_energy(data):
+    """Charge spent in the last tick can exceed what remained in a depleted battery."""
+    score = forage2d.energy_of(data["offspring"], data["end"], data["start"], data["contact_awake"],
+                               data["hits"], 0.01, 1., 600.)
+    np.testing.assert_allclose(data["fitness"], score, atol=1e-5)
+    return data["offspring"] + data["end"] - data["start"]
+
+
 def lives(directory):
     summary, groups = [], {}
     keys = ("fitness", "net", "died", "blows", "contact_awake", "meals")
@@ -75,7 +83,7 @@ def lives(directory):
                     raise ValueError(f"unpaired {arm} {flat} {world}")
                 data = {k: np.array([float(r[k]) for r in sample]) for k in sample[0] if k not in ("world", "seed")}
                 data["died"] = (data["end"] <= 0.).astype(int)
-                data["net"] = data["taken"] - data["spent"]
+                data["net"] = net_energy(data)
                 parts.append(data)
                 start = data["start"]
                 if arm != "plain":

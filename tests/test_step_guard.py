@@ -2,6 +2,7 @@ import math
 
 import numpy as np
 
+from robot import guard_report
 from spider import forage2d, step_guard
 
 
@@ -49,3 +50,9 @@ def test_lag_and_age_consume_clearance_without_creating_an_unasked_walk():
     assert check(step_guard.StepGuard("full"), age=0.6)[1] == 0.
     np.testing.assert_array_equal(check(step_guard.StepGuard("full"), echo=0.15, command=(1., 0., 0.)),
                                   [1., 0., 0., -1.])
+
+
+def test_flat_battery_is_not_charged_for_the_overdraw_on_the_last_tick():
+    life = dict(start=0.7, end=0., offspring=0., spent=2.71573, taken=2.01541,
+                contact_awake=111., hits=0.636027, fitness=-0.8746027)
+    assert guard_report.net_energy(life) == -0.7
