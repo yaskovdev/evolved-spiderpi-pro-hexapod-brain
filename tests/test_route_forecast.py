@@ -1,6 +1,6 @@
 import numpy as np
 
-from robot import forecast_report, return_body, route_forecast as f
+from robot import forecast_report, return_body, route_forecast as f, veto_report
 from spider import forage2d, world2d
 
 
@@ -29,6 +29,26 @@ def test_joint_forecast_keeps_contact_and_request_distinct_even_for_constant_fea
     assert f.narrow(scores)
     scores[1, 1:] = .4, .4
     assert not f.narrow(scores)
+
+
+def test_veto_and_strict_event_comparisons():
+    scores = np.array([[.4, .8, .5], [.2, .7, .6]])
+    assert veto_report.choices(scores) == {"": "region", "_both": "half", "_risk": "half", "_clean": "half"}
+    scores[1, 2] = .5
+    assert veto_report.choices(scores) == {"": "region", "_both": "region", "_risk": "half", "_clean": "region"}
+    scores[1] = .4, .8, .6
+    assert veto_report.choices(scores) == {"": "region", "_both": "region", "_risk": "region", "_clean": "half"}
+    assert set(veto_report.choices(None).values()) == {"region"}
+
+
+def test_hindsight_does_not_invent_a_clean_hit_from_two_incompatible_runs():
+    wide = dict(bend=".24", touch="1", hit="1", clean="0")
+    half = dict(bend=".12", touch="0", hit="0", clean="0")
+    bound = veto_report.limits(dict(region=wide, half=half))
+    assert (bound["min_touch"], bound["max_hit"], bound["max_clean"], bound["conflict"]) == (0, 1, 0, 1)
+    for bend, route in (("", "none"), ("0.0", "straight")):
+        bound = veto_report.limits(dict(region=dict(wide, bend=bend)))
+        assert (bound["route"], bound["min_touch"], bound["conflict"]) == (route, 1, 0)
 
 
 def test_only_the_second_post_changes_between_new_layouts_and_each_is_in_physics():

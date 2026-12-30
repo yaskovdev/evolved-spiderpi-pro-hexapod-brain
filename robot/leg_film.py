@@ -34,7 +34,7 @@ def label(draw, left, row, actions, k, probe=None):
         status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
-    name = row.get("floor", NAMES[row["arm"]]) + row.get("clock", "")
+    name = (row.get("label") or row.get("floor") or NAMES[row["arm"]]) + row.get("clock", "")
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
         if row.get("selected"):
@@ -47,10 +47,14 @@ def label(draw, left, row, actions, k, probe=None):
         draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
 
 
-def film(directory, out, condition, layout, seed, arms, prior=None):
+def film(directory, out, condition, layout, seed, arms, prior=None, veto=None):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
+    if veto:
+        choice, = [r for r in guard_report.read(veto / "choices.tsv")
+                   if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)]
+        arms = [choice["history"], choice["history_both"]]
     start = next(r for r in leg_trial.starts(directory) if r["walk"] == rows[arms[0]]["walk"])
     with np.load(out / f"{key}.npz") as z:
         parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"], z.get(f"{arm}_probe")) for arm in arms]
@@ -78,6 +82,11 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
         study = "319"
     if "selected" in parts[0][0]:
         study = "320"
+    if veto:
+        study = "322"
+        out = veto
+        parts = [(dict(row, label=name, selected=row["arm"]), q, actions, probe)
+                 for (row, q, actions, probe), name in zip(parts, ("Hit veto", "Both"), strict=True)]
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
@@ -128,7 +137,11 @@ if __name__ == "__main__":
     parser.add_argument("condition", choices=sorted(set(leg_trial.CONDITIONS + apartment_trial.CONDITIONS)))
     parser.add_argument("layout", choices=(*leg_trial.LAYOUTS, *apartment_trial.LAYOUTS, "slot", *return_body.TRANSFER))
     parser.add_argument("seed", type=int)
-    parser.add_argument("arms", nargs="+", choices=NAMES)
-    parser.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")
+    parser.add_argument("arms", nargs="*", help="policies: " + ", ".join(NAMES))
+    compare = parser.add_mutually_exclusive_group()
+    compare.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")
+    compare.add_argument("--veto", type=Path, help="exp322 directory, compare History with and without the hit veto")
     args = parser.parse_args()
-    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior)
+    if bool(args.arms) == bool(args.veto) or any(a not in NAMES for a in args.arms):
+        parser.error("supply either valid arms or --veto")
+    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior, args.veto)
