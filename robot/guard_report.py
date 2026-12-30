@@ -59,15 +59,22 @@ def approaches(directory, arms=ARMS, seeds=guard_return.SEEDS):
     return summary, posts, keys
 
 
-def memory_report(directory, arms=guard_return.MEMORY_ARMS, seeds=guard_return.MEMORY_SEEDS):
-    summary, groups, keys = approaches(directory, arms, seeds)
+def memory_report(directory, selective=False, whole=False):
+    if whole:
+        arms = ("plain", "full", "narrow", "outside")
+        summary, groups, keys = lives(directory, arms, first=2870)
+    else:
+        arms = guard_return.SELECTIVE_ARMS if selective else guard_return.MEMORY_ARMS
+        seeds = guard_return.SELECTIVE_SEEDS if selective else guard_return.MEMORY_SEEDS
+        summary, groups, keys = approaches(directory, arms, seeds)
     diffs = [dict(base=base, **row) for i, base in enumerate(arms[:-1])
              for row in paired(groups, keys, arms=arms[i + 1:], base=base)]
-    write(directory / "layouts.tsv", summary)
-    write(directory / "post-deltas.tsv", diffs)
+    write(directory / ("settings.tsv" if whole else "layouts.tsv"), summary)
+    write(directory / ("life-deltas.tsv" if whole else "post-deltas.tsv"), diffs)
     for arm in arms:
         print(arm, *(f"{k} {groups[arm][k].mean():.4f}" for k in keys))
-    print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
+    if not whole:
+        print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
 
 
 def net_energy(data):
@@ -78,17 +85,17 @@ def net_energy(data):
     return data["offspring"] + data["end"] - data["start"]
 
 
-def lives(directory):
+def lives(directory, arms=ARMS, first=FIRST):
     summary, groups = [], {}
     keys = ("fitness", "net", "died", "blows", "contact_awake", "meals")
-    for arm in ARMS:
+    for arm in arms:
         parts = []
         for flat in FLATS:
-            rows = [r for start in (FIRST, FIRST + BATCH)
+            rows = [r for start in (first, first + BATCH)
                     for r in read(directory / f"{arm}-{flat}-{start}.tsv")]
             for world in WORLDS:
                 sample = [r for r in rows if r["world"] == world]
-                seeds = range(2000000 + FIRST, 2000000 + FIRST + 2 * BATCH)
+                seeds = range(2000000 + first, 2000000 + first + 2 * BATCH)
                 if [int(r["seed"]) for r in sample] != list(seeds):
                     raise ValueError(f"unpaired {arm} {flat} {world}")
                 data = {k: np.array([float(r[k]) for r in sample]) for k in sample[0] if k not in ("world", "seed")}
@@ -156,7 +163,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--lives", action="store_true")
+    parser.add_argument("--lives", action="store_true")
     modes.add_argument("--memory", action="store_true", help="compare all exp285 pairs on the same two post layouts")
     modes.add_argument("--selective", action="store_true", help="compare all exp287 pairs on the two post layouts")
     parser.add_argument("--legacy", type=Path, help="also compare the paired differences with this earlier run")
@@ -165,10 +172,9 @@ if __name__ == "__main__":
     if args.memory or args.selective:
         if args.legacy or args.contacts:
             parser.error("the exp283 camera comparisons use different seeds from the memory comparisons")
-        if args.selective:
-            memory_report(args.directory, guard_return.SELECTIVE_ARMS, guard_return.SELECTIVE_SEEDS)
-        else:
-            memory_report(args.directory)
+        if args.memory and args.lives:
+            parser.error("no exp285 arm qualified for lives")
+        memory_report(args.directory, args.selective, args.lives)
     else:
         report(args.directory, args.lives, args.legacy)
     if args.contacts:
