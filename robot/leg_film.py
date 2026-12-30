@@ -41,6 +41,13 @@ def label(draw, left, row, actions, k, probe=None):
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
             k >= len(actions) + return_body.HZ * return_body.SETTLE):
         status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
+    if "belly_s" in row and k / return_body.HZ >= row["belly_s"]:
+        status = f"Belly touched at {row['belly_s']:.2f} s"
+        if k >= len(actions) + return_body.HZ * return_body.SETTLE:
+            if float(row["loaded"]) >= .5:
+                status = "Belly on mat" if int(row["hit"]) else "Forced: belly on mat"
+            else:
+                status = "Belly touched, not held"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
     name = (row.get("label") or row.get("floor") or NAMES[row["arm"]]) + row.get("clock", "")

@@ -42,11 +42,11 @@ def draw(seed, layout):
     return start, posts, mask, rng.random() < .5
 
 
-def scene(seed, condition, layout):
+def scene(seed, condition, layout, *, sample=draw):
     from robot import return_body, slide_trial
 
     floor, echo = condition.split("-")
-    start, posts, mask, ghost = draw(seed, layout)
+    start, posts, mask, ghost = sample(seed, layout)
     room = return_body.Room(start, seed, layout, echo, posts=posts)
     room.ghost[:] = ghost
     room.hidden[:] = mask.all()

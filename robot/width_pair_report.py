@@ -74,7 +74,7 @@ def opportunities(batch):
                                    *(m + suffix for m in METHODS for suffix in ("_half", "_gained", "_lost")))}
 
 
-def intervals(sets, *, seed=336, contrasts=CONTRASTS):
+def intervals(sets, *, seed=336, contrasts=CONTRASTS, metrics=METRICS):
     rng = np.random.default_rng(seed)
     weights = {}
     for (condition, layout), batch in sets.items():
@@ -85,11 +85,11 @@ def intervals(sets, *, seed=336, contrasts=CONTRASTS):
                 weights[n] = rng.multinomial(n, np.full(n, 1. / n), size=10000).astype(float)
             index = {k: j for j, k in enumerate(ids)}
             for arm, base in contrasts:
-                delta = np.zeros((n, len(METRICS)))
+                delta = np.zeros((n, len(metrics)))
                 for g in batch:
-                    delta[index[g["region"][unit]]] += [float(g[arm][k]) - float(g[base][k]) for k in METRICS]
+                    delta[index[g["region"][unit]]] += [float(g[arm][k]) - float(g[base][k]) for k in metrics]
                 low, high = np.percentile(weights[n] @ delta, [2.5, 97.5], axis=0)
-                for j, metric in enumerate(METRICS):
+                for j, metric in enumerate(metrics):
                     yield dict(condition=condition, layout=layout, base=base, arm=arm, unit=unit, draws=n,
                                n=len(batch), metric=metric, net=delta[:, j].sum(), low=low[j], high=high[j])
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from robot import bend_report, common_route_report as old, echo_clock, guard_report, leg_report
-from robot import post_pair_report as paired, post_pair_trial, region_report, turn_back_trial as trial
+from robot import post_pair_report as paired, post_pair_trial, region_report, return_scan, turn_back_trial as trial
 from robot.mat_replay import write
 from spider import sonar_route
 
@@ -15,17 +15,21 @@ OPTIONS = (*old.PATHS, *NEW)
 ARMS = ("still", "stock", "slow", "region", "spread", "residual", *trial.RULES)
 
 
-def handoff(trace, first):
+def handoff(trace, first, goal=0):
     """Independently find the first waypoint crossing in reported odometry, not MuJoCo coordinates."""
     reports, views, _ = paired.history(trace)
     target = views[-1, 11:13]
-    axis = reports[-1, 2] + np.arctan2(target[1], target[0])
+    centre = reports[-1, 2] + np.arctan2(target[1], target[0])
+    shift = complex(*return_scan.GOALS[goal - 1]) if goal else 0j
+    aim = np.linalg.norm(target) + shift
+    axis = centre + np.angle(aim)
     times = trace["decision"]
-    active = times[(times[:, 0] >= views[-1, 0]) & (times[:, -2] <= 0.)]
+    active = times[(times[:, 0] >= views[-1, 0]) & (times[:, -2] <= 0.) & np.isfinite(times[:, 11])]
     ticks = active[:, 0].astype(int)
     rotation = trace["signal"][ticks // echo_clock.EVERY, 2] - axis
     remaining = (active[:, 11] + 1j * active[:, 12]) * np.exp(1j * rotation)
-    waypoint = .75 * np.linalg.norm(target) - 1j * first
+    remaining += shift * np.exp(1j * (centre - axis))
+    waypoint = .75 * abs(aim) - 1j * first
     reached = ticks[np.abs(remaining - waypoint) <= .05]
     return int(reached[0]) if len(reached) else None
 
