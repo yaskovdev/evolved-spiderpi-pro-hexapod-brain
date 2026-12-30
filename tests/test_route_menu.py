@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from robot import cause_report, menu_report, return_scan, route_menu
+from robot import cause_report, menu_report, residual_report, return_scan, route_menu
 from spider import forage2d, sonar_route, world2d
 
 
@@ -46,3 +46,38 @@ def test_a_diagnostic_route_cannot_fill_in_for_a_missing_choice():
         menu_report.expand(group, costs, [other], True)
     menu_report.expand(group, costs, [other], False)
     assert group["default"]["selected"] == group["regret"]["selected"] == "path2"
+
+
+def test_support_is_relative_to_a_bent_spread_and_ties_keep_it():
+    table = np.array([[9., 2., 3.], [9., 8., 4.]])
+    choices, delta = route_menu.supported(table, np.array([1., 5., 5.]))
+    assert choices == dict(full=1, core=2, residual=1)
+    np.testing.assert_array_equal(delta, [1., -4., 0.])
+
+
+def test_residual_questions_a_switch_but_does_not_plan_through_erased_returns():
+    samples = np.zeros((return_scan.BLOCK, 4))
+    samples[:, 3] = world2d.SONAR_MAX
+    walls = np.full((len(return_scan.LOOKS), 7), forage2d.WALL_REACH)
+    walls[-1, 2:4] = .76
+    scan, bend = cause_report.replay(samples, walls, [1.30, 0.], route_menu.Scan("residual", None))
+    assert scan.choices["core"] and not bend
+    assert scan.omit[0].sum() == 1 and scan.omit.any(axis=0).sum() == 2
+    walls[-1, 4] = .76
+    scan, bend = cause_report.replay(samples, walls, [1.30, 0.], route_menu.Scan("residual", None))
+    assert scan.omit.sum(axis=(1, 2)).max() == 2 and scan.omit.any(axis=0).sum() == 3
+    assert scan.residual.argmin() == 0 and bend
+    assert np.all(walls[-1, 2:5] == .76)
+
+
+def test_uniform_acceptance_uses_only_disagreements_and_counts_a_rescue_once():
+    def pair(index, accepted, clean):
+        spread = dict(bend="0", touch="1", hit="0", clean="0", contact_s="4")
+        regret = dict(bend=str(index), touch=str(1 - clean), hit=str(clean), clean=str(clean), contact_s="0")
+        return dict(spread=spread, regret=regret, residual=dict(selected="regret" if accepted else "spread"))
+
+    result = residual_report.adoption([pair(1, True, 1), pair(2, False, 0), pair(0, False, 0)], "residual")
+    assert result["kept"] == result["rescues"] == 1
+    assert result["net_clean"] == 1 and result["uniform_clean"] == .5
+    assert result["net_touch"] == -1 and result["uniform_touch"] == -.5
+    assert residual_report.adoption([pair(0, False, 0)], "residual")["uniform_hit"] == 0.

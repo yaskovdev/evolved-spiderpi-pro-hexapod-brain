@@ -105,7 +105,7 @@ def opportunities(groups, prior, out, additions, verify):
         raise ValueError("unmatched alternatives or scans")
 
 
-def report(prior, out, verify):
+def recover(prior, out, verify):
     controls = guard_report.read(prior / "returns.tsv")
     groups = bend_report.index(controls, wall_trial.batches, wall_trial.ARMS)
     additions = guard_report.read(out / "paths.tsv")
@@ -113,9 +113,14 @@ def report(prior, out, verify):
         leg_report.audit(controls, prior)
         leg_report.audit(additions, out)
     counterfactuals = list(opportunities(groups, prior, out, additions, verify))
+    return groups, counterfactuals, len(additions)
+
+
+def report(prior, out, verify):
+    groups, counterfactuals, count = recover(prior, out, verify)
     sets = wall_report.batches(groups)
     rows = [g[a] for g in groups.values() for a in ARMS]
-    print(len(rows), "policy outcomes,", len(additions), "new motions,", len(counterfactuals), "diagnostic starts")
+    print(len(rows), "policy outcomes,", count, "new motions,", len(counterfactuals), "diagnostic starts")
     summary, pairs = bend_report.summarize(sets, ARMS)
     for row in summary:
         c, layout, arm = row["condition"], row["layout"], row["arm"]
