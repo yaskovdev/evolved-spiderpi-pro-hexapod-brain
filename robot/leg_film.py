@@ -15,7 +15,7 @@ NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Tu
              wait="Region + wait", look="Region + second look", turn="Turn only", repel="Repel",
              remember="Remember", direct="No bend", quarter="Quarter bend", half="Half bend",
              threequarters="3/4 bend", simple="Simple", proposal="Proposal", now="Now", history="History",
-             fresh="Fresh", memory="Memory")
+             fresh="Fresh", memory="Memory", spin="Spin", nomiss="NoMiss", search="Search")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
@@ -29,13 +29,19 @@ def label(draw, left, row, actions, k, probe=None):
     if on_foot and probe is not None and probe[k]:
         looking = True
         status = "Second look" if row["arm"] == "look" else "Waiting"
+        if "trigger_tick" in row and row["arm"] != "wait":
+            status = "Seeking disc"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
-    if "clock" in row and k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "timeout":
+    if ("clock" in row or "trigger_tick" in row) and row["stop"] == "timeout" and (
+            k >= len(actions) + return_body.HZ * return_body.SETTLE):
         status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
     name = (row.get("label") or row.get("floor") or NAMES[row["arm"]]) + row.get("clock", "")
+    if "mark_tick" in row:
+        mark = int(row["mark_tick"]) if row["mark_tick"] else None
+        name += f"   |   Mark at {mark / return_body.HZ:.0f} s" if mark is not None and k >= mark else "   |   No mark"
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
         if row.get("selected"):
@@ -85,6 +91,10 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None):
         study = "320"
     if "eligible" in parts[0][0]:
         study = "323"
+    if "trigger_tick" in parts[0][0]:
+        study = "324"
+        if "wait" in rows:
+            rows["wait"]["label"] = "Wait"
     if veto:
         study = "322"
         out = veto
@@ -137,7 +147,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("condition", choices=sorted(set(leg_trial.CONDITIONS + apartment_trial.CONDITIONS)))
+    parser.add_argument("condition", choices=sorted({*leg_trial.CONDITIONS, *apartment_trial.CONDITIONS, "rotated"}))
     parser.add_argument("layout", choices=(*leg_trial.LAYOUTS, *apartment_trial.LAYOUTS, "slot", *return_body.TRANSFER))
     parser.add_argument("seed", type=int)
     parser.add_argument("arms", nargs="*", help="policies: " + ", ".join(NAMES))
