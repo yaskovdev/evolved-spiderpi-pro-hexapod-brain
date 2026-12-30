@@ -89,8 +89,10 @@ def compare(sources, i, caption, output):
             posts = list(zip(track["posts"], track["radii"]))
             image.paste(panel(track, t, title, posts=posts), (6 + 310 * j, 35))
             pushed = track["push"][:t + 1].sum()
-            d.text((15 + j * 310, 363), f"Contact through this step: {pushed:.1f} s",
-                   fill=RED if pushed > 0 else GREEN, font=FONT)
+            detail = f"Contact through this step: {pushed:.1f} s"
+            if "loss" in track:
+                detail = f"Contact: {pushed:.1f} s     Lost: {100 * track['loss'][t]:.1f} cm"
+            d.text((15 + j * 310, 363), detail, fill=RED if pushed > 0 else GREEN, font=FONT)
         d.text((15, 388), "Green disc: mat      Red cross: target      Red leg outline: contact during this step",
                font=FONT, fill=INK)
         frames.append(image)

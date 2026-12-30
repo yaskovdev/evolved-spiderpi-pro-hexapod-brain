@@ -3,6 +3,7 @@ import math
 import numpy as np
 
 from robot.mat_detector import ground_to_image, image_to_ground
+from spider import slip_return
 from spider.landing import overlap
 from spider.near_view import DOWN, HEIGHT, Trial, tilted
 
@@ -65,6 +66,30 @@ def test_slip_counts_attempted_distance_only_once_and_preserves_direction():
         pos += [0., 0.16]
         trial.slide(before, pos, [[0., 0.60]])
     np.testing.assert_allclose(pos, [[0., 0.22]])
+
+
+def test_late_patch_spares_the_approach_and_a_longer_patch_cannot_lose_more_than_its_budget():
+    for name, first, total in (("late", 0., 0.26), ("long", 0.13, 0.572)):
+        trial = Trial(1, "L", True)
+        trial.set_patch(*slip_return.PATCHES[name])
+        before = np.array([[0.5, 0.]])
+        pos = before - [0.2, 0.]
+        trial.slide(before, pos, np.zeros(2))
+        np.testing.assert_allclose(trial.lost, [first])
+        before = np.array([[0.3, 0.]])
+        pos = before + [0., 1.]
+        trial.slide(before, pos, np.zeros(2))
+        np.testing.assert_allclose(trial.lost, [total])
+        np.testing.assert_allclose(pos, [[0.3, 1 - total + first]])
+
+
+def test_loss_during_a_step_belongs_after_the_image_that_started_it():
+    down = np.array([[True, True, False], [True, False, False], [True, False, False]])
+    seen = np.array([[True, True, False], [True, False, True], [False, True, True]])
+    time = np.broadcast_to(np.arange(3)[:, None], down.shape)
+    last, before = slip_return.lost_at_reading(dict(time=time, seen=seen, down=down, loss=0.05 * (1 + time)))
+    assert last.tolist() == [1, 0, -1]
+    np.testing.assert_allclose(before, [0.05, 0., 0.])
 
 
 def test_contact_uses_the_belly_not_the_span_of_the_legs_or_a_circumscribed_circle():

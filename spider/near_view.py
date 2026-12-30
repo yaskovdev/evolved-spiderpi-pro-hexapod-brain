@@ -13,6 +13,7 @@ from spider.landing import overlap
 ARMS = ("L", "P", "M", "C", "D", "D45", "D55")
 FIRST, BATCH, BATCHES = 277000, 256, 4
 HEIGHT, DOWN = 0.39, math.radians(50)
+SLIP_LOSS = 0.65
 
 
 def tilted(view, down, pitch):
@@ -34,10 +35,18 @@ class Trial:
         self.arm = arm
         self.start = np.full(n, -1)
         self.pitch = math.radians({"D45": 45, "D55": 55}.get(arm, 50))
-        self.remaining = np.full(n, 0.40 if slip else 0.)
-        self.on_patch = np.zeros(n, bool)
+        self.set_patch(0.70, 0.40 if slip else 0.)
         self.point = np.zeros((n, 2))
         self.count = np.ones(n, int)
+
+    def set_patch(self, radius, length):
+        self.patch_radius, self.patch_length = radius, length
+        self.remaining = np.full(len(self.start), length, dtype=float)
+        self.on_patch = np.zeros(len(self.start), bool)
+
+    @property
+    def lost(self):
+        return SLIP_LOSS * (self.patch_length - self.remaining)
 
     def down(self, t):
         return (self.start >= 0) & (t >= self.start + 2) & (self.arm == "C" or self.arm.startswith("D"))
@@ -84,11 +93,11 @@ class Trial:
         """Physics only. Odometry has already counted the whole step. Keep yaw unchanged."""
         if not self.remaining.any():
             return
-        self.on_patch |= np.linalg.norm(before - mat, axis=1) <= 0.70
+        self.on_patch |= np.linalg.norm(before - mat, axis=1) <= self.patch_radius
         step = pos - before
         length = np.linalg.norm(step, axis=1)
         affected = np.minimum(length, self.remaining) * self.on_patch
-        pos -= step * (0.65 * affected / np.maximum(length, 1e-12))[:, None]
+        pos -= step * (SLIP_LOSS * affected / np.maximum(length, 1e-12))[:, None]
         self.remaining -= affected
 
 
@@ -100,10 +109,11 @@ def returns(seeds, arm, slip, *, trial=None):
     track["down"] = np.stack([trial.down(t) for t in range(mat_return.LIMIT)])
     vector = forage2d.turned([3., 0.] - track["pos"][-1], -track["yaw"][-1])
     rows = list(mat_return.score(track, arm, 1., seeds))
+    lost = trial.lost
     for i, r in enumerate(rows):
         extra = track["seen"][:, i] & (track["time"][:, i] > trial.start[i]) & (trial.start[i] >= 0)
         r.update(slip=int(slip), stop=int(trial.start[i]), new=int(extra.sum()),
-                 lost=0.65 * (0.40 - trial.remaining[i]) if slip else 0.,
+                 lost=lost[i],
                  belly=int(r["lay"] is not None and overlap(vector[i]) >= 0.))
     return rows, track
 

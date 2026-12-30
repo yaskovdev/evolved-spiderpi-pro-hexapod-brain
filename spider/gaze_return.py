@@ -83,6 +83,8 @@ class Scene(guard_return.Scene):
         lost = None
         if self.trial.remaining.any():
             lost = slip_step(self.trial, body, asleep, before)
+        if "loss" in self.log:
+            self.log["loss"][t] = self.trial.lost
         return super().walked(t, body, asleep, yaw, before, lost)
 
 
@@ -105,9 +107,14 @@ def slip_step(trial, body, asleep, before):
     return lost
 
 
-def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False):
+def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False, patch=None):
     trial = Gaze(len(seeds), mode, slip, table)
     scene = Scene(seeds, layout, trial, guard)
+    if patch is not None:
+        if bool(slip) != (patch[1] > 0.):
+            raise ValueError("patch length must agree with the slip condition")
+        trial.set_patch(*patch)
+        scene.log["loss"] = np.zeros((mat_return.LIMIT, len(seeds)))
 
     def last_chance(vector, turn):
         return trial.expiring & local_stop(vector, turn)
@@ -119,8 +126,9 @@ def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, 
     if trial.grace:
         track["held"] = trial.held
     rows = guard_return.score(seeds, layout, mode, scene, track)
+    lost = trial.lost
     for i, r in enumerate(rows):
-        r.update(slip=int(slip), stop=int(trial.start[i]), lost=0.65 * (0.40 - trial.remaining[i]) if slip else 0.,
+        r.update(slip=int(slip), stop=int(trial.start[i]), lost=lost[i],
                  readings=int((track["seen"][:, i] & track["down"][:, i]).sum()),
                  blind=int((~np.isfinite(track["walls"][:, i, 0]) & ~track["asleep"][:, i]).sum()))
     return rows, track

@@ -11,18 +11,21 @@ SEEDS = range(291000, 291512)
 ARMS = ("forward", "glance", "bridge", "extended")
 
 
-def same_pause(reference, track):
+def same_pause(reference, track, *, same_readings=True):
     """The first possible changed movement is at restart. No pause means the entire walk must match."""
     np.testing.assert_array_equal(track["start"], reference["start"])
     start = track["start"]
     time = track["time"]
     resume = start + gaze_return.PAUSE
     mask = (start < 0) | (time <= resume)
-    for k in ("pos", "yaw", "seen", "use", "target", "echo", "walls", "down", "held", "asleep"):
+    targets = ("seen", "use", "target", "held", "asleep") if same_readings else ()
+    for k in ("pos", "yaw", "echo", "walls", "down", *targets):
         np.testing.assert_array_equal(track[k][mask], reference[k][mask], err_msg=k)
     mask = (start < 0) | (time < resume)
     for k in ("command", "push", "blows", "cost"):
         np.testing.assert_array_equal(track[k][mask], reference[k][mask], err_msg=k)
+    if "loss" in track:
+        np.testing.assert_array_equal(track["loss"][mask], reference["loss"][mask])
 
 
 def phases(track, reference):
