@@ -58,10 +58,4 @@ class Detector:
 class Hold(target_search.Scan):
     """Leave the parent's observation and choice in the log. Override just the impending turn."""
     def __init__(self, arm, speeds):
-        super().__init__(PARENTS[arm], speeds)
-
-    def decide(self, o, teacher, previous, proposed):
-        command, reason = super().decide(o, teacher, previous, proposed)
-        if self.trigger is not None and self.start[0] < 0 and proposed[0, 3] <= 0. and o["seen"][0]:
-            command[0, 0] = 0.
-        return command, reason
+        super().__init__(PARENTS[arm], speeds, hold=True)

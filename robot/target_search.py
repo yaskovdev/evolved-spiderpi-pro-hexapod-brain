@@ -73,12 +73,14 @@ class Belief:
         return TURNS[best], scores
 
 
-class Scan(route_forecast.Selector):
-    def __init__(self, arm, speeds):
+class BeforeMark:
+    """Run the route policy normally. Only intercept its commands before confirmation."""
+    def __init__(self, arm, *route_args, hold=False):
         if arm not in ARMS:
             raise ValueError(arm)
-        super().__init__(speeds, "simple", None)
+        super().__init__(*route_args)
         self.search = arm
+        self.hold = hold
         self.belief = Belief(arm == "search") if arm in ("nomiss", "search") else None
         self.trigger = None
         self.views = []
@@ -105,7 +107,12 @@ class Scan(route_forecast.Selector):
                 angle = math.atan2(*pending[0, ::-1]) if np.isfinite(pending[0, 0]) else TURNS[3]
             else:
                 angle = 0.
-            command[0] = sonar_route.turn(angle), 0., 0.
+            command[0] = 0. if self.hold and o["seen"][0] else sonar_route.turn(angle), 0., 0.
             reason[0] = belief_step.CHECK_MAT
         self.views.append((*original, added, angle, *scores))
         return command, reason
+
+
+class Scan(BeforeMark, route_forecast.Selector):
+    def __init__(self, arm, speeds, *, hold=False):
+        super().__init__(arm, speeds, "simple", None, hold=hold)
