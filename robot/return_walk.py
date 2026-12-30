@@ -43,7 +43,7 @@ def replay(folder, start, seed):
     return row
 
 
-def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None):
+def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None):
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
     if scan is None and route in LOOKERS:
@@ -98,7 +98,10 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 check.adjust(previous[0], action[0])
             rest = proposed[0, 3] > 0.
             if scan and not rest:
-                rest = belief_rest.options(teacher.memory, previous, action, o["alive"], SPEEDS)["choice"][0]
+                options = belief_rest.options(teacher.memory, previous, action, o["alive"], SPEEDS)
+                rest = options["choice"][0]
+                if extra_rest is not None:
+                    rest = extra_rest(k, options) or rest
             target = belief_step.confirmed(teacher.memory)[0][0]
             decisions.append((k, o["seen"][0], o["bearing"][0], o["distance"][0], *o["walls"][0],
                               *target, *proposed[0, :4], rest))
@@ -136,7 +139,8 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     return run(make, room, start["walk"], arm, seconds)
 
 
-def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None):
+def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
+        extra_rest=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -145,7 +149,8 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
         stop, scan = "still", None
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
-        stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan)
+        stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
+                                  extra_rest=extra_rest)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)
