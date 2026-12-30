@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from robot import guard_report
+from robot import guard_replay, guard_report
 from spider import forage2d, step_guard
 
 
@@ -33,6 +33,16 @@ def test_clipped_sectors_are_not_free_or_permanent_and_the_stall_flag_does_not_f
     assert check(full, 1.)[1] == 1.
     assert check(full, 2., stalled=True, echo=0.52)[1] == 0.
     assert check(full, 3., stalled=True, command=(0., -0.5, 0.))[1] == -0.5
+
+
+def test_replay_checks_the_proposal_but_remembers_the_walk_the_robot_actually_took():
+    stopped = dict(time=1., frame="first", frame_age=0., frame_fresh=True, lie=False, stalled=False,
+                   command=[0., 0., 0.], walls=[2., 2., .63, .63, .63, 2., 2.], reading=4., heading=0., pos=[0., 0.])
+    clear = dict(stopped, time=2., frame="second", walls=[2.] * 7, command=[0., 1., 0.])
+    first, second = guard_replay.replay(1, [stopped, clear], ("narrow",), proposals=[[0., 1., 0.]] * 2)
+    assert first["narrow_changed"] and first["narrow_forward"] == 0.
+    # Treating the rejected first step as executed would flag no progress and veto the second.
+    assert not second["narrow_changed"] and second["narrow_forward"] == 1.
 
 
 def test_a_side_post_changes_the_sweep_on_its_own_side_and_pan_moves_the_hazard():

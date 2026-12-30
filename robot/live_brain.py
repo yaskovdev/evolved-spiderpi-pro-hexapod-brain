@@ -600,9 +600,10 @@ def main():
             if moving and not (stalled and args.stall != "off"):
                 pose.walked(walking, heading, told["heading"] - heading0, sent - now, sent - start)
             last = sent
+            # A sub-mm difference can put a return in the next map cell and change the path (exp297, B6).
             record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"],
-                          robot_clock=sensed.get("clock"), pos=np.round(decision_pos, 3).tolist(),
-                          heading=round(decision_heading, 4), sent_time=round(sent - start, 3),
+                          robot_clock=sensed.get("clock"), pos=decision_pos.tolist(),
+                          heading=decision_heading, sent_time=round(sent - start, 3),
                           sent_pos=np.round(pose.pos, 3).tolist(), sent_heading=round(pose.heading, 4),
                           reading=reading, tags=sensed["tags"],
                           frame_fresh=frame_fresh, sonar_fresh=sonar_fresh,
@@ -627,6 +628,8 @@ def main():
             if args.one_approach and getattr(brain, "local", None) is not None:
                 record["steered"] = int(brain.steered[0])
                 record["local"] = brain.local.point[0].tolist() if brain.local.valid[0] else None
+            if args.one_approach and world.get("teach") and getattr(brain, "guard", None) is not None:
+                record["proposed"] = brain.taught[0, :3].tolist()
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \

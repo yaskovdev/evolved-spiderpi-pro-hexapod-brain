@@ -87,8 +87,8 @@ def test_delayed_decision_logs_the_pose_it_saw_and_keeps_the_intervening_walk(tm
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     delayed = rows[2]
     assert delayed["time"] == 3. and delayed["sent_time"] == 6.5
-    assert delayed["pos"] == pytest.approx(observed[2]["pos"][0], abs=0.00051)
-    assert delayed["heading"] == pytest.approx(observed[2]["heading"][0])
+    assert delayed["pos"] == observed[2]["pos"][0].tolist()
+    assert delayed["heading"] == observed[2]["heading"][0]
     assert delayed["sent_heading"] == 0.65
     assert rows[3]["pos"][0] > delayed["sent_pos"][0] > delayed["pos"][0] + 0.4
 

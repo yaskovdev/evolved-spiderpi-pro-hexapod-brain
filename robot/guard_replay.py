@@ -9,14 +9,15 @@ from robot.mat_replay import fresh_frame, write
 from spider import forage2d, step_guard, world2d
 
 
-def replay(walk, log, modes=("echo", "full")):
+def replay(walk, log, modes=("echo", "full"), *, proposals=None):
+    """Check the proposed step, always propagating the previous step the body actually received."""
     guards = {name: step_guard.StepGuard(name) for name in modes}
     for i, r in enumerate(log):
         old = log[i - 1] if i else {}
         if not fresh_frame(r, old) or not r["frame"] or r["lie"]:
             continue
         previous = np.array([old.get("command", [0., 0., 0.])], float)
-        command = np.array([r["command"]], float)
+        command = np.array([r["command"] if proposals is None else proposals[i]], float)
         echo, walls = r["reading"], np.array([r["walls"]], float)
         blind = (echo is None or echo >= world2d.SONAR_MAX) and np.all(walls[0, 2:5] <= forage2d.WALL_NEAR_CLAWS)
         row = dict(walk=walk, time=r["time"], frame=r["frame"], age=r["frame_age"], reading=echo,
