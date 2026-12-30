@@ -14,7 +14,8 @@ NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Tu
              decline="Turn, may decline", still="Standing", short="Short", region="Region",
              wait="Region + wait", look="Region + second look", turn="Turn only", repel="Repel",
              remember="Remember", direct="No bend", quarter="Quarter bend", half="Half bend",
-             threequarters="3/4 bend", simple="Simple", proposal="Proposal", now="Now", history="History")
+             threequarters="3/4 bend", simple="Simple", proposal="Proposal", now="Now", history="History",
+             fresh="Fresh", memory="Memory")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
@@ -82,6 +83,8 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None):
         study = "319"
     if "selected" in parts[0][0]:
         study = "320"
+    if "eligible" in parts[0][0]:
+        study = "323"
     if veto:
         study = "322"
         out = veto

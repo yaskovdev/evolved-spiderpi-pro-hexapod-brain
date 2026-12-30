@@ -3,8 +3,8 @@ import math
 import numpy as np
 import pytest
 
-from robot import path_correction, return_body, return_walk
-from spider import forage2d
+from robot import path_correction, return_body, return_scan, return_walk, visual_route
+from spider import forage2d, sonar_route, step_guard, world2d
 
 
 def test_force_points_away_with_inverse_cube_weight_and_stops_translation_on_a_sharp_turn():
@@ -48,3 +48,37 @@ def test_slot_posts_in_sensors_and_physics_agree_even_when_silent():
     poles = np.array([body.d.geom(f"arena_leg{i}").xpos[:2] for i in range(2)])
     np.testing.assert_allclose(room.centres[0, :-1], poles)
     assert poles[0, 1] * poles[1, 1] < 0 and abs(poles[0, 1] - poles[1, 1]) == pytest.approx(.78)
+
+
+def test_clipped_sector_spans_the_unresolved_depth_but_a_missing_one_is_unknown():
+    walls = np.full(7, forage2d.WALL_REACH)
+    walls[1] = np.nan
+    walls[2:4] = forage2d.WALL_NEAR[2:4]
+    points = visual_route.sites(walls).reshape(3, 2, 2)
+    np.testing.assert_allclose(np.linalg.norm(points[0], axis=1), world2d.RADIUS)
+    depths = np.linalg.norm(points - [forage2d.CAMERA_X, 0.], axis=2)
+    np.testing.assert_allclose(depths, np.linspace(step_guard.LEG_EDGE[2:4], walls[2:4], 3))
+
+
+def test_past_sector_moves_into_shifted_goal_axes_when_it_leaves_the_view():
+    samples = np.zeros((return_scan.BLOCK, 4))
+    samples[return_scan.RATE - 1, 2] = math.pi / 2
+    samples[-1, 1] = .2
+    walls = np.full((len(return_scan.LOOKS), 7), forage2d.WALL_REACH)
+    walls[0, 3] = .8
+    assert not len(visual_route.grid(samples, walls, math.pi / 2, False))
+    remembered = visual_route.grid(samples, walls, math.pi / 2, True)
+    np.testing.assert_allclose(remembered, [[.7, 0., .25]], atol=1e-12)
+
+
+def test_detour_uses_worst_intrusion_not_the_number_of_reports_and_keeps_sonar_cost():
+    echoes = np.array([[.55, .12], [.42, .41]])
+    bend, value = sonar_route.best_route(1., np.column_stack((echoes, np.ones(len(echoes)))))
+    scores = visual_route.costs(1., echoes, np.empty((0, 3)))
+    assert sonar_route.OFFSETS[scores.argmin()] == bend < 0.
+    assert scores.min() == pytest.approx(value)
+    camera = np.column_stack((echoes, np.ones(len(echoes))))
+    np.testing.assert_allclose(visual_route.costs(1., echoes, camera), scores)
+    np.testing.assert_allclose(visual_route.costs(1., np.empty((0, 2)), camera), scores)
+    behind = np.array([[-.1, 0., 1.]])
+    assert visual_route.costs(1., np.empty((0, 2)), behind)[0] == pytest.approx(1.)
