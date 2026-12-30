@@ -28,9 +28,11 @@ def label(draw, left, row, actions, k, probe=None):
         status = "Second look" if row["arm"] == "look" else "Waiting"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
+    if "clock" in row and k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "timeout":
+        status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
-    name = NAMES[row["arm"]]
+    name = NAMES[row["arm"]] + row.get("clock", "")
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
     draw.text((left + 6, 33), name, fill=INK, font=FONT)
@@ -41,19 +43,28 @@ def label(draw, left, row, actions, k, probe=None):
         draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
 
 
-def film(directory, out, condition, layout, seed, arms):
+def film(directory, out, condition, layout, seed, arms, prior=None):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
     start = next(r for r in leg_trial.starts(directory) if r["walk"] == rows[arms[0]]["walk"])
     with np.load(out / f"{key}.npz") as z:
         parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"], z.get(f"{arm}_probe")) for arm in arms]
+    if prior:
+        arm = arms[-1]
+        old, = [r for r in guard_report.read(prior / "returns.tsv")
+                if (r["condition"], r["layout"], int(r["seed"]), r["arm"]) == (condition, layout, seed, arm)]
+        with np.load(prior / f"{key}.npz") as z:
+            n = len(z[f"{arm}_action"])
+            np.testing.assert_array_equal(z[f"{arm}_q"][:n + 1], parts[-1][1][:n + 1])
+            parts.append((dict(old, clock="   |   24 s"), z[f"{arm}_q"], z[f"{arm}_action"], z[f"{arm}_probe"]))
+        rows[arm]["clock"] = "   |   40 s"
     if layout in apartment_trial.LAYOUTS:
         from robot import apartment, paired_report
 
         _, disc, scale = paired_report.track(directory / start["walk"])
         m = apartment.Apartment(start, disc, scale, seed, layout, condition).physics()
-        study = "314"
+        study = "315" if "goal" in parts[0][0] else "314"
     else:
         m = return_body.Room(start, seed, layout, condition).physics()
         study = "310" if "goal" in parts[0][0] else "308"
@@ -67,7 +78,7 @@ def film(directory, out, condition, layout, seed, arms):
     view.distance = max(w * H / W, h, 1.48) * 1.34
     options = mujoco.MjvOption()
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
-    size = (len(arms) * W, H + 119)
+    size = (len(parts) * W, H + 119)
     last = max(len(q) - 1 for _, q, _, _ in parts)
     output = out / f"exp{study}-{key}.gif"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
@@ -78,8 +89,9 @@ def film(directory, out, condition, layout, seed, arms):
             k = min(tick, last)
             image = Image.new("RGB", size, "white")
             draw = ImageDraw.Draw(image)
-            title = (f"Exp{study}   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}"
-                     f"   |   {k / return_body.HZ:.1f} s")
+            stamp = k / return_body.HZ
+            clock = f"{stamp:.1f} s from first decision   |   Pilot clock {stamp + 1:.1f} s" if prior else f"{stamp:.1f} s"
+            title = f"Exp{study}   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}   |   {clock}"
             draw.text((6, 7), title, fill=BLUE, font=FONT)
             for j, (row, q, acts, probe) in enumerate(parts):
                 d.qpos[:] = q[min(k, len(q) - 1)]
@@ -101,5 +113,6 @@ if __name__ == "__main__":
     parser.add_argument("layout", choices=leg_trial.LAYOUTS + apartment_trial.LAYOUTS)
     parser.add_argument("seed", type=int)
     parser.add_argument("arms", nargs="+", choices=NAMES)
+    parser.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")
     args = parser.parse_args()
-    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms)
+    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior)

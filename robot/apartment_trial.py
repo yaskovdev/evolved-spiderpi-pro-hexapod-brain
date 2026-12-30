@@ -1,4 +1,4 @@
-"""Exp314. Paired six-leg returns from real first observations, not a replay after the first action.
+"""Exp314-315. Paired six-leg returns from real first observations, not a replay after the first action.
 
     NUMBA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
         python -m robot.apartment_trial runs/exp297 runs/exp314 --workers 6
@@ -47,13 +47,14 @@ def starts(directory, make):
             yield row, (start, disc, scale, view, commands)
 
 
-def measure(make, info, seed, layout, condition, arm):
+def measure(make, info, seed, layout, condition, arm, deadline=24):
     from robot import apartment, echo_clock, echo_step, return_walk
 
     start, disc, scale, view, commands = info
     room = apartment.Apartment(start, disc, scale, seed, layout, condition)
     check = echo_step.Check(arm) if arm in ("wait", "look") else None
-    row, track = return_walk.run(make, room, start["walk"], arm, return_walk.LIMIT - 1, first=view, check=check)
+    # The first awake observation already uses one second of the pilot's clock.
+    row, track = return_walk.run(make, room, start["walk"], arm, deadline - 1, first=view, check=check)
     if arm == "still":
         if row["touch"] or row["hit"]:
             raise ValueError("contact at a stationary start")
@@ -76,13 +77,13 @@ def measure(make, info, seed, layout, condition, arm):
 
 
 def run(job):
-    directory, out, info, seed, condition = job
+    directory, out, info, seed, condition, deadline = job
     make = leg_trial.controller(directory)
     rows, patch = [], {}
     for layout in LAYOUTS:
         tracks = {}
         for arm in ARMS:
-            row, trace = measure(make, info, seed, layout, condition, arm)
+            row, trace = measure(make, info, seed, layout, condition, arm, deadline)
             rows.append(row)
             tracks[arm] = trace
             if layout == "patch":
@@ -101,7 +102,7 @@ def run(job):
     return rows
 
 
-def main(directory, out, workers):
+def main(directory, out, workers, deadline=24):
     make = leg_trial.controller(directory)
     from robot.mat_replay import write
 
@@ -115,7 +116,7 @@ def main(directory, out, workers):
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for condition in CONDITIONS:
-            jobs = [(directory, out, info, FIRST + i, condition)
+            jobs = [(directory, out, info, FIRST + i, condition, deadline)
                     for i, info in enumerate(list(initial.values()) * REPEATS)]
             for batch in pool.map(run, jobs):
                 rows.extend(batch)
@@ -128,5 +129,6 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--deadline", type=int, choices=(24, 40), default=24, help="seconds on the pilot clock")
     args = parser.parse_args()
-    main(args.directory, args.out, args.workers)
+    main(args.directory, args.out, args.workers, args.deadline)

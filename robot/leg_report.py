@@ -56,7 +56,9 @@ def audit(rows, out):
                     assert len(q) == n + 1 + return_body.SETTLE * return_body.HZ
                     assert len(hits) == len(belly) == (len(q) - 1) * 20
                     rest = bool(len(decisions) and decisions[-1, -1])
-                    hit = rest and np.count_nonzero(belly[-250:]) >= 125
+                    loaded = np.count_nonzero(belly[-250:]) / 250
+                    assert loaded == float(r["loaded"])
+                    hit = rest and loaded >= .5
                     assert rest == (r["stop"] == "rest")
                     assert int(r["hit"]) == hit and int(r["clean"]) == (hit and not hits.any())
                     assert int(r["touch"]) == hits.any() == bool(r["obstacle"])
