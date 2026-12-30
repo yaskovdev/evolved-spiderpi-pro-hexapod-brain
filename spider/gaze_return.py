@@ -41,16 +41,19 @@ class Gaze(rim_return.PixelTrial):
             view[0][self.down(t)] = False
         return super().view(t, view)
 
+    def deadlines(self):
+        end = self.last_seen + local_mat.WINDOW + PAUSE * (self.grace & (self.last_seen <= self.start))
+        return end, end
+
     def finish(self, t, pos, heading, seen, bearing, distance, local, use):
         self.last_seen[seen] = t
-        age = t - self.last_seen
-        limit = local_mat.WINDOW + PAUSE * (self.grace & (self.last_seen <= self.start))
-        self.expiring = (self.last_seen >= 0) & (age == limit)
+        first, end = self.deadlines()
+        self.expiring = (self.last_seen >= 0) & ((t == first) | (t == end))
         if not self.grace:
             return local, use
         self.point[use] = pos[use] + local[use]
         # Keep the last estimate in odometry, not a frozen body vector. A new view cancels the extension.
-        carry = ~use & (self.last_seen >= 0) & (age > local_mat.WINDOW) & (age <= limit)
+        carry = ~use & (self.last_seen >= 0) & (t > self.last_seen + local_mat.WINDOW) & (t <= end)
         self.held[t] = carry
         return np.where(carry[:, None], self.point - pos, local), use | carry
 
@@ -112,8 +115,9 @@ def slip_step(trial, body, asleep, before):
 
 
 def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False, patch=None,
-            meter=None, scene_type=Scene):
-    trial = Gaze(len(seeds), mode, slip, table)
+            meter=None, scene_type=Scene, trial=None):
+    if trial is None:
+        trial = Gaze(len(seeds), mode, slip, table)
     scene = scene_type(seeds, layout, trial, guard, meter)
     if patch is not None:
         if bool(slip) != (patch[1] > 0.):

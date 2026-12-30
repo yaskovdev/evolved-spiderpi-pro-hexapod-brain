@@ -20,12 +20,13 @@ def lost_at_reading(track):
     return last, before
 
 
-def approach(seeds, layout, name, table, mode, arm, *, deadline=True, meter=None, scene_type=gaze_return.Scene):
+def approach(seeds, layout, name, table, mode, arm, *, deadline=True, meter=None, scene_type=gaze_return.Scene,
+             trial=None):
     patch = PATCHES[name]
     stop = stop_return.rule(*stop_return.RULES["face10"]) if deadline else None
     sample, track = gaze_return.returns(seeds, layout, mode, patch[1] > 0., table, guard="narrow",
                                         local_stop=stop, at_expiry=deadline, patch=patch, meter=meter,
-                                        scene_type=scene_type)
+                                        scene_type=scene_type, trial=trial)
     entry = stop_return.first_overlap(track)
     last, before = lost_at_reading(track)
     for i, r in enumerate(sample):

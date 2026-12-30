@@ -1,7 +1,7 @@
 import numpy as np
 
-from spider import (bridge_return, forage2d, gaze_return, guard_return, near_view, post_return, rim_return,
-                    stride_return, world2d)
+from spider import (bridge_return, forage2d, gaze_return, guard_return, near_view, post_return, recheck_return,
+                    rim_return, slip_return, stride_return, world2d)
 
 
 def test_combining_posts_and_slip_preserves_each_in_isolation(monkeypatch):
@@ -179,3 +179,69 @@ def test_exact_post_is_body_relative_only_after_evidence_and_never_clears_a_blin
             assert not points[0].any()
         else:
             np.testing.assert_allclose(points[0, 0], [0.45, -0.1, radius])
+
+
+def test_recheck_defers_lying_only_after_one_interval_back_in_view_and_with_time_to_restart():
+    trial = recheck_return.Recheck(4, "again", False, None)
+    trial.start[:] = [0, 0, 1, -1]
+    trial.expiring = np.array([False, True, False, False])
+    vector = np.array([[0.12, 0.16], [0.35, 0.], [0.15, 0.], [0.10, 0.]])
+
+    def lie(t):
+        commands = np.tile([0., 0., 0., 1.], (4, 1))
+        trial.act(t, np.ones(4, bool), vector, commands)
+        return commands[:, 3] > 0
+
+    assert not (trial.trigger >= 0).any() and lie(5)[:2].all()
+    assert lie(6).tolist() == [False, False, True, True]
+    assert trial.trigger.tolist() == [6, 6, -1, -1]
+    assert [t for t in range(6, 12) if trial.forward(t)[0]] == [6, 11]
+    assert [t for t in range(6, 12) if trial.down(t)[0]] == [8, 9]
+    assert lie(11)[:2].all()
+    trial.start[3] = 45
+    assert lie(55).all() and trial.trigger[3] == -1
+
+
+def test_recheck_keeps_both_deadlines_until_a_new_sighting_and_carries_in_odometry():
+    trial = recheck_return.Recheck(3, "again", True, None)
+    trial.start[:] = 2
+    trial.last_seen[:] = [0, 4, 4]
+    trial.trigger[:] = 15
+    trial.point[:] = [1., 0.]
+
+    def observe(t, seen=False):
+        reading = np.array([False, False, seen])
+        pos = np.tile([t / 25, 0.], (3, 1))
+        valid = (t - trial.last_seen <= 12) | reading
+        local = np.where(valid[:, None], [1., 0.] - pos, np.nan)
+        return trial.finish(t, pos, None, reading, None, None, local, valid)
+
+    observe(16)
+    assert trial.expiring.tolist() == [False, True, True]
+    observe(17, True)
+    assert trial.expiring.tolist() == [True, False, False]
+    local, use = observe(21)
+    assert use.all() and trial.expiring.tolist() == [False, True, False]
+    np.testing.assert_allclose(local[:, 0], 0.16)
+    assert observe(22)[1].tolist() == [True, False, True]
+    assert trial.expiring.tolist() == [True, False, False]
+    assert observe(29)[1].tolist() == [False, False, True]
+    assert not observe(30)[1].any()
+
+
+def test_once_is_the_original_glance_and_a_blank_recheck_hides_only_the_second_view(monkeypatch, tmp_path):
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", np.pi)
+    monkeypatch.setattr(forage2d, "MAT_NOISE", (4., 0.08))
+    monkeypatch.setattr(forage2d, "MISS", 0.45)
+    monkeypatch.setattr(forage2d, "WALL_LENS", True)
+    seeds = range(280000, 280032)
+    table = np.stack(np.meshgrid(rim_return.X, rim_return.Y, indexing="ij"), axis=-1) * rim_return.STEP
+    _, original = slip_return.approach(seeds, "clear", "long", table, "glance_hold", "glance")
+    rows = list(recheck_return.compare(seeds, "clear", "long", "ordinary", table, tmp_path))
+    with np.load(tmp_path / "ordinary-clear-long-once.npz") as once:
+        for k in original:
+            np.testing.assert_array_equal(once[k], original[k])
+    assert any(r["arm"] == "blank" and r["readings"] and r["paused"] for r in rows)
+    assert not any(r["second_readings"] for r in rows if r["arm"] != "again")
+    assert any(r["shift"] for r in rows if r["arm"] == "again")
