@@ -21,7 +21,7 @@ def replay(folder, start, seed):
     t = tr[:, 0] - log["began"] - np.median([r["wall"] - r["robot_clock"] for r in decisions])
     a, b = [int(np.argmin(abs(t - stamp))) for stamp in (1., 4.)]
     row = dict(walk=folder.name, first=t[a], last=t[b], observed_cm=None, predicted_cm=None, error_cm=None,
-               observed_deg=None, predicted_deg=None, error_deg=None)
+               observed_deg=None, predicted_deg=None, error_deg=None, gyro_deg=None)
     if abs(t[a] - 1.) > .2 or abs(t[b] - 4.) > .2:
         return row
     body = Body(Room(start, seed, "clear", "ordinary"))
@@ -30,6 +30,9 @@ def replay(folder, start, seed):
         raise ValueError("comparison extends beyond the recorded commands")
     for tick in log["log"][:last]:
         body.walk(tick[5])
+    samples = [tick[3] for tick in log["log"][first:last]]
+    if all(s is not None for s in samples):
+        row["gyro_deg"] = sum(s[5] - log["gyro_bias"][2] for s in samples) / (HZ * echo_clock.SCALE)
     p = settle_trial.predict(tr[a, 2:], body.frames[first], body.frames[last])
     error = math.remainder(p[2] - tr[b, 4], 360.)
     row.update(observed_cm=100 * np.linalg.norm(tr[b, 2:4] - tr[a, 2:4]),
@@ -142,6 +145,7 @@ def approach(make, start, seed, layout, condition, arm):
                scan_s=actions[:, 3].sum() / HZ, used=scan.used if routed else None,
                gap=scan.gap if routed else None, intrusion_cm=100 * scan.intrusion if routed else None,
                bend=scan.offset[0] if routed else None, first_s=None if first is None else first * body.dt, part=part,
+               obstacle=body.obstacle,
                first_scan=int(first is not None and first < end and actions[first // body.steps, 3]),
                first_lower=int(first is not None and first >= end), touch=int(first is not None),
                contact_s=len(touches) * body.dt, mat_cm=100 * np.linalg.norm(disc - initial), overlap_cm=100 * overlap,

@@ -23,7 +23,20 @@ def test_silent_furniture_is_absent_only_from_sonar():
         assert not b.touch[0]
         place(b, "lf_foot", "arena_leg0", .01)
         assert b.touch[0] and b.m.geom(b.touch[0] - 1).name in ("lf_foot", "lf_tibia")
+        assert b.obstacle == "leg0"
         assert not b.belly[0]
+
+
+def test_short_start_keeps_the_chair_off_the_mat_without_moving_the_goal():
+    for i, condition in enumerate(("ordinary", "silent", "fixed")):
+        room = return_body.Room(dict(dx=.86, dy=0., heading=0.), return_body.FIRST + i, "chair", condition)
+        centres = room.centres[0, :-1]
+        gap = np.linalg.norm(centres - room.disc, axis=1) - room.radii[0, :-1] - return_body.landing.DISC
+        np.testing.assert_allclose(gap.min(), .001)
+        np.testing.assert_allclose(np.ptp(centres, axis=0), [.38, .40])
+        b = return_body.Body(room)
+        np.testing.assert_allclose(b.d.geom("mat").xpos[:2], [.86, 0.])
+        assert b.m.geom("mat").id not in b.d.contact.geom
 
 
 def test_only_a_loaded_belly_counts_and_the_mat_is_not_an_obstacle():

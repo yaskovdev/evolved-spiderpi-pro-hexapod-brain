@@ -26,10 +26,14 @@ class Room(belief_return.Room):
         index = seed - FIRST
         sign = (-1.) ** (index % 12 + index // 12)
         offset = OFFSETS[index // 12]
-        self.offset = sign * offset
         if layout == "chair":
-            centres = [(x, sign * y) for x in (d / 2, d / 2 + .38) for y in (offset, offset + .40)]
             radius = .025
+            columns = (d / 2, d / 2 + .38)
+            dx = min(abs(d - x) for x in columns)
+            # Move the whole chair, not the goal. A post inside the disc can pin it or push it at stand-up.
+            if math.hypot(dx, offset) < landing.DISC + radius:
+                offset = math.sqrt((landing.DISC + radius + .001) ** 2 - dx ** 2)
+            centres = [(x, sign * y) for x in columns for y in (offset, offset + .40)]
         elif layout == "wall":
             # The frozen camera uses exp305's row of overlapping circles. The physical end is square.
             centres = [(d / 2, sign * (offset + .09 * j)) for j in range(12)]
@@ -38,6 +42,7 @@ class Room(belief_return.Room):
             centres, radius = [], 0.
         else:
             raise ValueError(layout)
+        self.offset = sign * offset
         self.centres = np.array([[*centres, (d, 0.)]])
         self.radii = np.array([[*([radius] * len(centres)), 0.]])
         self.setup([seed], layout, "silent" if condition == "silent" else "persistent")
@@ -115,6 +120,7 @@ class Body:
         self.force = np.empty(6)
         self.labels = self.contact_labels()
         self.touch = np.zeros(round((LIMIT + SETTLE) / self.dt), np.int16)
+        self.obstacle = ""
         self.belly = np.zeros_like(self.touch, bool)
         self.tick = 0
         d.qpos[2] = .15
@@ -144,6 +150,10 @@ class Body:
                     self.belly[self.tick] = True
                 elif not self.touch[self.tick]:
                     self.touch[self.tick] = codes[i]
+                    if not self.obstacle:
+                        a, b = pairs[i]
+                        other = b if a == codes[i] - 1 else a
+                        self.obstacle = self.m.geom(other).name.removeprefix("arena_")
 
     def echo(self):
         # mj_step leaves the site transforms at the beginning of its last substep.

@@ -1,19 +1,44 @@
 """Exp308. Compare corresponding starts, including stops that were not requests to lie down."""
 import argparse
+import math
 from pathlib import Path
 
 import numpy as np
 
-from robot import guard_report, leg_trial, return_body, settle_trial
+from robot import echo_clock, guard_report, leg_trial, return_body, return_scan, settle_trial
 from robot.mat_replay import write
-from spider import landing
+from spider import landing, sonar_route, world2d
 
 COUNTS = ("confirmed", "touch", "first_scan", "first_lower", "projected", "hit", "clean")
 STOPS = ("rest", "near", "decline", "timeout", "fall", "still")
 
 
+def endpoint(row, z):
+    """Post hoc: how much intrusion is unavoidable at the common endpoint, even before choosing a bend?"""
+    tick = np.flatnonzero(z["sweep_action"][:, 3])[-1] + 1
+    end = tick // echo_clock.EVERY + 1
+    samples = z["sweep_signal"][end - return_scan.BLOCK:end, :4]
+    x, y, yaw, _ = samples[-1]
+    decisions = z["sweep_decision"]
+    tx, ty = decisions[decisions[:, 0] == tick][0, 11:13]
+    distance = math.hypot(tx, ty)
+    sites = sonar_route.arcs(samples, x, y, yaw + math.atan2(ty, tx))
+    bend = sonar_route.route(distance, sites)
+    assert bend == float(row["bend"])
+    points = sites[:, :2]
+    initial = np.minimum(np.linalg.norm(points, axis=1), world2d.RADIUS)
+    terminal = (initial - np.linalg.norm(points - [distance, 0.], axis=1)).max(initial=0.)
+    chosen = echo_clock.intrusion(points, bend, distance)
+    best = float(row["intrusion_cm"])
+    assert terminal * 100 <= best + 1e-8 and best <= chosen * 100 + 1e-8
+    return dict(condition=row["condition"], layout=row["layout"], seed=row["seed"], gap=row["gap"],
+                bend=bend, best_cm=best, chosen_cm=100 * chosen, endpoint_cm=100 * terminal,
+                obstacle=row["obstacle"], touch=row["touch"], hit=row["hit"], clean=row["clean"])
+
+
 def audit(rows, out):
     """Rescore the gait histories and 500 Hz contact samples without invoking a controller."""
+    endpoints = []
     for condition, layout in leg_trial.groups():
         for seed in sorted({r["seed"] for r in rows}):
             group = [r for r in rows if (r["condition"], r["layout"], r["seed"]) == (condition, layout, seed)]
@@ -29,7 +54,7 @@ def audit(rows, out):
                     hit = rest and np.count_nonzero(belly[-250:]) >= 125
                     assert rest == (r["stop"] == "rest")
                     assert int(r["hit"]) == hit and int(r["clean"]) == (hit and not hits.any())
-                    assert int(r["touch"]) == hits.any()
+                    assert int(r["touch"]) == hits.any() == bool(r["obstacle"])
                     assert np.isclose(np.count_nonzero(hits) / 500, float(r["contact_s"]))
                     assert np.isclose(n / return_body.HZ, float(r["seconds"]))
                     assert int(r["first_lower"]) == (hits.any() and not hits[:20 * n].any())
@@ -43,9 +68,12 @@ def audit(rows, out):
                     assert int(r["projected"]) == (rest and reach >= 0.)
                     if arm in ("sweep", "centre", "decline") and r["bend"]:
                         assert float(r["gap"]) >= 0. and 0 <= int(r["used"]) <= 25
+                        if arm == "sweep":
+                            endpoints.append(endpoint(r, z))
                         if arm == "decline" and not rest:
                             veto = float(r["gap"]) > 16. or float(r["intrusion_cm"]) > 2.
                             assert veto == (r["stop"] == "decline")
+    write(out / "endpoints.tsv", endpoints)
 
 
 def totals(rows):
