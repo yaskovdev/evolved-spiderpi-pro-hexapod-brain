@@ -49,11 +49,11 @@ def compare(out, groups):
                    slot=",".join(x), chair=",".join(y), disjoint=int(bool(x and y and not overlap)))
 
 
-def check(rows, prior):
+def check(rows, prior, controls=correction_trial.CONTROLS):
     old = {correction_report.key(r): r for r in guard_report.read(prior / "returns.tsv")}
     checked = 0
     for r in rows:
-        if r["arm"] not in correction_trial.CONTROLS:
+        if r["arm"] not in controls:
             continue
         previous = old[correction_report.key(r)]
         for field in ("walk", "seconds", "stop", "touch", "contact_s", "first_s", "obstacle", "part",
@@ -66,31 +66,29 @@ def check(rows, prior):
     print(checked, "controls reproduced")
 
 
-def index(rows):
-    groups = {}
+def batches():
     for condition, layout in correction_trial.GROUPS:
         first = apartment_trial.FIRST if layout == "patch" else return_body.REVERSED
-        for i in range(48):
-            groups[condition, layout, first + i] = {}
+        yield condition, layout, first, 48
+
+
+def index(rows, batches=batches, arms=ARMS):
+    groups = {(c, layout, first + i): {} for c, layout, first, count in batches() for i in range(count)}
     for row in rows:
         group = groups[region_report.key(row)]
         if row["arm"] in group:
             raise ValueError("duplicate arm")
         group[row["arm"]] = row
-    if any(group.keys() != set(ARMS) for group in groups.values()):
+    if any(group.keys() != set(arms) for group in groups.values()):
         raise ValueError("incomplete study")
     return groups
 
 
-def summarize(groups):
-    sets = {(c, k): [v for key, v in groups.items() if key[:2] == (c, k)]
-            for c, k in correction_trial.GROUPS}
-    sets["ordinary", "chair+wall"] = sets["ordinary", "chair"] + sets["ordinary", "wall"]
-    sets["stress", "all"] = [g for (c, _), batch in sets.items() if c in ("silent", "blind") for g in batch]
+def summarize(sets, arms):
     summary, pairs = [], []
     for (condition, layout), batch in sets.items():
         common = dict(condition=condition, layout=layout)
-        by_arm = {a: [g[a] for g in batch] for a in ARMS}
+        by_arm = {a: [g[a] for g in batch] for a in arms}
         for arm, rows in by_arm.items():
             scores = leg_report.totals(rows)
             scores.update(contact_s=sum(float(r["contact_s"]) for r in rows),
@@ -102,8 +100,6 @@ def summarize(groups):
                 delta = [int(g[arm][name]) - int(g[base][name]) for g in batch]
                 pairs.append(dict(**common, arm=arm, base=base, metric=name, n=len(batch), added=delta.count(1),
                                   removed=delta.count(-1), net=sum(delta)))
-        gains = sum(int(g["region"]["touch"]) and bool(clean_set(g)) for g in batch)
-        print(condition, layout, "any rescue", gains, "of", sum(int(g["region"]["touch"]) for g in batch))
     return summary, pairs
 
 
@@ -114,7 +110,14 @@ def report(out, prior, audit):
     if audit:
         leg_report.audit(rows, out)
         write(out / "histories.tsv", list(compare(out, groups)))
-    summary, pairs = summarize(groups)
+    sets = {(c, k): [v for key, v in groups.items() if key[:2] == (c, k)]
+            for c, k in correction_trial.GROUPS}
+    sets["ordinary", "chair+wall"] = sets["ordinary", "chair"] + sets["ordinary", "wall"]
+    sets["stress", "all"] = [g for (c, _), batch in sets.items() if c in ("silent", "blind") for g in batch]
+    for (condition, layout), batch in sets.items():
+        gains = sum(int(g["region"]["touch"]) and bool(clean_set(g)) for g in batch)
+        print(condition, layout, "any rescue", gains, "of", sum(int(g["region"]["touch"]) for g in batch))
+    summary, pairs = summarize(sets, ARMS)
     write(out / "summary.tsv", summary)
     write(out / "pairs.tsv", pairs)
     opportunities = []

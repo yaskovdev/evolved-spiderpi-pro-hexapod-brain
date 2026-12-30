@@ -14,7 +14,7 @@ NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Tu
              decline="Turn, may decline", still="Standing", short="Short", region="Region",
              wait="Region + wait", look="Region + second look", turn="Turn only", repel="Repel",
              remember="Remember", direct="No bend", quarter="Quarter bend", half="Half bend",
-             threequarters="3/4 bend")
+             threequarters="3/4 bend", simple="Simple", proposal="Proposal", now="Now", history="History")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
@@ -37,6 +37,8 @@ def label(draw, left, row, actions, k, probe=None):
     name = NAMES[row["arm"]] + row.get("clock", "")
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
+        if row.get("selected"):
+            name += f"   |   {100 * abs(float(row['bend'])):.0f} cm"
     draw.text((left + 6, 33), name, fill=INK, font=FONT)
     draw.text((left + 6, y), status, fill=style, font=FONT)
     if hit:
@@ -74,6 +76,8 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
         study = "318"
     if "fraction" in parts[0][0]:
         study = "319"
+    if "selected" in parts[0][0]:
+        study = "320"
     d = mujoco.MjData(m)
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
@@ -116,7 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("condition", choices=sorted(set(leg_trial.CONDITIONS + apartment_trial.CONDITIONS)))
-    parser.add_argument("layout", choices=(*leg_trial.LAYOUTS, *apartment_trial.LAYOUTS, "slot"))
+    parser.add_argument("layout", choices=(*leg_trial.LAYOUTS, *apartment_trial.LAYOUTS, "slot", *return_body.TRANSFER))
     parser.add_argument("seed", type=int)
     parser.add_argument("arms", nargs="+", choices=NAMES)
     parser.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")

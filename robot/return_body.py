@@ -13,11 +13,30 @@ HZ = walker.CONTROL_HZ
 LIMIT, SETTLE = 24, 4
 FIRST, REVERSED = 308000, 310000
 OFFSETS = (.13, .19, .25, .31)
+TRANSFER = ("peg", "gate", "row")
+TEST_FIRST = 320000
 FURNITURE = dict(contype=1, conaffinity=6, rgba=[.62, .46, .31, 1.], friction=[.5, .02, .001])
 
 
 def start_index(seed):
     return seed - (REVERSED if seed >= REVERSED else FIRST)
+
+
+def transfer_posts(layout, seed, distance):
+    block, pose = divmod(seed - TEST_FIRST, 12)
+    if not 0 <= block < 8 or layout not in TRANSFER:
+        raise ValueError("unknown transfer case")
+    side = (-1.) ** (pose + block)
+    offset = (.15, .21, .27, .33)[block // 2]
+    direction = (-1.) ** (pose // 2 + block)
+    x = distance / 2.
+    centres = [(x, side * offset)]
+    if layout == "gate":
+        gap = (.72, .84)[(pose + block // 2) % 2]
+        centres.append((x + .07 * direction, side * (offset - gap)))
+    elif layout == "row":
+        centres.append((x + .30, side * (offset + .04 * direction)))
+    return centres
 
 
 class Room(belief_return.Room):
@@ -33,7 +52,7 @@ class Room(belief_return.Room):
         index = start_index(seed)
         sign = (-1.) ** (index % 12 + index // 12 + (seed >= REVERSED))
         offset = OFFSETS[index // 12] if 0 <= index < 12 * len(OFFSETS) else 0.
-        if not offset and layout != "clear":
+        if not offset and layout != "clear" and layout not in TRANSFER:
             raise ValueError("no furniture placement for this seed")
         if layout == "chair":
             radius = .025
@@ -45,6 +64,11 @@ class Room(belief_return.Room):
             centres = [(x, sign * y) for x in columns for y in (offset, offset + .40)]
         elif layout == "slot":
             centres = [(d / 2, sign * y) for y in (offset, offset - .78)]
+            radius = .025
+        elif layout in TRANSFER:
+            centres = transfer_posts(layout, seed, d)
+            offset = abs(centres[0][1])
+            sign = math.copysign(1., centres[0][1])
             radius = .025
         elif layout == "wall":
             # The frozen camera uses exp305's row of overlapping circles. The physical end is square.
@@ -77,7 +101,7 @@ class Room(belief_return.Room):
         for sign in (-1, 1):
             obstacle(f"x{sign}", sign * (h + .02), 0., [.02, h, .25], 1)
             obstacle(f"y{sign}", 0., sign * (h + .02), [h, .02, .25], 1)
-        if self.layout in ("chair", "slot"):
+        if self.layout in ("chair", "slot", *TRANSFER):
             for i, (x, y) in enumerate(self.centres[0, :-1]):
                 obstacle(f"leg{i}", x, y, [.025, .25, 0.], kind=cylinder)
         elif self.layout == "wall":
