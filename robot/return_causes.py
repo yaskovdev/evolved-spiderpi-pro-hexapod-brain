@@ -51,9 +51,10 @@ def alternatives(samples, walls, omit, axis, distance, echoes, proposal, origina
     return np.array(costs)
 
 
-def table(samples, walls, axis, distance, echoes, original):
+def table(samples, walls, axis, distance, echoes, original, *, centre):
+    """The path can aim off centre. Only the unshifted landmark predicts the floor returns."""
     poses = samples[return_scan.RATE - 1::return_scan.RATE, :3]
-    omit = compatible(walls, edges(poses, axis, distance))
+    omit = compatible(walls, edges(poses, *centre))
     other = alternatives(samples, walls, omit, axis, distance, echoes, None, original)
     return omit, np.vstack((original, other))
 
@@ -77,7 +78,8 @@ class Scan(visual_route.Scan):
         index = sonar_route.OFFSETS.index(bend)
         samples, walls = np.asarray(self.buffer), np.asarray(self.walls)
         echoes = points[:, :2] @ path_correction.axes(self.axis[i] - axis)
-        self.omit, costs = table(samples, walls, self.axis[i], self.distance[i], echoes, self.costs)
+        self.omit, costs = table(samples, walls, self.axis[i], self.distance[i], echoes, self.costs,
+                                 centre=(axis, distance))
         self.comparison = costs[1:, [0, index]]
         original = self.costs[index] < self.costs[0]
         better = self.comparison[:, 1] < self.comparison[:, 0]

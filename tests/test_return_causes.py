@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from robot import cause_report, return_causes as f, return_scan, visual_route
+from robot import cause_report, return_causes as f, return_scan, route_menu, visual_route
 from spider import forage2d, world2d
 
 
@@ -55,3 +55,16 @@ def test_omitting_a_report_restores_older_evidence_and_preserves_echoes():
     older = np.array([[.82, 0., 2. ** -.5]])
     np.testing.assert_allclose(costs[0], visual_route.costs(1.3, echoes, older)[:2])
     assert costs[0, 0] > costs[1, 0] > 1.3
+
+
+def test_aiming_at_the_rim_does_not_move_the_reflector():
+    samples = np.zeros((return_scan.BLOCK, 4))
+    samples[:, 3] = world2d.SONAR_MAX
+    samples[0, 2:] = .4, .98
+    walls = np.full((5, 7), forage2d.WALL_REACH)
+    walls[-1, 4] = .7
+    scan, bend = cause_report.replay(samples, walls, [1., 0.], f.Scan("centre", None))
+    assert scan.axis[0] < 0. and scan.distance[0] < 1.
+    assert scan.omit[0, -1, 4] and scan.proposal == -.12 and not bend
+    menu, _ = cause_report.replay(samples, walls, [1., 0.], route_menu.Scan("regret", None))
+    np.testing.assert_array_equal(menu.table[1:, [0, 2]], scan.comparison)

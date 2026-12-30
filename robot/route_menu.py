@@ -20,13 +20,13 @@ class Scan(visual_route.Scan):
         self.table = None
 
     def choose(self, i, points):
-        axis = self.axis[i]
+        axis, distance = self.axis[i], self.distance[i]
         bend = super().choose(i, points)
         if not len(self.costs):
             return bend
         echoes = points[:, :2] @ path_correction.axes(self.axis[i] - axis)
         _, self.table = return_causes.table(np.asarray(self.buffer), np.asarray(self.walls), self.axis[i],
-                                            self.distance[i], echoes, self.costs)
+                                            self.distance[i], echoes, self.costs, centre=(axis, distance))
         return sonar_route.OFFSETS[select(self.table)[self.rule]]
 
 

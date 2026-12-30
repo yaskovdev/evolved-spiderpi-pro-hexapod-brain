@@ -23,7 +23,7 @@ def departure(z, ref):
     dx, dy = return_scan.GOALS[goal - 1] if goal else (0., 0.)
     shifted = axis + math.atan2(dy, distance + dx)
     echoes = sonar_route.arcs(samples, x, y, axis)[:, :2] @ path_correction.axes(shifted - axis)
-    return samples, walls, shifted, math.hypot(distance + dx, dy), echoes
+    return samples, walls, shifted, math.hypot(distance + dx, dy), echoes, (axis, distance)
 
 
 def audit(groups, out, prior):
@@ -36,7 +36,7 @@ def audit(groups, out, prior):
             ref = group["simple"]
             if not ref["bend"] or float(ref["bend"]):
                 continue
-            samples, walls, axis, distance, echoes = departure(z, ref)
+            samples, walls, axis, distance, echoes, _ = departure(z, ref)
             for arm in visual_route.ARMS:
                 row = group[arm]
                 cells = visual_route.grid(samples, walls, axis, arm == "memory")

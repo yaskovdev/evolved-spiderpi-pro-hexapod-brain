@@ -31,10 +31,10 @@ def check_history(prior, out, name, group, costs, extra):
         ref = trace(z, "simple")
         wall_report.decision(group, {"simple": ref})
         menu_trial.match(ref, trace(z, "memory"))
-        samples, walls, axis, distance, echoes = visual_report.departure(z, group["simple"])
+        samples, walls, axis, distance, echoes, centre = visual_report.departure(z, group["simple"])
         cells = visual_route.grid(samples, walls, axis, True)
         original = visual_route.costs(distance, echoes, cells)
-        _, table = return_causes.table(samples, walls, axis, distance, echoes, original)
+        _, table = return_causes.table(samples, walls, axis, distance, echoes, original, centre=centre)
         np.testing.assert_array_equal(costs, table, err_msg=name)
     if extra:
         with np.load(out / name) as z:

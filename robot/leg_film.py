@@ -70,17 +70,25 @@ def scene(directory, start, seed, layout, condition):
     return return_body.Room(start, seed, layout, condition).physics()
 
 
-def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, causes=None):
+def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, causes=None, correction=None):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
-    if veto or causes:
-        choice, = [r for r in guard_report.read((veto or causes) / "choices.tsv")
+    def choices(folder):
+        choice, = [r for r in guard_report.read(folder / "choices.tsv")
                    if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)]
+        return choice
+
+    if veto or causes or correction:
+        choice = choices(veto or causes or correction)
         arms = [choice["history"], choice["history_both"]] if veto else ["simple", "memory"]
         if causes:
             for arm in arms:
                 rows[arm]["rules"] = " + ".join(k.title() for k in ("centre", "spread") if choice[k] == arm)
+        if correction:
+            selected = {"Aim": choices(correction / "regressed")["centre"], "Disc": choice["centre"]}
+            for arm in arms:
+                rows[arm]["rules"] = " + ".join(k for k, v in selected.items() if v == arm)
     start = next(r for r in leg_trial.starts(directory) if r["walk"] == rows[arms[0]]["walk"])
     with np.load(out / f"{key}.npz") as z:
         parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"], z.get(f"{arm}_probe")) for arm in arms]
@@ -118,6 +126,9 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, c
     if causes:
         study = "325"
         out = causes
+    if correction:
+        study = "330"
+        out = correction
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
@@ -173,7 +184,9 @@ if __name__ == "__main__":
     compare.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")
     compare.add_argument("--veto", type=Path, help="exp322 directory, compare History with and without the hit veto")
     compare.add_argument("--causes", type=Path, help="exp325 directory, show which exp323 walk each rule chooses")
+    compare.add_argument("--correction", type=Path, help="exp330 directory, compare Centre using aim vs disc")
     args = parser.parse_args()
-    if bool(args.arms) == bool(args.veto or args.causes) or any(a not in NAMES for a in args.arms):
-        parser.error("supply valid arms, --veto or --causes")
-    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior, args.veto, args.causes)
+    if bool(args.arms) == bool(args.veto or args.causes or args.correction) or any(a not in NAMES for a in args.arms):
+        parser.error("supply valid arms, --veto, --causes or --correction")
+    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior, args.veto,
+         args.causes, args.correction)
