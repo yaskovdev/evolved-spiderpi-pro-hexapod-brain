@@ -31,7 +31,7 @@ def approach(vector, facing, heading, state):
     return command
 
 
-def attempt(arm, error, seeds=SEEDS):
+def attempt(arm, error, seeds=SEEDS, *, trial=None):
     n = len(seeds)
     samples = np.array([np.random.default_rng([seed, 273]).standard_normal(2) for seed in seeds])
     angles = np.array([np.random.default_rng([seed, 274]).uniform(-math.pi, math.pi, 2) for seed in seeds])
@@ -52,7 +52,10 @@ def attempt(arm, error, seeds=SEEDS):
     empty = np.zeros((n, 1), bool)
     track = []
     for t in range(LIMIT):
-        view = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), empty, rng)
+        view = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), empty, rng,
+                               mat_near=trial.near(t) if trial is not None else None)
+        if trial is not None:
+            view = trial.view(t, view)
         seen, bearing, distance, _ = forage2d.told_sight(view, rng)
         seen = seen & ~asleep
         local = tracker.update(dict(time=t, pos=odom, heading=heading, seen=seen, bearing=bearing,
@@ -60,6 +63,8 @@ def attempt(arm, error, seeds=SEEDS):
         use = np.zeros(n, bool) if arm == "memory" else seen if arm == "visible" else tracker.valid
         target = np.where(use[:, None], local, loose - odom)
         command = approach(target, np.where(use, tracker.face, original_face), heading, state)
+        if trial is not None:
+            trial.act(t, use & ~asleep, forage2d.turned(target, -heading), command)
         asleep = asleep | (command[:, 3] > 0)
         command[asleep, :3] = 0.
         track.append(dict(time=np.full(n, t), pos=body.pos.copy(), yaw=body.heading.copy(), seen=seen,
@@ -70,6 +75,8 @@ def attempt(arm, error, seeds=SEEDS):
             body.move(command[:, :3])
             body.pos[asleep], body.heading[asleep], body.velocity[asleep] = before[asleep], yaw[asleep], 0.
             odom += scale[:, None] * forage2d.turned(body.pos - before, heading - yaw)
+            if trial is not None:
+                trial.slide(before, body.pos, mat)
             heading += body.heading - yaw + bias * world2d.DT * ~asleep
     return dict(memory=loose, **{k: np.stack([s[k] for s in track]) for k in track[0]})
 

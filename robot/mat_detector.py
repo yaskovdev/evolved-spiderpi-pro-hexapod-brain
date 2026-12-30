@@ -63,6 +63,14 @@ def ground_to_image(x, y, h, pitch):
     return CX - F * y / z, CY + F * (h * c - x * s) / z
 
 
+def image_to_ground(u, v, h, pitch):
+    """Inverse floor projection in metres from the eye, +left. Rays at or above the horizon have no hit."""
+    c, s = math.cos(pitch), math.sin(pitch)
+    row = (np.asarray(v) - CY) / F
+    depth = h / np.where(s + row * c > 0, s + row * c, np.nan)
+    return depth * (c - row * s), depth * (CX - np.asarray(u)) / F
+
+
 @functools.lru_cache(maxsize=16)
 def geometry(h, pitch):
     """The homography from the top view's cells to the halved frame's pixels, and the cells the frame sees (not the

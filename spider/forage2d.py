@@ -394,7 +394,7 @@ def in_mat_sight(bearing, distance):
     return abs(bearing) < FIELD and distance * math.cos(bearing) >= MAT_NEAR and distance < REACH
 
 
-def camera(discs, tags, normals, gone, rng, pan=None):
+def camera(discs, tags, normals, gone, rng, pan=None, *, mat_near=None):
     """The nearest tag each disc's camera sees: whether, its bearing (radians, off the body's heading) and distance
     (m), and which (-1 none). pan: the camera's turn off the body's heading (radians, one a disc; None: none)."""
     heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
@@ -402,7 +402,7 @@ def camera(discs, tags, normals, gone, rng, pan=None):
         eye = discs.pos + CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1)
         v = tags - eye[:, None]
         ahead = v[..., 0] * np.cos(heading)[:, None] + v[..., 1] * np.sin(heading)[:, None]
-        gone = gone | (ahead < MAT_NEAR)
+        gone = gone | (ahead < (MAT_NEAR if mat_near is None else mat_near))
         normals = np.zeros_like(normals)  # facing 0: seen from any side
     if world2d.fast2d is not None:
         chance = rng.random(gone.shape)

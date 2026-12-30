@@ -1,0 +1,47 @@
+import math
+
+import numpy as np
+
+from robot.mat_detector import ground_to_image, image_to_ground
+from spider.landing import overlap
+from spider.near_view import DOWN, HEIGHT, Trial, tilted
+
+
+def test_down_look_loses_the_far_floor_and_the_claws_still_hide_the_nearest_part():
+    distance = np.array([0.16, 0.36, 0.65, 1.3])
+    visible = np.ones(4, bool)
+    view = visible.copy(), np.zeros(4), distance.copy(), np.zeros(4, int)
+    seen, _, measured, _ = tilted(view, visible, DOWN)
+    assert seen.tolist() == [False, True, True, False]
+    np.testing.assert_allclose(measured[seen], distance[seen])
+    pitch = math.radians(19)
+    uv = ground_to_image(0.55, -0.15, HEIGHT, pitch)
+    np.testing.assert_allclose(image_to_ground(*uv, HEIGHT, pitch), [0.55, -0.15])
+    assert np.isnan(image_to_ground(300, 10, HEIGHT, pitch)).all()
+
+
+def test_two_paid_decisions_one_tilt_and_no_pause_for_a_memory_alone():
+    trial = Trial(2, "D", False)
+    target = np.array([[0.78, 0.], [0.78, 0.]])
+    for t in range(3):
+        command = np.ones((2, 4))
+        trial.act(t, np.array([False, True]), target, command)
+        assert command[0, 1] == 1.
+        assert command[1, 1] == int(t == 2)
+        assert trial.down(t).tolist() == [False, t == 2]
+
+
+def test_slip_counts_attempted_distance_only_once_and_preserves_direction():
+    trial = Trial(1, "L", True)
+    pos = np.array([[0., 0.]])
+    for _ in range(3):
+        before = pos.copy()
+        pos += [0., 0.16]
+        trial.slide(before, pos, [[0., 0.60]])
+    np.testing.assert_allclose(pos, [[0., 0.22]])
+
+
+def test_contact_uses_the_belly_not_the_span_of_the_legs_or_a_circumscribed_circle():
+    assert overlap([0.23, 0.]) > 0.
+    assert overlap([0., 0.23]) < 0.
+    assert overlap([0.21, 0.17]) < 0.
