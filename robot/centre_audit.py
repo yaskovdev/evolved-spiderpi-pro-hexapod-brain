@@ -10,9 +10,10 @@ from robot.mat_replay import write
 from spider import forage2d
 
 
-def reconstruct(row, track):
+def reconstruct(row, track, *, model=None):
     """Predict each raw report given the preceding residuals, without using the trial's factor."""
-    _, model, _ = row["condition"].split("-")
+    if model is None:
+        _, model, _ = row["condition"].split("-")
     log, decisions = track["detection"], track["decision"]
     noise = persistence_report.clocks(int(row["seed"]))[:len(log), 2:].copy()
     if model == "fresh" or not len(log):
@@ -20,7 +21,7 @@ def reconstruct(row, track):
     selected = np.flatnonzero(log[:, -1])
     points = log[selected, 1:3]
     residuals = noise[selected]
-    start = int(decisions[0, 1])
+    start = int(decisions[0, 0] == 0 and decisions[0, 1])
     if start:
         delta = complex(*track["initial"]) * np.exp(-1j * float(row["heading"])) - forage2d.CAMERA_X
         bearing, distance = np.angle(delta), abs(delta)
@@ -48,7 +49,7 @@ def prefix(a, b):
     return first, motion
 
 
-def motions(rows, out, data, *, initial=None):
+def motions(rows, out, data, *, initial=None, model=None):
     contacts, records = [], []
     leg_report.audit(list(rows.values()), out, contacts=contacts)
     tracks = {a: dict(speed_loop_trial.trace(data, a), detection=data[f"{a}_detection"]) for a in staged_trial.ARMS}
@@ -56,7 +57,7 @@ def motions(rows, out, data, *, initial=None):
     for contact in contacts:
         arm = contact["arm"]
         track = tracks[arm]
-        errors = reconstruct(rows[arm], track)
+        errors = reconstruct(rows[arm], track, model=model)
         np.testing.assert_allclose(data[f"{arm}_error"], errors, atol=1e-12, rtol=0.)
         stats = staged_audit.motion(rows[arm], data, track, errors=errors, initial=initial)
         records.append(dict(**contact, **stats, **events[arm]))

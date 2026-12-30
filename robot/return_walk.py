@@ -86,7 +86,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
             else:
                 t = k // HZ - int(first is None)
                 battery -= forage2d.drain(demand) / belief_return.LIFE
-                senses = (np.array([echo]), *room.view(t, body.d.qpos))
+                senses = (np.array([echo]), *room.capture(t, body.frames))
                 state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
                 o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
                 if first is not None:

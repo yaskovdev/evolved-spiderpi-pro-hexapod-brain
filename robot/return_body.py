@@ -58,6 +58,7 @@ def add_mat(spec, centre, *, fixed=False, friction=None):
 
 class Room(belief_return.Room):
     mat_friction = None
+    camera_delay = 0
 
     def __init__(self, start, seed, layout, condition, *, posts=None):
         dx, dy = float(start["dx"]), float(start["dy"])
@@ -101,6 +102,13 @@ class Room(belief_return.Room):
         self.centres = np.array([[*centres, (d, 0.)]])
         self.radii = np.array([[*([radius] * len(centres)), 0.]])
         self.setup([seed], layout, "silent" if condition == "silent" else "persistent")
+
+    def capture(self, t, frames):
+        # The first view is current. Later views must use the same exposure for body and sliding disc.
+        delay = self.camera_delay if t else 0
+        if not 0 <= delay < HZ:
+            raise ValueError("camera delay must be less than one decision")
+        return self.view(t, frames[-1 - delay])
 
     def view(self, t, q):
         self.body.pos[0] = q[:2]

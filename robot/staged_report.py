@@ -17,7 +17,7 @@ COUNTS = ("walking", "lowering", "any_load", "any_clean", "held", "held_clean", 
           "triggered", "changed_search", "changed_turn", "searching", "turning", "unconfirmed_timeout")
 
 
-def index(out, *, schedule=trial.batches, reference="independent-ordinary"):
+def index(out, *, schedule=trial.batches, reference="independent-ordinary", draw=trial.draw):
     groups = bend_report.index(guard_report.read(out / "returns.tsv"), schedule, trial.ARMS)
     for key, g in groups.items():
         _, layout, seed = key
@@ -25,7 +25,7 @@ def index(out, *, schedule=trial.batches, reference="independent-ordinary"):
         if layout == "patch":
             ref = groups[reference, layout, seed]["region"]
         else:
-            start, _, mask, ghost = trial.draw(seed, layout)
+            start, _, mask, ghost = draw(seed, layout)
             if (not math.isclose(float(ref["distance"]), start["dx"]) or
                     not math.isclose(float(ref["heading"]), math.remainder(math.radians(start["heading"]), math.tau))
                     or ref["masked"] != "".join(map(str, mask.astype(int))) or int(ref["ghost"]) != ghost

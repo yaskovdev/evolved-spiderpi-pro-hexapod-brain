@@ -61,7 +61,7 @@ def policy(arm, speeds):
     return scan
 
 
-def run(job, *, measurement=None):
+def run(job, *, measurement=None, make_scene=scene):
     directory, out, start, seed, condition, layout = job
     make = leg_trial.controller(directory)
     from robot import return_walk, slide_body, view_persistence
@@ -73,7 +73,7 @@ def run(job, *, measurement=None):
         seconds -= 1
     rows, traces = {}, {}
     for arm in ARMS:
-        room = patch() if layout == "patch" else scene(seed, condition, layout)
+        room = patch() if layout == "patch" else make_scene(seed, condition, layout)
         room.mat_camera = view_persistence.Detector(seed, camera)
         if measurement is not None:
             room.mat_report = measurement(room, first)
