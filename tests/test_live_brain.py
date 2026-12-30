@@ -1,4 +1,5 @@
 """robot/live_brain.py's dry plates, pose and camera walls: python -m pytest tests/test_live_brain.py (seconds)."""
+import json
 import math
 import sys
 import types
@@ -10,6 +11,43 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "robot"))
 import live_brain  # noqa: E402
 from spider import forage2d  # noqa: E402
+
+
+def test_delayed_decision_logs_the_pose_it_saw_and_keeps_the_intervening_walk(tmp_path, monkeypatch):
+    now, observed = 0., []
+
+    def wait(seconds):
+        nonlocal now
+        now += seconds
+
+    def tell(command, lie, **kwargs):
+        return dict(heading=now / 10, time=now, tags=[], reading=1., lying=False)
+
+    def brain(o):
+        observed.append(o)
+        if len(observed) == 3:
+            wait(3.5)
+        return np.array([[0., 1., 0., -1.]])
+
+    brain.memory = types.SimpleNamespace(mat_slam=None)
+    monkeypatch.setattr(live_brain, "time", types.SimpleNamespace(time=lambda: now, sleep=wait))
+    monkeypatch.setattr(live_brain, "Body", lambda *_: types.SimpleNamespace(tell=tell))
+    monkeypatch.setattr(live_brain, "world_of", lambda *_: dict(model="", life=600., pad=0.15, charge=120.))
+    monkeypatch.setattr(live_brain.planner2d, "Model", lambda _: None)
+    monkeypatch.setattr(live_brain.planner2d, "reflex_of", lambda *args, **kwargs: brain)
+    monkeypatch.setattr(forage2d, "MATS", False)
+    monkeypatch.setattr(live_brain.mat_slam, "SLAM", None)
+    path = tmp_path / "walk.jsonl"
+    np.savez(tmp_path / "test.npz", params=np.zeros(1))
+    monkeypatch.setattr(sys, "argv", ["live_brain", str(tmp_path / "test.npz"), "--out", str(path), "--seconds", "7"])
+    live_brain.main()
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    delayed = rows[2]
+    assert delayed["time"] == 3. and delayed["sent_time"] == 6.5
+    assert delayed["pos"] == pytest.approx(observed[2]["pos"][0], abs=0.00051)
+    assert delayed["heading"] == pytest.approx(observed[2]["heading"][0])
+    assert delayed["sent_heading"] == 0.65
+    assert rows[3]["pos"][0] > delayed["sent_pos"][0] > delayed["pos"][0] + 0.4
 
 
 def test_a_plate_gives_what_it_holds_then_stays_dark_until_it_holds_reappear_of_its_reserve():

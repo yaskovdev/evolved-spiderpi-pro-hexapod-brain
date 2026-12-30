@@ -40,8 +40,9 @@ launch script ran the brain, e.g. spider.deaths' "--teach ... --sleep --real ...
 plates' draws (their stores at the start and refilling times). --still: the brain thinks but the robot stands (to check
 the camera and the map). Every decision goes as a JSON line into --out: the senses, the pose, the map's tags (or mats),
 the mats found ([bearing, distance, score]) and those not yet mapped ([sightings, position]), the commands and the
-virtual state; with --frames, each frame the body sent goes into DIR (robot/mat_eval.py reads them again). Ctrl-C lays
-the robot down.
+virtual state. time, pos and heading are the observation given to the brain. sent_time, sent_pos and sent_heading
+include the time spent deciding and waiting for the command acknowledgement. Both times are seconds from the start.
+With --frames, each frame the body sent goes into DIR (robot/mat_eval.py reads them again). Ctrl-C lays the robot down.
 """
 import argparse
 import base64
@@ -541,6 +542,7 @@ def main():
                      **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
                         if forage2d.MATS_DARK else {}))
+            decision_pos, decision_heading = pose.pos.copy(), pose.heading
             decided = brain(o)[0]
             if brain.memory.mat_slam is not None:
                 if mats:
@@ -562,11 +564,15 @@ def main():
             told = body.tell(command, lie)  # at once: the next tell's dt walks this command, as the flat world acts on a decision
             # While the brain thought (seconds when numba compiles), the body still walked the last command.
             sent = time.time()
+            belief = slam_record(brain.memory.mat_slam, pose)
             if moving and not (stalled and args.stall != "off"):
                 pose.walked(walking, heading, told["heading"] - heading0, sent - now, sent - start)
             last = sent
-            record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"], robot_clock=sensed.get("clock"), pos=np.round(pose.pos, 3).tolist(),
-                          heading=round(pose.heading, 4), reading=reading, tags=sensed["tags"],
+            record = dict(time=round(now - start, 2), wall=round(now, 3), robot_time=sensed["time"],
+                          robot_clock=sensed.get("clock"), pos=np.round(decision_pos, 3).tolist(),
+                          heading=round(decision_heading, 4), sent_time=round(sent - start, 3),
+                          sent_pos=np.round(pose.pos, 3).tolist(), sent_heading=round(pose.heading, 4),
+                          reading=reading, tags=sensed["tags"],
                           frame_fresh=frame_fresh, sonar_fresh=sonar_fresh,
                           seen=bool(seen), bearing=round(bearing, 4), distance=round(distance, 3), which=int(which),
                           map={str(i): [k, np.round(at, 3).tolist(), round(f, 3)] for i, (k, at, f) in pose.tags.items()},
@@ -585,13 +591,13 @@ def main():
                           [[len(c[0]), np.round(np.mean(c[0], 0), 3).tolist()] for c in pose.candidates],
                           marks={str(key): k for key, k in pose.marks.items()} if pose.marks else None,
                           frame=saved, frame_age=sensed.get("frame_age"), stalled=stalled,
-                          pitch_spread=sensed.get("pitch_spread"), **slam_record(brain.memory.mat_slam, pose))
+                          pitch_spread=sensed.get("pitch_spread"), **belief)
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \
                 if mats else ""
-            print(f"{record['time']:6.1f}s pos ({pose.pos[0]:+.2f},{pose.pos[1]:+.2f}) "
-                  f"head {math.degrees(pose.heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
+            print(f"{record['time']:6.1f}s pos ({decision_pos[0]:+.2f},{decision_pos[1]:+.2f}) "
+                  f"head {math.degrees(decision_heading):+6.1f} bat {battery:.3f} T {temperature:4.1f} "
                   f"{'SEEN %d %.2fm %+.0f°' % (which, distance, math.degrees(bearing)) if seen else '-':>18} "
                   f"{found_mats}plate {near:.2f}{' DARK %d' % len(dark) if dark else ''} {'ASLEEP' if asleep else ''}"
                   f"{' CHARGING' if charging else ''}{' STALL' if stalled else ''} "
