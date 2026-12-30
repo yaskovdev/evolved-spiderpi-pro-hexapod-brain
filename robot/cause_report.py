@@ -39,8 +39,9 @@ def extract(groups, prior, path):
     np.savez_compressed(path, keys=keys, samples=samples, walls=walls, targets=targets)
 
 
-def replay(samples, walls, target):
-    scan = return_causes.Scan("spread", None)
+def replay(samples, walls, target, scan=None):
+    if scan is None:
+        scan = return_causes.Scan("spread", None)
     scan.buffer = samples
     scan.walls.extend(walls)
     x, y, yaw, _ = samples[-1]

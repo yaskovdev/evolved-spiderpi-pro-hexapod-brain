@@ -47,8 +47,15 @@ def alternatives(samples, walls, omit, axis, distance, echoes, proposal, origina
             other = np.where(mask, forage2d.WALL_REACH, walls)
             cells = visual_route.grid(samples, other, axis, True)
             cache[key] = visual_route.costs(distance, echoes, cells)
-        costs.append(cache[key][[0, proposal]])
+        costs.append(cache[key] if proposal is None else cache[key][[0, proposal]])
     return np.array(costs)
+
+
+def table(samples, walls, axis, distance, echoes, original):
+    poses = samples[return_scan.RATE - 1::return_scan.RATE, :3]
+    omit = compatible(walls, edges(poses, axis, distance))
+    other = alternatives(samples, walls, omit, axis, distance, echoes, None, original)
+    return omit, np.vstack((original, other))
 
 
 class Scan(visual_route.Scan):
@@ -69,11 +76,9 @@ class Scan(visual_route.Scan):
         self.proposal = bend
         index = sonar_route.OFFSETS.index(bend)
         samples, walls = np.asarray(self.buffer), np.asarray(self.walls)
-        poses = samples[return_scan.RATE - 1::return_scan.RATE, :3]
-        self.omit = compatible(walls, edges(poses, axis, distance))
         echoes = points[:, :2] @ path_correction.axes(self.axis[i] - axis)
-        self.comparison = alternatives(samples, walls, self.omit, self.axis[i], self.distance[i],
-                                       echoes, index, self.costs)
+        self.omit, costs = table(samples, walls, self.axis[i], self.distance[i], echoes, self.costs)
+        self.comparison = costs[1:, [0, index]]
         original = self.costs[index] < self.costs[0]
         better = self.comparison[:, 1] < self.comparison[:, 0]
         self.keep = dict(centre=bool(original and better[0]), spread=bool(original and better.all()))

@@ -102,7 +102,7 @@ def batches(groups):
     return sets
 
 
-def differences(groups, floor, echo):
+def differences(groups, floor, echo, *, base="simple", compare=("memory", "centre", "spread"), subsets=False):
     """Keep the two matched interventions inside each draw. Never bootstrap their four cells separately."""
     draws = sorted({(layout, seed) for _, layout, seed in groups})
     metrics = (*region_report.METRICS, "contact_s")
@@ -112,20 +112,26 @@ def differences(groups, floor, echo):
         return [float(row[k]) for k in metrics]
 
     scores = {arm: np.array([[[outcomes(layout, seed, camera, disc, arm) for disc in trial.FACTORS[3]]
-                              for camera in trial.FACTORS[2]] for layout, seed in draws]) for arm in trial.ARMS}
+                              for camera in trial.FACTORS[2]] for layout, seed in draws])
+              for arm in next(iter(groups.values()))}
     for arm, values in scores.items():
         yield "ghost-plain", arm, values[:, :, 1] - values[:, :, 0]
         yield "hidden-shown", arm, values[:, 1] - values[:, 0]
-        if arm in ("memory", "centre", "spread"):
-            yield "vs-simple", arm, (values - scores["simple"]).reshape(len(draws), 4, len(metrics))
+        if arm in compare:
+            delta = values - scores[base]
+            yield f"vs-{base}", arm, delta.reshape(len(draws), 4, len(metrics))
+            if subsets:
+                yield f"vs-{base}-ghost", arm, delta[:, :, 1]
+                yield f"vs-{base}-plain", arm, delta[:, :, 0]
+                yield f"vs-{base}-hidden", arm, delta[:, 1]
 
 
-def intervals(groups):
+def intervals(groups, **comparison):
     rng = np.random.default_rng(326)
     weights = rng.multinomial(trial.COUNT, np.full(trial.COUNT, 1. / trial.COUNT), (10000, len(trial.LAYOUTS)))
     weights = weights.reshape(len(weights), -1)
     for floor, echo in product(trial.FLOORS, trial.ECHOES):
-        for change, arm, delta in differences(groups, floor, echo):
+        for change, arm, delta in differences(groups, floor, echo, **comparison):
             total = delta.sum(axis=1)
             low, high = np.percentile(weights @ total, [2.5, 97.5], axis=0)
             for k, metric in enumerate((*region_report.METRICS, "contact_s")):
