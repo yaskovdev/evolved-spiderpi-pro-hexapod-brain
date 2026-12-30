@@ -1,0 +1,11 @@
+walk	time	object	foot_u	foot_v	note
+w5	135	chair-left	295	297	Shadow on the left
+w5	135	chair-right	416	249	Above light floor
+w5	136	chair-left	255	378	Above and to the left of the claw
+w5	136	chair-right	411	302	Blurred lower edge
+w5	137	chair-left	202	463	Blends into shadow and near image bottom
+w5	137	chair-right	402	357	Below the crosspiece
+w7	50	leg	178	270	Left of centre
+w7	51.01	leg	494	279	Separates from shadow beside the wheel
+w7	52.01	leg	618	353	Right flank mostly beyond the frame
+w7	53.01	leg	588	443	Late at fitted clock

@@ -1,0 +1,9 @@
+walk	frame	left	right	row	foot	foot_u	foot_v	note
+chair-1	10	60	80	398	visible	77	424	Left upright in shadow. The wrapped support is not the target
+chair-2	12	195	212	396	visible	207	418	Left upright behind the wrapped support
+chair-3	14	280	306	370	hidden			Centre upright continues behind the claw
+open-2	13	139	162	439	cropped			Left upright continues below the frame. This was a stall
+open-1	13				clear			Free start
+open-3	13				clear			Free start
+open-4	18				clear			Free start
+fwd-1	13				clear			Free start. Chair farther away
