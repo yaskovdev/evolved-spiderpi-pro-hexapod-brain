@@ -105,6 +105,18 @@ def pulses(angles):
     return np.clip(np.rint(K * angles + B), 0, 1000)
 
 
+def ray_echo(m, d, origin, axis, groups=None, hit=None):
+    x, y, z = axis
+    best = world2d.SONAR_MAX
+    for angle in world2d.SONAR_RAYS:
+        c, s = math.cos(angle), math.sin(angle)
+        ray = np.array([c * x - s * y, s * x + c * y, z])
+        r = mujoco.mj_ray(m, d, origin, ray, groups, 1, -1, hit)
+        if r > 0.:
+            best = min(best, r)
+    return best
+
+
 class Body:
     def __init__(self, room, seconds=LIMIT):
         self.m = m = room.physics()
@@ -166,15 +178,8 @@ class Body:
         # mj_step leaves the site transforms at the beginning of its last substep.
         mujoco.mj_forward(self.m, self.d)
         origin = self.d.site_xpos[self.sonar]
-        x, y, z = self.d.site_xmat[self.sonar].reshape(3, 3)[:, 2]
-        best = world2d.SONAR_MAX
-        for angle in world2d.SONAR_RAYS:
-            c, s = math.cos(angle), math.sin(angle)
-            ray = np.array([c * x - s * y, s * x + c * y, z])
-            r = mujoco.mj_ray(self.m, self.d, origin, ray, self.groups, 1, -1, self.hit)
-            if r > 0.:
-                best = min(best, r)
-        return best
+        axis = self.d.site_xmat[self.sonar].reshape(3, 3)[:, 2]
+        return ray_echo(self.m, self.d, origin, axis, self.groups, self.hit)
 
     def advance(self, target):
         self.d.ctrl[:] += np.clip((target - self.d.ctrl) * self.lag, -self.limit, self.limit)
