@@ -201,7 +201,7 @@ def sensitivity(rows):
     return [score(walk, paired) for walk in (*walks, 0)], window(paired)
 
 
-def window(rows):
+def window(rows, methods=("odom", "hold", "base", "images")):
     """Score net travel, not the sum of lengths. Keep direction, adjust only the amount travelled."""
     group = [r for r in rows if r["walk"] == 7 and 64. <= r["start"] and r["time"] <= 70.1]
     if len(group) != 6 or any(a["time"] != b["start"] for a, b in zip(group, group[1:])):
@@ -211,7 +211,7 @@ def window(rows):
     if a is None or b is None:
         raise ValueError("missing endpoint on walk 7")
     result = dict(truth=np.linalg.norm(track.positions[b] - track.positions[a]))
-    for key in ("odom", "hold", "base", "images"):
+    for key in methods:
         steps = [(r[key] / r["odom"]) * np.array([r["ox"], r["oy"]]) for r in group]
         result[key] = np.linalg.norm(np.sum(steps, axis=0))
     return result
