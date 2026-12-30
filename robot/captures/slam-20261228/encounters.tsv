@@ -1,0 +1,8 @@
+walk	object	evidence	gap_video	end_video	lag	note
+1	sofa	likely	42.746	43.746	0.30	Foot disappears against the upholstery and the body checks its advance. No moving edge to time.
+2	stand	hidden	76.231	76.731	0.05	The arm disappears behind the foreground support. Furniture is being moved. No contact label.
+3	box	push	155.769	156.519	0.50	Leg reaches the corner and the box slides.
+4	stand	partial	104.020	105.520	0.70	Gap to the visible foot. The front is cropped at the top before the support moves.
+5	chair	push	138.003	139.503	0.25	Claw reaches the chair and the leg catches. Not a label for an earlier possible sofa brush.
+6	chair	push	60.495	62.870	-0.35	Visible gap to the chair leg closes well before the seat shifts.
+7	chair	push	54.008	56.258	0.65	Claw passes the leg and the seat shifts. Do not time from the later sustained push.
