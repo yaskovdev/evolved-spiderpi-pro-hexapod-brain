@@ -44,6 +44,34 @@ def test_a_side_post_changes_the_sweep_on_its_own_side_and_pan_moves_the_hazard(
     assert check(step_guard.StepGuard("full"), walls=walls[::-1])[2] > 0.
 
 
+def test_long_memory_bridges_a_lost_view_but_expires_after_six_steps():
+    for mode in ("full", "long", "span"):
+        guard = step_guard.StepGuard(mode)
+        check(guard, walls=[2., 2., 2., 0.70, 2., 2., 2.])
+        assert (check(guard, 6., x=0.44)[1] < 1.) == (mode != "full")
+        assert check(guard, 7., x=0.44)[1] == 1.
+
+
+def test_only_span_remembers_the_clipped_interval_and_only_until_that_robot_sleeps():
+    walls = np.full((2, 7), 2.)
+    walls[:, 3] = 0.63
+    pose = np.zeros((2, 2))
+    prev = np.zeros((2, 3))
+    pan = math.pi / 2
+    for mode in ("long", "span"):
+        guard = step_guard.StepGuard(mode)
+        current, _ = guard.observe(0., pose, np.zeros(2), [4., 4.], walls, prev, pan=pan)
+        assert (current[:, :, 2] > 0.).sum() == 2
+        guard.observe(1., pose, np.zeros(2), [4., 4.], None, prev, awake=[True, False])
+        after, _ = guard.observe(2., pose + [0., 0.1], np.full(2, pan), [4., 4.], None, prev)
+        assert not (after[1, :, 2] > 0.).any()
+        active = after[0, after[0, :, 2] > 0., :2]
+        if mode == "span":
+            np.testing.assert_allclose(active, [[0.18, 0.], [0.405, 0.], [0.63, 0.]], atol=1e-10)
+        else:
+            assert not len(active)
+
+
 def test_lag_and_age_consume_clearance_without_creating_an_unasked_walk():
     assert check(step_guard.StepGuard("echo"), echo=0.355)[1] == 1.
     assert check(step_guard.StepGuard("echo"), echo=0.355, previous=(0., 1., 0.))[1] < 1.

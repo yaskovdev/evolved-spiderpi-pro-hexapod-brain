@@ -11,6 +11,8 @@ from spider.landing import overlap
 SEEDS = range(280000, 280512)
 LAYOUTS = {"clear": 0., "way": 1.5, "last": 2.7}
 ARMS = ("plain", "echo", "full")
+MEMORY_SEEDS = range(285000, 285512)
+MEMORY_ARMS = ("plain", "full", "long", "span")
 
 
 class Scene:
@@ -91,14 +93,18 @@ def score(seeds, layout, arm, scene, track):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--memory", action="store_true", help="exp285: compare points and bounds with one lens")
     args = parser.parse_args()
     if not forage2d.MATS or forage2d.MAT_NOISE != (4., 0.08) or forage2d.MISS != 0.45:
         parser.error("use SPIDER_MATS=1 SPIDER_MAT_NOISE=4,0.08 SPIDER_MAT=0.15,1,0,0.45")
+    if args.memory and not forage2d.WALL_LENS:
+        parser.error("exp285 needs SPIDER_WALL_LENS=1")
+    seeds, arms = (MEMORY_SEEDS, MEMORY_ARMS) if args.memory else (SEEDS, ARMS)
     args.out.mkdir(parents=True, exist_ok=True)
     rows = []
     for layout in LAYOUTS:
-        for arm in ARMS:
-            sample, track = returns(SEEDS, layout, arm)
+        for arm in arms:
+            sample, track = returns(seeds, layout, arm)
             np.savez_compressed(args.out / f"{layout}-{arm}.npz", **track)
             rows.extend(sample)
             print(layout, arm, {k: sum(r[k] for r in sample) for k in ("touch", "belly", "clean", "blows")})

@@ -9,8 +9,8 @@ from robot.mat_replay import fresh_frame, write
 from spider import forage2d, step_guard, world2d
 
 
-def replay(walk, log):
-    guards = {name: step_guard.StepGuard(name) for name in ("echo", "full")}
+def replay(walk, log, modes=("echo", "full")):
+    guards = {name: step_guard.StepGuard(name) for name in modes}
     for i, r in enumerate(log):
         old = log[i - 1] if i else {}
         if not fresh_frame(r, old) or not r["frame"] or r["lie"]:
@@ -36,9 +36,11 @@ def replay(walk, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--memory", action="store_true", help="include the two longer memories of exp285")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    rows = [r for w in range(1, 8) for r in replay(w, log_of(w))]
+    modes = ("echo", "full", "long", "span") if args.memory else ("echo", "full")
+    rows = [r for w in range(1, 8) for r in replay(w, log_of(w), modes)]
     write(args.out / "recorded.tsv", rows)
     summary = []
     for w in (*range(1, 8), 0):
@@ -46,7 +48,7 @@ def main():
         key = [r for r in group if r["blind"] or (r["walk"] == 4 and round(r["time"]) == 109)]
         other = [r for r in group if r not in key]
         result = dict(walk=w, steps=len(group), key=len(key), other=len(other))
-        for name in ("echo", "full"):
+        for name in modes:
             result[name + "_fast"] = sum(r[name + "_forward"] > .5 for r in key)
             result[name + "_changes"] = sum(r[name + "_changed"] for r in other)
         summary.append(result)

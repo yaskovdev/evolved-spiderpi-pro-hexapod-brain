@@ -1,4 +1,4 @@
-"""Exp280: check one proposed walk in the body frame, independently of the map."""
+"""Exp280 and exp285: check one proposed walk in the body frame, independently of the map."""
 import math
 from collections import deque
 
@@ -8,10 +8,14 @@ from numba import njit
 from spider import forage2d, world2d
 
 KEEP = 2.1
+LONG_KEEP = 6.1
 RADIUS = world2d.RADIUS + 0.025
 LAG = world2d.REAL_LAG
 TURN, FORWARD, SIDE = np.array(world2d.REAL_GAINS) * (world2d.TURN, world2d.FORWARD, world2d.SIDE)
 BACK = world2d.REAL_GAINS[1] * world2d.BACK
+# Distance from the panned lens to the edge of the leg disc along each sector centre.
+LEG_EDGE = (np.sqrt(world2d.RADIUS**2 - (forage2d.CAMERA_X * np.sin(forage2d.WALL_ANGLES))**2)
+            - forage2d.CAMERA_X * np.cos(forage2d.WALL_ANGLES))
 
 
 @njit(cache=True)
@@ -80,13 +84,15 @@ def apply(command, previous, points, stop):
 
 class StepGuard:
     def __init__(self, mode):
-        if mode not in ("echo", "full"):
-            raise ValueError("SPIDER_STEP_GUARD needs echo or full")
-        self.full = mode == "full"
+        if mode not in ("echo", "full", "long", "span"):
+            raise ValueError("SPIDER_STEP_GUARD needs echo, full, long or span")
+        self.full = mode != "echo"
+        self.keep = LONG_KEEP if mode in ("long", "span") else KEEP
+        self.span = mode == "span"
         self.history = deque()
 
     def observe(self, now, pos, heading, echo, walls, previous, *, pan=0., age=0., stalled=False, awake=True):
-        """Range endpoints in short odometry. Never turn a clipped camera sector into a lasting wall."""
+        """Range endpoints in short odometry. Only span keeps evidence from a clipped sector."""
         n = len(pos)
         echo = np.asarray(echo, float)
         awake = np.broadcast_to(awake, n)
@@ -109,7 +115,7 @@ class StepGuard:
         front = np.abs(angles) <= forage2d.WALL_CLAWS
         blind = ~fresh | np.all(~front | bounded | ~np.isfinite(walls), axis=1)
         stop = (missing & blind) | np.broadcast_to(stalled, n)
-        while self.history and now - self.history[0][0] > KEEP:
+        while self.history and now - self.history[0][0] > self.keep:
             self.history.popleft()
         if self.history:
             last, origin, _ = self.history[-1]
@@ -132,6 +138,14 @@ class StepGuard:
             clouds.append(relative)
         saved = points.copy()
         saved[:, 3:, 2][bounded] = 0.
-        saved[:, :, :2] = pos[:, None] + points[:, :, :2] @ basis
+        if self.span and bounded.any():
+            # The current step is unchanged. Only subsequent steps see the three possible depths.
+            depths = np.linspace(LEG_EDGE, walls, 3, axis=-1)
+            interval = np.zeros((*depths.shape, 3))
+            interval[..., 0] = forage2d.CAMERA_X * np.cos(pan[:, None, None]) + depths * np.cos(angles[..., None])
+            interval[..., 1] = forage2d.CAMERA_X * np.sin(pan[:, None, None]) + depths * np.sin(angles[..., None])
+            interval[..., 2] = np.where(bounded, points[:, 3:, 2], 0.)[..., None]
+            saved = np.concatenate((saved, interval.reshape(n, -1, 3)), axis=1)
+        saved[:, :, :2] = pos[:, None] + saved[:, :, :2] @ basis
         self.history.append((now, pos.copy(), saved))
         return np.concatenate(clouds, axis=1), stop

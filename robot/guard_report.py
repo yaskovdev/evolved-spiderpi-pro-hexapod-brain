@@ -1,4 +1,4 @@
-"""Exp280 and exp283: resample each seed jointly across layouts, settings and camera models."""
+"""Exp280, exp283 and exp285: resample each seed jointly across layouts, settings and camera models."""
 import argparse
 import csv
 from pathlib import Path
@@ -20,29 +20,31 @@ def read(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
-def paired(groups, keys, reference=None):
+def paired(groups, keys, reference=None, *, arms=("echo", "full"), base="plain"):
     """A seed's two layouts or four lives contribute one paired difference to each draw."""
     n = groups["plain"][keys[0]].shape[1]
     draws = np.random.default_rng(280).integers(n, size=(10000, n))
-    for arm in ("echo", "full"):
+    for arm in arms:
         for k in keys:
-            diff = groups[arm][k] - groups["plain"][k]
+            diff = groups[arm][k] - groups[base][k]
             if reference is not None:
-                diff = diff - (reference[arm][k] - reference["plain"][k])
+                diff = diff - (reference[arm][k] - reference[base][k])
             lo, hi = np.percentile(diff.mean(axis=0)[draws].mean(axis=1), [2.5, 97.5])
             yield dict(arm=arm, metric=k, mean=diff.mean(), lo=lo, hi=hi, higher=int((diff > 0).sum()),
                        lower=int((diff < 0).sum()), tied=int((diff == 0).sum()))
 
 
-def approaches(directory):
+def approaches(directory, arms=ARMS, seeds=guard_return.SEEDS):
     rows = read(directory / "returns.tsv")
+    if len(rows) != len(arms) * len(seeds) * len(guard_return.LAYOUTS):
+        raise ValueError("unexpected number of starts")
     summary, groups = [], {}
     keys = ("touch", "near_touch", "push", "near_push", "blows", "belly", "clean", "pad15", "energy", "changed")
-    for arm in ARMS:
+    for arm in arms:
         parts = []
         for layout in guard_return.LAYOUTS:
             sample = [r for r in rows if r["layout"] == layout and r["arm"] == arm]
-            if [int(r["seed"]) for r in sample] != list(guard_return.SEEDS):
+            if [int(r["seed"]) for r in sample] != list(seeds):
                 raise ValueError(f"unpaired {layout} {arm}")
             data = {k: np.array([float(r[k]) for r in sample]) for k in (*keys, "post_y", "memory_x", "memory_y")}
             parts.append(data)
@@ -55,6 +57,18 @@ def approaches(directory):
         groups[arm] = {k: np.stack([p[k] for p in parts]) for k in parts[0]}
     posts = {a: {k: v[1:] for k, v in d.items()} for a, d in groups.items()}
     return summary, posts, keys
+
+
+def memory_report(directory):
+    arms = guard_return.MEMORY_ARMS
+    summary, groups, keys = approaches(directory, arms, guard_return.MEMORY_SEEDS)
+    diffs = [dict(base=base, **row) for i, base in enumerate(arms[:-1])
+             for row in paired(groups, keys, arms=arms[i + 1:], base=base)]
+    write(directory / "layouts.tsv", summary)
+    write(directory / "post-deltas.tsv", diffs)
+    for arm in arms:
+        print(arm, *(f"{k} {groups[arm][k].mean():.4f}" for k in keys))
+    print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
 
 
 def net_energy(data):
@@ -142,10 +156,17 @@ def contacts(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--lives", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--lives", action="store_true")
+    modes.add_argument("--memory", action="store_true", help="compare all exp285 pairs on the same two post layouts")
     parser.add_argument("--legacy", type=Path, help="also compare the paired differences with this earlier run")
     parser.add_argument("--contacts", action="store_true", help="inspect full-check contacts from the saved tracks")
     args = parser.parse_args()
-    report(args.directory, args.lives, args.legacy)
+    if args.memory:
+        if args.legacy or args.contacts:
+            parser.error("the exp283 camera comparisons use different seeds from exp285")
+        memory_report(args.directory)
+    else:
+        report(args.directory, args.lives, args.legacy)
     if args.contacts:
         contacts(args.directory)
