@@ -11,8 +11,12 @@ from spider import belief_return, brains, landing, model, walker, world2d
 
 HZ = walker.CONTROL_HZ
 LIMIT, SETTLE = 24, 4
-FIRST = 308000
+FIRST, REVERSED = 308000, 310000
 OFFSETS = (.13, .19, .25, .31)
+
+
+def start_index(seed):
+    return seed - (REVERSED if seed >= REVERSED else FIRST)
 
 
 class Room(belief_return.Room):
@@ -23,9 +27,11 @@ class Room(belief_return.Room):
         self.initial = np.array([math.remainder(math.radians(float(start["heading"])) - math.atan2(dy, dx), math.tau)])
         self.disc = np.array([[d, 0.]])
         self.half = np.array([d + .50])
-        index = seed - FIRST
-        sign = (-1.) ** (index % 12 + index // 12)
-        offset = 0. if layout == "clear" else OFFSETS[index // 12]
+        index = start_index(seed)
+        sign = (-1.) ** (index % 12 + index // 12 + (seed >= REVERSED))
+        offset = OFFSETS[index // 12] if 0 <= index < 12 * len(OFFSETS) else 0.
+        if not offset and layout != "clear":
+            raise ValueError("no furniture placement for this seed")
         if layout == "chair":
             radius = .025
             columns = (d / 2, d / 2 + .38)
@@ -100,7 +106,7 @@ def pulses(angles):
 
 
 class Body:
-    def __init__(self, room):
+    def __init__(self, room, seconds=LIMIT):
         self.m = m = room.physics()
         self.d = d = mujoco.MjData(m)
         self.dt = m.opt.timestep
@@ -111,7 +117,8 @@ class Body:
         self.angles = self.stand.copy()
         self.previous = self.stand.copy()
         self.gravity = None
-        self.shaking = walker.sensing(room.seed, HZ * LIMIT, randomise=False)
+        self.seconds = seconds
+        self.shaking = walker.sensing(room.seed, HZ * seconds, randomise=False)
         self.gyro, self.acc = (m.sensor(k).adr[0] for k in ("gyro", "accelerometer"))
         self.sonar = m.site("sonar").id
         self.bounds = m.jnt_range[1:19]
@@ -119,7 +126,7 @@ class Body:
         self.hit = np.zeros(1, np.int32)
         self.force = np.empty(6)
         self.labels = self.contact_labels()
-        self.touch = np.zeros(round((LIMIT + SETTLE) / self.dt), np.int16)
+        self.touch = np.zeros(round((seconds + SETTLE) / self.dt), np.int16)
         self.obstacle = ""
         self.belly = np.zeros_like(self.touch, bool)
         self.tick = 0

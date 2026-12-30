@@ -10,7 +10,7 @@ from robot.return_body import Body, HZ, LIMIT, Room
 from spider import belief_rest, belief_return, belief_step, forage2d, landing, world2d
 
 SPEEDS = live_brain.FORWARD, live_brain.BACK, live_brain.SIDE
-LOOKERS = ("centre", "sweep", "decline")
+LOOKERS = ("centre", "sweep", "decline", "short", "region")
 
 
 def replay(folder, start, seed):
@@ -52,11 +52,11 @@ def drive(make, room, body, arm):
     bias = math.radians(.02 * np.random.default_rng([room.seed, 79]).normal(size=2)[1])
     battery = np.array([.60])
     command = np.zeros(3)
-    usable, noise = return_scan.clock(room.seed, LIMIT)
+    usable, noise = return_scan.clock(room.seed, body.seconds)
     base = body.m.body("body").id
     scanning = False
     signals, actions, decisions = [], [], []
-    for k in range(HZ * LIMIT + 1):
+    for k in range(HZ * body.seconds + 1):
         if k % echo_clock.EVERY == 0:
             i = k // echo_clock.EVERY
             if k:
@@ -93,7 +93,7 @@ def drive(make, room, body, arm):
             if arm == "decline" and scan.veto():
                 stop = "decline"
                 break
-            if k == HZ * LIMIT:
+            if k == HZ * body.seconds:
                 stop = "timeout"
                 break
             scanning = bool(scan and scan.records[-1]["scan"][0])
@@ -111,14 +111,14 @@ def drive(make, room, body, arm):
                             decision=np.array(decisions).reshape(-1, 18))
 
 
-def approach(make, start, seed, layout, condition, arm):
+def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     room = Room(start, seed, layout, condition)
-    body = Body(room)
+    body = Body(room, seconds)
     if arm == "still":
-        for _ in range(LIMIT * HZ * body.steps):
+        for _ in range(seconds * HZ * body.steps):
             body.advance(body.stand)
         stop, scan = "still", None
-        track = dict(signal=np.empty((0, 6)), action=np.zeros((LIMIT * HZ, 4)), decision=np.empty((0, 18)))
+        track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
         stop, scan, track = drive(make, room, body, arm)
     end = body.tick
@@ -151,5 +151,7 @@ def approach(make, start, seed, layout, condition, arm):
                contact_s=len(touches) * body.dt, mat_cm=100 * np.linalg.norm(disc - initial), overlap_cm=100 * overlap,
                projected=int(stop == "rest" and overlap >= 0.), loaded=loaded, hit=int(hit),
                clean=int(hit and first is None))
+    if seconds > LIMIT:
+        row["goal"] = scan.goal if routed else None
     track.update(q=q, initial=initial, touch=body.touch[:body.tick], belly=body.belly[:body.tick])
     return row, track

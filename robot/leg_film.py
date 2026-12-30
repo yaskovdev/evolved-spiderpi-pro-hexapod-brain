@@ -11,7 +11,7 @@ from robot import guard_report, leg_trial, return_body
 from robot.local_film import BLUE, FONT, GREEN, INK, RED
 
 NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Turn, all echoes",
-             decline="Turn, may decline", still="Standing")
+             decline="Turn, may decline", still="Standing", short="Short", region="Region")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing")
 W, H = 312, 244
@@ -26,7 +26,10 @@ def label(draw, left, row, actions, k):
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
-    draw.text((left + 6, 33), NAMES[row["arm"]], fill=INK, font=FONT)
+    name = NAMES[row["arm"]]
+    if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
+        name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
+    draw.text((left + 6, 33), name, fill=INK, font=FONT)
     draw.text((left + 6, y), status, fill=style, font=FONT)
     if hit:
         draw.text((left + 6, y + 22), f"Contact: {row['part']} at {float(row['first_s']):.2f} s", fill=RED, font=FONT)
@@ -35,7 +38,7 @@ def label(draw, left, row, actions, k):
 
 
 def film(directory, out, condition, layout, seed, arms):
-    start = leg_trial.starts(directory)[(seed - return_body.FIRST) % 12]
+    start = leg_trial.starts(directory)[return_body.start_index(seed) % 12]
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
@@ -54,7 +57,8 @@ def film(directory, out, condition, layout, seed, arms):
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     size = (len(arms) * W, H + 119)
     last = max(len(q) - 1 for _, q, _ in parts)
-    output = out / f"exp308-{key}.gif"
+    study = "310" if "goal" in parts[0][0] else "308"
+    output = out / f"exp{study}-{key}.gif"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
            "-final_delay", "160", str(output)]
@@ -63,7 +67,7 @@ def film(directory, out, condition, layout, seed, arms):
             k = min(tick, last)
             image = Image.new("RGB", size, "white")
             draw = ImageDraw.Draw(image)
-            title = (f"Exp308   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}"
+            title = (f"Exp{study}   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}"
                      f"   |   {k / return_body.HZ:.1f} s")
             draw.text((6, 7), title, fill=BLUE, font=FONT)
             for j, (row, q, acts) in enumerate(parts):

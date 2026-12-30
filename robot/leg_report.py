@@ -13,8 +13,7 @@ COUNTS = ("confirmed", "touch", "first_scan", "first_lower", "projected", "hit",
 STOPS = ("rest", "near", "decline", "timeout", "fall", "still")
 
 
-def endpoint(row, z):
-    """Post hoc: how much intrusion is unavoidable at the common endpoint, even before choosing a bend?"""
+def departure(z):
     tick = np.flatnonzero(z["sweep_action"][:, 3])[-1] + 1
     end = tick // echo_clock.EVERY + 1
     samples = z["sweep_signal"][end - return_scan.BLOCK:end, :4]
@@ -23,6 +22,12 @@ def endpoint(row, z):
     tx, ty = decisions[decisions[:, 0] == tick][0, 11:13]
     distance = math.hypot(tx, ty)
     sites = sonar_route.arcs(samples, x, y, yaw + math.atan2(ty, tx))
+    return distance, sites
+
+
+def endpoint(row, z):
+    """Post hoc: how much intrusion is unavoidable at the common endpoint, even before choosing a bend?"""
+    distance, sites = departure(z)
     bend = sonar_route.route(distance, sites)
     assert bend == float(row["bend"])
     points = sites[:, :2]
@@ -39,7 +44,7 @@ def endpoint(row, z):
 def audit(rows, out):
     """Rescore the gait histories and 500 Hz contact samples without invoking a controller."""
     endpoints = []
-    for condition, layout in leg_trial.groups():
+    for condition, layout in sorted({(r["condition"], r["layout"]) for r in rows}):
         for seed in sorted({r["seed"] for r in rows}):
             group = [r for r in rows if (r["condition"], r["layout"], r["seed"]) == (condition, layout, seed)]
             with np.load(out / f"{condition}-{layout}-{seed}.npz") as z:

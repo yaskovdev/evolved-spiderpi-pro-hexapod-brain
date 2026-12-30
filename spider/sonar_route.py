@@ -34,7 +34,7 @@ def arcs(samples, x, y, axis):
 
 
 @njit(cache=True)
-def route(distance, points):
+def best_route(distance, points):
     """Minimise length plus worst intrusion, not a sum of correlated readings."""
     best, offset = math.inf, 0.
     for b in OFFSETS:
@@ -54,7 +54,12 @@ def route(distance, points):
         cost = length + 6 * (.36 - closest)
         if cost < best:
             best, offset = cost, b
-    return offset
+    return offset, best
+
+
+@njit(cache=True)
+def route(distance, points):
+    return best_route(distance, points)[0]
 
 
 def turn(angle):
@@ -109,6 +114,12 @@ class Policy:
     def route_points(self, i, x, y):
         return arcs(self.samples[i], x, y, self.axis[i])
 
+    def choose(self, i, points):
+        return route(self.distance[i], points)
+
+    def destination(self, i, target, heading):
+        return target
+
     def decide(self, o, teacher, previous, proposed):
         out = proposed[:, :3].copy()
         out[:, 1:] *= .5
@@ -153,10 +164,11 @@ class Policy:
                 self.axis[i] = heading + angle
                 self.distance[i] = math.hypot(*target[i])
                 points = self.route_points(i, x, y)
-                self.offset[i] = route(self.distance[i], points)
+                self.offset[i] = self.choose(i, points)
                 if self.offset[i] == 0.:
                     self.leg[i] = 2
-            out[i], self.leg[i] = follow(target[i], self.axis[i] - heading, self.distance[i], self.offset[i],
+            goal = self.destination(i, target[i], heading)
+            out[i], self.leg[i] = follow(goal, self.axis[i] - heading, self.distance[i], self.offset[i],
                                          self.leg[i], self.speeds)
             brake(out[i], previous[i], echo)
             reason[i] = belief_step.AVOID

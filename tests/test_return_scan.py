@@ -33,6 +33,34 @@ def test_sample_clock_preserves_a_real_block_and_is_independent_of_the_route():
     assert len(mask) == len(noise) == 121
     for i in range(0, 100, 25):
         assert np.any(np.all(return_scan.windows() == mask[i:i + 25], axis=1))
-    again = return_scan.clock(308012, 24)
-    np.testing.assert_array_equal(mask, again[0])
-    np.testing.assert_array_equal(noise, again[1])
+    longer = return_scan.clock(308012, 40)
+    np.testing.assert_array_equal(mask, longer[0][:len(mask)])
+    np.testing.assert_array_equal(noise, longer[1][:len(noise)])
+    for i in range(100, 200, 25):
+        assert np.any(np.all(return_scan.windows() == longer[0][i:i + 25], axis=1))
+
+
+def test_only_a_conflicted_centre_allows_steering_to_one_side_without_moving_the_mark():
+    points = np.array([[1., .1, .3]])
+    region = return_scan.Scan("region", (.188, .16, .088))
+    region.distance[0] = 1.
+    region.axis[0] = np.pi / 2
+    mark = np.array([.8, 0.])
+    region.intrusion = .02
+    region.choose(0, points)
+    np.testing.assert_array_equal(region.destination(0, mark, 0.), mark)
+    region.intrusion = .18
+    region.choose(0, points)
+    np.testing.assert_allclose(region.destination(0, mark, np.pi / 2), [.8, -.12])
+    np.testing.assert_allclose(region.destination(0, mark, 0.), [.92, 0.], atol=1e-12)
+    np.testing.assert_array_equal(mark, [.8, 0.])
+    np.testing.assert_allclose(region.distance[0] * np.array([np.cos(region.axis[0]), np.sin(region.axis[0])]),
+                               [.12, 1.])
+
+
+def test_shorter_alone_does_not_win_and_region_includes_the_short_option():
+    points = np.array([[1.1, 0., .3]])
+    assert return_scan.endpoint(1., points[:0], 8)[0] == 0
+    short = return_scan.endpoint(1., points, 1)
+    assert short == return_scan.endpoint(1., points, 8)
+    assert short[2] == .88

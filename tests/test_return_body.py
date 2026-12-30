@@ -39,6 +39,17 @@ def test_short_start_keeps_the_chair_off_the_mat_without_moving_the_goal():
         assert b.m.geom("mat").id not in b.d.contact.geom
 
 
+def test_reversed_batch_mirrors_furniture_without_reversing_the_measured_heading():
+    start = dict(dx=.84, dy=.2, heading=33.)
+    for layout in ("chair", "wall"):
+        for i in (2, 17, 36):
+            old, new = (return_body.Room(start, seed + i, layout, "ordinary")
+                        for seed in (return_body.FIRST, return_body.REVERSED))
+            np.testing.assert_array_equal(old.initial, new.initial)
+            np.testing.assert_array_equal(old.centres * [1., -1.], new.centres)
+            assert new.offset == -old.offset
+
+
 def test_only_a_loaded_belly_counts_and_the_mat_is_not_an_obstacle():
     b = body("clear")
     place(b, "lf_foot", "mat")
