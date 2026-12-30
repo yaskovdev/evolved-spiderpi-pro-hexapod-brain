@@ -150,11 +150,11 @@ def extract(out, archive, logs):
     return sectors
 
 
-def score(runs, logs, sectors):
+def score(runs, logs, sectors, *, experiment="exp300", views=("raw", "scaled", "clipped"), legs=("leg",)):
     events = {"w" + r["walk"]: r for r in guard_report.read(mat_replay.CAPTURES / "encounters.tsv")}
     baseline = guard_report.read(runs / "exp298/steps.tsv")
     steps, windows, sources = [], [], []
-    for view in ("raw", "scaled", "clipped"):
+    for view in views:
         key = "scaled" if view == "clipped" else view
         paired = []
         for name, log in logs.items():
@@ -167,7 +167,7 @@ def score(runs, logs, sectors):
                     step["leg_count"] = 0
                     for (when, source), count in step.pop("sources").items():
                         hit = sectors[name, when, key, int(source[-1])]
-                        if hit["mark"] == "leg":
+                        if hit["mark"] in legs:
                             step["leg_count"] = max(step["leg_count"], count)
                         best = step["camera_when"] == when and step["camera_source"] == source
                         sources.append(dict(walk=name, view=view, action=action, time=t, when=when, source=source,
@@ -192,7 +192,7 @@ def score(runs, logs, sectors):
             counts = [sum(w["evidence"] == "push" and w["shift"] == shift for w in flags) for shift in risk.SHIFTS]
             print(method, "pushes", counts, "clear steps", sum(s[method] for s in moving),
                   "nominal flags", *(w["walk"] for w in flags if not w["shift"]))
-    out = runs / "exp300"
+    out = runs / experiment
     mat_replay.write(out / "steps.tsv", steps)
     mat_replay.write(out / "windows.tsv", windows)
     mat_replay.write(out / "sources.tsv", sources)
