@@ -1,6 +1,6 @@
 import numpy as np
 
-from spider import forage2d, gaze_return, guard_return, near_view, rim_return, world2d
+from spider import bridge_return, forage2d, gaze_return, guard_return, near_view, rim_return, world2d
 
 
 def test_combining_posts_and_slip_preserves_each_in_isolation(monkeypatch):
@@ -76,6 +76,23 @@ def test_continuous_tilt_cannot_certify_free_floor_with_a_missing_echo():
         command = np.array([[0., 1., 0., -1.]])
         scene.act(2, np.zeros((1, 2)), np.zeros(1), np.zeros(1, bool), command)
         assert command[0, 1] == int(mode == "dual")
+
+
+def test_pause_contact_separates_a_first_hit_after_restart_from_a_continuing_contact():
+    push = np.zeros((10, 4))
+    push[1, 0] = 0.3
+    push[2:8] = 0.4
+    push[7, :2] = 0.5
+    push[:7, 1] = 0.
+    track = dict(time=np.broadcast_to(np.arange(10)[:, None], push.shape), start=np.array([2, 2, -1, 3]),
+                 push=push, changed=np.zeros_like(push))
+    timing = bridge_return.phases(track, None)
+    assert timing["new_hit"].tolist() == [False, True, False, False]
+    assert timing["repeat_hit"].tolist() == [True, False, False, False]
+    assert timing["unpaused"].tolist() == [0., 0., 2.4, 0.]
+    assert timing["before"].tolist() == [0.3, 0., 0., 0.4]
+    assert timing["during"].tolist() == [2., 0., 0., 2.]
+    assert timing["after"].tolist() == [0.5, 0.5, 0., 0.]
 
 
 def test_slip_removes_a_would_be_hit_but_not_a_post_the_shorter_step_still_reaches():

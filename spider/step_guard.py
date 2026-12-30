@@ -1,4 +1,4 @@
-"""Check one proposed walk in the body frame, independently of the map (exp280, 285 and 287)."""
+"""Check one proposed walk in the body frame, independently of the map (exp280, 285, 287 and 291)."""
 import math
 from collections import deque
 
@@ -101,6 +101,14 @@ class StepGuard:
         self.selective = mode in ("narrow", "outside")
         self.outside = mode == "outside"
         self.history = deque()
+        self.pause_start = None
+
+    def extend_narrow(self, seconds, pause_start=None):
+        """Extend all narrow groups or only those still known at a single planned pause per robot."""
+        if not self.selective:
+            raise ValueError("only narrow groups can bridge a pause")
+        self.keep = LONG_KEEP + seconds
+        self.pause_start = pause_start
 
     def observe(self, now, pos, heading, echo, walls, previous, *, pan=0., age=0., stalled=False, awake=True):
         """Range endpoints in short odometry. Only span keeps evidence from a clipped sector."""
@@ -152,6 +160,11 @@ class StepGuard:
             if self.selective and now - when > KEEP:
                 relative[:, :3, 2] = 0.
                 relative[:, 3:, 2] *= narrow
+                if self.pause_start is not None and now - when > LONG_KEEP:
+                    # The batch shares a buffer, not a pause. Do not bring back already expired points.
+                    age_at_pause = self.pause_start - when
+                    bridge = (self.pause_start <= now) & (age_at_pause >= 0.) & (age_at_pause <= LONG_KEEP)
+                    relative[~bridge, 3:, 2] = 0.
                 if self.outside:
                     # Mask this step only. The same point may leave the panned view again.
                     x, y = relative[:, 3:, 0], relative[:, 3:, 1]

@@ -101,6 +101,37 @@ def test_outside_uses_the_current_lens_and_pan_and_does_not_clear_on_a_missing_v
                  command=(0., 0., -1.))[2] == -1.
 
 
+def test_bridge_extends_only_unexpired_narrow_points_from_before_each_robots_pause():
+    guard = step_guard.StepGuard("narrow")
+    pause = np.full(4, -1)
+    guard.extend_narrow(5, pause)
+    ranges = np.tile([0.7, 0.8, 0.7, 2., 0.63, 0.7, 2.], (4, 1))
+
+    def observe(t, walls=None):
+        points, _ = guard.observe(t, np.tile([t / 100, 0.], (4, 1)), np.zeros(4), np.full(4, 0.4),
+                                  walls, np.zeros((4, 3)))
+        return points[:, :, 2] > 0, points[:, :, 0]
+
+    observe(0, ranges)
+    pause[:2] = [0, 6]
+    active, x = observe(7)
+    # Only the current echo and one remembered side point on the two paused robots.
+    assert active.sum(axis=1).tolist() == [4, 4, 3, 3]
+    np.testing.assert_allclose(x[:, -2], forage2d.CAMERA_X + 0.7 * np.cos(forage2d.WALL_ANGLES[5]) - 0.07)
+    pause[2] = 7
+    assert observe(11)[0].sum(axis=1).tolist() == [4, 4, 3, 3]
+    assert observe(12)[0].sum(axis=1).tolist() == [6, 6, 6, 6]
+
+
+def test_a_post_first_seen_after_the_glance_has_the_original_lifetime():
+    for all_the_time in (False, True):
+        guard = step_guard.StepGuard("narrow")
+        guard.extend_narrow(5, None if all_the_time else np.array([0]))
+        check(guard, 5., walls=[2., 2., 2., 0.7, 2., 2., 2.])
+        assert (check(guard, 12., x=0.44)[1] < 1.) == all_the_time
+        assert check(guard, 17., x=0.44)[1] == 1.
+
+
 def test_lag_and_age_consume_clearance_without_creating_an_unasked_walk():
     assert check(step_guard.StepGuard("echo"), echo=0.355)[1] == 1.
     assert check(step_guard.StepGuard("echo"), echo=0.355, previous=(0., 1., 0.))[1] < 1.

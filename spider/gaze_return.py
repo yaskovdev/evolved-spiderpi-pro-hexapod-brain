@@ -67,7 +67,11 @@ class Gaze(rim_return.PixelTrial):
 
 class Scene(guard_return.Scene):
     def __init__(self, seeds, layout, trial, guard="full"):
-        super().__init__(seeds, layout, "plain" if trial.mode == "plain" else guard)
+        extend = guard in ("bridge", "extended")
+        kind = "narrow" if extend else guard
+        super().__init__(seeds, layout, "plain" if trial.mode == "plain" else kind)
+        if extend and self.guard is not None:
+            self.guard.extend_narrow(PAUSE, trial.start if guard == "bridge" else None)
         self.trial = trial
 
     def act(self, t, odom, heading, asleep, command):
