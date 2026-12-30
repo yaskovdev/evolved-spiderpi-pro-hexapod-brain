@@ -141,18 +141,18 @@ def replay(name, log, proposals=False):
         yield row
 
 
-def windows(name, rows, event):
+def windows(name, rows, event, methods=METHODS):
     moving = [r for r in rows if r["forward"] or r["left"]]
     for shift in SHIFTS if event else (0.,):
         gap = float(event["gap_video"]) - float(event["lag"]) + shift if event else None
         end = float(event["end_video"]) - float(event["lag"]) + shift if event else None
         eligible = moving if not event else [r for r in moving if .5 <= gap - r["time"] <= 3.]
-        for method in METHODS:
+        for method in methods:
             warnings = [r["time"] for r in moving if r[method]]
             timely = [r["time"] for r in eligible if r[method]]
             late = [] if not event else [t for t in warnings if gap - .5 < t <= end]
             peak = None
-            if method.startswith("sweep"):
+            if method + "_count" in rows[0]:
                 peak = max((r[method + "_count"] for r in eligible), default=None)
             yield dict(walk=name, action=rows[0]["action"], method=method, shift=shift,
                        evidence=event["evidence"] if event else "uncertain" if name == "b4" else "no contact seen",

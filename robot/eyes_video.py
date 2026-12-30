@@ -101,6 +101,11 @@ def floor_ends(m, gap, horizon):
 def sector_rays(m, gap, h, pitch, sector):
     """rays with each ray the nearest thing anywhere in its sector (forage2d.WALL_SECTOR, sub_angles' span) at least
     a sub-ray's spacing wide (narrower: the mask's specks), as the model's sector of sub-rays reads it."""
+    return sector_details(m, gap, h, pitch, sector)[0]
+
+
+def sector_details(m, gap, h, pitch, sector):
+    """The same rays, their winning column slices and the per-column data before sector reduction."""
     horizon = CY - F * math.tan(pitch)
     row, bound = floor_ends(m, gap, horizon)
     x = np.arange(m.shape[1])
@@ -115,16 +120,17 @@ def sector_rays(m, gap, h, pitch, sector):
     # middle column lies in (a thing on the border between two is in both, as the model's sub-rays either side hit it).
     windows = np.lib.stride_tricks.sliding_window_view(d, k).max(axis=1)
     blind = np.lib.stride_tricks.sliding_window_view(bound, k).all(axis=1)
-    out = []
+    out, winners = [], []
     for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
         lo = int(round(CX - F * math.tan(min(a + step / 2, FIELD))))
         hi = int(round(CX - F * math.tan(max(a - step / 2, -FIELD))))
         lo, hi = max(lo - k // 2, 0), min(hi - k // 2, len(windows) - 1)
         j = lo + int(np.argmin(windows[lo:hi + 1]))
+        winners.append(slice(j, j + k))
         c = j + int(np.argmax(d[j:j + k]))
         dist = float(windows[j])
         out.append((a, c, int(row[c]), min(dist, WALL_REACH), bool(blind[j]), not math.isfinite(dist)))
-    return out
+    return out, winners, row, bound, d
 
 
 def rays(frame, h, pitch, model, sector=1):
