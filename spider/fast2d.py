@@ -278,18 +278,18 @@ def field_at(field, s, x, y, extent, cell):
 
 
 @njit(**JIT)
-def walls(pos, heading, half, centres, radii, angles, z, noise, reach, cos, sin, error, miss, extent, cell, bias,
+def walls(pos, heading, half, centres, radii, offset, angles, z, noise, reach, cos, sin, error, miss, extent, cell, bias,
           place, frame, sure, miss_below, start, items, rows, grid_edge, grid_cell, size):
-    """forage2d.wall_ranges before its clip, all rays in one loop: each ray (angles off the heading) as sonar's
-    with no spread, off by noise of it, with z (rays x n) the normal numbers drawn for it; given CameraErrors' fields
+    """forage2d.wall_ranges before its clip. Offset along each ray is zero at the lens, SONAR_X for legacy runs.
+    With z (rays x n) the normal numbers drawn for noise; given CameraErrors' fields
     error and miss (else empty), as CameraErrors.read at the hit, whose cos and sin (rays x n) are numpy's."""
     n, rays = len(pos), len(angles)
     out = np.empty((n, rays))
     for i in range(n):
         for q in range(rays):
             h = heading[i] + angles[q]
-            ox = pos[i, 0] + SONAR_X * math.cos(h)
-            oy = pos[i, 1] + SONAR_X * math.sin(h)
+            ox = pos[i, 0] + offset * math.cos(h)
+            oy = pos[i, 1] + offset * math.sin(h)
             origin = (ox, oy)
             d = (math.cos(h), math.sin(h))
             best = SONAR_MAX

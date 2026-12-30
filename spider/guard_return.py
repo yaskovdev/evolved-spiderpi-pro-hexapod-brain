@@ -29,6 +29,7 @@ class Scene:
         self.hit = np.zeros(n, bool)
         self.log = {k: np.zeros((mat_return.LIMIT, n)) for k in ("push", "near_push", "blows", "changed", "echo")}
         self.log["command"] = np.zeros((mat_return.LIMIT, n, 3))
+        self.log["walls"] = np.zeros((mat_return.LIMIT, n, forage2d.WALL_RAYS))
 
     def observe(self, body):
         self.echo = body.sense()
@@ -41,6 +42,7 @@ class Scene:
             points, stop = self.guard.observe(t, odom, heading, self.echo, self.walls, self.previous, awake=~asleep)
             step_guard.apply(command, self.previous, points, stop)
         self.log["echo"][t] = self.echo
+        self.log["walls"][t] = self.walls
         self.log["command"][t] = command[:, :3]
         self.log["changed"][t] = np.any(proposed != command[:, :3], axis=1) & ~asleep
         self.previous[:] = command[:, :3]

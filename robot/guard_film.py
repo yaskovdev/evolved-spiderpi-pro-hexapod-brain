@@ -51,20 +51,22 @@ def commands(directory):
     save_gif(frames, directory / "exp280-recorded.gif", 4)
 
 
-def approach(directory, layout, seed):
-    i = guard_return.SEEDS.index(seed)
-    tracks = {}
-    for arm in guard_return.ARMS:
-        with np.load(directory / f"{layout}-{arm}.npz") as data:
-            tracks[arm] = {k: data[k][i] if k in ("posts", "radii", "memory") else data[k][:, i] for k in data.files}
+def compare(sources, i, caption, output):
+    tracks = []
+    for path, label in sources:
+        with np.load(path) as data:
+            track = {k: data[k][i] if k in ("posts", "radii", "memory", "start") else data[k][:, i] for k in data.files}
+        if tracks:
+            for k in ("posts", "radii", "memory"):
+                np.testing.assert_array_equal(track[k], tracks[0][0][k])
+        tracks.append((track, label))
     frames = []
     for t in range(mat_return.LIMIT):
         image = Image.new("RGB", (936, 411), "white")
         d = ImageDraw.Draw(image)
-        d.text((11, 8), f"Seed {seed}    |    {layout}    |    {t} s    |    Black: post    Blue: belly and legs",
+        d.text((11, 8), f"{caption}    |    {t} s    |    Black: post    Blue: belly and legs",
                font=FONT, fill=INK)
-        for j, (arm, track) in enumerate(tracks.items()):
-            name = {"plain": "No check", "echo": "Echo only", "full": "Full check"}[arm]
+        for j, (track, name) in enumerate(tracks):
             title = name + ("   |   Changed step" if track["changed"][t] else "")
             posts = list(zip(track["posts"], track["radii"]))
             image.paste(panel(track, t, title, posts=posts), (6 + 310 * j, 35))
@@ -74,9 +76,20 @@ def approach(directory, layout, seed):
         d.text((15, 388), "Green disc: mat      Red cross: target      Red leg outline: contact during this step",
                font=FONT, fill=INK)
         frames.append(image)
-        if all(r["asleep"][t] for r in tracks.values()):
+        if all(r["asleep"][t] for r, _ in tracks):
             break
-    save_gif(frames + [frames[-1]] * 12, directory / f"exp280-{layout}-{seed}.gif", 4)
+    save_gif(frames + [frames[-1]] * 12, output, 4)
+
+
+def approach(directory, layout, seed, legacy=None):
+    panels = [(directory / f"{layout}-{key}.npz", name)
+              for key, name in zip(guard_return.ARMS, ("No check", "Echo only", "Full check"), strict=True)]
+    if legacy is not None:
+        panels[1] = (legacy / f"{layout}-full.npz", "Legacy check")
+        panels[2] = (panels[2][0], "One lens check")
+    prefix = "exp283" if legacy is not None else "exp280"
+    compare(panels, guard_return.SEEDS.index(seed), f"Seed {seed}    |    {layout}",
+            directory / f"{prefix}-{layout}-{seed}.gif")
 
 
 if __name__ == "__main__":
@@ -84,8 +97,9 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("layout", nargs="?", choices=guard_return.LAYOUTS)
     parser.add_argument("seeds", nargs="*", type=int)
+    parser.add_argument("--legacy", type=Path)
     args = parser.parse_args()
     if args.layout is None:
         commands(args.directory)
     for seed in args.seeds:
-        approach(args.directory, args.layout, seed)
+        approach(args.directory, args.layout, seed, args.legacy)

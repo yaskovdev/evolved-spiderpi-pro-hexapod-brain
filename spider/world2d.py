@@ -137,9 +137,9 @@ def grid_of(discs):
     return fast2d.grid(getattr(discs, "half", 0.0), discs.centres, discs.radii) if grid is None else grid
 
 
-def nearest_hit(pos, heading, half, centres, radii, spread):
-    """The nearest of the sonar's rays' hits on a wall or an obstacle (m), without noise."""
-    origin = pos + SONAR_X * np.stack([np.cos(heading), np.sin(heading)], -1)
+def nearest_hit(pos, heading, half, centres, radii, spread, offset=SONAR_X):
+    """Nearest hit without noise. Offset zero when pos is already the sensor origin."""
+    origin = pos + offset * np.stack([np.cos(heading), np.sin(heading)], -1)
     best = np.full(len(pos), SONAR_MAX)
     for side in (-1, 0, 1):
         ray = side * spread

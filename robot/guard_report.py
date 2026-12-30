@@ -1,4 +1,4 @@
-"""Exp280: require complete pairs. Resample seed numbers jointly over layouts or flat settings."""
+"""Exp280 and exp283: resample each seed jointly across layouts, settings and camera models."""
 import argparse
 import csv
 from pathlib import Path
@@ -20,13 +20,15 @@ def read(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
-def paired(groups, keys):
+def paired(groups, keys, reference=None):
     """A seed's two layouts or four lives contribute one paired difference to each draw."""
     n = groups["plain"][keys[0]].shape[1]
     draws = np.random.default_rng(280).integers(n, size=(10000, n))
     for arm in ("echo", "full"):
         for k in keys:
             diff = groups[arm][k] - groups["plain"][k]
+            if reference is not None:
+                diff = diff - (reference[arm][k] - reference["plain"][k])
             lo, hi = np.percentile(diff.mean(axis=0)[draws].mean(axis=1), [2.5, 97.5])
             yield dict(arm=arm, metric=k, mean=diff.mean(), lo=lo, hi=hi, higher=int((diff > 0).sum()),
                        lower=int((diff < 0).sum()), tied=int((diff == 0).sum()))
@@ -51,13 +53,8 @@ def approaches(directory):
                                 **{k: v.mean() if k in ("energy", "changed", "push", "near_push") else int(v.sum())
                                    for k, v in data.items() if k in keys}))
         groups[arm] = {k: np.stack([p[k] for p in parts]) for k in parts[0]}
-    write(directory / "layouts.tsv", summary)
     posts = {a: {k: v[1:] for k, v in d.items()} for a, d in groups.items()}
-    write(directory / "post-deltas.tsv", list(paired(posts, keys)))
-    for a in ARMS:
-        sample = posts[a]
-        print(a, *(f"{k} {sample[k].mean():.4f}" for k in keys))
-    print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
+    return summary, posts, keys
 
 
 def net_energy(data):
@@ -94,14 +91,61 @@ def lives(directory):
                                     **{k: int(data[k].sum()) if k in ("blows", "died", "meals") else data[k].mean()
                                        for k in keys}))
         groups[arm] = {k: np.stack([p[k] for p in parts]) for k in parts[0]}
+    return summary, groups, keys
+
+
+def report(directory, whole=False, legacy=None):
+    load, table, prefix = (lives, "settings", "life") if whole else (approaches, "layouts", "post")
+    summary, groups, keys = load(directory)
+    if legacy is not None:
+        _, reference, _ = load(legacy)
+        for k in (("start",) if whole else ("post_y", "memory_x", "memory_y")):
+            np.testing.assert_array_equal(groups["plain"][k], reference["plain"][k])
+        write(directory / f"{prefix}-interactions.tsv", list(paired(groups, keys, reference)))
+    write(directory / f"{table}.tsv", summary)
+    write(directory / f"{prefix}-deltas.tsv", list(paired(groups, keys)))
+    for arm in ARMS:
         print(arm, *(f"{k} {groups[arm][k].mean():.4f}" for k in keys))
-    write(directory / "settings.tsv", summary)
-    write(directory / "life-deltas.tsv", list(paired(groups, keys)))
+    if not whole:
+        print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
+
+
+def contacts(directory):
+    """Only the single-post layouts: the room boundary is always beyond WALL_REACH."""
+    rows = []
+    for layout in ("way", "last"):
+        with np.load(directory / f"{layout}-full.npz") as archive:
+            track = dict(archive)
+        for i in np.flatnonzero(track["push"].any(axis=0)):
+            t = np.flatnonzero(track["push"][:, i])[0]
+            delta = track["posts"][i, 0] - track["pos"][t, i]
+            x, y = forage2d.turned(delta[None], -track["yaw"][t, i])[0]
+            x -= forage2d.CAMERA_X
+            bearing = abs(np.arctan2(y, x))
+            half = np.arcsin(track["radii"][i, 0] / np.hypot(x, y))
+            walls = track["walls"][:t + 1, i]
+            detected = walls < forage2d.WALL_REACH
+            close = walls < 0.9
+            retained = close & (walls > forage2d.WALL_NEAR + 0.0005)
+
+            def age(mask):
+                times = np.flatnonzero(mask.any(axis=1))
+                return t - times[-1] if len(times) else None
+
+            rows.append(dict(seed=guard_return.SEEDS[i], layout=layout, time=t,
+                             nearest_edge_deg=np.degrees(bearing - half), echo=track["echo"][t, i],
+                             last_detection_s=age(detected), last_near_s=age(close), last_unclipped_s=age(retained),
+                             forward=track["command"][t, i, 1], left=track["command"][t, i, 2]))
+    write(directory / "first-contact.tsv", rows)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--lives", action="store_true")
+    parser.add_argument("--legacy", type=Path, help="also compare the paired differences with this earlier run")
+    parser.add_argument("--contacts", action="store_true", help="inspect full-check contacts from the saved tracks")
     args = parser.parse_args()
-    (lives if args.lives else approaches)(args.directory)
+    report(args.directory, args.lives, args.legacy)
+    if args.contacts:
+        contacts(args.directory)

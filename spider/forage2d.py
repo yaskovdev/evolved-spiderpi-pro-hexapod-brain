@@ -515,6 +515,8 @@ WALL_NOISE = 0.05
 # same (robot/eyes_video.rays): the nearest thing in the sector at least a sub-ray's spacing wide. Unset or 1: the
 # middle line alone.
 WALL_SECTOR = int(os.environ.get("SPIDER_WALL_SECTOR") or 1)
+# Exp283, #78: use one camera origin and clip sub-rays to the field. Unset reproduces the old sonar rays.
+WALL_LENS = os.environ.get("SPIDER_WALL_LENS") == "1"
 # The real camera cannot see the floor near the robot (robot session of 2026-12-13, the arm at 550:91:450 standing):
 # below the frame it ends WALL_NEAR_SIDE m ahead, and behind the claws, which hide the middle WALL_CLAWS either side,
 # WALL_NEAR_CLAWS m. A wall nearer than that shows no floor before it: the camera only tells it is that near or nearer.
@@ -580,7 +582,8 @@ def sub_angles(sector=WALL_SECTOR):
     """The sub-rays' angles off the heading (rays x sector): sector of them across each ray's share of the FIELD,
     each in the middle of its own part."""
     step = 2 * FIELD / (WALL_RAYS - 1)
-    return WALL_ANGLES[:, None] + ((np.arange(sector) + 0.5) / sector - 0.5) * step
+    angles = WALL_ANGLES[:, None] + ((np.arange(sector) + 0.5) / sector - 0.5) * step
+    return np.clip(angles, -FIELD, FIELD) if WALL_LENS else angles
 
 
 def wall_ranges(discs, rng, near=False, measured=None, pan=None, sector=None):
@@ -592,18 +595,22 @@ def wall_ranges(discs, rng, near=False, measured=None, pan=None, sector=None):
     sector = WALL_SECTOR if sector is None else sector
     n = len(discs.pos)
     heading = np.asarray(discs.heading, float) if pan is None else np.asarray(discs.heading, float) + pan
+    origin, offset = discs.pos, world2d.SONAR_X
+    if WALL_LENS:
+        origin = discs.pos + CAMERA_X * np.stack([np.cos(heading), np.sin(heading)], -1)
+        offset = 0.
     if sector > 1:
         angles = sub_angles(sector)
         if world2d.fast2d is not None:
             flat_angles = angles.ravel()
             none = np.zeros((0, 0, 0))
-            true = world2d.fast2d.walls(discs.pos, heading, discs.half, discs.centres, discs.radii, flat_angles,
+            true = world2d.fast2d.walls(origin, heading, discs.half, discs.centres, discs.radii, offset, flat_angles,
                                         np.zeros((len(flat_angles), n)), 0.0, WALL_REACH, np.zeros((0, 0)),
                                         np.zeros((0, 0)), none, none, 0.0, MEASURED_CELL, 0.0, 0.0, 0.0, 0.0, 0.0,
                                         *world2d.grid_of(discs)).reshape(n, WALL_RAYS, sector)
         else:
-            true = np.stack([np.stack([world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres,
-                                                           discs.radii, np.zeros(n)) for a in row], 1)
+            true = np.stack([np.stack([world2d.nearest_hit(origin, heading + a, discs.half, discs.centres,
+                                                           discs.radii, np.zeros(n), offset) for a in row], 1)
                              for row in angles], 1)
         which = true.argmin(axis=2)
         best = np.take_along_axis(true, which[..., None], 2)[..., 0]
@@ -615,7 +622,7 @@ def wall_ranges(discs, rng, near=False, measured=None, pan=None, sector=None):
                                      WALL_REACH)
             else:
                 a = heading + along[:, k]
-                hit = discs.pos + np.minimum(best[:, k], WALL_REACH)[:, None] * np.stack([np.cos(a), np.sin(a)], 1)
+                hit = origin + np.minimum(best[:, k], WALL_REACH)[:, None] * np.stack([np.cos(a), np.sin(a)], 1)
                 out[:, k] = measured.read(best[:, k], hit, rng)
         out = np.clip(out, 0.02, WALL_REACH)
         return np.maximum(out, WALL_NEAR) if near else out
@@ -630,19 +637,19 @@ def wall_ranges(discs, rng, near=False, measured=None, pan=None, sector=None):
             cos = np.array([np.cos(heading + a) for a in WALL_ANGLES])
             sin = np.array([np.sin(heading + a) for a in WALL_ANGLES])
             error, miss, extent, miss_below = measured.error, measured.miss, measured.extent, measured.miss_below
-        out = world2d.fast2d.walls(discs.pos, heading, discs.half, discs.centres, discs.radii, WALL_ANGLES, z,
+        out = world2d.fast2d.walls(origin, heading, discs.half, discs.centres, discs.radii, offset, WALL_ANGLES, z,
                                    WALL_NOISE, WALL_REACH, cos, sin, error, miss, extent, MEASURED_CELL, MEASURED_BIAS,
                                    MEASURED_PLACE, MEASURED_FRAME, MEASURED_SURE, miss_below, *world2d.grid_of(discs))
         out = np.clip(out, 0.02, WALL_REACH)
         return np.maximum(out, WALL_NEAR) if near else out
     out = np.empty((n, WALL_RAYS))
     for k, a in enumerate(WALL_ANGLES):
-        best = world2d.nearest_hit(discs.pos, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n))
+        best = world2d.nearest_hit(origin, heading + a, discs.half, discs.centres, discs.radii, np.zeros(n), offset)
         if measured is None:
             out[:, k] = np.where(best < WALL_REACH, best * (1 + WALL_NOISE * rng.normal(size=n)), WALL_REACH)
         else:
-            hit = discs.pos + np.minimum(best, WALL_REACH)[:, None] * np.stack([np.cos(heading + a),
-                                                                               np.sin(heading + a)], 1)
+            hit = origin + np.minimum(best, WALL_REACH)[:, None] * np.stack([np.cos(heading + a),
+                                                                            np.sin(heading + a)], 1)
             out[:, k] = measured.read(best, hit, rng)
     out = np.clip(out, 0.02, WALL_REACH)
     return np.maximum(out, WALL_NEAR) if near else out

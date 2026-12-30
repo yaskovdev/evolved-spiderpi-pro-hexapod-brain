@@ -452,3 +452,53 @@ def test_a_sector_of_rays_sees_a_chair_s_leg_between_the_middle_lines():
         assert (thin == forage2d.WALL_REACH).all()
         assert wide[3] < 0.7 and wide[4] < 0.7, wide
         assert (np.delete(wide, [3, 4]) == forage2d.WALL_REACH).all()
+
+
+def test_wall_camera_cannot_see_a_leg_beyond_the_lens_field(monkeypatch):
+    from spider import world2d
+
+    # #78: 36.5 degrees from the body, but the whole post is at 41-47 degrees from the eye.
+    post = 0.52 * np.array([np.cos(forage2d.FIELD), np.sin(forage2d.FIELD)])
+    body = world2d.Discs([3], 1, arena=(np.array([4.]), post[None, None], np.array([[0.025]])))
+    body.heading[:] = 0.
+    monkeypatch.setattr(forage2d, "WALL_NOISE", 0.)
+    for fast in (world2d.fast2d, None):
+        monkeypatch.setattr(world2d, "fast2d", fast)
+        for sector in (1, 9):
+            monkeypatch.setattr(forage2d, "WALL_LENS", False)
+            old = forage2d.wall_ranges(body, np.random.default_rng(1), sector=sector)
+            np.testing.assert_allclose(old[0, -1], 0.38, atol=1e-10)
+            monkeypatch.setattr(forage2d, "WALL_LENS", True)
+            new = forage2d.wall_ranges(body, np.random.default_rng(1), sector=sector)
+            assert (new == forage2d.WALL_REACH).all()
+            turned = forage2d.wall_ranges(body, np.random.default_rng(1), pan=np.array([forage2d.FIELD]), sector=sector)
+            np.testing.assert_allclose(turned[0, 3], 0.395, rtol=0., atol=1e-12)
+
+
+def test_panned_wall_camera_draws_errors_at_the_hit_in_both_kernels(monkeypatch):
+    from spider import fast2d, world2d
+
+    body = world2d.Discs([4], 1, arena=(np.array([1.25]), np.zeros((1, 1, 2)), np.zeros((1, 1))))
+    body.pos[:] = (0.25, 0.)
+    body.heading[:] = -0.4
+    pan = np.array([0.4])
+    measured = forage2d.CameraErrors([4], body.half)
+    monkeypatch.setattr(forage2d, "WALL_LENS", True)
+    monkeypatch.setattr(forage2d, "WALL_NOISE", 0.)
+    for sector in (1, 9):
+        # The first ray to reach x=1.25 is the innermost in each sector.
+        a = np.maximum(np.abs(forage2d.WALL_ANGLES) - forage2d.FIELD / 6 * (1 - 1 / sector), 0.)
+        a *= np.sign(forage2d.WALL_ANGLES)
+        ranges = 0.9 / np.cos(a)
+        rng = np.random.default_rng(3)
+        noisy = [measured.read(np.array([d]), np.array([[1.25, 0.9 * np.tan(angle)]]), rng)[0]
+                 for d, angle in zip(ranges, a)]
+        next_draw = rng.random()
+        for fast in (fast2d, None):
+            monkeypatch.setattr(world2d, "fast2d", fast)
+            rng = np.random.default_rng(3)
+            got = forage2d.wall_ranges(body, rng, measured=measured, pan=pan, sector=sector)
+            np.testing.assert_allclose(got[0], noisy, rtol=0., atol=1e-12)
+            assert rng.random() == next_draw
+            raw = forage2d.wall_ranges(body, rng, pan=pan, sector=sector)
+            np.testing.assert_allclose(raw[0], ranges, rtol=0., atol=1e-12)
