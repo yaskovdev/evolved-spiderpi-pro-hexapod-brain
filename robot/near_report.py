@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from robot.local_film import BLUE, FAINT, FONT, GREEN, INK, RED
 from robot.mat_replay import write
-from spider import forage2d, mat_return
+from spider import forage2d, mat_return, world2d
 from spider.landing import BELLY, DISC, overlap
 from spider.near_view import ARMS, BATCH, BATCHES, FIRST
 from spider.show import save_gif
@@ -81,6 +81,8 @@ def panel(track, t, title, *, posts=()):
     if t:
         d.line([xy(q) for q in track["pos"][:t + 1]], "#91b7d9", 2)
     d.circle(xy(mat), DISC * scale, fill="#a8e5d4", outline=GREEN, width=2)
+    if "push" in track:
+        d.circle(xy(p), world2d.RADIUS * scale, outline=RED if track["push"][t] else BLUE, width=2)
     c, s = math.cos(h), math.sin(h)
     rotation = np.array([[c, -s], [s, c]])
     corners = [xy(p + rotation @ (BELLY * sign)) for sign in ((1, -1), (1, 1), (-1, 1), (-1, -1))]

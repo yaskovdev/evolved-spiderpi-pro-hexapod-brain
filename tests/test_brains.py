@@ -911,6 +911,23 @@ def test_teacher_follows_a_refused_sighting_without_mapping_a_plate(monkeypatch)
     np.testing.assert_allclose(agent.aim[0], [0.8, 0., AIM_PLATE])
 
 
+def test_step_check_applies_during_the_last_40_cm_before_predicting_the_move(monkeypatch):
+    from spider import fast_reflex, forage2d
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setenv("SPIDER_LOCAL_MAT", "sight")
+    monkeypatch.setenv("SPIDER_STEP_GUARD", "full")
+    agent = ring_reflex([True, False], teach=True)
+    old = agent.previous.copy()
+    o = dict(ring_seen([True, False], 1.), seen=[True], which=[-1], distance=[0.22], dock_out=0.,
+             reading=[4.], walls=np.array([[2., 2., .63, .63, .63, 2., 2.]]), walls_near=True)
+    command = agent(o)[0]
+    assert agent.taught[0, 1] > 0.5 and command[1] == 0. and command[3] < 0.
+    np.testing.assert_array_equal(agent.previous[0], command[:3])
+    features = np.r_[command[:3], old[0], fast_reflex.heat_level(25.), 0.]
+    move = fast_reflex.model_move(features, *agent.model)
+    np.testing.assert_allclose(agent.expected[0], move * agent.gain_sums[0, 0] / agent.gain_sums[0, 1])
+
+
 def test_face_until_quiets_the_viewpoints_once_the_memory_knows_that_many_plates():
     # Experiments 151 to 157: knowing every plate, the teacher facing the walls walked on to the viewpoints for hours.
     # In the ring only viewpoints are frontier. With --face-until 2 it senses one knowing 1 plate and none knowing 2;

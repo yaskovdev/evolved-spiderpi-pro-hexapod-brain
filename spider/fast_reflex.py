@@ -12,7 +12,7 @@ import os
 import numpy as np
 from numba import njit, prange
 
-from spider import forage2d, planner2d, world2d
+from spider import forage2d, planner2d, step_guard, world2d
 # The map and its geometry live in memory_map; they are imported here too, as every older import reads them from here.
 from spider.memory_map import (AHEAD, ARC, BLOCKS, CAMERA_STEPS, CONE, CONE_CELLS, FACE_RAYS, FORGET_EVERY, INFLATE,
                                PENALTY, POSE_FIX, SIDE_I, SIDE_J, SONAR_STEPS, STICKY_WALLS, SURFACE, TOUCHED, VIEW_AT,
@@ -383,7 +383,7 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
          h, last_pos, last_heading, expected, battery, flags, w_in, w_out, frontier, with_path, rule_set, w1, b1, w2,
          b2, w3, b3, x_mean, x_std, y_mean, y_std, command, pupil, lead, taught, sensed, approach, with_near,
          with_sleep, asleep, charging, walls, noise, tutor, surface, goal, since, aim, faced, explored, renew, kept,
-         pan, relight, local, steered):
+         pan, relight, local, steered, guard_points, guard_stop):
     """One decision of every robot: remembers what it senses, then gives its command (into command). With pupil, both
     the rules (rule_set) and the network decide: the rules' command goes into taught, the network's inputs into
     sensed, and a robot obeys the rules where lead, else the network. A pupil with no rules (rule_set n x 0) has its
@@ -407,7 +407,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
     camera's turn off the body's heading as it looked (forage2d.PAN_LIMIT): the camera's rays, its look, the walls
     it faces and a tag's absence at a plate go by it, while bearing is off the body's heading. relight (n x TAG_LIMIT
     with flags[51], else n x 0): when (s) each plate truly relights, 0 if lit. local (n x 4 or n x 0):
-    the short target (x, y, facing, unassociated) for the digest teacher only. steered counts its uses."""
+    the short target (x, y, facing, unassociated) for the digest teacher only. steered counts its uses.
+    guard_points, guard_stop: the optional check of the teacher's step before predicting its motion."""
     n = len(pos)
     has_expected = flags[0] == 1
     # flags[47] above 0 (--look-reach): the thousandths of a metre within which the brain takes the camera to read the
@@ -882,6 +883,8 @@ def step(now, pos, heading, temperature, overheated, reading, battery_now, seen,
         if asleep[r] > 0 or (with_sleep and command[r, 3] > 0):
             for a in range(3):
                 command[r, a] = 0.0
+        if guard_points is not None and lead[r]:
+            step_guard.protect(command[r], previous[r], guard_points[r], guard_stop[r])
         # What it expects the command to do, for the next surprise.
         features = np.empty(8)
         for a in range(3):
@@ -1244,6 +1247,8 @@ class FastReflex:
         self.local = None
         self.no_target = np.empty((n, 0))
         self.steered = np.zeros(n, int)
+        mode = os.environ.get("SPIDER_STEP_GUARD") if tutor else None
+        self.guard = step_guard.StepGuard(mode) if mode else None
         if self.local_mode:
             from spider.local_mat import LocalMat
             if not forage2d.MATS or self.local_mode not in ("audit", "sight", "refused"):
@@ -1255,6 +1260,12 @@ class FastReflex:
 
     def __call__(self, o):
         raw = o
+        points = stop = None
+        if self.guard is not None:
+            points, stop = self.guard.observe(
+                o["time"], np.asarray(o["pos"]), np.asarray(o["heading"]), o["reading"], o.get("walls"), self.previous,
+                pan=o.get("pan", 0.), age=o.get("frame_age", 0.), stalled=o.get("stalled", False),
+                awake=np.asarray(o["alive"], bool) & (np.asarray(o.get("asleep", 0.)) == 0))
         o = self.memory.prepare(o)
         local = self.no_target
         if self.local is not None:
@@ -1280,7 +1291,7 @@ class FastReflex:
              f("charging") if "charging" in o else np.zeros(len(self.h)),
              f("walls") if "walls" in o else np.zeros((len(self.h), 0)), self.noise, self.tutor, self.surface,
              self.goal, self.since, self.aim, self.faced, self.explored, self.renew, self.kept,
-             f("pan") if "pan" in o else np.zeros(len(self.h)), relight, local, self.steered)
+             f("pan") if "pan" in o else np.zeros(len(self.h)), relight, local, self.steered, points, stop)
         self.flags[:2] = 1
         if self.pan > 0:
             return np.concatenate([self.command, self.panned(o)[:, None]], axis=1)

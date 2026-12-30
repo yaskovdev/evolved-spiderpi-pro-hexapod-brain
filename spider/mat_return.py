@@ -16,14 +16,16 @@ LIMIT = 60
 
 
 @njit(cache=True)
-def approach(vector, facing, heading, state):
-    """The digest teacher on a clear straight path. No grid, identity, true pose or true distance."""
+def approach(vector, facing, heading, state, echo=None):
+    """The digest teacher on a direct path. No grid, identity, true pose or true distance."""
     command = np.zeros((len(vector), 4))
     for i in range(len(vector)):
         x = np.zeros(31)
         d = math.hypot(vector[i, 0], vector[i, 1])
         angle = math.atan2(vector[i, 1], vector[i, 0]) - heading[i]
         x[1], x[2], x[8], x[9] = 1., 1., 1., min(1., d / 4)
+        if echo is not None:
+            x[1] = echo[i] / world2d.SONAR_MAX
         x[10], x[11] = math.sin(angle), math.cos(angle)
         x[12] = fast_reflex.wrap(facing[i] - heading[i]) / math.pi
         x[21], x[22], x[23] = x[10], x[11], x[9]
@@ -31,7 +33,7 @@ def approach(vector, facing, heading, state):
     return command
 
 
-def attempt(arm, error, seeds=SEEDS, *, trial=None):
+def attempt(arm, error, seeds=SEEDS, *, trial=None, scene=None):
     n = len(seeds)
     samples = np.array([np.random.default_rng([seed, 273]).standard_normal(2) for seed in seeds])
     angles = np.array([np.random.default_rng([seed, 274]).uniform(-math.pi, math.pi, 2) for seed in seeds])
@@ -42,7 +44,7 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None):
     if arm == "random":
         loose = forage2d.turned(loose, angles[:, 1])
     original_face = np.arctan2(loose[:, 1], loose[:, 0])
-    arena = np.full(n, 16.), np.zeros((n, 1, 2)), np.zeros((n, 1))
+    arena = (np.full(n, 16.), np.zeros((n, 1, 2)), np.zeros((n, 1))) if scene is None else scene.arena
     body = world2d.Discs(seeds, 1, robust=True, arena=arena, real=True)
     rng = np.random.default_rng([seeds[0], 273, n])
     odom, heading = body.pos.copy(), body.heading.copy()
@@ -64,11 +66,14 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None):
         if trial is not None:
             local, use = trial.finish(t, odom, heading, seen, bearing, distance, local, use)
         target = np.where(use[:, None], local, loose - odom)
-        command = approach(target, np.where(use, tracker.face, original_face), heading, state)
+        echo = scene.observe(body) if scene is not None else None
+        command = approach(target, np.where(use, tracker.face, original_face), heading, state, echo)
         if trial is not None:
             trial.act(t, use & ~asleep, forage2d.turned(target, -heading), command)
         asleep = asleep | (command[:, 3] > 0)
         command[asleep, :3] = 0.
+        if scene is not None:
+            scene.act(t, odom, heading, asleep, command)
         track.append(dict(time=np.full(n, t), pos=body.pos.copy(), yaw=body.heading.copy(), seen=seen,
                           asleep=asleep, use=use, target=body.pos + forage2d.turned(target, body.heading - heading),
                           cost=np.where(asleep, forage2d.LYING_DRAIN, forage2d.drain(command)) / 600))
@@ -76,7 +81,10 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None):
             before, yaw = body.pos.copy(), body.heading.copy()
             body.move(command[:, :3])
             body.pos[asleep], body.heading[asleep], body.velocity[asleep] = before[asleep], yaw[asleep], 0.
-            odom += scale[:, None] * forage2d.turned(body.pos - before, heading - yaw)
+            step = body.pos - before
+            if scene is not None:
+                step = scene.walked(t, body, asleep, yaw, step)
+            odom += scale[:, None] * forage2d.turned(step, heading - yaw)
             if trial is not None:
                 trial.slide(before, body.pos, mat)
             heading += body.heading - yaw + bias * world2d.DT * ~asleep
