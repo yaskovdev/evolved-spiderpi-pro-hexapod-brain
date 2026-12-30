@@ -66,7 +66,7 @@ def compare(rows, tracks):
     return events
 
 
-def motion(row, data, trace):
+def motion(row, data, trace, *, errors=None):
     arm = row["arm"]
     model = row["condition"].split("-", 1)[0]
     views = list(search_report.views(row, data, search=trial.SEARCH.get(arm),
@@ -74,7 +74,7 @@ def motion(row, data, trace):
     if arm in trial.SEARCH and (int(row["moved_before"]) or len(views) != len(trace["decision"][
             ~np.isfinite(trace["decision"][:, 11]) & (trace["decision"][:, -2] <= 0.)])):
         raise ValueError("incomplete acquisition history or translation without a mark")
-    stats = persistence_report.detections(model, int(row["seed"]), trace["detection"], trace["decision"])
+    stats = persistence_report.detections(model, int(row["seed"]), trace["detection"], trace["decision"], errors=errors)
     route(row, trace)
     touched = np.flatnonzero(trace["touch"])
     first = round(float(row["first_s"]) * 500) if row["first_s"] else None

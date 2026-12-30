@@ -24,8 +24,8 @@ def clocks(seed):
     return np.asarray(values)
 
 
-def detections(model, seed, log, decisions):
-    """Reconstruct both the copy decision and the fresh noisy measurement, independently of Detector."""
+def detections(model, seed, log, decisions, *, errors=None):
+    """Reconstruct both the copy decision and the noisy measurement, independently of Detector."""
     simulated = decisions[decisions[:, 0] > 0]
     if len(log) != len(simulated):
         raise ValueError("wrong number of simulated views")
@@ -47,8 +47,10 @@ def detections(model, seed, log, decisions):
     np.testing.assert_array_equal(raw, log[:, -1])
     if log[log[:, 0] == 0, 7].any():
         raise ValueError("copied an ineligible view")
-    angle = log[:, 1] + math.radians(4.) * draws[:, 2]
-    distance = log[:, 2] * (1. + .08 * draws[:, 3])
+    if errors is None:
+        errors = draws[:, 2:]
+    angle = log[:, 1] + math.radians(4.) * errors[:, 0]
+    distance = log[:, 2] * (1. + .08 * errors[:, 1])
     usable = raw & (np.abs(angle) < forage2d.FIELD) & (distance < 2.) & (distance * np.cos(angle) >= .6)
     np.testing.assert_allclose(simulated[:, 1:4], np.column_stack((usable, angle * usable, distance * usable)),
                                rtol=0., atol=1e-12)

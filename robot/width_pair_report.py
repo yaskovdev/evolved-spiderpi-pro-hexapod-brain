@@ -74,11 +74,11 @@ def opportunities(batch):
                                    *(m + suffix for m in METHODS for suffix in ("_half", "_gained", "_lost")))}
 
 
-def intervals(sets, *, seed=336, contrasts=CONTRASTS, metrics=METRICS):
+def intervals(sets, *, seed=336, contrasts=CONTRASTS, metrics=METRICS, patch_units=("seed", "walk")):
     rng = np.random.default_rng(seed)
     weights = {}
     for (condition, layout), batch in sets.items():
-        for unit in ("seed", "walk") if layout == "patch" else ("seed",):
+        for unit in patch_units if layout == "patch" else ("seed",):
             ids = sorted({g["region"][unit] for g in batch})
             n = len(ids)
             if n not in weights:

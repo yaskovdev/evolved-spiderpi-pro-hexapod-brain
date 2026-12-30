@@ -17,13 +17,13 @@ COUNTS = ("walking", "lowering", "any_load", "any_clean", "held", "held_clean", 
           "triggered", "changed_search", "changed_turn", "searching", "turning", "unconfirmed_timeout")
 
 
-def index(out):
-    groups = bend_report.index(guard_report.read(out / "returns.tsv"), trial.batches, trial.ARMS)
+def index(out, *, schedule=trial.batches, reference="independent-ordinary"):
+    groups = bend_report.index(guard_report.read(out / "returns.tsv"), schedule, trial.ARMS)
     for key, g in groups.items():
         _, layout, seed = key
         ref = g["region"]
         if layout == "patch":
-            ref = groups["independent-ordinary", layout, seed]["region"]
+            ref = groups[reference, layout, seed]["region"]
         else:
             start, _, mask, ghost = trial.draw(seed, layout)
             if (not math.isclose(float(ref["distance"]), start["dx"]) or
@@ -72,11 +72,7 @@ def collect(groups, out):
     return sets
 
 
-def report(out, verify, workers):
-    groups = index(out)
-    if verify:
-        staged_audit.audit(out, *verify, groups, workers)
-    sets = collect(groups, out)
+def summarize(sets):
     summary, pairs = bend_report.summarize(sets, trial.ARMS)
     for r in summary:
         batch = [g[r["arm"]] for g in sets[r["condition"], r["layout"]]]
@@ -85,6 +81,15 @@ def report(out, verify, workers):
         r["handoffs"] = sum(bool(a["handoff"]) for a in batch)
         if r["layout"] in ("all", "patch") and r["arm"] in ("region", "residual", "joint", "wait", "spinhold"):
             print(*(r[k] for k in ("condition", "arm", "touch", "hit", "clean", "any_load", "contact_s", "timeout")))
+    return summary, pairs
+
+
+def report(out, verify, workers):
+    groups = index(out)
+    if verify:
+        staged_audit.audit(out, *verify, groups, workers)
+    sets = collect(groups, out)
+    summary, pairs = summarize(sets)
     intervals = width_pair_report.intervals(sets, seed=341, contrasts=CONTRASTS, metrics=four_post_report.METRICS)
     for name, data in (("summary", summary), ("pairs", pairs), ("intervals", list(intervals))):
         write(out / f"{name}.tsv", data)

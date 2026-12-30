@@ -7,6 +7,16 @@ import numpy as np
 from robot import guard_report, leg_film, leg_trial, region_report, staged_trial as trial
 
 
+def panel(model, z, row, prefix=""):
+    arm = row["arm"]
+    np.testing.assert_allclose(z[f"{arm}_initial"], model.body("mat").pos[:2], rtol=0., atol=1e-14)
+    name = {"still": "Standing", "spinhold": "SpinHold"}.get(arm, arm.title())
+    views = {int(t): bool(seen) for t, seen in z[f"{arm}_decision"][:, :2]}
+    loads = np.flatnonzero(z[f"{arm}_belly"])
+    info = dict(row, label=prefix + name, goal="", search_frames=views, belly_s=loads[0] / 500 if len(loads) else np.inf)
+    return info, z[f"{arm}_q"], z[f"{arm}_action"], z[f"{arm}_probe"]
+
+
 def film(directory, out, condition, layout, seed, arms):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
@@ -17,15 +27,8 @@ def film(directory, out, condition, layout, seed, arms):
         model = leg_film.scene(directory, start, seed, layout, "ordinary")
     else:
         model = trial.scene(seed, condition, layout).physics()
-    panels = []
     with np.load(out / f"{key}.npz") as z:
-        for arm in arms:
-            np.testing.assert_allclose(z[f"{arm}_initial"], model.body("mat").pos[:2], rtol=0., atol=1e-14)
-            name = {"still": "Standing", "spinhold": "SpinHold"}.get(arm, arm.title())
-            views = {int(t): bool(seen) for t, seen in z[f"{arm}_decision"][:, :2]}
-            loads = np.flatnonzero(z[f"{arm}_belly"])
-            info = dict(rows[arm], label=name, goal="", search_frames=views, belly_s=loads[0] / 500 if len(loads) else np.inf)
-            panels.append((info, z[f"{arm}_q"], z[f"{arm}_action"], z[f"{arm}_probe"]))
+        panels = [panel(model, z, rows[arm]) for arm in arms]
     leg_film.render(model, panels, out / f"exp341-{key}.gif", "341", key, walk, prior=layout == "patch")
 
 

@@ -61,7 +61,7 @@ def policy(arm, speeds):
     return scan
 
 
-def run(job):
+def run(job, *, measurement=None):
     directory, out, start, seed, condition, layout = job
     make = leg_trial.controller(directory)
     from robot import return_walk, slide_body, view_persistence
@@ -75,6 +75,8 @@ def run(job):
     for arm in ARMS:
         room = patch() if layout == "patch" else scene(seed, condition, layout)
         room.mat_camera = view_persistence.Detector(seed, camera)
+        if measurement is not None:
+            room.mat_report = measurement(room, first)
         scan = policy(arm, return_walk.SPEEDS)
         body = slide_body.Body(room, seconds)
         row, track = return_walk.run(make, room, start["walk"], arm, seconds, first=first, scan=scan, body=body)
@@ -88,6 +90,8 @@ def run(job):
                    masked="" if layout == "patch" else "".join(map(str, room.missed_posts[0].astype(int))),
                    handoff=handoff, **search_trial.events(track, trigger))
         track["detection"] = np.asarray(room.mat_camera.log).reshape(-1, 9)
+        if measurement is not None:
+            track["error"] = np.asarray(room.mat_report.log).reshape(-1, 2)
         if arm in SEARCH:
             track["views"] = np.asarray(scan.views).reshape(-1, 10)
             if row["moved_before"]:
@@ -109,7 +113,7 @@ def run(job):
     return list(rows.values())
 
 
-def main(directory, out, workers):
+def main(directory, out, workers, *, schedule=batches, execute=run):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
@@ -117,10 +121,10 @@ def main(directory, out, workers):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for condition, layout, first, count in batches():
+        for condition, layout, first, count in schedule():
             jobs = [(directory, out, starts[i % len(starts)] if layout == "patch" else dict(walk=str(first + i)),
                      first + i, condition, layout) for i in range(count)]
-            for batch in pool.map(run, jobs):
+            for batch in pool.map(execute, jobs):
                 rows.extend(batch)
             write(out / "returns.tsv", rows)
             print(condition, layout, len(rows), "walks total", flush=True)
