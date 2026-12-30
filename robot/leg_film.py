@@ -12,7 +12,8 @@ from robot.local_film import BLUE, FONT, GREEN, INK, RED
 
 NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Turn, all echoes",
              decline="Turn, may decline", still="Standing", short="Short", region="Region",
-             wait="Region + wait", look="Region + second look")
+             wait="Region + wait", look="Region + second look", turn="Turn only", repel="Repel",
+             remember="Remember")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
@@ -68,6 +69,8 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
     else:
         m = return_body.Room(start, seed, layout, condition).physics()
         study = "310" if "goal" in parts[0][0] else "308"
+    if "rotations" in parts[0][0]:
+        study = "318"
     d = mujoco.MjData(m)
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
@@ -110,7 +113,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("condition", choices=sorted(set(leg_trial.CONDITIONS + apartment_trial.CONDITIONS)))
-    parser.add_argument("layout", choices=leg_trial.LAYOUTS + apartment_trial.LAYOUTS)
+    parser.add_argument("layout", choices=(*leg_trial.LAYOUTS, *apartment_trial.LAYOUTS, "slot"))
     parser.add_argument("seed", type=int)
     parser.add_argument("arms", nargs="+", choices=NAMES)
     parser.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")

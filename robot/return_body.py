@@ -43,6 +43,9 @@ class Room(belief_return.Room):
             if math.hypot(dx, offset) < landing.DISC + radius:
                 offset = math.sqrt((landing.DISC + radius + .001) ** 2 - dx ** 2)
             centres = [(x, sign * y) for x in columns for y in (offset, offset + .40)]
+        elif layout == "slot":
+            centres = [(d / 2, sign * y) for y in (offset, offset - .78)]
+            radius = .025
         elif layout == "wall":
             # The frozen camera uses exp305's row of overlapping circles. The physical end is square.
             centres = [(d / 2, sign * (offset + .09 * j)) for j in range(12)]
@@ -74,7 +77,7 @@ class Room(belief_return.Room):
         for sign in (-1, 1):
             obstacle(f"x{sign}", sign * (h + .02), 0., [.02, h, .25], 1)
             obstacle(f"y{sign}", 0., sign * (h + .02), [h, .02, .25], 1)
-        if self.layout == "chair":
+        if self.layout in ("chair", "slot"):
             for i, (x, y) in enumerate(self.centres[0, :-1]):
                 obstacle(f"leg{i}", x, y, [.025, .25, 0.], kind=cylinder)
         elif self.layout == "wall":

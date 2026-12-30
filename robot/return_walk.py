@@ -43,9 +43,9 @@ def replay(folder, start, seed):
     return row
 
 
-def drive(make, room, body, arm, *, first=None, check=None):
+def drive(make, room, body, arm, *, first=None, check=None, correction=None):
     teacher = make(1)
-    route = "region" if check is not None else arm
+    route = "region" if check is not None or correction is not None else arm
     scan = return_scan.Scan(route, SPEEDS) if route in LOOKERS else None
     policy = scan or belief_step.Policy(1, arm)
     pose = live_brain.Pose()
@@ -110,6 +110,8 @@ def drive(make, room, body, arm, *, first=None, check=None):
             if k == HZ * body.seconds:
                 stop = "timeout"
                 break
+            if correction is not None:
+                correction(o, action[0])
             scanning = bool(scan and scan.records[-1]["scan"][0])
             belief_return.sent(teacher, o, previous, action)
             command = action[0].copy()
@@ -133,7 +135,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     return run(make, room, start["walk"], arm, seconds)
 
 
-def run(make, room, walk, arm, seconds, *, first=None, check=None):
+def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None):
     body = Body(room, seconds)
     if arm == "still":
         for _ in range(seconds * HZ * body.steps):
@@ -141,7 +143,7 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None):
         stop, scan = "still", None
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
-        stop, scan, track = drive(make, room, body, arm, first=first, check=check)
+        stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)
