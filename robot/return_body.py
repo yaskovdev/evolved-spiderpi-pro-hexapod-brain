@@ -82,6 +82,9 @@ class Room(belief_return.Room):
             obstacle("end", x, y, [.05, .545, .25])
 
     def physics(self):
+        return self.spec().compile()
+
+    def spec(self):
         spec = mujoco.MjSpec.from_string(model.build_xml())
         cylinder = mujoco.mjtGeom.mjGEOM_CYLINDER
         # A rigid outline of the raised arm, not measured wrist kinematics. Its mass is already in the body.
@@ -97,7 +100,7 @@ class Room(belief_return.Room):
                               damping=0., armature=0.)
         mat.add_geom(name="mat", type=cylinder, size=[landing.DISC, .0015, 0.], mass=.15,
                      contype=4, conaffinity=2, rgba=[.48, .86, .14, 1.])
-        return spec.compile()
+        return spec
 
 
 @lru_cache(maxsize=1)
