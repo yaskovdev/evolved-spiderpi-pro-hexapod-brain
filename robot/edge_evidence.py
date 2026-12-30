@@ -49,7 +49,7 @@ def patch(label, m, distance, sectors):
                 supported=",".join(str(s["ray"]) for s in hits if not s["veto"]))
 
 
-def replay(name, log, view, veto, action):
+def replay(name, log, view, veto, action, *, direct=False, trace=False):
     """Keep lifetimes from the complete groups. Dropping a neighbour must not extend a return's life."""
     camera, echoes = [], []
     walked, last = 0., None
@@ -63,7 +63,7 @@ def replay(name, log, view, veto, action):
         t = r["time"]
         camera = [hit for hit in camera if t - hit.time <= hit.keep]
         echoes = [hit for hit in echoes if t - hit.time <= hit.keep]
-        for hit in risk.readings(r, walked, view):
+        for hit in risk.readings(r, walked, view, direct=direct):
             if hit.source == "echo":
                 echoes.append(hit)
             elif not veto or not r[view + "_veto"][int(hit.source[-1])]:
@@ -72,8 +72,11 @@ def replay(name, log, view, veto, action):
         command = np.asarray(r["proposal"] if action == "proposal" else r["command"], float)
         step = dict(walk=name, view=view, veto=veto, action=action, time=t, frame=r["frame"],
                     forward=command[1], left=command[2])
+        if trace:
+            step["sources"] = {}
         for key, history in (("camera", camera), ("echo", echoes)):
-            count, source, when = risk.sweep(history, r, walked, previous, command)
+            scores = step.get("sources") if key == "camera" else None
+            count, source, when = risk.sweep(history, r, walked, previous, command, scores=scores)
             step[key + "_count"] = count
             step[key + "_source"] = source
             step[key + "_when"] = when

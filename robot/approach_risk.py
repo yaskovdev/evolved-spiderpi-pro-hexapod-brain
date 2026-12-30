@@ -38,7 +38,7 @@ def rotate(xy, angle):
     return np.column_stack((c * x - s * y, s * x + c * y))
 
 
-def readings(r, walked, view):
+def readings(r, walked, view, *, direct=False):
     """Each cloud represents *one* return, in the axes of the walk but relative to that reading's pose."""
     def cloud(name, keep, origin, angle, distance, age):
         xy = np.column_stack((origin + distance * np.cos(angle), distance * np.sin(angle)))
@@ -58,12 +58,14 @@ def readings(r, walked, view):
         a = forage2d.WALL_ANGLES[j]
         lo, hi = max(-forage2d.FIELD, a - HALF), min(forage2d.FIELD, a + HALF)
         angle = lo + (hi - lo) * SAMPLES[:, 0]
-        if walls[j] <= forage2d.WALL_NEAR[j] + .0005:
+        # A depth estimate on the object is not a censored view of where the floor ends.
+        if not direct and walls[j] <= forage2d.WALL_NEAR[j] + .0005:
             rim = np.sqrt(world2d.RADIUS**2 - (x * np.sin(angle))**2) - x * np.cos(angle)
             distance = rim + (forage2d.WALL_NEAR[j] - rim) * SAMPLES[:, 1]
             source, keep = f"bound{j}", step_guard.KEEP
         else:
-            distance = walls[j] / (1. + forage2d.MEASURED_BIAS + ERROR * Z[:, 0])
+            bias = 0. if direct else forage2d.MEASURED_BIAS
+            distance = walls[j] / (1. + bias + ERROR * Z[:, 0])
             source, keep = f"ray{j}", step_guard.LONG_KEEP if narrow[j] else step_guard.KEEP
         yield cloud(source, keep, x, angle, distance, r["frame_age"])
 
@@ -87,11 +89,13 @@ def conflicts(points, previous, command):
     return count
 
 
-def sweep(history, r, walked, previous, command):
+def sweep(history, r, walked, previous, command, *, scores=None):
     best, source, when = 0, "", None
     if command[1] or command[2]:
         for hit in history:
             count = conflicts(relative(hit, r, walked), previous, command)
+            if scores is not None:
+                scores[hit.time, hit.source] = count
             if count > best:
                 best, source, when = count, hit.source, hit.time
     return best, source, when
