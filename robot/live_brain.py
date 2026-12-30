@@ -139,16 +139,18 @@ class Pose:
         # With the filter: the filter's mark (index) of each mat (key) of the world's (link).
         self.marks = {}
 
-    def walked(self, command, start_heading, end_heading, seconds, now=None):
+    def walked(self, command, start_heading, end_heading, seconds, now=None, *, elapsed=False):
         """The gait's model (world2d.Discs.move, the measured speeds, no drift) over the seconds, the heading the
-        gyro's; with now (s), the move is kept for rewind."""
+        gyro's; with now (s), the move is kept for rewind. Exp309 tests elapsed-time velocity updates separately
+        from the original fixed tick used for both the live decisions and their historical replay."""
         was = self.pos.copy()
         steps = max(1, round(seconds / world2d.DT))
         turn, forward, side = command
         target = np.array([turn * world2d.TURN, (FORWARD if forward > 0 else BACK) * forward,
                            side * SIDE])
+        blend = (seconds / steps if elapsed else world2d.DT) / world2d.LAG
         for k in range(steps):
-            self.velocity += (target - self.velocity) * (world2d.DT / world2d.LAG)
+            self.velocity += (target - self.velocity) * blend
             h = start_heading + (end_heading - start_heading) * (k + 0.5) / steps
             c, s = math.cos(h), math.sin(h)
             self.pos += seconds / steps * np.array([c * self.velocity[1] - s * self.velocity[2],

@@ -25,7 +25,7 @@ class Room(belief_return.Room):
         self.half = np.array([d + .50])
         index = seed - FIRST
         sign = (-1.) ** (index % 12 + index // 12)
-        offset = OFFSETS[index // 12]
+        offset = 0. if layout == "clear" else OFFSETS[index // 12]
         if layout == "chair":
             radius = .025
             columns = (d / 2, d / 2 + .38)
@@ -190,11 +190,14 @@ class Body:
         spin[0] = walker.ROLL_STEP * np.round(spin[0] / walker.ROLL_STEP)
         x = np.r_[math.sin(phase), math.cos(phase), self.angles - self.stand, self.gravity, spin / 5, command]
         demand = np.clip(self.stand + gait()(x), self.bounds[:, 0], self.bounds[:, 1])
-        demand = (pulses(demand) - B) / K
+        self.actuate(pulses(demand))
+        return spin[2] / HZ
+
+    def actuate(self, target_pulses):
+        demand = (target_pulses - B) / K
         for j in range(self.steps):
             self.advance(self.previous if j < self.delay else demand)
         self.previous = demand
-        return spin[2] / HZ
 
     def settle(self):
         times = np.arange(round(SETTLE / self.dt)) * self.dt + settle_trial.PERIOD
