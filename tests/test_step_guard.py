@@ -72,6 +72,35 @@ def test_only_span_remembers_the_clipped_interval_and_only_until_that_robot_slee
             assert not len(active)
 
 
+def test_only_narrow_unclipped_groups_outlive_the_echo_and_clipped_neighbours_count():
+    walls = np.array([[0.7, 0.8, 2., 0.7, 0.63, 0.7, 2.],
+                      [0.7, 0.8, 0.7, 0.8, 2., 2., 0.7]])
+    for mode in ("narrow", "outside"):
+        guard = step_guard.StepGuard(mode)
+
+        def count(t, ranges=None, echo=4.):
+            points, _ = guard.observe(t, np.zeros((2, 2)), np.zeros(2), [echo, echo], ranges, np.zeros((2, 3)))
+            return (points[:, :, 2] > 0.).sum(axis=1).tolist()
+
+        assert count(0., walls, 0.4) == [8, 8]
+        assert count(2.1) == [7, 8]
+        assert count(2.2) == [2, 1]
+        assert count(6.1) == [2, 1]
+        assert count(6.2) == [0, 0]
+
+
+def test_outside_uses_the_current_lens_and_pan_and_does_not_clear_on_a_missing_view():
+    guard = step_guard.StepGuard("outside")
+    check(guard, walls=[2., 2., 2., 0.7, 2., 2., 2.])
+    assert check(guard, 2., x=0.44)[1] < 1.
+    assert check(guard, 3., x=0.44)[1] == 1.
+    # A point 36 cm in front is outside a 30 degree pan only when measured from the lens.
+    assert check(guard, 4., x=0.44, pan=math.radians(30))[1] < 1.
+    assert check(guard, 5., x=0.44, walls=[np.nan] * 7, echo=1.)[1] < 1.
+    assert check(guard, 6., x=0.44, heading=math.pi / 2, pan=-math.pi / 2,
+                 command=(0., 0., -1.))[2] == -1.
+
+
 def test_lag_and_age_consume_clearance_without_creating_an_unasked_walk():
     assert check(step_guard.StepGuard("echo"), echo=0.355)[1] == 1.
     assert check(step_guard.StepGuard("echo"), echo=0.355, previous=(0., 1., 0.))[1] < 1.

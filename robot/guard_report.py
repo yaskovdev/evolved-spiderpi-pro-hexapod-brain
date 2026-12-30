@@ -1,4 +1,4 @@
-"""Exp280, exp283 and exp285: resample each seed jointly across layouts, settings and camera models."""
+"""Resample each seed jointly across layouts, settings and camera models."""
 import argparse
 import csv
 from pathlib import Path
@@ -59,9 +59,8 @@ def approaches(directory, arms=ARMS, seeds=guard_return.SEEDS):
     return summary, posts, keys
 
 
-def memory_report(directory):
-    arms = guard_return.MEMORY_ARMS
-    summary, groups, keys = approaches(directory, arms, guard_return.MEMORY_SEEDS)
+def memory_report(directory, arms=guard_return.MEMORY_ARMS, seeds=guard_return.MEMORY_SEEDS):
+    summary, groups, keys = approaches(directory, arms, seeds)
     diffs = [dict(base=base, **row) for i, base in enumerate(arms[:-1])
              for row in paired(groups, keys, arms=arms[i + 1:], base=base)]
     write(directory / "layouts.tsv", summary)
@@ -159,13 +158,17 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--lives", action="store_true")
     modes.add_argument("--memory", action="store_true", help="compare all exp285 pairs on the same two post layouts")
+    modes.add_argument("--selective", action="store_true", help="compare all exp287 pairs on the two post layouts")
     parser.add_argument("--legacy", type=Path, help="also compare the paired differences with this earlier run")
     parser.add_argument("--contacts", action="store_true", help="inspect full-check contacts from the saved tracks")
     args = parser.parse_args()
-    if args.memory:
+    if args.memory or args.selective:
         if args.legacy or args.contacts:
-            parser.error("the exp283 camera comparisons use different seeds from exp285")
-        memory_report(args.directory)
+            parser.error("the exp283 camera comparisons use different seeds from the memory comparisons")
+        if args.selective:
+            memory_report(args.directory, guard_return.SELECTIVE_ARMS, guard_return.SELECTIVE_SEEDS)
+        else:
+            memory_report(args.directory)
     else:
         report(args.directory, args.lives, args.legacy)
     if args.contacts:

@@ -36,10 +36,14 @@ def replay(walk, log, modes=("echo", "full")):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--memory", action="store_true", help="include the two longer memories of exp285")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--memory", action="store_true", help="include the two longer memories of exp285")
+    checks.add_argument("--selective", action="store_true", help="compare narrow and out-of-view returns (exp287)")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     modes = ("echo", "full", "long", "span") if args.memory else ("echo", "full")
+    if args.selective:
+        modes = ("echo", "full", "long", "narrow", "outside")
     rows = [r for w in range(1, 8) for r in replay(w, log_of(w), modes)]
     write(args.out / "recorded.tsv", rows)
     summary = []
@@ -51,6 +55,9 @@ def main():
         for name in modes:
             result[name + "_fast"] = sum(r[name + "_forward"] > .5 for r in key)
             result[name + "_changes"] = sum(r[name + "_changed"] for r in other)
+            if args.selective:
+                result[name + "_stops"] = sum((r["forward"] != 0. or r["side"] != 0.)
+                                               and r[name + "_forward"] == r[name + "_side"] == 0. for r in other)
         summary.append(result)
         print(result)
     write(args.out / "walks.tsv", summary)

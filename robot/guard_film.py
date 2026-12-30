@@ -13,12 +13,14 @@ from spider import guard_return, mat_return
 from spider.show import save_gif
 
 
-def commands(directory, memory=False):
+def commands(directory, memory=False, selective=False):
     with (directory / "recorded.tsv").open() as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     checks = (("echo_", "Echo", BLUE), ("full_", "Full", GREEN))
     if memory:
         checks = (("full_", "Full", BLUE), ("long_", "Long", GREEN), ("span_", "Span", RED))
+    if selective:
+        checks = (("full_", "Full", BLUE), ("narrow_", "Narrow", GREEN), ("outside_", "Outside", RED))
     frames = []
     for w, time in ((3, 63), (4, 109), (4, 137), (7, 15), (7, 63), (5, 112)):
         for r in rows:
@@ -47,13 +49,14 @@ def commands(directory, memory=False):
             d.text((458, 222), f"Turn unchanged: {float(r['turn']):+.2f}", font=FONT, fill=INK)
             d.text((458, 246), "Positive side means left.", font=FONT, fill=INK)
             d.text((458, 269), "Zero forward can still mean a side step.", font=FONT, fill=INK)
-            if memory:
+            if memory or selective:
                 changed = [name for key, name, _ in checks if int(r[key + "changed"])]
                 d.text((458, 318), "Changed: " + (", ".join(changed) or "none"), fill=INK, font=FONT)
             elif int(r["full_changed"]):
                 d.text((458, 318), "Full check changes this command", fill=GREEN, font=FONT)
             frames.extend([image] * (7 if round(float(r["time"])) == time else 2))
-    save_gif(frames, directory / ("exp285-recorded.gif" if memory else "exp280-recorded.gif"), 4)
+    number = 287 if selective else 285 if memory else 280
+    save_gif(frames, directory / f"exp{number}-recorded.gif", 4)
 
 
 def compare(sources, i, caption, output):
@@ -96,7 +99,13 @@ def compare(sources, i, caption, output):
     save_gif(frames + [frames[-1]] * 12, output, 4)
 
 
-def approach(directory, layout, seed, legacy=None, memory=False):
+def approach(directory, layout, seed, legacy=None, memory=False, selective=False):
+    if selective:
+        panels = [(directory / f"{layout}-{key}.npz", name) for key, name in (
+            ("full", "2.1 s"), ("narrow", "Narrow"), ("outside", "Outside"))]
+        compare(panels, guard_return.SELECTIVE_SEEDS.index(seed), f"Seed {seed}    |    {layout}",
+                directory / f"exp287-{layout}-{seed}.gif")
+        return
     if memory:
         panels = [(directory / f"{layout}-{key}.npz", name) for key, name in (
             ("full", "2.1 s"), ("long", "6.1 s"), ("span", "6.1 s + bounds"))]
@@ -121,8 +130,9 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--legacy", type=Path)
     modes.add_argument("--memory", action="store_true")
+    modes.add_argument("--selective", action="store_true")
     args = parser.parse_args()
     if args.layout is None:
-        commands(args.directory, args.memory)
+        commands(args.directory, args.memory, args.selective)
     for seed in args.seeds:
-        approach(args.directory, args.layout, seed, args.legacy, args.memory)
+        approach(args.directory, args.layout, seed, args.legacy, args.memory, args.selective)

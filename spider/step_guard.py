@@ -1,4 +1,4 @@
-"""Exp280 and exp285: check one proposed walk in the body frame, independently of the map."""
+"""Check one proposed walk in the body frame, independently of the map (exp280, 285 and 287)."""
 import math
 from collections import deque
 
@@ -82,13 +82,24 @@ def apply(command, previous, points, stop):
         protect(command[i], previous[i], points[i], stop[i])
 
 
+def narrow_groups(near):
+    """Any sector in a run of at least three belongs to some adjacent triple."""
+    triple = near[:, :-2] & near[:, 1:-1] & near[:, 2:]
+    narrow = near.copy()
+    for offset in range(3):
+        narrow[:, offset:offset + triple.shape[1]] &= ~triple
+    return narrow
+
+
 class StepGuard:
     def __init__(self, mode):
-        if mode not in ("echo", "full", "long", "span"):
-            raise ValueError("SPIDER_STEP_GUARD needs echo, full, long or span")
+        if mode not in ("echo", "full", "long", "span", "narrow", "outside"):
+            raise ValueError("SPIDER_STEP_GUARD needs echo, full, long, span, narrow or outside")
         self.full = mode != "echo"
-        self.keep = LONG_KEEP if mode in ("long", "span") else KEEP
+        self.keep = KEEP if mode in ("echo", "full") else LONG_KEEP
         self.span = mode == "span"
+        self.selective = mode in ("narrow", "outside")
+        self.outside = mode == "outside"
         self.history = deque()
 
     def observe(self, now, pos, heading, echo, walls, previous, *, pan=0., age=0., stalled=False, awake=True):
@@ -118,7 +129,7 @@ class StepGuard:
         while self.history and now - self.history[0][0] > self.keep:
             self.history.popleft()
         if self.history:
-            last, origin, _ = self.history[-1]
+            last, origin, _, _ = self.history[-1]
             if 0.8 <= now - last <= 1.2:
                 stop |= (previous[:, 1] > 0.5) & (np.linalg.norm(pos - origin, axis=1) < 0.025)
 
@@ -126,15 +137,27 @@ class StepGuard:
         d = np.where(bounded, world2d.RADIUS, walls)
         points[:, 3:, 0] = forage2d.CAMERA_X * np.cos(pan[:, None]) + d * np.cos(angles)
         points[:, 3:, 1] = forage2d.CAMERA_X * np.sin(pan[:, None]) + d * np.sin(angles)
-        points[:, 3:, 2] = np.where(fresh[:, None] & (walls < 0.9),
-                                    RADIUS + FORWARD * age[:, None], 0.)
+        near = fresh[:, None] & (walls < 0.9)
+        points[:, 3:, 2] = np.where(near, RADIUS + FORWARD * age[:, None], 0.)
+        if self.outside:
+            frame = fresh & np.isfinite(walls).all(axis=1)
+            cp, sp = np.cos(pan[:, None]), np.sin(pan[:, None])
         c, s = np.cos(heading), np.sin(heading)
         basis = np.array([[c, s], [-s, c]]).transpose(2, 0, 1)
         clouds = [points]
-        for _, _, old in self.history:
+        for when, _, old, narrow in self.history:
             old[~awake, :, 2] = 0.
             relative = old.copy()
             relative[:, :, :2] = (old[:, :, :2] - pos[:, None]) @ basis.swapaxes(1, 2)
+            if self.selective and now - when > KEEP:
+                relative[:, :3, 2] = 0.
+                relative[:, 3:, 2] *= narrow
+                if self.outside:
+                    # Mask this step only. The same point may leave the panned view again.
+                    x, y = relative[:, 3:, 0], relative[:, 3:, 1]
+                    ahead = cp * x + sp * y - forage2d.CAMERA_X
+                    visible = np.abs(cp * y - sp * x) <= ahead * math.tan(forage2d.FIELD)
+                    relative[:, 3:, 2][visible & frame[:, None]] = 0.
             clouds.append(relative)
         saved = points.copy()
         saved[:, 3:, 2][bounded] = 0.
@@ -147,5 +170,5 @@ class StepGuard:
             interval[..., 2] = np.where(bounded, points[:, 3:, 2], 0.)[..., None]
             saved = np.concatenate((saved, interval.reshape(n, -1, 3)), axis=1)
         saved[:, :, :2] = pos[:, None] + saved[:, :, :2] @ basis
-        self.history.append((now, pos.copy(), saved))
+        self.history.append((now, pos.copy(), saved, narrow_groups(near) if self.selective else None))
         return np.concatenate(clouds, axis=1), stop
