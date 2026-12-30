@@ -52,9 +52,9 @@ def verify_paths(prior, out, key, paths, history):
                 raise ValueError("different observations for the same departure")
 
 
-def common(menus):
-    clean = [{k for k in PATHS if int(g[k]["clean"])} for g in menus]
-    clear = [{k for k in PATHS if not int(g[k]["touch"])} for g in menus]
+def common(menus, paths=PATHS):
+    clean = [{k for k in paths if int(g[k]["clean"])} for g in menus]
+    clear = [{k for k in paths if not int(g[k]["touch"])} for g in menus]
     shared = set.intersection(*clean)
     category = ("shared" if shared else "disjoint" if all(clean) else
                 "some_missing" if any(clean) else "none")
