@@ -299,12 +299,13 @@ class Eyes:
     The pitch stays fixed (following the body's tilt changed the Ranges session's bench by half a point). Each ray
     reads its whole sector as the model's do (forage2d.WALL_SECTOR, SPIDER_WALL_SECTOR)."""
 
-    def __init__(self, near, h=0.39, pitch=math.radians(16.9)):
+    def __init__(self, near, h=0.39, pitch=math.radians(16.9), *, seg=None):
         self.near, self.h, self.pitch = near, h, pitch
-        self.seg, self.learned, self.recent, self.count = floor_seg.FloorSeg(), None, [], 0
+        self.seg = floor_seg.FloorSeg() if seg is None else seg
+        self.learned, self.recent, self.count = None, [], 0
 
-    def ranges(self, jpeg):
-        """The ranges in a frame (a JPEG's bytes as uint8)."""
+    def floor(self, jpeg):
+        """Advance the colour history once per fresh JPEG and segment the frame."""
         self.recent = (self.recent + [jpeg])[-COLOURS:]
         if self.learned is None:
             self.learned = floor_seg.Learned(self.recent, self.seg, h=self.h)
@@ -312,7 +313,13 @@ class Eyes:
             self.learned.colour = eyes_video.floor_model(self.recent)
         self.count += 1
         frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
-        return walls_of(eyes_video.rays(frame, self.h, self.pitch, self.learned, forage2d.WALL_SECTOR), self.near)
+        return frame, self.learned.mask(frame, self.pitch)
+
+    def ranges(self, jpeg):
+        """The ranges in a frame (a JPEG's bytes as uint8)."""
+        _, floor = self.floor(jpeg)
+        return walls_of(eyes_video.mask_rays(floor, self.learned.gap, self.h, self.pitch, forage2d.WALL_SECTOR),
+                        self.near)
 
 
 class Plates:

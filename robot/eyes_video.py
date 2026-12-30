@@ -134,6 +134,11 @@ def rays(frame, h, pitch, model, sector=1):
     px. sector above 1 (forage2d.WALL_SECTOR): each ray the nearest thing in its sector (sector_rays), else along its
     middle line."""
     m, gap = (model.mask(frame, pitch), model.gap) if hasattr(model, "mask") else (floor_mask(frame, model), 0)
+    return mask_rays(m, gap, h, pitch, sector)
+
+
+def mask_rays(m, gap, h, pitch, sector):
+    """Read either thin rays or sectors from the same floor segmentation."""
     if sector > 1:
         return sector_rays(m, gap, h, pitch, sector)
     out = []
@@ -141,9 +146,9 @@ def rays(frame, h, pitch, model, sector=1):
     for a in np.linspace(-FIELD, FIELD, WALL_RAYS):
         # Positive angles are to the left, the frame's lower columns.
         x = int(round(CX - F * math.tan(a)))
-        x = min(max(x, 3), frame.shape[1] - 4)
+        x = min(max(x, 3), m.shape[1] - 4)
         column = m[:, x - 3:x + 4].mean(1) > 0.5
-        bottom = CLAWS[0] if CLAWS[1] <= x <= CLAWS[2] else frame.shape[0] - 1
+        bottom = CLAWS[0] if CLAWS[1] <= x <= CLAWS[2] else m.shape[0] - 1
         row, bound = bottom, True
         if column[bottom]:
             bound, r = False, bottom
