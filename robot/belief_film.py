@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from robot.guard_report import read
 from robot.local_film import BLUE, FAINT, FONT, GREEN, INK, RED
 from spider import belief_return as trial, belief_step, landing, world2d
 from spider.show import save_gif
@@ -110,12 +111,55 @@ def film(directory, errors, layout, seed):
     save_gif(frames + [frames[-1]] * 10, directory / f"exp303-{errors}-{layout}-{seed}.gif", 4)
 
 
+def recorded(directory):
+    """Illustrate the first divergence only, with the already published A panels, not new paths."""
+    rows = read(directory / "replay.tsv")
+    frames = []
+    for i in range(1, 7):
+        sample = [r for r in rows if r["walk"] == f"a{i}"]
+        first = {}
+        for arm in trial.ARMS[1:]:
+            choices = [r for r in sample if r["arm"] == arm]
+            if len(choices) != 11 or len({(r["time"], r["reason"]) for r in choices}) != 1:
+                raise ValueError(f"missing or clock-dependent choice on A{i} {arm}")
+            first[arm] = choices[5]
+        with Image.open(f"films/exp297-pair{i}.gif") as pair:
+            for t in sorted({float(r["time"]) for r in first.values() if r["time"]}):
+                pair.seek(round(4 * t))
+                image = Image.new("RGB", (844, 311), "white")
+                image.paste(pair.crop((0, 0, 448, 270)), (0, 0))
+                d = ImageDraw.Draw(image)
+                d.text((461, 7), f"Decision {t:.2f} s   |   First change only", font=FONT, fill=INK)
+                d.rectangle((453, 29, 838, 268), fill=FAINT)
+                d.text((462, 42), "Command", fill=INK, font=FONT)
+                for x, field in zip((642, 709, 789), ("Turn", "Forward", "Left")):
+                    d.text((x, 42), field, fill=INK, font=FONT)
+                changes = [(name, first[a]) for a, name in zip(trial.ARMS[1:], LABELS[1:])
+                           if first[a]["time"] and float(first[a]["time"]) == t]
+                for j, (name, r) in enumerate([("A: reconstructed", changes[0][1]), *changes]):
+                    y, colour = 72 + j * 32, BLUE if j else INK
+                    d.text((462, y), name, fill=colour, font=FONT)
+                    keys = ("new_turn", "new_f", "new_s") if j else ("turn", "forward", "side")
+                    for x, k in zip((642, 709, 789), keys):
+                        d.text((x, y), f"{float(r[k]):+.2f}", fill=colour, font=FONT)
+                if not first["passive"]["time"]:
+                    d.text((462, 238), "Step choice alone: no change on this walk", fill=INK, font=FONT)
+                d.text((8, 283), "Recorded robot, exp297   |   Normalised proposals in blue were NOT sent. "
+                       "No outcome after a change is known.", fill=INK, font=FONT)
+                frames.append(image)
+    save_gif(frames + [frames[-1]], directory / "exp303-recorded.gif", .5)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("layout", choices=trial.LAYOUTS)
-    parser.add_argument("seeds", type=int, nargs="+")
+    parser.add_argument("layout", choices=trial.LAYOUTS, nargs="?")
+    parser.add_argument("seeds", type=int, nargs="*")
     parser.add_argument("--errors", choices=trial.ERRORS, default="persistent")
     args = parser.parse_args()
+    if args.layout is None:
+        recorded(args.directory)
+    elif not args.seeds:
+        parser.error("a layout needs at least one seed")
     for seed in args.seeds:
         film(args.directory, args.errors, args.layout, seed)
