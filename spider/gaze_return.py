@@ -1,4 +1,4 @@
-"""Exp284 and exp286: what a down look costs in forward vision and local memory."""
+"""Exp284, exp286 and exp290: what a down look costs in forward vision and local memory."""
 import argparse
 from pathlib import Path
 
@@ -24,8 +24,8 @@ class Gaze(rim_return.PixelTrial):
         self.mode = mode.removesuffix("_hold")
         self.brief = self.mode in ("glance", "blank")
         self.grace = mode.endswith("_hold")
+        self.last_seen = np.full(n, -1)
         if self.grace:
-            self.last_seen = np.full(n, -1)
             self.held = np.zeros((mat_return.LIMIT, n), bool)
         if self.mode in ("plain", "full"):
             self.arm = "L"
@@ -42,14 +42,15 @@ class Gaze(rim_return.PixelTrial):
         return super().view(t, view)
 
     def finish(self, t, pos, heading, seen, bearing, distance, local, use):
+        self.last_seen[seen] = t
+        age = t - self.last_seen
+        limit = local_mat.WINDOW + PAUSE * (self.grace & (self.last_seen <= self.start))
+        self.expiring = (self.last_seen >= 0) & (age == limit)
         if not self.grace:
             return local, use
-        self.last_seen[seen] = t
         self.point[use] = pos[use] + local[use]
         # Keep the last estimate in odometry, not a frozen body vector. A new view cancels the extension.
-        age = t - self.last_seen
-        carry = (~use & (self.last_seen >= 0) & (self.last_seen <= self.start)
-                 & (age > local_mat.WINDOW) & (age <= local_mat.WINDOW + PAUSE))
+        carry = ~use & (self.last_seen >= 0) & (age > local_mat.WINDOW) & (age <= limit)
         self.held[t] = carry
         return np.where(carry[:, None], self.point - pos, local), use | carry
 
@@ -100,10 +101,15 @@ def slip_step(trial, body, asleep, before):
     return lost
 
 
-def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None):
+def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False):
     trial = Gaze(len(seeds), mode, slip, table)
     scene = Scene(seeds, layout, trial, guard)
-    track = mat_return.attempt("local", 1., seeds, trial=trial, scene=scene, local_stop=local_stop)
+
+    def last_chance(vector, turn):
+        return trial.expiring & local_stop(vector, turn)
+
+    track = mat_return.attempt("local", 1., seeds, trial=trial, scene=scene,
+                               local_stop=last_chance if at_expiry else local_stop)
     track["start"] = trial.start
     track["down"] = np.stack([trial.down(t) for t in range(mat_return.LIMIT)])
     if trial.grace:
