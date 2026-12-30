@@ -2,6 +2,7 @@ import math
 
 import numpy as np
 
+from robot import slip_report
 from robot.mat_detector import ground_to_image, image_to_ground
 from spider import slip_return
 from spider.landing import overlap
@@ -90,6 +91,19 @@ def test_loss_during_a_step_belongs_after_the_image_that_started_it():
     last, before = slip_return.lost_at_reading(dict(time=time, seen=seen, down=down, loss=0.05 * (1 + time)))
     assert last.tolist() == [1, 0, -1]
     np.testing.assert_allclose(before, [0.05, 0., 0.])
+
+
+def test_restart_includes_the_new_command_but_not_the_contact_it_causes():
+    old = {k: np.zeros((3, 4)) for k in ("pos", "yaw", "seen", "use", "target", "walls", "echo", "down",
+                                          "asleep", "held", "changed", "cost", "push", "blows")}
+    old["time"] = np.broadcast_to(np.arange(3)[:, None], (3, 4))
+    old["command"] = np.zeros((3, 4, 3))
+    old["walls"][0] = np.nan
+    new = {k: a.copy() for k, a in old.items()}
+    new["command"][1, 0, 1] = 0.5
+    new["push"][1, 1:] = 0.3
+    new["target"][2, 3] = 0.2
+    assert slip_report.matching_prefix(old, new, np.array([1, 1, 2, 1])).tolist() == [False, True, False, True]
 
 
 def test_contact_uses_the_belly_not_the_span_of_the_legs_or_a_circumscribed_circle():

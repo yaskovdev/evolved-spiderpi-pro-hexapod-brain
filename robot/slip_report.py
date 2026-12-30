@@ -6,7 +6,7 @@ import numpy as np
 
 from robot import gaze_report, guard_film, guard_report
 from robot.mat_replay import write
-from spider import forage2d, guard_return, mat_return, slip_return
+from spider import forage2d, gaze_return, guard_return, mat_return, slip_return
 
 METRICS = ("measured", "timeout", "touch", "blows", "arrived", "belly", "clean", "pad15", "pad3", "push",
            "energy", "lost")
@@ -33,6 +33,37 @@ def describe(rows, patch, layout, arm):
             np.testing.assert_allclose(stats["before_reading"] + stats["after_reading"], stats["lost"], atol=1e-12)
         timing.append(stats)
     return data, counts, timing
+
+
+def matching_prefix(a, b, end):
+    """Include the command at end, not the consequences of taking that step."""
+    same = np.ones_like(end, dtype=bool)
+    time = a["time"]
+    for k in ("pos", "yaw", "seen", "use", "target", "walls", "echo", "down", "command", "asleep",
+              "held", "changed", "cost", "push", "blows"):
+        x, y = a[k], b[k]
+        equal = (x == y) | (np.isnan(x) & np.isnan(y))
+        if equal.ndim == 3:
+            equal = equal.all(axis=2)
+        until = end - int(k in ("push", "blows"))
+        same &= (equal | (time > until)).all(axis=0)
+    return same
+
+
+def shared(directory, groups):
+    """Post hoc: were the original and long walks still indistinguishable at restart?"""
+    for layout in guard_return.LAYOUTS:
+        patches = ("original", "long")
+        paths = [directory / f"{layout}-{p}-glance.npz" for p in patches]
+        with np.load(paths[0]) as a, np.load(paths[1]) as b:
+            restart = a["start"] + gaze_return.PAUSE
+            paired = (a["start"] == b["start"]) & (a["start"] >= 0) & (restart < mat_return.LIMIT)
+            paired &= matching_prefix(a, b, restart)
+            measured = (a["seen"] & a["down"]).any(axis=0)
+        for i, seed in enumerate(slip_return.SEEDS):
+            yield dict(layout=layout, seed=seed, same_restart=int(paired[i]),
+                       same_measured=int(paired[i] and measured[i]),
+                       **{p: int(groups[p, layout, "glance"]["clean"][i]) for p in patches})
 
 
 def report(directory):
@@ -65,6 +96,7 @@ def report(directory):
     write(directory / "layouts.tsv", summary)
     write(directory / "timing.tsv", timing)
     write(directory / "contrasts.tsv", contrasts)
+    write(directory / "shared.tsv", list(shared(directory, groups)))
     print("standing", -mat_return.LIMIT / 600, "lying", -mat_return.LIMIT * forage2d.LYING_DRAIN / 600)
 
 
