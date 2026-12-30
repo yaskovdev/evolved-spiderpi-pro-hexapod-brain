@@ -47,8 +47,8 @@ def steps(root):
                 _, fix = echo_poses.nearest(tr, float(frame["time"]) - lag, 0.)
                 poses.append(None if fix is None else settle_trial.projected(fix, scale, height, .16))
             row = transition("step", f"{lag:g}-{height:g}", folder.name, folder.name, frames, poses, disc)
-            if check["eligible"] != (row["second"] is not None) or check["seen0"] != row["first"]:
-                raise ValueError("changed exp316 frame or ambiguous initial raw detection")
+            if check["eligible"] != (row["second"] is not None):
+                raise ValueError("changed exp316 frame")
             yield row
 
 

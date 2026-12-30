@@ -24,7 +24,7 @@ def clocks(seed):
     return np.asarray(values)
 
 
-def detections(model, seed, log, decisions, *, errors=None):
+def detections(model, seed, log, decisions, *, errors=None, initial=None):
     """Reconstruct both the copy decision and the noisy measurement, independently of Detector."""
     simulated = decisions[decisions[:, 0] > 0]
     if len(log) != len(simulated):
@@ -35,13 +35,19 @@ def detections(model, seed, log, decisions, *, errors=None):
     for i in np.flatnonzero(log[:, 0]):
         earlier = np.flatnonzero(log[:i, 0])[::-1]
         nearest, probability = -1, 0.
-        if model != "independent" and len(earlier):
-            offsets = (log[earlier, 1:3] - log[i, 1:3]) / [np.radians(28.), .3]
-            d = np.linalg.norm(offsets, axis=1) if model == "view" else np.zeros(len(earlier))
-            nearest = earlier[np.argmin(d)]
+        if model != "independent" and (len(earlier) or initial is not None):
+            points = log[earlier, 1:3]
+            if initial is not None:
+                points = np.vstack((points, initial[:2]))
+            offsets = (points - log[i, 1:3]) / [np.radians(28.), .3]
+            d = np.linalg.norm(offsets, axis=1) if model == "view" else np.zeros(len(points))
+            j = np.argmin(d)
+            nearest = earlier[j] if j < len(earlier) else persistence.INITIAL
             probability = .9 * max(0., 1. - d.min())
         copied = draws[i, 1] < probability
-        raw[i] = raw[nearest] if copied else draws[i, 0] > .45
+        raw[i] = draws[i, 0] > .45
+        if copied:
+            raw[i] = initial[2] if nearest == persistence.INITIAL else raw[nearest]
         if (log[i, 5] != nearest or abs(log[i, 6] - probability) > 1e-12 or log[i, 7] != copied):
             raise ValueError("wrong earlier view or mixing probability")
     np.testing.assert_array_equal(raw, log[:, -1])

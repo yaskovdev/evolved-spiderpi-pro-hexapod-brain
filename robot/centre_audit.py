@@ -48,29 +48,34 @@ def prefix(a, b):
     return first, motion
 
 
+def motions(rows, out, data, *, initial=None):
+    contacts, records = [], []
+    leg_report.audit(list(rows.values()), out, contacts=contacts)
+    tracks = {a: dict(speed_loop_trial.trace(data, a), detection=data[f"{a}_detection"]) for a in staged_trial.ARMS}
+    events = staged_audit.compare(rows, tracks)
+    for contact in contacts:
+        arm = contact["arm"]
+        track = tracks[arm]
+        errors = reconstruct(rows[arm], track)
+        np.testing.assert_allclose(data[f"{arm}_error"], errors, atol=1e-12, rtol=0.)
+        stats = staged_audit.motion(rows[arm], data, track, errors=errors, initial=initial)
+        records.append(dict(**contact, **stats, **events[arm]))
+    return tracks, records
+
+
 def check(job):
     out, prior, seed, batches = job
     records, changes, history = [], [], {}
     for (camera, model), rows in batches.items():
         condition = f"{camera}-{model}-ordinary"
-        contacts = []
-        leg_report.audit(list(rows.values()), out, contacts=contacts)
         with np.load(out / f"{condition}-patch-{seed}.npz") as z:
             data = {k: z[k] for k in z.files}
         if model == "fresh":
             with np.load(prior / f"{camera}-ordinary-patch-{seed}.npz") as old:
                 for k in old.files:
                     np.testing.assert_array_equal(data[k], old[k], err_msg=f"{condition} {seed} {k}")
-        tracks = history[camera, model] = {a: dict(speed_loop_trial.trace(data, a), detection=data[f"{a}_detection"])
-                                           for a in staged_trial.ARMS}
-        events = staged_audit.compare(rows, tracks)
-        for contact in contacts:
-            arm = contact["arm"]
-            track = tracks[arm]
-            errors = reconstruct(rows[arm], track)
-            np.testing.assert_allclose(data[f"{arm}_error"], errors, atol=1e-12, rtol=0.)
-            stats = staged_audit.motion(rows[arm], data, track, errors=errors)
-            records.append(dict(**contact, **stats, **events[arm]))
+        history[camera, model], batch = motions(rows, out, data)
+        records.extend(batch)
     for (camera, model), (c, m) in combinations(history, 2):
         if c != camera and m != model:
             continue

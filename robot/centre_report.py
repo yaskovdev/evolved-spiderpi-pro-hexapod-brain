@@ -11,7 +11,7 @@ CONTROLS = ("region", "stock", "slow")
 SENSITIVITY = (*POLICIES, *CONTROLS)
 
 
-def comparisons(groups, sets):
+def comparisons(groups, sets, *, reset=None):
     arms = [(a, b) for a in POLICIES for b in CONTROLS]
     arms.extend(pair for pair in staged_report.CONTRASTS if pair not in arms)
     for (condition, layout), batch in sets.items():
@@ -19,15 +19,19 @@ def comparisons(groups, sets):
             raise ValueError("incomplete A/B pair")
         camera, model, echo = condition.split("-")
         paired = []
+        base = "fresh" if reset is None else "reset"
         for g in batch:
             ref = g["region"]
-            old = groups[f"{camera}-fresh-{echo}", layout, int(ref["seed"])]
+            seed = int(ref["seed"])
+            old = (groups[f"{camera}-fresh-{echo}", layout, seed] if reset is None
+                   else reset[condition, layout, seed])
             paired.append(dict(g, region=dict(ref, pair=ref["walk"][1:]),
-                               **{f"{a}-fresh": old[a] for a in SENSITIVITY}))
+                               **{f"{a}-{base}": old[a] for a in SENSITIVITY}))
         contrasts = arms.copy()
-        if model != "fresh":
-            contrasts.extend((a, f"{a}-fresh") for a in SENSITIVITY)
-        for r in width_pair_report.intervals({(condition, layout): paired}, seed=343, contrasts=contrasts,
+        if model != "fresh" or reset is not None:
+            contrasts.extend((a, f"{a}-{base}") for a in SENSITIVITY)
+        for r in width_pair_report.intervals({(condition, layout): paired}, seed=343 if reset is None else 344,
+                                             contrasts=contrasts,
                                              metrics=four_post_report.METRICS, patch_units=("walk", "pair")):
             delta = [float(g[r["arm"]][r["metric"]]) - float(g[r["base"]][r["metric"]]) for g in paired]
             yield dict(**r, increased=sum(d > 0 for d in delta), decreased=sum(d < 0 for d in delta))
