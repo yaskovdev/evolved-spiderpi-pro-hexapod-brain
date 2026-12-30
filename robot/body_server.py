@@ -8,7 +8,8 @@ Hiwonder service first: sudo systemctl stop spiderpi.
         [exposure=100|auto] [charge=PIN] [limit=SECONDS]
 
 limit: one approach only, at most 25 s on foot, with a local stop on silence, low supply, stall or a close echo.
-Use a fresh working directory. Includes servo health and the camera stream, separate from the control decisions.
+After a local stop the reply is {"stop": reason} instead of a new observation. Use a fresh working directory.
+Includes servo health and the camera stream, separate from the control decisions.
 
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
@@ -59,6 +60,7 @@ class Body:
         self.lock = threading.Lock()
         self.charge = charge
         self.command, self.lie, self.end, self.heard = [0.0, 0.0, 0.0], True, False, time.time()
+        self.stop = None
         self.heading, self.reading, self.lying, self.bias = 0.0, None, True, None
         self.sonar_seq = 0
         self.sizes = sizes
@@ -67,6 +69,8 @@ class Body:
 
     def told(self, message, camera):
         with self.lock:
+            if self.stop:
+                return {"stop": self.stop}
             self.command = [float(c) for c in message.get("command", [0, 0, 0])]
             self.lie, self.end = bool(message.get("lie", self.lie)), bool(message.get("end", False))
             self.heard = time.time()
@@ -152,6 +156,7 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
                 guard.status = guard.check(board.get_battery(), time.time() - body.heard, body.command[1],
                                            reading, body.stall.stalled)
                 if guard.status:
+                    body.stop = guard.status
                     body.end = True
                     return None
             return body.command if time.time() - body.heard < STALE else [0.0, 0.0, 0.0]

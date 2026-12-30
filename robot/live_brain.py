@@ -100,6 +100,10 @@ MERGE, CONFIRM, EXPIRE = mat_slam.MERGE, mat_slam.CONFIRM, mat_slam.EXPIRE
 REWIND = 2.2
 
 
+class ApproachStopped(Exception):
+    """The body ended the walk before it could act on this message."""
+
+
 class Body:
     """The robot's body over TCP: tell sends the commands and gets what it sensed."""
 
@@ -111,7 +115,10 @@ class Body:
         message = {"command": [float(c) for c in command], "lie": bool(lie), "end": end}
         self.stream.write(json.dumps({**message, "frame": True} if frame else message) + "\n")
         self.stream.flush()
-        return json.loads(self.stream.readline())
+        reply = json.loads(self.stream.readline())
+        if reply.get("stop"):
+            raise ApproachStopped(reply["stop"])
+        return reply
 
 
 class Pose:
@@ -633,13 +640,15 @@ def main():
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
             if args.one_approach and lie:
                 break
+    except ApproachStopped as e:
+        print("body stopped:", e, flush=True)
     except KeyboardInterrupt:
         print("stopped")
     finally:
         print(f"awake {awake / 60:.2f} min of {(time.time() - start) / 60:.2f}, battery {battery:.3f}")
         try:
             body.tell(np.zeros(3), lie=True, end=True)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, ApproachStopped):
             pass
         out.close()
 

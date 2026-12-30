@@ -1,6 +1,7 @@
 """robot/live_brain.py's dry plates, pose and camera walls: python -m pytest tests/test_live_brain.py (seconds)."""
 import json
 import math
+import runpy
 import sys
 import types
 from pathlib import Path
@@ -37,6 +38,22 @@ def test_single_walk_terminates_on_loss_of_power_data_or_control(monkeypatch):
     assert limit.check(12000, 0., -1., 0.24, False) is None
     clock += 23.
     assert limit.check(12000, 0., 1., 0.90, False) == "time"
+
+
+def test_local_stop_cannot_be_cleared_by_a_message_during_lie_down(monkeypatch):
+    monkeypatch.setitem(sys.modules, "common.ros_robot_controller_sdk", types.SimpleNamespace(Board=None))
+    monkeypatch.setitem(sys.modules, "smbus2", types.SimpleNamespace(SMBus=None))
+    for module in ("sonar_probe", "walk_brain"):
+        monkeypatch.setitem(sys.modules, module, types.ModuleType(module))
+    server = runpy.run_path(str(Path(live_brain.__file__).with_name("body_server.py")))["Body"]({})
+    server.stop, server.end = "stall", True
+    client = live_brain.Body.__new__(live_brain.Body)
+    messages = []
+    client.stream = types.SimpleNamespace(write=messages.append, flush=lambda: None,
+                                          readline=lambda: json.dumps(server.told(json.loads(messages.pop()), None)))
+    with pytest.raises(live_brain.ApproachStopped, match="stall"):
+        client.tell([0., 1., 0.], lie=False, frame=True)
+    assert server.end and server.lie and server.command == [0., 0., 0.]
 
 
 def test_delayed_decision_logs_the_pose_it_saw_and_keeps_the_intervening_walk(tmp_path, monkeypatch):
