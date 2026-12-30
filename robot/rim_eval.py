@@ -17,11 +17,11 @@ def measurements(frame, pitch):
     return {"old": old, "rim": rim.detect(frame, pitch)}
 
 
-def score(frame, pitch, truth=None, *, sheet=False):
+def score(frame, pitch, truth=None, *, sheet=False, detector=measurements):
     row = dict(x=None, y=None)
     if truth is not None:
         row["x"], row["y"] = truth
-    for name, v in measurements(frame, pitch).items():
+    for name, v in detector(frame, pitch).items():
         if sheet and v is not None:
             u, w = eye.ground_to_image(*v, HEIGHT, math.radians(pitch))
             if not (200 <= u <= 380 and 185 <= w <= 285):
@@ -31,25 +31,26 @@ def score(frame, pitch, truth=None, *, sheet=False):
     return row
 
 
-def controls():
+def controls(detector, names):
     root = replay.CAPTURES.parent
     for film in ("disc-c0.5-e100", "disc-c0.5-eauto", "open", "turn-room", "wall-0.5", "wall-0.75", "lit-1"):
         positive = film.startswith("disc")
         folder = "disc-20261227" if positive else "ranges-20261219"
         for i, frame in enumerate(eye.frames_of(root / folder / f"{film}.npz")):
-            row = score(frame, 16.9)
-            for name in ("old", "rim"):
+            row = score(frame, 16.9, detector=detector)
+            for name in names:
                 x, y = row[name + "_x"], row[name + "_y"]
                 row[name + "_pass"] = int(x is not None and (not positive or (
                     abs(math.hypot(x, y) - 0.5) <= 0.1 and abs(math.atan2(y, x)) <= math.radians(15))))
             yield dict(film=film, index=i, **row)
     sheet = cv2.imread(str(replay.CAPTURES / "frames3/00126-0126.01.jpg"))
-    row = score(sheet, 19., sheet=True)
-    yield dict(film="sheet", index=126, **row, old_pass=int(row["old_x"] is not None),
-               rim_pass=int(row["rim_x"] is not None))
+    row = score(sheet, 19., sheet=True, detector=detector)
+    for name in names:
+        row[name + "_pass"] = int(row[name + "_x"] is not None)
+    yield dict(film="sheet", index=126, **row)
 
 
-def walks():
+def walks(detector):
     for walk in range(1, 8):
         log = log_of(walk)
         track = pose_truth.align(log, replay.CAPTURES / f"walk{walk}-pair.csv") if walk in (2, 4, 7) else None
@@ -66,16 +67,19 @@ def walks():
                 truth[0] -= forage2d.CAMERA_X
                 near = 0.2 <= truth[0] <= 0.8 and abs(math.atan2(truth[1], truth[0])) <= math.radians(30)
             yield dict(walk=walk, time=r["time"], frame=r["frame"], captured=t, pitch=pitch, near=int(near),
-                       **score(frame, pitch, truth))
+                       **score(frame, pitch, truth, detector=detector))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    directory = parser.parse_args().out
+    parser.add_argument("--outline", action="store_true", help="exp282: closed claw rather than the glare rectangle")
+    args = parser.parse_args()
+    directory = args.out
     directory.mkdir(parents=True, exist_ok=True)
     cv2.setNumThreads(1)
-    for name, rows in (("controls", controls()), ("walks", walks())):
+    method, keys = (rim.sensitivity, ("outline", "pooled")) if args.outline else (measurements, ("old", "rim"))
+    for name, rows in (("controls", controls(method, keys)), ("walks", walks(method))):
         data = list(rows)
         replay.write(directory / f"{name}.tsv", data)
-        print(name, len(data), "old / rim", *(sum(r[k + "_x"] is not None for r in data) for k in ("old", "rim")))
+        print(name, len(data), " / ".join(keys), *(sum(r[k + "_x"] is not None for r in data) for k in keys))

@@ -38,3 +38,18 @@ def test_after_tilt_the_scene_indexes_the_table_but_only_a_measurement_reaches_t
     assert which.tolist() == [0, -1, -1, 0]
     np.testing.assert_allclose(distance[seen], [math.hypot(0.36, 0.07), 0.7])
     np.testing.assert_allclose(angle[seen], [math.atan2(-0.07, 0.36), 0.])
+
+
+def test_two_arcs_beside_closed_jaws_can_belong_to_a_single_near_disc():
+    frame = np.zeros((480, 640, 3), np.uint8)
+    a = np.linspace(0., math.tau, 240)
+    u, v = eye.ground_to_image(0.45 + DISC * np.cos(a), DISC * np.sin(a), 0.39, math.radians(16.9))
+    cv2.fillConvexPoly(frame, np.rint(np.column_stack((u, v))).astype(np.int32), (60, 150, 110))
+    cv2.fillPoly(frame, [rim.OUTLINE], (0, 0, 0))
+    assert rim.detect(frame, 16.9) is None
+    result = rim.sensitivity(frame, 16.9)
+    assert result["outline"] is None
+    np.testing.assert_allclose(result["pooled"], [0.45, 0.], atol=0.01)
+
+    cv2.rectangle(frame, (50, 465), (72, 479), (60, 150, 110), -1)
+    assert rim.sensitivity(frame, 16.9)["pooled"] is None
