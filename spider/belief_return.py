@@ -33,6 +33,11 @@ class Room:
         self.centres[:, -1] = self.disc
         self.radii = np.zeros((n, count + 1))
         self.radii[:, :-1] = {"clear": 0., "post": .025, "wall": .05}[layout]
+        self.setup(seeds, layout, errors)
+
+    def setup(self, seeds, layout, errors):
+        """Attach the same sensors and error streams to a given room geometry."""
+        n = len(seeds)
         self.body = world2d.Discs(seeds, 1, robust=True, real=True, arena=(self.half, self.centres, self.radii))
         self.body.heading = self.initial.copy()
         self.body.gains[:, 1:] *= 1.25  # parquet, exp262
@@ -56,8 +61,12 @@ class Room:
                                  body.rng, body.sensor, body.grid)
         else:
             echo = body.sense()
+        return echo, *self.sight(t)
+
+    def sight(self, t):
+        body = self.body
         view = forage2d.camera(body, self.disc[:, None], np.zeros_like(self.disc[:, None]),
-                               np.zeros((len(echo), 1), bool), self.rng)
+                               np.zeros((len(self.disc), 1), bool), self.rng)
         seen, angle, distance, _ = forage2d.told_sight(view, self.rng)
         # live_brain.Pose.saw_mats also gates the measured vector, not just the physical view.
         seen &= np.array([forage2d.in_mat_sight(b, d) for b, d in zip(angle, distance)])
@@ -69,7 +78,7 @@ class Room:
             walls = forage2d.wall_ranges(body, self.rng, True, self.camera, sector=9)
         finally:
             body.swap(self.radii)
-        return echo, walls, seen, np.where(seen, angle, 0.), np.where(seen, distance, 0.)
+        return walls, seen, np.where(seen, angle, 0.), np.where(seen, distance, 0.)
 
 
 class Odometry:

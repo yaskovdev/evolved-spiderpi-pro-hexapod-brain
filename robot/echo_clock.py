@@ -47,8 +47,8 @@ def samples(log):
     return table, yaw, commands[0, 0]
 
 
-def gap(bearings):
-    edges = np.r_[-HALF, np.sort(np.clip(bearings, -HALF, HALF)), HALF]
+def gap(bearings, half=HALF):
+    edges = np.r_[-half, np.sort(np.clip(bearings, -half, half)), half]
     return np.diff(edges).max()
 
 
@@ -58,19 +58,19 @@ def points(bearings, echoes):
     return sonar_route.arcs(obs, 0., 0., 0.)[:, :2]
 
 
-def path(bend):
-    return np.array([[0., 0.], [.25, bend], [.75, bend], [1., 0.]])
+def path(bend, distance=1.):
+    return np.array([[0., 0.], [.25 * distance, bend], [.75 * distance, bend], [distance, 0.]])
 
 
-def intrusion(sites, bend):
+def intrusion(sites, bend, distance=1.):
     """Count only the part of a possible incursion that staying put would avoid."""
-    line = path(bend)
+    line = path(bend, distance)
     v = np.diff(line, axis=0)
     r = sites[:, None, :] - line[:-1]
     t = np.clip((r * v).sum(axis=2) / (v * v).sum(axis=1), 0., 1.)
-    distance = np.linalg.norm(r - t[..., None] * v, axis=2).min(axis=1)
+    closest = np.linalg.norm(r - t[..., None] * v, axis=2).min(axis=1)
     initial = np.minimum(np.linalg.norm(sites, axis=1), world2d.RADIUS)
-    return np.maximum(0., initial - distance).max()
+    return np.maximum(0., initial - closest).max(initial=0.)
 
 
 def sector(key, data, axis):

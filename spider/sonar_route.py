@@ -91,19 +91,23 @@ def brake(command, previous, echo):
 
 
 class Policy:
-    def __init__(self, n, arm, speeds):
+    def __init__(self, n, arm, speeds, *, looks=LOOKS):
         if arm not in ARMS:
             raise ValueError(arm)
         self.arm = arm
         self.speeds = speeds
+        self.looks = looks
         self.first = np.full(n, np.inf)
         self.start = np.full(n, -1, int)
-        self.samples = np.full((n, len(LOOKS), 4), np.nan)
+        self.samples = np.full((n, len(looks), 4), np.nan)
         self.distance = np.zeros(n)
         self.axis = np.zeros(n)
         self.offset = np.full(n, np.nan)
         self.leg = np.zeros(n, int)
         self.records = []
+
+    def route_points(self, i, x, y):
+        return arcs(self.samples[i], x, y, self.axis[i])
 
     def decide(self, o, teacher, previous, proposed):
         out = proposed[:, :3].copy()
@@ -133,14 +137,14 @@ class Policy:
             x, y = o["pos"][i]
             echo = o["reading"][i] if o["sonar_fresh"][i] else np.nan
             # A reading precedes the command. The first look is observed one decision later.
-            if 0 < k <= len(LOOKS):
+            if 0 < k <= len(self.looks):
                 bearings[i] = -angle
                 if (self.arm != "centre" or abs(angle) <= CENTRAL) and 0. < echo < world2d.SONAR_MAX:
                     self.samples[i, k - 1] = x, y, heading, echo
                     used[i] = True
-            if k < len(LOOKS):
+            if k < len(self.looks):
                 scan[i] = True
-                aim = angle if self.arm == "face" else angle + LOOKS[k]
+                aim = angle if self.arm == "face" else angle + self.looks[k]
                 out[i] = turn(aim), 0., 0.
                 reason[i] = belief_step.CHECK_PATH
                 continue
@@ -148,7 +152,7 @@ class Policy:
             if np.isnan(self.offset[i]):
                 self.axis[i] = heading + angle
                 self.distance[i] = math.hypot(*target[i])
-                points = arcs(self.samples[i], x, y, self.axis[i])
+                points = self.route_points(i, x, y)
                 self.offset[i] = route(self.distance[i], points)
                 if self.offset[i] == 0.:
                     self.leg[i] = 2

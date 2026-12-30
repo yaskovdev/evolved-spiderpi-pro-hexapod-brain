@@ -1,0 +1,90 @@
+"""Exp308. Side-by-side MuJoCo replays from the scored poses, not new rolls of the sensor noise."""
+import argparse
+from pathlib import Path
+import subprocess
+
+import mujoco
+import numpy as np
+from PIL import Image, ImageDraw
+
+from robot import guard_report, leg_trial, return_body
+from robot.local_film import BLUE, FONT, GREEN, INK, RED
+
+NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Turn, all echoes",
+             decline="Turn, may decline", still="Standing")
+WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
+           near="Near echo stop", still="Standing")
+W, H = 312, 244
+
+
+def label(draw, left, row, actions, k):
+    on_foot = k < len(actions)
+    looking = on_foot and actions[k, 3]
+    y = H + 68
+    status = ("Looking" if looking else "On foot") if on_foot else WHY[row["stop"]]
+    if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
+        status = "Belly on mat" if int(row["hit"]) else "Missed mat"
+    hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
+    style = GREEN if status == "Belly on mat" else BLUE if looking else INK
+    draw.text((left + 6, 33), NAMES[row["arm"]], fill=INK, font=FONT)
+    draw.text((left + 6, y), status, fill=style, font=FONT)
+    if hit:
+        draw.text((left + 6, y + 22), f"Contact: {row['part']} at {float(row['first_s']):.2f} s", fill=RED, font=FONT)
+    else:
+        draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
+
+
+def film(directory, out, condition, layout, seed, arms):
+    start = leg_trial.starts(directory)[(seed - return_body.FIRST) % 12]
+    key = f"{condition}-{layout}-{seed}"
+    rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
+            if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
+    with np.load(out / f"{key}.npz") as z:
+        parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"]) for arm in arms]
+    m = return_body.Room(start, seed, layout, condition).physics()
+    d = mujoco.MjData(m)
+    view = mujoco.MjvCamera()
+    view.azimuth, view.elevation = 90., -76.
+    mat = m.body("mat").pos[:2]
+    path = np.vstack([mat, *[q[:, :2] for _, q, _ in parts]])
+    view.lookat[:] = *((path.max(axis=0) + path.min(axis=0)) / 2), .08
+    w, h = np.ptp(path, axis=0) + .82
+    view.distance = max(w * H / W, h, 1.48) * 1.34
+    options = mujoco.MjvOption()
+    options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
+    size = (len(arms) * W, H + 119)
+    last = max(len(q) - 1 for _, q, _ in parts)
+    output = out / f"exp308-{key}.gif"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
+           "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
+           "-final_delay", "160", str(output)]
+    with mujoco.Renderer(m, H, W - 4) as renderer, subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
+        for tick in range(0, last + 5, 5):
+            k = min(tick, last)
+            image = Image.new("RGB", size, "white")
+            draw = ImageDraw.Draw(image)
+            title = (f"Exp308   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}"
+                     f"   |   {k / return_body.HZ:.1f} s")
+            draw.text((6, 7), title, fill=BLUE, font=FONT)
+            for j, (row, q, acts) in enumerate(parts):
+                d.qpos[:] = q[min(k, len(q) - 1)]
+                mujoco.mj_forward(m, d)
+                renderer.update_scene(d, view, scene_option=options)
+                image.paste(Image.fromarray(renderer.render()), (j * W + 2, 57))
+                label(draw, j * W, row, acts, k)
+            writer.stdin.write(image.tobytes())
+        writer.stdin.close()
+        if writer.wait():
+            raise RuntimeError(f"cannot encode {output}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("condition", choices=leg_trial.CONDITIONS)
+    parser.add_argument("layout", choices=leg_trial.LAYOUTS)
+    parser.add_argument("seed", type=int)
+    parser.add_argument("arms", nargs="+", choices=NAMES)
+    args = parser.parse_args()
+    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms)

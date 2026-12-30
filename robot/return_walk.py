@@ -1,0 +1,151 @@
+"""Exp308. The pilot decision clock, gyro and body are separate from the scorer."""
+import math
+from types import SimpleNamespace
+
+import numpy as np
+
+from robot import echo_clock, paired_report, return_scan, settle_trial
+from robot.floor_replay import live_brain
+from robot.return_body import Body, HZ, LIMIT, Room
+from spider import belief_rest, belief_return, belief_step, forage2d, landing, world2d
+
+SPEEDS = live_brain.FORWARD, live_brain.BACK, live_brain.SIDE
+LOOKERS = ("centre", "sweep", "decline")
+
+
+def replay(folder, start, seed):
+    """Compare the same three seconds in the robot's axes at the first fix, not cumulative endpoints."""
+    log, decisions = paired_report.decisions(folder)
+    tr, _, _ = paired_report.track(folder)
+    tr = tr[tr[:, 1] == 1]
+    t = tr[:, 0] - log["began"] - np.median([r["wall"] - r["robot_clock"] for r in decisions])
+    a, b = [int(np.argmin(abs(t - stamp))) for stamp in (1., 4.)]
+    row = dict(walk=folder.name, first=t[a], last=t[b], observed_cm=None, predicted_cm=None, error_cm=None,
+               observed_deg=None, predicted_deg=None, error_deg=None)
+    if abs(t[a] - 1.) > .2 or abs(t[b] - 4.) > .2:
+        return row
+    body = Body(Room(start, seed, "clear", "ordinary"))
+    first, last = round(t[a] * HZ), round(t[b] * HZ)
+    if last > len(log["log"]):
+        raise ValueError("comparison extends beyond the recorded commands")
+    for tick in log["log"][:last]:
+        body.walk(tick[5])
+    p = settle_trial.predict(tr[a, 2:], body.frames[first], body.frames[last])
+    error = math.remainder(p[2] - tr[b, 4], 360.)
+    row.update(observed_cm=100 * np.linalg.norm(tr[b, 2:4] - tr[a, 2:4]),
+               predicted_cm=100 * np.linalg.norm(p[:2] - tr[a, 2:4]),
+               error_cm=100 * np.linalg.norm(p[:2] - tr[b, 2:4]),
+               observed_deg=math.remainder(tr[b, 4] - tr[a, 4], 360.),
+               predicted_deg=math.remainder(p[2] - tr[a, 4], 360.), error_deg=abs(error))
+    return row
+
+
+def drive(make, room, body, arm):
+    teacher = make(1)
+    scan = return_scan.Scan(arm, SPEEDS) if arm in LOOKERS else None
+    policy = scan or belief_step.Policy(1, arm)
+    pose = live_brain.Pose()
+    yaw = 0.
+    bias = math.radians(.02 * np.random.default_rng([room.seed, 79]).normal(size=2)[1])
+    battery = np.array([.60])
+    command = np.zeros(3)
+    usable, noise = return_scan.clock(room.seed, LIMIT)
+    base = body.m.body("body").id
+    scanning = False
+    signals, actions, decisions = [], [], []
+    for k in range(HZ * LIMIT + 1):
+        if k % echo_clock.EVERY == 0:
+            i = k // echo_clock.EVERY
+            if k:
+                pose.walked(command, pose.heading, yaw, 1. / return_scan.RATE)
+            raw = body.echo()
+            echo = world2d.SONAR_MAX
+            if usable[i] and raw < echo:
+                echo = np.clip(raw + noise[i], .02, echo)
+            sample = (*pose.pos, yaw, echo)
+            signals.append((*sample, raw, usable[i]))
+            if scanning:
+                scan.buffer.append(sample)
+            if command[1] > 0. and echo < .25:
+                stop = "near"
+                break
+        if k and k % HZ == 0:
+            t = k // HZ - 1
+            battery -= forage2d.drain(command) / belief_return.LIFE
+            senses = (np.array([echo]), *room.view(t, body.d.qpos))
+            state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
+            o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
+            previous = teacher.previous.copy()
+            proposed = teacher(o)
+            action, _ = policy.decide(o, teacher, previous, proposed)
+            rest = proposed[0, 3] > 0.
+            if scan and not rest:
+                rest = belief_rest.options(teacher.memory, previous, action, o["alive"], SPEEDS)["choice"][0]
+            target = belief_step.confirmed(teacher.memory)[0][0]
+            decisions.append((k, o["seen"][0], o["bearing"][0], o["distance"][0], *o["walls"][0],
+                              *target, *proposed[0, :4], rest))
+            if rest:
+                stop = "rest"
+                break
+            if arm == "decline" and scan.veto():
+                stop = "decline"
+                break
+            if k == HZ * LIMIT:
+                stop = "timeout"
+                break
+            scanning = bool(scan and scan.records[-1]["scan"][0])
+            belief_return.sent(teacher, o, previous, action)
+            command = action[0].copy()
+            if command[1] > 0. and echo < .25:
+                stop = "near"
+                break
+        actions.append((*command, scanning))
+        yaw += body.walk(command) + bias / HZ
+        if body.d.qpos[2] < .04 or body.d.xmat[base, 8] < .3:
+            stop = "fall"
+            break
+    return stop, scan, dict(signal=np.array(signals), action=np.array(actions),
+                            decision=np.array(decisions).reshape(-1, 18))
+
+
+def approach(make, start, seed, layout, condition, arm):
+    room = Room(start, seed, layout, condition)
+    body = Body(room)
+    if arm == "still":
+        for _ in range(LIMIT * HZ * body.steps):
+            body.advance(body.stand)
+        stop, scan = "still", None
+        track = dict(signal=np.empty((0, 6)), action=np.zeros((LIMIT * HZ, 4)), decision=np.empty((0, 18)))
+    else:
+        stop, scan, track = drive(make, room, body, arm)
+    end = body.tick
+    loaded = body.settle()
+    q = np.asarray(body.frames)
+    if not np.isfinite(q).all() or len(q) * body.steps != body.tick + body.steps:
+        raise ValueError("invalid physics trace")
+    initial = np.array([room.half[0] - .50, 0.])
+    disc = initial if room.fixed else initial + q[-1, 25:27]
+    delta = settle_trial.rotate(disc - q[-1, :2], -settle_trial.heading(q[-1]))
+    overlap = landing.overlap(delta)
+    touches = np.flatnonzero(body.touch)
+    first = touches[0] if len(touches) else None
+    part = ""
+    if first is not None:
+        g = body.touch[first] - 1
+        part = body.m.geom(g).name or body.m.body(body.m.geom_bodyid[g]).name
+    hit = stop == "rest" and loaded >= .5
+    decisions, actions = track["decision"], track["action"]
+    routed = scan is not None and np.isfinite(scan.offset[0])
+    row = dict(seed=seed, walk=start["walk"], layout=layout, condition=condition, arm=arm, offset=room.offset,
+               hidden=int(room.hidden[0, 0]), ghost=int(room.ghost[0, 0]), seconds=end * body.dt, stop=stop,
+               seen=int(decisions[:, 1].sum()), confirmed=int(np.isfinite(decisions[:, 11]).any()),
+               scan_s=actions[:, 3].sum() / HZ, used=scan.used if routed else None,
+               gap=scan.gap if routed else None, intrusion_cm=100 * scan.intrusion if routed else None,
+               bend=scan.offset[0] if routed else None, first_s=None if first is None else first * body.dt, part=part,
+               first_scan=int(first is not None and first < end and actions[first // body.steps, 3]),
+               first_lower=int(first is not None and first >= end), touch=int(first is not None),
+               contact_s=len(touches) * body.dt, mat_cm=100 * np.linalg.norm(disc - initial), overlap_cm=100 * overlap,
+               projected=int(stop == "rest" and overlap >= 0.), loaded=loaded, hit=int(hit),
+               clean=int(hit and first is None))
+    track.update(q=q, initial=initial, touch=body.touch[:body.tick], belly=body.belly[:body.tick])
+    return row, track
