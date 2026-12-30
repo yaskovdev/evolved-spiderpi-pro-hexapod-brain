@@ -30,11 +30,15 @@ class Patch(NamedTuple):
     lower: float
 
 
-def patches(frame, pitch):
-    """A pixel inside each connected green region, not the inferred centre of a whole disc."""
+def green_mask(frame):
     mask = room_check.green_pixels(frame)
     mask[cv2.cvtColor(frame, cv2.COLOR_BGR2Lab)[:, :, 1] > 119] = 0
-    _, labels, stats, centres = cv2.connectedComponentsWithStats(mask)
+    return mask
+
+
+def patches(frame, pitch):
+    """A pixel inside each connected green region, not the inferred centre of a whole disc."""
+    _, labels, stats, centres = cv2.connectedComponentsWithStats(green_mask(frame))
     for k, (left, top, width, height, area) in enumerate(stats[1:], 1):
         if area < 300 or min(width, height) < 12:
             continue

@@ -89,8 +89,9 @@ class Trial:
         self.remaining -= affected
 
 
-def returns(seeds, arm, slip):
-    trial = Trial(len(seeds), arm, slip)
+def returns(seeds, arm, slip, *, trial=None):
+    if trial is None:
+        trial = Trial(len(seeds), arm, slip)
     track = mat_return.attempt("local", 1., seeds, trial=trial)
     track["start"] = trial.start
     track["down"] = np.stack([trial.down(t) for t in range(mat_return.LIMIT)])
