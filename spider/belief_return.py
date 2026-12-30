@@ -117,7 +117,7 @@ def sent(teacher, o, previous, command):
     return changed
 
 
-def run(make, speeds, seeds, layout, errors, arm):
+def run(make, speeds, seeds, layout, errors, arm, *, rest=None):
     """One batch. Keep drawing for stopped robots so two divergent histories share the same clock noise."""
     n = len(seeds)
     room = Room(seeds, layout, errors)
@@ -135,6 +135,8 @@ def run(make, speeds, seeds, layout, errors, arm):
         proposed = teacher(o)
         command, why = policy.decide(o, teacher, previous, proposed)
         asleep = asleep | (proposed[:, 3] > 0.)
+        if rest is not None:
+            asleep |= rest(teacher.memory, previous, command, ~asleep)
         command[asleep] = 0.
         changed = sent(teacher, o, previous, command)
         cost = np.where(asleep, forage2d.LYING_DRAIN, forage2d.drain(command)) / LIFE

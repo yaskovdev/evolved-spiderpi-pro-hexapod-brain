@@ -13,13 +13,13 @@ MEANS = ("seconds", "push", "changed", "avoids", "mat_checks", "path_checks", "t
 METRICS = ("touch", "belly", "clean", "confirmed", "timeout", "push", "seconds", "net")
 
 
-def groups(rows, errors):
+def groups(rows, errors, arms=trial.ARMS, first=trial.FIRST):
     result = {}
-    for arm in trial.ARMS:
+    for arm in arms:
         parts = []
         for layout in trial.LAYOUTS:
             sample = [r for r in rows if (r["errors"], r["arm"], r["layout"]) == (errors, arm, layout)]
-            if [int(r["seed"]) for r in sample] != list(range(trial.FIRST, trial.FIRST + trial.COUNT)):
+            if [int(r["seed"]) for r in sample] != list(range(first, first + trial.COUNT)):
                 raise ValueError(f"unpaired {errors} {arm} {layout}")
             keys = (*COUNTS, *MEANS, "distance", "heading", "offset", "hidden", "ghost")
             part = {k: np.array([float(r[k]) for r in sample]) for k in keys}
@@ -41,13 +41,15 @@ def summary(data):
                 **{k: data[k].mean() for k in MEANS}, charged=int((data["taken"] > 0.).sum()))
 
 
-def report(directory):
+def report(directory, *, arms=trial.ARMS, regimes=trial.ERRORS, first=trial.FIRST, pairs=None):
     rows = guard_report.read(directory / "returns.tsv")
-    if len(rows) != len(trial.ARMS) * len(trial.LAYOUTS) * len(trial.ERRORS) * trial.COUNT:
+    if len(rows) != len(arms) * len(trial.LAYOUTS) * len(regimes) * trial.COUNT:
         raise ValueError("unexpected number of returns")
+    if pairs is None:
+        pairs = {base: arms[i + 1:] for i, base in enumerate(arms[:-1])}
     totals, contrasts, faults = [], [], []
-    for errors in trial.ERRORS:
-        block = groups(rows, errors)
+    for errors in regimes:
+        block = groups(rows, errors, arms, first)
         for layout, places in (("all", slice(None)), ("clear", [0]), ("post", [1]), ("wall", [2])):
             for start, seeds in (("all", slice(None)), ("short", slice(None, None, 2)), ("long", slice(1, None, 2))):
                 tag = dict(errors=errors, layout=layout, start=start)
@@ -69,8 +71,8 @@ def report(directory):
                                                        **summary(part)))
                 if layout != "all" and start != "all":
                     continue
-                for i, base in enumerate(trial.ARMS[:-1]):
-                    for r in guard_report.paired(subset, METRICS, arms=trial.ARMS[i + 1:], base=base):
+                for base, candidates in pairs.items():
+                    for r in guard_report.paired(subset, METRICS, arms=candidates, base=base):
                         contrasts.append(dict(**tag, base=base, **r))
     write(directory / "summary.tsv", totals)
     write(directory / "contrasts.tsv", contrasts)

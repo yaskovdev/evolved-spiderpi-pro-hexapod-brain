@@ -40,10 +40,9 @@ def stock(directory):
     return make
 
 
-def replay(directory, make):
-    """The first choice only. Later readings belong to the original action history."""
-    from robot import paired_replay, paired_report
-    from spider import belief_return, belief_step
+def recordings(directory):
+    """Exp297 A inputs at each possible clock alignment, before the decision to rest."""
+    from robot import paired_report
 
     for i in range(1, 7):
         folder = directory / f"a{i}"
@@ -60,6 +59,15 @@ def replay(directory, make):
         lo, hi = max(offsets) - .0055, min(offsets) + .0055
         if lo > hi:
             raise ValueError("inconsistent clocks")
+        yield folder, log, inputs, lo, hi
+
+
+def replay(directory, make):
+    """The first choice only. Later readings belong to the original action history."""
+    from robot import paired_replay
+    from spider import belief_return, belief_step
+
+    for folder, log, inputs, lo, hi in recordings(directory):
         for start in np.linspace(lo, hi, 11):
             teacher = make(1)
             policies = {arm: belief_step.Policy(1, arm) for arm in belief_return.ARMS[1:]}

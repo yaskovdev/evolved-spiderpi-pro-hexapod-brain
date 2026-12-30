@@ -150,19 +150,26 @@ def choose(history, previous, proposed, target, sites, near):
     return ahead, side, doubt, angle
 
 
-def relative_marks(memory):
-    """Nearest confirmed mark and latest tentative mark in the same corrected frame as the teacher."""
+def confirmed(memory):
+    """Nearest confirmed mark in the teacher's corrected body frame."""
     slam = memory.mat_slam
     rows = np.arange(len(memory.pos))
     marks = slam.mean[:, mat_slam.BASE:].reshape(len(rows), -1, 2) - memory.pos[:, None]
     nearest = np.where(slam.known, np.linalg.norm(marks, axis=2), np.inf).argmin(axis=1)
     target = forage2d.turned(marks[rows, nearest], -memory.heading)
-    known = slam.known.any(axis=1)
-    target[~known] = np.inf
+    target[~slam.known.any(axis=1)] = np.inf
+    return target, nearest
+
+
+def relative_marks(memory):
+    """Nearest confirmed mark and latest tentative mark in the same corrected frame as the teacher."""
+    target, _ = confirmed(memory)
+    slam = memory.mat_slam
+    rows = np.arange(len(target))
     latest = np.where(slam.count > 0, slam.seen_last, -np.inf).argmax(axis=1)
     pending = forage2d.turned(slam.first[rows, latest] - memory.pos, -memory.heading)
     recent = (slam.count[rows, latest] > 0) & (memory.now - slam.seen_last[rows, latest] <= 1.25)
-    pending[known | ~recent] = np.inf
+    pending[np.isfinite(target[:, 0]) | ~recent] = np.inf
     return target, pending
 
 
