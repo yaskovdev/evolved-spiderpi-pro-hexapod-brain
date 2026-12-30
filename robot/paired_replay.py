@@ -32,7 +32,7 @@ def images(folder, log, seg):
         yield dict(frame=r["frame"], walls=walls.tolist(), found=found, green=hit.tolist(), filled=filled.tolist())
 
 
-def odometry(log, start):
+def odometry(log, start, *, elapsed=False):
     """Reintegrate, never choose the pose by agreement with the teacher. The old log rounded pos to mm."""
     from robot.floor_replay import live_brain
 
@@ -43,11 +43,11 @@ def odometry(log, start):
         now = r["wall"] - start
         if not sent < now < r["sent_time"] or r["lie"] or not r["frame_fresh"]:
             raise ValueError("expected an uninterrupted awake approach")
-        pose.walked(command, pose.heading, r["heading"], now - sent)
+        pose.walked(command, pose.heading, r["heading"], now - sent, elapsed=elapsed)
         yield dict(r, pos=pose.pos.copy())
         sent = r["sent_time"]
         # The body was still walking the old command while the brain was deciding.
-        pose.walked(command, pose.heading, r["sent_heading"], sent - now)
+        pose.walked(command, pose.heading, r["sent_heading"], sent - now, elapsed=elapsed)
         command = np.array(r["command"])
 
 
