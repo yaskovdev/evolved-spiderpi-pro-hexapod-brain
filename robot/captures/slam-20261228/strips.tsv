@@ -1,0 +1,35 @@
+walk	time	object	left	right	row	foot	note
+w1	39	sofa				uncertain	Strong blur, no identifiable base
+w1	40	sofa				uncertain	Dark support on the left, not assigned to the sofa
+w1	41.01	sofa	118	163	367	visible	Pale side over bright floor
+w1	42	sofa	172	217	293	visible	Lower edge slants away
+w2	73	stand				absent	Sheet on the floor
+w2	74.01	stand				absent	Sheet nearer
+w2	75	stand				absent	No near stand yet
+w2	76	stand-left	124	134	300	visible	Furniture enters the view
+w2	76	stand-right	310	321	280	visible	Second support
+w3	152	box	50	78	263	visible	Left corner
+w3	153.01	box	271	310	309	visible	Leading corner
+w3	154.01	box	392	426	390	visible	Leading corner
+w3	155.01	box	427	467	439	cropped	Nearest corner below image
+w4	100.01	stand				uncertain	Right edge blurred, no reliable base
+w4	101.01	stand				absent	Floor and sheet
+w4	102.01	stand				absent	Floor and sheet
+w4	103.01	stand	89	107	411	visible	Left edge of frame
+w5	135	chair-left	282	302	275	visible	Near leg
+w5	135	chair-right	408	422	231	visible	Next leg to the right
+w5	136	chair-left	239	260	349	visible	Near leg
+w5	136	chair-right	399	416	280	visible	Next leg to the right
+w5	137	chair-left	185	201	414	visible	Blurred
+w5	137	chair-right	391	412	332	visible	Next leg to the right
+w6	58.01	chair				uncertain	Turning, no identifiable near wheel
+w6	59	wheel	613	636	358	cropped	Right edge cuts the wheel
+w6	60.01	wheel	407	445	415	visible	Blurred wheel beside the claw
+w7	50	leg	168	184	252	visible	Near leg left of centre
+w7	50	wheel	63	88	220	visible	Round foot below green patch
+w7	51.01	leg	484	505	256	visible	Near leg right of centre
+w7	51.01	wheel	335	365	204	visible	Round foot to its left
+w7	52.01	leg	619	625	331	visible	Narrow sliver by right edge, upper part cropped
+w7	52.01	wheel	434	471	252	visible	Round foot and upright are separated
+w7	53.01	leg	588	607	413	visible	Right, late at nominal offset
+w7	53.01	wheel	346	403	306	visible	Round foot and upright are separated
