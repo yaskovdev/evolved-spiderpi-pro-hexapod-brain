@@ -31,6 +31,19 @@ def test_two_paid_decisions_one_tilt_and_no_pause_for_a_memory_alone():
         assert trial.down(t).tolist() == [False, t == 2]
 
 
+def test_same_tilt_with_old_blind_limit_and_pitch_errors_of_both_signs():
+    def look(arm):
+        trial = Trial(3, arm, False)
+        trial.start[:] = 0
+        distance = np.array([0.4, 0.65, 1.2])
+        visible = distance >= trial.near(2)[:, 0]
+        return trial.view(2, (visible, np.zeros(3), distance, np.zeros(3, int)))
+
+    assert look("C")[0].tolist() == [False, True, False]
+    assert look("D")[0].tolist() == [True, True, False]
+    assert look("D45")[2][0] < 0.4 < look("D55")[2][0]
+
+
 def test_slip_counts_attempted_distance_only_once_and_preserves_direction():
     trial = Trial(1, "L", True)
     pos = np.array([[0., 0.]])
