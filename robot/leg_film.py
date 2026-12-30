@@ -33,7 +33,7 @@ def label(draw, left, row, actions, k, probe=None):
             status = "Seeking disc"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
-    if ("clock" in row or "trigger_tick" in row) and row["stop"] == "timeout" and (
+    if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
             k >= len(actions) + return_body.HZ * return_body.SETTLE):
         status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
@@ -43,9 +43,12 @@ def label(draw, left, row, actions, k, probe=None):
         mark = int(row["mark_tick"]) if row["mark_tick"] else None
         name += f"   |   Mark at {mark / return_body.HZ:.0f} s" if mark is not None and k >= mark else "   |   No mark"
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
-        name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
+        if "rules" not in row:
+            name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
         if row.get("selected"):
             name += f"   |   {100 * abs(float(row['bend'])):.0f} cm"
+        if row.get("rules"):
+            name += "   |   " + row["rules"]
     draw.text((left + 6, 33), name, fill=INK, font=FONT)
     draw.text((left + 6, y), status, fill=style, font=FONT)
     if hit:
@@ -54,14 +57,17 @@ def label(draw, left, row, actions, k, probe=None):
         draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
 
 
-def film(directory, out, condition, layout, seed, arms, prior=None, veto=None):
+def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, causes=None):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
-    if veto:
-        choice, = [r for r in guard_report.read(veto / "choices.tsv")
+    if veto or causes:
+        choice, = [r for r in guard_report.read((veto or causes) / "choices.tsv")
                    if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)]
-        arms = [choice["history"], choice["history_both"]]
+        arms = [choice["history"], choice["history_both"]] if veto else ["simple", "memory"]
+        if causes:
+            for arm in arms:
+                rows[arm]["rules"] = " + ".join(k.title() for k in ("centre", "spread") if choice[k] == arm)
     start = next(r for r in leg_trial.starts(directory) if r["walk"] == rows[arms[0]]["walk"])
     with np.load(out / f"{key}.npz") as z:
         parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"], z.get(f"{arm}_probe")) for arm in arms]
@@ -100,6 +106,9 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None):
         out = veto
         parts = [(dict(row, label=name, selected=row["arm"]), q, actions, probe)
                  for (row, q, actions, probe), name in zip(parts, ("Hit veto", "Both"), strict=True)]
+    if causes:
+        study = "325"
+        out = causes
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
@@ -154,7 +163,8 @@ if __name__ == "__main__":
     compare = parser.add_mutually_exclusive_group()
     compare.add_argument("--prior", type=Path, help="also show the last arm with exp314's 24 s limit")
     compare.add_argument("--veto", type=Path, help="exp322 directory, compare History with and without the hit veto")
+    compare.add_argument("--causes", type=Path, help="exp325 directory, show which exp323 walk each rule chooses")
     args = parser.parse_args()
-    if bool(args.arms) == bool(args.veto) or any(a not in NAMES for a in args.arms):
-        parser.error("supply either valid arms or --veto")
-    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior, args.veto)
+    if bool(args.arms) == bool(args.veto or args.causes) or any(a not in NAMES for a in args.arms):
+        parser.error("supply valid arms, --veto or --causes")
+    film(args.directory, args.out, args.condition, args.layout, args.seed, args.arms, args.prior, args.veto, args.causes)
