@@ -8,8 +8,9 @@ them, exp262).
 
     python robot/overhead_pair.py FILM.mov START OUT.csv [every=2] [disc=0.25] [calibrate=3] [tag2=X,Y,TURN]
 
-It prints the calibration as tag2=X,Y,TURN (metres and degrees on the body); a film that does not start with the arm
-folded as then (body_server rests it otherwise since exp262, hiding tag 1) takes it from one that did.
+The first frame must show the whole green disc. The script prints the calibration as tag2=X,Y,TURN (metres and
+degrees on the body). If the arm starts in a different position (body_server now rests it with tag 1 hidden),
+take tag2 from a film that started with the arm folded.
 
 START is the film's first frame in Unix seconds (overhead_rec's "start" line). OUT: t (Unix s), found (0 or 1: tag 2
 seen), x, y (m, x right and y up in the picture), heading (degrees, counter-clockwise from the picture's right,
@@ -24,10 +25,18 @@ import numpy as np
 
 def disc_of(frame, diameter):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (30, 80, 80), (90, 255, 255))
+    # Glare washed out the disc in exp262 walk 7. The old mask scaled the room by a three-pixel speck.
+    mask = cv2.inRange(hsv, (30, 32, 40), (90, 255, 255))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    (x, y), radius = cv2.minEnclosingCircle(max(contours, key=cv2.contourArea))
-    return np.array([x, y]), diameter / (2 * radius)
+    height, width = mask.shape
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        (x, y), radius = cv2.minEnclosingCircle(contour)
+        if radius < 0.01 * min(height, width) or cv2.contourArea(contour) < 0.75 * math.pi * radius ** 2:
+            continue
+        if radius <= min(x, y, width - 1 - x, height - 1 - y):
+            return np.array([x, y]), diameter / (2 * radius)
+    raise ValueError("no whole green disc for scale in the first frame")
 
 
 def main():
