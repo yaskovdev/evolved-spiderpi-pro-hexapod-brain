@@ -45,7 +45,7 @@ def audit(rows, out):
     """Rescore the gait histories and 500 Hz contact samples without invoking a controller."""
     endpoints = []
     for condition, layout in sorted({(r["condition"], r["layout"]) for r in rows}):
-        for seed in sorted({r["seed"] for r in rows}):
+        for seed in sorted({r["seed"] for r in rows if (r["condition"], r["layout"]) == (condition, layout)}):
             group = [r for r in rows if (r["condition"], r["layout"], r["seed"]) == (condition, layout, seed)]
             with np.load(out / f"{condition}-{layout}-{seed}.npz") as z:
                 for r in group:

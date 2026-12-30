@@ -13,6 +13,7 @@ RATE = echo_clock.HZ // echo_clock.EVERY
 BLOCK = RATE * len(LOOKS)
 RIM = .12
 GOALS = tuple((-RIM * math.cos(k * math.pi / 4), RIM * math.sin(k * math.pi / 4)) for k in range(8))
+WIDTHS = dict(direct=0., quarter=.25, half=.5, threequarters=.75)
 
 
 @lru_cache(maxsize=1)
@@ -105,3 +106,13 @@ class Scan(sonar_route.Policy):
 
     def veto(self):
         return self.gap is not None and (self.gap > 16. or self.intrusion > .02)
+
+
+class Bend(Scan):
+    """Exp319. Only change the lateral displacement after Region has fixed the goal and axes."""
+    def __init__(self, arm, speeds):
+        super().__init__("region", speeds)
+        self.fraction = WIDTHS[arm]
+
+    def choose(self, i, points):
+        return self.fraction * super().choose(i, points)

@@ -13,7 +13,8 @@ from robot.local_film import BLUE, FONT, GREEN, INK, RED
 NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Turn, all echoes",
              decline="Turn, may decline", still="Standing", short="Short", region="Region",
              wait="Region + wait", look="Region + second look", turn="Turn only", repel="Repel",
-             remember="Remember")
+             remember="Remember", direct="No bend", quarter="Quarter bend", half="Half bend",
+             threequarters="3/4 bend")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
            near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
@@ -71,6 +72,8 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
         study = "310" if "goal" in parts[0][0] else "308"
     if "rotations" in parts[0][0]:
         study = "318"
+    if "fraction" in parts[0][0]:
+        study = "319"
     d = mujoco.MjData(m)
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.

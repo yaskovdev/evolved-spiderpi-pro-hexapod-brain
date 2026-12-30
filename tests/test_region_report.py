@@ -1,7 +1,7 @@
 import numpy as np
 
-from robot import region_report, return_scan
-from spider import sonar_route
+from robot import bend_report, leg_report, region_report, return_scan
+from spider import landing, sonar_route
 
 
 def rest(seconds, first_lower):
@@ -38,3 +38,33 @@ def test_turning_paths_and_turning_sites_give_the_same_minimum_for_an_oblique_de
     goal, bend, _, _ = return_scan.endpoint(1., sites, 8)
     assert goal > 1 and bend != 0.
     np.testing.assert_allclose(cost[goal, sonar_route.OFFSETS.index(bend)], cost.min())
+
+
+def test_bend_comparison_includes_departure_but_not_true_echo_or_later_observations():
+    actions = np.zeros((75, 4))
+    actions[25:50, 3] = 1.
+    sonar = np.zeros((16, 6))
+    sonar[:, 4:] = 7.
+    sonar[10, 3] = .5
+    sonar[11:, 3] = .2
+    decisions = np.zeros((3, 18))
+    decisions[:, 0] = 25, 50, 75
+    decisions[1, 11] = .8
+    decisions[2, 11] = .7
+    signals, views = bend_report.history(actions, sonar, decisions)
+    np.testing.assert_array_equal(signals[:, -1], [0.] * 10 + [.5])
+    np.testing.assert_array_equal(views[:, 11], [0., .8])
+
+
+def test_contact_audit_uses_the_seeds_present_in_each_layout(tmp_path):
+    q = np.zeros((101, 27))
+    q[:, 3] = 1.
+    rows = []
+    for seed, layout in (("310000", "chair"), ("314000", "patch")):
+        np.savez(tmp_path / f"ordinary-{layout}-{seed}.npz", still_q=q, still_action=np.empty((0, 4)),
+                 still_decision=np.empty((0, 18)), still_touch=np.zeros(2000), still_belly=np.zeros(2000),
+                 still_initial=np.zeros(2))
+        rows.append(dict(seed=seed, layout=layout, condition="ordinary", arm="still", seconds=0., stop="still",
+                         touch=0, obstacle="", contact_s=0., first_lower=0, first_scan=0, mat_cm=0., projected=0,
+                         overlap_cm=100 * landing.DISC, loaded=0., hit=0, clean=0))
+    leg_report.audit(rows, tmp_path)

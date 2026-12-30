@@ -64,3 +64,19 @@ def test_shorter_alone_does_not_win_and_region_includes_the_short_option():
     short = return_scan.endpoint(1., points, 1)
     assert short == return_scan.endpoint(1., points, 8)
     assert short[2] == .88
+
+
+def test_narrowing_preserves_the_shifted_goal_and_the_side_of_the_route():
+    for sign in (-1., 1.):
+        points = np.array([[.5, .05 * sign, .3], [1., .1 * sign, .3]])
+        speeds = (.188, .16, .088)
+        region = return_scan.Scan("region", speeds)
+        half = return_scan.Bend("half", speeds)
+        for scan in (region, half):
+            scan.distance[0], scan.intrusion, scan.axis[0] = 1., .18, .73
+        bend = region.choose(0, points)
+        assert bend * sign < 0.
+        assert half.choose(0, points) == .5 * bend
+        assert half.goal == region.goal != 0
+        for attr in ("shift", "distance", "axis"):
+            np.testing.assert_array_equal(getattr(half, attr), getattr(region, attr))

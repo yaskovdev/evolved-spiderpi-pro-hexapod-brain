@@ -5,6 +5,7 @@
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import combinations
 from pathlib import Path
 
@@ -17,26 +18,29 @@ GROUPS = (*((c, "patch") for c in apartment_trial.CONDITIONS), *region_trial.GRO
           ("ordinary", "slot"), ("silent", "slot"))
 
 
-def run(job):
-    directory, out, start, seed, condition, layout = job
+def setup(directory, start, seed, condition, layout):
     make = leg_trial.controller(directory)
-    from robot import apartment, paired_report, path_correction, return_body, return_walk
+    from robot import apartment, paired_report, return_body
 
     folder = directory / start["walk"]
-    first = None
     if layout == "patch":
         first = apartment.first_view(folder)
         _, disc, scale = paired_report.track(folder)
+        return make, first, 23, partial(apartment.Apartment, start, disc, scale, seed, layout, condition)
+    return make, None, region_trial.SECONDS, partial(return_body.Room, start, seed, layout, condition)
+
+
+def run(job):
+    directory, out, start, seed, condition, layout = job
+    make, first, seconds, room = setup(directory, start, seed, condition, layout)
+    from robot import path_correction, return_walk
+
     rows, tracks = [], {}
     for arm in (*CONTROLS, *path_correction.ARMS):
-        if first is None:
-            room = return_body.Room(start, seed, layout, condition)
-        else:
-            room = apartment.Apartment(start, disc, scale, seed, layout, condition)
         rule = None
         if arm == "region" or arm in path_correction.ARMS:
             rule = path_correction.Correction(arm, return_walk.SPEEDS)
-        row, track = return_walk.run(make, room, folder.name, arm, 23 if first is not None else region_trial.SECONDS,
+        row, track = return_walk.run(make, room(), start["walk"], arm, seconds,
                                      first=first, correction=rule)
         row.setdefault("goal", None)
         log = np.array(rule.log if rule is not None else []).reshape(-1, 8)
@@ -64,7 +68,7 @@ def run(job):
     return rows
 
 
-def main(directory, out, workers):
+def main(directory, out, workers, trial=run):
     leg_trial.controller(directory)
     from robot import return_body
     from robot.mat_replay import write
@@ -76,7 +80,7 @@ def main(directory, out, workers):
         for condition, layout in GROUPS:
             first = apartment_trial.FIRST if layout == "patch" else return_body.REVERSED
             jobs = [(directory, out, start, first + i, condition, layout) for i, start in enumerate(starts)]
-            for batch in pool.map(run, jobs):
+            for batch in pool.map(trial, jobs):
                 rows.extend(batch)
             write(out / "returns.tsv", rows)
             print(condition, layout, len(rows), "returns", flush=True)
