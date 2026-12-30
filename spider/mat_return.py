@@ -33,7 +33,7 @@ def approach(vector, facing, heading, state, echo=None):
     return command
 
 
-def attempt(arm, error, seeds=SEEDS, *, trial=None, scene=None):
+def attempt(arm, error, seeds=SEEDS, *, trial=None, scene=None, local_stop=None):
     n = len(seeds)
     samples = np.array([np.random.default_rng([seed, 273]).standard_normal(2) for seed in seeds])
     angles = np.array([np.random.default_rng([seed, 274]).uniform(-math.pi, math.pi, 2) for seed in seeds])
@@ -68,6 +68,9 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None, scene=None):
         target = np.where(use[:, None], local, loose - odom)
         echo = scene.observe(body) if scene is not None else None
         command = approach(target, np.where(use, tracker.face, original_face), heading, state, echo)
+        if local_stop is not None:
+            # An earlier local stop can neither change the approach nor relax the remote mark's rule.
+            command[use & local_stop(local, tracker.face - heading), 3] = 1.
         if trial is not None:
             trial.act(t, use & ~asleep, forage2d.turned(target, -heading), command)
         asleep = asleep | (command[:, 3] > 0)

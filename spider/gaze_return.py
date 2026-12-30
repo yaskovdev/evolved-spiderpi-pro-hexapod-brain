@@ -65,8 +65,8 @@ class Gaze(rim_return.PixelTrial):
 
 
 class Scene(guard_return.Scene):
-    def __init__(self, seeds, layout, trial):
-        super().__init__(seeds, layout, "plain" if trial.mode == "plain" else "full")
+    def __init__(self, seeds, layout, trial, guard="full"):
+        super().__init__(seeds, layout, "plain" if trial.mode == "plain" else guard)
         self.trial = trial
 
     def act(self, t, odom, heading, asleep, command):
@@ -100,10 +100,10 @@ def slip_step(trial, body, asleep, before):
     return lost
 
 
-def returns(seeds, layout, mode, slip, table):
+def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None):
     trial = Gaze(len(seeds), mode, slip, table)
-    scene = Scene(seeds, layout, trial)
-    track = mat_return.attempt("local", 1., seeds, trial=trial, scene=scene)
+    scene = Scene(seeds, layout, trial, guard)
+    track = mat_return.attempt("local", 1., seeds, trial=trial, scene=scene, local_stop=local_stop)
     track["start"] = trial.start
     track["down"] = np.stack([trial.down(t) for t in range(mat_return.LIMIT)])
     if trial.grace:
@@ -116,14 +116,18 @@ def returns(seeds, layout, mode, slip, table):
     return rows, track
 
 
+def check_camera(parser):
+    if not forage2d.WALL_LENS or not forage2d.MATS or forage2d.MAT_NOISE != (4., 0.08) or forage2d.MISS != 0.45:
+        parser.error("use SPIDER_WALL_LENS=1 SPIDER_MATS=1 SPIDER_MAT_NOISE=4,0.08 SPIDER_MAT=0.15,1,0,0.45")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("measurements", type=Path, help="exp281 measurements.npz")
     parser.add_argument("out", type=Path)
     parser.add_argument("--grace", action="store_true", help="exp286: allow five seconds after an empty glance")
     args = parser.parse_args()
-    if not forage2d.WALL_LENS or not forage2d.MATS or forage2d.MAT_NOISE != (4., 0.08) or forage2d.MISS != 0.45:
-        parser.error("use SPIDER_WALL_LENS=1 SPIDER_MATS=1 SPIDER_MAT_NOISE=4,0.08 SPIDER_MAT=0.15,1,0,0.45")
+    check_camera(parser)
     args.out.mkdir(parents=True, exist_ok=True)
     with np.load(args.measurements) as data:
         table = data["rim50"]

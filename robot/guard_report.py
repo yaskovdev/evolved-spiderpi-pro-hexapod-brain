@@ -22,7 +22,7 @@ def read(path):
 
 def paired(groups, keys, reference=None, *, arms=("echo", "full"), base="plain"):
     """A seed's two layouts or four lives contribute one paired difference to each draw."""
-    n = groups["plain"][keys[0]].shape[1]
+    n = groups[base][keys[0]].shape[1]
     draws = np.random.default_rng(280).integers(n, size=(10000, n))
     for arm in arms:
         for k in keys:
