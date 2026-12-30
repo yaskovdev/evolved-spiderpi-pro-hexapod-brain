@@ -30,10 +30,10 @@ class Box:
         excess = np.abs((points - self.centre) @ self.axes) - self.half
         return np.linalg.norm(np.maximum(0., excess), axis=1).min()
 
-    def add(self, world, name):
+    def add(self, world, name, **options):
         angle = math.atan2(self.axes[1, 0], self.axes[0, 0])
         world.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, pos=[*self.centre, .25],
-                       size=[*self.half, .25], quat=[math.cos(angle / 2), 0., 0., math.sin(angle / 2)])
+                       size=[*self.half, .25], quat=[math.cos(angle / 2), 0., 0., math.sin(angle / 2)], **options)
 
 
 def origin(pose):
@@ -41,18 +41,27 @@ def origin(pose):
     return pose[:2] + world2d.SONAR_X * np.array([math.cos(h), math.sin(h)]), h
 
 
-class Scene:
-    def __init__(self, scale, disc):
+class Furniture:
+    def __init__(self, scale, offset=0.):
         px = np.array([scale, -scale])
-        self.patch, self.legs, self.disc = PATCH * px, FEET * px, disc
-        self.boxes = (Box(px * [0, 430], px * [462, 430], 285 * scale),
-                      Box(px * [730, 398], px * [906, 424], 215 * scale))
-        spec = mujoco.MjSpec()
+        self.patch, self.legs = PATCH * px - offset, FEET * px - offset
+        self.boxes = (Box(px * [0, 430] - offset, px * [462, 430] - offset, 285 * scale),
+                      Box(px * [730, 398] - offset, px * [906, 424] - offset, 215 * scale))
+
+    def add(self, world, prefix="", **options):
         for i, box in enumerate(self.boxes):
-            box.add(spec.worldbody, f"box{i}")
+            box.add(world, f"{prefix}box{i}", **options)
         for i, p in enumerate(self.legs):
-            spec.worldbody.add_geom(name=f"foot{i}", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                                    pos=[*p, .25], size=[LEG, .25, 0.])
+            world.add_geom(name=f"{prefix}foot{i}", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                           pos=[*p, .25], size=[LEG, .25, 0.], **options)
+
+
+class Scene(Furniture):
+    def __init__(self, scale, disc):
+        super().__init__(scale)
+        self.disc = disc
+        spec = mujoco.MjSpec()
+        self.add(spec.worldbody)
         self.m = spec.compile()
         self.d = mujoco.MjData(self.m)
         mujoco.mj_forward(self.m, self.d)

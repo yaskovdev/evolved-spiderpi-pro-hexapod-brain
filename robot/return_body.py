@@ -13,6 +13,7 @@ HZ = walker.CONTROL_HZ
 LIMIT, SETTLE = 24, 4
 FIRST, REVERSED = 308000, 310000
 OFFSETS = (.13, .19, .25, .31)
+FURNITURE = dict(contype=1, conaffinity=6, rgba=[.62, .46, .31, 1.], friction=[.5, .02, .001])
 
 
 def start_index(seed):
@@ -23,10 +24,12 @@ class Room(belief_return.Room):
     def __init__(self, start, seed, layout, condition):
         dx, dy = float(start["dx"]), float(start["dy"])
         d = math.hypot(dx, dy)
-        self.layout, self.seed, self.fixed = layout, seed, condition == "fixed"
+        self.layout, self.seed, self.condition = layout, seed, condition
+        self.fixed = condition == "fixed"
         self.initial = np.array([math.remainder(math.radians(float(start["heading"])) - math.atan2(dy, dx), math.tau)])
         self.disc = np.array([[d, 0.]])
         self.half = np.array([d + .50])
+        self.initial_disc = np.array([self.half[0] - .50, 0.])
         index = start_index(seed)
         sign = (-1.) ** (index % 12 + index // 12 + (seed >= REVERSED))
         offset = OFFSETS[index // 12] if 0 <= index < 12 * len(OFFSETS) else 0.
@@ -57,23 +60,15 @@ class Room(belief_return.Room):
         self.body.pos[0] = q[:2]
         self.body.heading[0] = math.radians(settle_trial.heading(q))
         if not self.fixed:
-            self.disc[0] = self.centres[0, -1] = (self.half[0] - .50, 0.) + q[25:27]
+            self.disc[0] = self.centres[0, -1] = self.initial_disc + q[25:27]
             self.body.centres = self.centres
         return self.sight(t)
 
-    def physics(self):
-        spec = mujoco.MjSpec.from_string(model.build_xml())
+    def furnish(self, world):
         box, cylinder = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
-        # A rigid outline of the raised arm, not measured wrist kinematics. Its mass is already in the body.
-        arm = spec.body("body")
-        for name, ends in (("mast", [.02, 0., .08, .10, 0., .29]), ("claw", [.10, 0., .29, .27, 0., .23])):
-            arm.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=ends, size=[.03, 0., 0.],
-                         mass=0., rgba=[.19, .19, .21, 1.])
-        world = spec.worldbody
 
         def obstacle(name, x, y, size, group=2, kind=box):
-            world.add_geom(name="arena_" + name, type=kind, pos=[x, y, .25], size=size, group=group,
-                           contype=1, conaffinity=6, rgba=[.62, .46, .31, 1.], friction=[.5, .02, .001])
+            world.add_geom(name="arena_" + name, type=kind, pos=[x, y, .25], size=size, group=group, **FURNITURE)
 
         h = self.half[0]
         for sign in (-1, 1):
@@ -85,7 +80,17 @@ class Room(belief_return.Room):
         elif self.layout == "wall":
             x, y = self.centres[0, :-1].mean(axis=0)
             obstacle("end", x, y, [.05, .545, .25])
-        mat = world.add_body(name="mat", pos=[*self.disc[0], .0015])
+
+    def physics(self):
+        spec = mujoco.MjSpec.from_string(model.build_xml())
+        cylinder = mujoco.mjtGeom.mjGEOM_CYLINDER
+        # A rigid outline of the raised arm, not measured wrist kinematics. Its mass is already in the body.
+        arm = spec.body("body")
+        for name, ends in (("mast", [.02, 0., .08, .10, 0., .29]), ("claw", [.10, 0., .29, .27, 0., .23])):
+            arm.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=ends, size=[.03, 0., 0.],
+                         mass=0., rgba=[.19, .19, .21, 1.])
+        self.furnish(spec.worldbody)
+        mat = spec.worldbody.add_body(name="mat", pos=[*self.disc[0], .0015])
         if not self.fixed:
             for axis in np.eye(3)[:2]:
                 mat.add_joint(type=mujoco.mjtJoint.mjJNT_SLIDE, axis=axis, limited=False, frictionloss=.5,

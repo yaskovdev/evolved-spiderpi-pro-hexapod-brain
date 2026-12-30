@@ -45,7 +45,7 @@ def controller(directory):
 
 def match(a, b):
     """Same observations through the first different decision, including the intervening 5 Hz ticks."""
-    from robot.echo_clock import EVERY, HZ
+    from robot.echo_clock import EVERY
 
     count = min(len(a["action"]), len(b["action"]))
     different = np.flatnonzero((a["action"][:count, :3] != b["action"][:count, :3]).any(axis=1))
@@ -54,7 +54,7 @@ def match(a, b):
     n = min(len(a["signal"]), len(b["signal"]), end // EVERY + 1)
     np.testing.assert_array_equal(a["signal"][:n], b["signal"][:n])
     # The final column is the policy's request to rest, not an input to it.
-    n = min(len(a["decision"]), len(b["decision"]), end // HZ)
+    n = min(np.searchsorted(track["decision"][:, 0], end, side="right") for track in (a, b))
     np.testing.assert_array_equal(a["decision"][:n, :-1], b["decision"][:n, :-1])
     return end
 

@@ -65,6 +65,12 @@ def audit(rows, out):
                     assert int(r["first_lower"]) == (hits.any() and not hits[:20 * n].any())
                     assert int(r["first_scan"]) == (hits[:20 * n].any() and
                                                     acts[np.flatnonzero(hits)[0] // 20, 3])
+                    if "probe_tick" in r:
+                        probe = z[f"{arm}_probe"]
+                        assert len(probe) == n and probe.sum() == round(float(r["probe_s"]) * return_body.HZ)
+                        assert int(r["first_probe"]) == (hits[:20 * n].any() and
+                                                         probe[np.flatnonzero(hits)[0] // 20])
+                        assert not (probe & acts[:, 3].astype(bool)).any() and not acts[probe, 1:3].any()
                     shift = np.zeros(2) if condition == "fixed" else q[-1, 25:27]
                     assert np.isclose(100 * np.linalg.norm(shift), float(r["mat_cm"]))
                     delta = z[f"{arm}_initial"] + shift - q[-1, :2]
@@ -78,7 +84,8 @@ def audit(rows, out):
                         if arm == "decline" and not rest:
                             veto = float(r["gap"]) > 16. or float(r["intrusion_cm"]) > 2.
                             assert veto == (r["stop"] == "decline")
-    write(out / "endpoints.tsv", endpoints)
+    if endpoints:
+        write(out / "endpoints.tsv", endpoints)
 
 
 def totals(rows):

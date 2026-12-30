@@ -43,14 +43,15 @@ def replay(folder, start, seed):
     return row
 
 
-def drive(make, room, body, arm):
+def drive(make, room, body, arm, *, first=None, check=None):
     teacher = make(1)
-    scan = return_scan.Scan(arm, SPEEDS) if arm in LOOKERS else None
+    route = "region" if check is not None else arm
+    scan = return_scan.Scan(route, SPEEDS) if route in LOOKERS else None
     policy = scan or belief_step.Policy(1, arm)
     pose = live_brain.Pose()
-    yaw = 0.
+    yaw = pose.heading = 0. if first is None else first["heading"][0]
     bias = math.radians(.02 * np.random.default_rng([room.seed, 79]).normal(size=2)[1])
-    battery = np.array([.60])
+    battery = np.array([.60]) if first is None else first["battery"].copy()
     command = np.zeros(3)
     usable, noise = return_scan.clock(room.seed, body.seconds)
     base = body.m.body("body").id
@@ -61,26 +62,39 @@ def drive(make, room, body, arm):
             i = k // echo_clock.EVERY
             if k:
                 pose.walked(command, pose.heading, yaw, 1. / return_scan.RATE)
-            raw = body.echo()
-            echo = world2d.SONAR_MAX
-            if usable[i] and raw < echo:
-                echo = np.clip(raw + noise[i], .02, echo)
+            if first is not None and not k:
+                echo = raw = first["reading"][0]
+                usable[i] = echo < world2d.SONAR_MAX
+            else:
+                raw = body.echo() if first is None else room.sound(body, k)
+                echo = world2d.SONAR_MAX
+                if usable[i] and raw < echo:
+                    echo = np.clip(raw + noise[i], .02, echo)
             sample = (*pose.pos, yaw, echo)
             signals.append((*sample, raw, usable[i]))
+            if check is not None:
+                check.observe(sample)
             if scanning:
                 scan.buffer.append(sample)
             if command[1] > 0. and echo < .25:
                 stop = "near"
                 break
-        if k and k % HZ == 0:
-            t = k // HZ - 1
-            battery -= forage2d.drain(command) / belief_return.LIFE
-            senses = (np.array([echo]), *room.view(t, body.d.qpos))
-            state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
-            o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
+        if (k or first is not None) and k % HZ == 0:
+            if not k:
+                o = first
+            else:
+                t = k // HZ - int(first is None)
+                battery -= forage2d.drain(command) / belief_return.LIFE
+                senses = (np.array([echo]), *room.view(t, body.d.qpos))
+                state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
+                o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
+                if first is not None:
+                    o["time"] = first["time"] + t
             previous = teacher.previous.copy()
             proposed = teacher(o)
             action, _ = policy.decide(o, teacher, previous, proposed)
+            if check is not None and np.isfinite(scan.offset[0]) and proposed[0, 3] <= 0.:
+                check.adjust(previous[0], action[0])
             rest = proposed[0, 3] > 0.
             if scan and not rest:
                 rest = belief_rest.options(teacher.memory, previous, action, o["alive"], SPEEDS)["choice"][0]
@@ -90,7 +104,7 @@ def drive(make, room, body, arm):
             if rest:
                 stop = "rest"
                 break
-            if arm == "decline" and scan.veto():
+            if (arm == "decline" and scan.veto()) or (check is not None and check.declined):
                 stop = "decline"
                 break
             if k == HZ * body.seconds:
@@ -107,12 +121,19 @@ def drive(make, room, body, arm):
         if body.d.qpos[2] < .04 or body.d.xmat[base, 8] < .3:
             stop = "fall"
             break
-    return stop, scan, dict(signal=np.array(signals), action=np.array(actions),
+        if first is not None and room.outside(body.d.qpos[:2]):
+            stop = "edge"
+            break
+    return stop, scan, dict(signal=np.array(signals), action=np.array(actions).reshape(-1, 4),
                             decision=np.array(decisions).reshape(-1, 18))
 
 
 def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     room = Room(start, seed, layout, condition)
+    return run(make, room, start["walk"], arm, seconds)
+
+
+def run(make, room, walk, arm, seconds, *, first=None, check=None):
     body = Body(room, seconds)
     if arm == "still":
         for _ in range(seconds * HZ * body.steps):
@@ -120,13 +141,13 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
         stop, scan = "still", None
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
-        stop, scan, track = drive(make, room, body, arm)
+        stop, scan, track = drive(make, room, body, arm, first=first, check=check)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)
     if not np.isfinite(q).all() or len(q) * body.steps != body.tick + body.steps:
         raise ValueError("invalid physics trace")
-    initial = np.array([room.half[0] - .50, 0.])
+    initial = room.initial_disc
     disc = initial if room.fixed else initial + q[-1, 25:27]
     delta = settle_trial.rotate(disc - q[-1, :2], -settle_trial.heading(q[-1]))
     overlap = landing.overlap(delta)
@@ -139,7 +160,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     hit = stop == "rest" and loaded >= .5
     decisions, actions = track["decision"], track["action"]
     routed = scan is not None and np.isfinite(scan.offset[0])
-    row = dict(seed=seed, walk=start["walk"], layout=layout, condition=condition, arm=arm, offset=room.offset,
+    row = dict(seed=room.seed, walk=walk, layout=room.layout, condition=room.condition, arm=arm, offset=room.offset,
                hidden=int(room.hidden[0, 0]), ghost=int(room.ghost[0, 0]), seconds=end * body.dt, stop=stop,
                seen=int(decisions[:, 1].sum()), confirmed=int(np.isfinite(decisions[:, 11]).any()),
                scan_s=actions[:, 3].sum() / HZ, used=scan.used if routed else None,

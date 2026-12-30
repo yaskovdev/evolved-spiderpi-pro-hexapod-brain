@@ -7,21 +7,25 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
 
-from robot import guard_report, leg_trial, return_body
+from robot import apartment_trial, guard_report, leg_trial, return_body
 from robot.local_film import BLUE, FONT, GREEN, INK, RED
 
 NAMES = dict(stock="A", slow="Half speed", centre="Turn, centre only", sweep="Turn, all echoes",
-             decline="Turn, may decline", still="Standing", short="Short", region="Region")
+             decline="Turn, may decline", still="Standing", short="Short", region="Region",
+             wait="Region + wait", look="Region + second look")
 WHY = dict(rest="Requested rest", decline="Path declined", fall="Fall", timeout="Time limit",
-           near="Near echo stop", still="Standing")
+           near="Near echo stop", still="Standing", edge="Boundary stop")
 W, H = 312, 244
 
 
-def label(draw, left, row, actions, k):
+def label(draw, left, row, actions, k, probe=None):
     on_foot = k < len(actions)
     looking = on_foot and actions[k, 3]
     y = H + 68
     status = ("Looking" if looking else "On foot") if on_foot else WHY[row["stop"]]
+    if on_foot and probe is not None and probe[k]:
+        looking = True
+        status = "Second look" if row["arm"] == "look" else "Waiting"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
@@ -38,26 +42,33 @@ def label(draw, left, row, actions, k):
 
 
 def film(directory, out, condition, layout, seed, arms):
-    start = leg_trial.starts(directory)[return_body.start_index(seed) % 12]
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
             if (r["condition"], r["layout"], int(r["seed"])) == (condition, layout, seed)}
+    start = next(r for r in leg_trial.starts(directory) if r["walk"] == rows[arms[0]]["walk"])
     with np.load(out / f"{key}.npz") as z:
-        parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"]) for arm in arms]
-    m = return_body.Room(start, seed, layout, condition).physics()
+        parts = [(rows[arm], z[f"{arm}_q"], z[f"{arm}_action"], z.get(f"{arm}_probe")) for arm in arms]
+    if layout in apartment_trial.LAYOUTS:
+        from robot import apartment, paired_report
+
+        _, disc, scale = paired_report.track(directory / start["walk"])
+        m = apartment.Apartment(start, disc, scale, seed, layout, condition).physics()
+        study = "314"
+    else:
+        m = return_body.Room(start, seed, layout, condition).physics()
+        study = "310" if "goal" in parts[0][0] else "308"
     d = mujoco.MjData(m)
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
     mat = m.body("mat").pos[:2]
-    path = np.vstack([mat, *[q[:, :2] for _, q, _ in parts]])
+    path = np.vstack([mat, *[q[:, :2] for _, q, _, _ in parts]])
     view.lookat[:] = *((path.max(axis=0) + path.min(axis=0)) / 2), .08
     w, h = np.ptp(path, axis=0) + .82
     view.distance = max(w * H / W, h, 1.48) * 1.34
     options = mujoco.MjvOption()
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     size = (len(arms) * W, H + 119)
-    last = max(len(q) - 1 for _, q, _ in parts)
-    study = "310" if "goal" in parts[0][0] else "308"
+    last = max(len(q) - 1 for _, q, _, _ in parts)
     output = out / f"exp{study}-{key}.gif"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
@@ -70,12 +81,12 @@ def film(directory, out, condition, layout, seed, arms):
             title = (f"Exp{study}   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}"
                      f"   |   {k / return_body.HZ:.1f} s")
             draw.text((6, 7), title, fill=BLUE, font=FONT)
-            for j, (row, q, acts) in enumerate(parts):
+            for j, (row, q, acts, probe) in enumerate(parts):
                 d.qpos[:] = q[min(k, len(q) - 1)]
                 mujoco.mj_forward(m, d)
                 renderer.update_scene(d, view, scene_option=options)
                 image.paste(Image.fromarray(renderer.render()), (j * W + 2, 57))
-                label(draw, j * W, row, acts, k)
+                label(draw, j * W, row, acts, k, probe)
             writer.stdin.write(image.tobytes())
         writer.stdin.close()
         if writer.wait():
@@ -86,8 +97,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("condition", choices=leg_trial.CONDITIONS)
-    parser.add_argument("layout", choices=leg_trial.LAYOUTS)
+    parser.add_argument("condition", choices=sorted(set(leg_trial.CONDITIONS + apartment_trial.CONDITIONS)))
+    parser.add_argument("layout", choices=leg_trial.LAYOUTS + apartment_trial.LAYOUTS)
     parser.add_argument("seed", type=int)
     parser.add_argument("arms", nargs="+", choices=NAMES)
     args = parser.parse_args()
