@@ -1,42 +1,67 @@
-"""Exp284: what a down look costs when the same camera must watch for furniture."""
+"""Exp284 and exp286: what a down look costs in forward vision and local memory."""
 import argparse
 from pathlib import Path
 
 import numpy as np
 
 from robot.mat_replay import write
-from spider import forage2d, guard_return, mat_return, rim_return, world2d
+from spider import forage2d, guard_return, local_mat, mat_return, rim_return, world2d
 
 SEEDS = range(284000, 284512)
 MODES = ("plain", "full", "dual", "tilt", "blank", "glance")
+PAUSE = 5
+
+
+def batch(grace):
+    if grace:
+        return ("full", "blank", "glance", "blank_hold", "glance_hold"), range(286000, 286512)
+    return MODES, SEEDS
 
 
 class Gaze(rim_return.PixelTrial):
     def __init__(self, n, mode, slip, table):
         super().__init__(n, 50, slip, table)
-        self.mode = mode
-        self.brief = mode in ("glance", "blank")
-        if mode in ("plain", "full"):
+        self.mode = mode.removesuffix("_hold")
+        self.brief = self.mode in ("glance", "blank")
+        self.grace = mode.endswith("_hold")
+        if self.grace:
+            self.last_seen = np.full(n, -1)
+            self.held = np.zeros((mat_return.LIMIT, n), bool)
+        if self.mode in ("plain", "full"):
             self.arm = "L"
 
     def down(self, t):
         return super().down(t) & (not self.brief or t <= self.start + 3)
 
     def forward(self, t):
-        return super().forward(t) | (self.brief & (t >= self.start + 5))
+        return super().forward(t) | (self.brief & (t >= self.start + PAUSE))
 
     def view(self, t, view):
         if self.mode == "blank":
             view[0][self.down(t)] = False
         return super().view(t, view)
 
+    def finish(self, t, pos, heading, seen, bearing, distance, local, use):
+        if not self.grace:
+            return local, use
+        self.last_seen[seen] = t
+        self.point[use] = pos[use] + local[use]
+        # Keep the last estimate in odometry, not a frozen body vector. A new view cancels the extension.
+        age = t - self.last_seen
+        carry = (~use & (self.last_seen >= 0) & (self.last_seen <= self.start)
+                 & (age > local_mat.WINDOW) & (age <= local_mat.WINDOW + PAUSE))
+        self.held[t] = carry
+        return np.where(carry[:, None], self.point - pos, local), use | carry
+
     def act(self, t, local, vector, command):
         if not self.brief:
             return super().act(t, local, vector, command)
+        if self.grace:
+            self.held[t] &= local
         x = vector[:, 0] - forage2d.CAMERA_X
         stop = local & (self.start < 0) & (x >= 0.18) & (x <= 0.38)
         self.start[stop] = t
-        command[(self.start >= 0) & (t < self.start + 5)] = (0., 0., 0., -1.)
+        command[(self.start >= 0) & (t < self.start + PAUSE)] = (0., 0., 0., -1.)
 
 
 class Scene(guard_return.Scene):
@@ -81,6 +106,8 @@ def returns(seeds, layout, mode, slip, table):
     track = mat_return.attempt("local", 1., seeds, trial=trial, scene=scene)
     track["start"] = trial.start
     track["down"] = np.stack([trial.down(t) for t in range(mat_return.LIMIT)])
+    if trial.grace:
+        track["held"] = trial.held
     rows = guard_return.score(seeds, layout, mode, scene, track)
     for i, r in enumerate(rows):
         r.update(slip=int(slip), stop=int(trial.start[i]), lost=0.65 * (0.40 - trial.remaining[i]) if slip else 0.,
@@ -93,17 +120,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("measurements", type=Path, help="exp281 measurements.npz")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--grace", action="store_true", help="exp286: allow five seconds after an empty glance")
     args = parser.parse_args()
     if not forage2d.WALL_LENS or not forage2d.MATS or forage2d.MAT_NOISE != (4., 0.08) or forage2d.MISS != 0.45:
         parser.error("use SPIDER_WALL_LENS=1 SPIDER_MATS=1 SPIDER_MAT_NOISE=4,0.08 SPIDER_MAT=0.15,1,0,0.45")
     args.out.mkdir(parents=True, exist_ok=True)
     with np.load(args.measurements) as data:
         table = data["rim50"]
+    modes, seeds = batch(args.grace)
     rows = []
     for slip in (0, 1):
         for layout in guard_return.LAYOUTS:
-            for mode in MODES:
-                sample, track = returns(SEEDS, layout, mode, slip, table)
+            for mode in modes:
+                sample, track = returns(seeds, layout, mode, slip, table)
+                if args.grace:
+                    for i, row in enumerate(sample):
+                        row["held_steps"] = int(track["held"][:, i].sum()) if "held" in track else 0
                 np.savez_compressed(args.out / f"{layout}-{slip}-{mode}.npz", **track)
                 rows.extend(sample)
                 print(slip, layout, mode, {k: sum(r[k] for r in sample) for k in ("touch", "belly", "clean")})

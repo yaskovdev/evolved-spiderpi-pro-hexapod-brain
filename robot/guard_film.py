@@ -75,7 +75,9 @@ def compare(sources, i, caption, output):
             title = name
             if "down" in track and not track["asleep"][t]:
                 walls = np.isfinite(track["walls"][t, 0])
-                if track["down"][t]:
+                if "held" in track and track["held"][t]:
+                    title += " / carried"
+                elif track["down"][t]:
                     title += " / down + front" if walls else " / down"
                 elif not walls:
                     title += " / moving camera"

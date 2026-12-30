@@ -46,6 +46,26 @@ def test_stationary_glance_pays_both_moves_and_restores_the_forward_view():
             assert command[0, 1] == int(t >= 5)
 
 
+def test_empty_glance_carries_the_last_point_not_the_old_vector_and_not_for_another_view():
+    trial = gaze_return.Gaze(3, "glance_hold", False, None)
+
+    def observe(t, x, seen, valid):
+        pos = np.tile([x, 0.], (3, 1))
+        local = np.where(np.array(valid)[:, None], [1., 0.] - pos, np.nan)
+        return trial.finish(t, pos, None, np.array(seen), None, None, local, np.array(valid))
+
+    observe(0, 0., [True] * 3, [True] * 3)
+    trial.start[:] = [2, 2, -1]
+    observe(4, 0.2, [False, True, False], [True] * 3)
+    vector, use = observe(13, 0.75, [False] * 3, [False, True, False])
+    assert use.tolist() == [True, True, False]
+    np.testing.assert_allclose(vector[0], [0.25, 0.])
+    assert trial.held[13].tolist() == [True, False, False]
+    _, use = observe(17, 0.9, [False] * 3, [False] * 3)
+    assert use.tolist() == [True, False, False]
+    assert not observe(18, 0.9, [False] * 3, [False] * 3)[1].any()
+
+
 def test_continuous_tilt_cannot_certify_free_floor_with_a_missing_echo():
     for mode in ("dual", "tilt"):
         trial = gaze_return.Gaze(1, mode, False, None)
