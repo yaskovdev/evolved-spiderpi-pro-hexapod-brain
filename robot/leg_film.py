@@ -34,7 +34,7 @@ def label(draw, left, row, actions, k, probe=None):
         status = "Forced: belly on mat" if float(row["loaded"]) >= .5 else "Forced: off mat"
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
-    name = NAMES[row["arm"]] + row.get("clock", "")
+    name = row.get("floor", NAMES[row["arm"]]) + row.get("clock", "")
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
         if row.get("selected"):
@@ -78,6 +78,10 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
         study = "319"
     if "selected" in parts[0][0]:
         study = "320"
+    render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
+
+
+def render(m, parts, output, study, key, walk, prior=None):
     d = mujoco.MjData(m)
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
@@ -90,7 +94,6 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
     size = (len(parts) * W, H + 119)
     last = max(len(q) - 1 for _, q, _, _ in parts)
-    output = out / f"exp{study}-{key}.gif"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
            "-final_delay", "160", str(output)]
@@ -101,7 +104,7 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
             draw = ImageDraw.Draw(image)
             stamp = k / return_body.HZ
             clock = f"{stamp:.1f} s from first decision   |   Pilot clock {stamp + 1:.1f} s" if prior else f"{stamp:.1f} s"
-            title = f"Exp{study}   |   MuJoCo   |   {key}   |   Start {start['walk'].upper()}   |   {clock}"
+            title = f"Exp{study}   |   MuJoCo   |   {key}   |   Start {walk.upper()}   |   {clock}"
             draw.text((6, 7), title, fill=BLUE, font=FONT)
             for j, (row, q, acts, probe) in enumerate(parts):
                 d.qpos[:] = q[min(k, len(q) - 1)]
@@ -109,6 +112,9 @@ def film(directory, out, condition, layout, seed, arms, prior=None):
                 renderer.update_scene(d, view, scene_option=options)
                 image.paste(Image.fromarray(renderer.render()), (j * W + 2, 57))
                 label(draw, j * W, row, acts, k, probe)
+                if "floor" in row:
+                    shift = 100 * np.linalg.norm(d.qpos[25:27])
+                    draw.text((j * W + 210, H + 68), f"{shift:.1f} cm", fill=BLUE, font=FONT)
             writer.stdin.write(image.tobytes())
         writer.stdin.close()
         if writer.wait():

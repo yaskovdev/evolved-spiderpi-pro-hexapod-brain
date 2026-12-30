@@ -136,8 +136,9 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
     return run(make, room, start["walk"], arm, seconds)
 
 
-def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None):
-    body = Body(room, seconds)
+def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None):
+    if body is None:
+        body = Body(room, seconds)
     if arm == "still":
         for _ in range(seconds * HZ * body.steps):
             body.advance(body.stand)

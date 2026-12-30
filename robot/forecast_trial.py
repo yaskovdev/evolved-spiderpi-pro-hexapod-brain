@@ -36,22 +36,27 @@ def train(prior, out):
     print(len(data["keys"]), "paired training cases", {k: len(v) - 1 for k, v in weights.items()}, flush=True)
 
 
+def route(arm, speeds, weights):
+    from robot import return_scan, route_forecast as f
+
+    if arm == "region":
+        return return_scan.Scan(arm, speeds)
+    if arm == "half":
+        return return_scan.Bend(arm, speeds)
+    if arm not in CONTROLS:
+        return f.Selector(speeds, arm, weights.get(arm))
+
+
 def run(job):
     directory, out, start, seed, condition, layout = job
     make, first, seconds, room = correction_trial.setup(directory, start, seed, condition, layout)
-    from robot import return_scan, return_walk, route_forecast as f
+    from robot import return_walk, route_forecast as f
 
     with np.load(out / "weights.npz") as z:
         weights = dict(z)
     rows, tracks, fractions, forecasts = {}, {}, {"half": .5}, []
     for arm in (*CONTROLS, "simple", *f.METHODS):
-        scan = None
-        if arm == "region":
-            scan = return_scan.Scan(arm, return_walk.SPEEDS)
-        elif arm == "half":
-            scan = return_scan.Bend(arm, return_walk.SPEEDS)
-        elif arm not in CONTROLS:
-            scan = f.Selector(return_walk.SPEEDS, arm, weights.get(arm))
+        scan = route(arm, return_walk.SPEEDS, weights)
         row, track = return_walk.run(make, room(), start["walk"], arm, seconds, first=first, scan=scan)
         row["goal"] = scan.goal if row["bend"] is not None else None
         row["selected"] = None

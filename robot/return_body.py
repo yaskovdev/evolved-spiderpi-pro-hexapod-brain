@@ -39,7 +39,26 @@ def transfer_posts(layout, seed, distance):
     return centres
 
 
+def add_mat(spec, centre, *, fixed=False, friction=None):
+    if fixed and friction is not None:
+        raise ValueError("floor contact needs a movable disc")
+    mat = spec.worldbody.add_body(name="mat", pos=[*centre, .0015])
+    if not fixed:
+        axes = np.eye(3)[:2] if friction is None else np.eye(3)
+        for axis in axes:
+            mat.add_joint(type=mujoco.mjtJoint.mjJNT_SLIDE, axis=axis, limited=False,
+                          frictionloss=.5 if friction is None else 0., damping=0., armature=0.)
+    mat.add_geom(name="mat", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[landing.DISC, .0015, 0.], mass=.15,
+                 contype=4, conaffinity=2, rgba=[.48, .86, .14, 1.])
+    if friction is not None:
+        # Only the floor-disc pair changes. A short time constant can launch the 3 mm disc while sliding.
+        spec.add_pair(geomname1="floor", geomname2="mat", condim=3, friction=[friction, friction, 0., 0., 0.],
+                      solref=[.02, 1.], solimp=[.99, .99, .001, .5, 2.])
+
+
 class Room(belief_return.Room):
+    mat_friction = None
+
     def __init__(self, start, seed, layout, condition):
         dx, dy = float(start["dx"]), float(start["dy"])
         d = math.hypot(dx, dy)
@@ -113,20 +132,13 @@ class Room(belief_return.Room):
 
     def spec(self):
         spec = mujoco.MjSpec.from_string(model.build_xml())
-        cylinder = mujoco.mjtGeom.mjGEOM_CYLINDER
         # A rigid outline of the raised arm, not measured wrist kinematics. Its mass is already in the body.
         arm = spec.body("body")
         for name, ends in (("mast", [.02, 0., .08, .10, 0., .29]), ("claw", [.10, 0., .29, .27, 0., .23])):
             arm.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=ends, size=[.03, 0., 0.],
                          mass=0., rgba=[.19, .19, .21, 1.])
         self.furnish(spec.worldbody)
-        mat = spec.worldbody.add_body(name="mat", pos=[*self.disc[0], .0015])
-        if not self.fixed:
-            for axis in np.eye(3)[:2]:
-                mat.add_joint(type=mujoco.mjtJoint.mjJNT_SLIDE, axis=axis, limited=False, frictionloss=.5,
-                              damping=0., armature=0.)
-        mat.add_geom(name="mat", type=cylinder, size=[landing.DISC, .0015, 0.], mass=.15,
-                     contype=4, conaffinity=2, rgba=[.48, .86, .14, 1.])
+        add_mat(spec, self.disc[0], fixed=self.fixed, friction=self.mat_friction)
         return spec
 
 

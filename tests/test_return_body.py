@@ -71,3 +71,33 @@ def test_moving_the_mat_updates_both_visual_targets_without_moving_furniture():
     np.testing.assert_allclose(room.disc, [[1.08, .025]])
     np.testing.assert_array_equal(room.body.centres[:, -1], room.disc)
     np.testing.assert_array_equal(room.body.centres[:, :-1], initial[:, :-1])
+
+
+def test_a_foot_load_changes_slide_resistance_only_for_the_floor_contact_model():
+    def displacement(friction, load):
+        room = return_body.Room(dict(dx=1., dy=0., heading=0.), return_body.FIRST, "clear", "ordinary")
+        room.mat_friction = friction
+        b = return_body.Body(room)
+        force = b.d.xfrc_applied[b.m.body("mat").id]
+        force[2] = -load
+        mujoco.mj_step(b.m, b.d, nstep=50)
+        force[0] = .8
+        mujoco.mj_step(b.m, b.d, nstep=100)
+        return b.d.qpos[25]
+
+    old = displacement(None, 0.)
+    assert .039 < old < .042 and old == displacement(None, 5.)
+    assert abs(displacement(.34, 0.) - old) < .001
+    assert abs(displacement(.34, 5.)) < .0001
+    assert abs(displacement(.68, 0.)) < .0001
+
+
+def test_ground_support_of_the_mat_is_neither_an_obstacle_nor_a_belly_hit():
+    room = return_body.Room(dict(dx=1., dy=0., heading=0.), return_body.FIRST, "clear", "ordinary")
+    room.mat_friction = .34
+    b = return_body.Body(room)
+    assert b.m.geom("mat").id in b.d.contact.geom
+    b.contacts()
+    assert not b.touch.any() and not b.belly.any()
+    place(b, "body", "mat")
+    assert b.settle() >= .5 and not b.touch.any()

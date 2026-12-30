@@ -43,8 +43,21 @@ def demands(log, times, ramp):
     return result
 
 
-def replay(log, ramp):
-    """Return the last half second and the complete lowering, on the last gait sample's clock."""
+def steps(m, d, ticks, targets):
+    """Yield the tick before applying its target, so a replay can branch at a measured pose."""
+    dt = m.opt.timestep
+    limit = model.SERVO_SPEED * dt
+    lag = min(1., dt / model.SERVO_TAU)
+    for tick, target in zip(ticks, targets, strict=True):
+        yield tick
+        if tick == round((PERIOD + RELEASE) / dt):
+            m.actuator_gainprm[:, 0] = 0.
+            m.actuator_biasprm[:, 1] = 0.
+        d.ctrl[:] += np.clip((target - d.ctrl) * lag, -limit, limit)
+        mujoco.mj_step(m, d)
+
+
+def start(log, ramp):
     legged = walker.Walker()
     m, d = legged.model, legged.data
     d.qpos[2] = .15
@@ -53,19 +66,18 @@ def replay(log, ramp):
     dt = m.opt.timestep
     first = -math.ceil((log[-1][0] + .5) / dt)
     ticks = np.arange(first, round(4. / dt) + 1)
-    targets = demands(log, ticks * dt, ramp)
+    return m, d, ticks, demands(log, ticks * dt, ramp)
+
+
+def replay(log, ramp):
+    """Return the last half second and the complete lowering, on the last gait sample's clock."""
+    m, d, ticks, targets = start(log, ramp)
+    dt = m.opt.timestep
     keep = round(.5 / dt)
     frames = np.empty((keep + round(4. / dt) + 1, m.nq))
-    limit = model.SERVO_SPEED * dt
-    lag = min(1., dt / model.SERVO_TAU)
-    for tick, target in zip(ticks, targets, strict=True):
+    for tick in steps(m, d, ticks, targets):
         if tick >= -keep:
             frames[tick + keep] = d.qpos
-        if tick == round((PERIOD + RELEASE) / dt):
-            m.actuator_gainprm[:, 0] = 0.
-            m.actuator_biasprm[:, 1] = 0.
-        d.ctrl[:] += np.clip((target - d.ctrl) * lag, -limit, limit)
-        mujoco.mj_step(m, d)
     if not np.isfinite(frames).all() or frames[keep, 2] < .04:
         raise ValueError("invalid gait replay")
     return (np.arange(len(frames)) - keep) * dt, frames

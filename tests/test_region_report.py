@@ -68,3 +68,19 @@ def test_contact_audit_uses_the_seeds_present_in_each_layout(tmp_path):
                          touch=0, obstacle="", contact_s=0., first_lower=0, first_scan=0, mat_cm=0., projected=0,
                          overlap_cm=100 * landing.DISC, loaded=0., hit=0, clean=0))
     leg_report.audit(rows, tmp_path)
+
+
+def test_floor_comparison_counts_an_early_change_after_furniture_but_not_after_the_disc():
+    from robot import slide_report
+
+    old = dict(a_q=np.zeros((5, 27)), a_height_mm=np.zeros(80), a_action=np.zeros((4, 4)),
+               a_signal=np.zeros((1, 6)), a_decision=np.empty((0, 18)), a_touch=np.zeros(80))
+    old["a_touch"][10] = 1
+    new = dict(old, a_q=np.zeros((5, 28)))
+    new["a_q"][2, 0] = .05
+    row = dict(disc_tick="40", arm="a", bottom_mm="0", lift_mm="0", layout="row")
+    r = slide_report.prefix(old, new, row)
+    assert r["early_body"] and not r["before_both"]
+    assert not slide_report.prefix(old, new, dict(row, disc_tick="39"))["early"]
+    old["a_touch"][:] = 0
+    assert slide_report.prefix(old, new, row)["before_both"]
