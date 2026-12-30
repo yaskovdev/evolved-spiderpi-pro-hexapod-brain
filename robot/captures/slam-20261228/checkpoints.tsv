@@ -1,0 +1,57 @@
+walk	time	evidence	note
+w1	35.00	clear	Gap to the box as the robot turns away.
+w2	15.00	clear	Approach to the disc.
+w2	20.01	uncertain	Claw reaches the left edge of the picture.
+w2	65.01	uncertain	Partly outside on the left at the start.
+w2	70.01	clear	Leaves the disc. The stand is still well away.
+w3	10.01	clear	Approach to the disc.
+w3	15.00	uncertain	Claw near the left boundary in shadow.
+w3	65.00	uncertain	Very narrow gap to the long side of the box.
+w3	70.01	clear	Crosses the open floor.
+w3	75.01	clear	Turn in the open.
+w3	80.01	clear	Passes to the right of the box.
+w3	85.00	uncertain	Claw goes out at the top.
+w3	95.01	uncertain	Cut off at the top.
+w3	100.01	uncertain	Enters from above.
+w3	105.01	uncertain	Cut off on the right.
+w3	115.01	uncertain	Outside on the right.
+w3	120.01	uncertain	Outside on the right.
+w3	130.00	uncertain	Outside on the right.
+w3	135.01	uncertain	Cut off on the right.
+w3	140.01	uncertain	Enters from the right.
+w3	145.01	uncertain	Cut off at the top.
+w4	40.01	push	Box turns against the floor tape. Already alongside at the start.
+w4	45.01	clear	Moving away from the box.
+w4	50.01	clear	Turn in the open.
+w4	55.00	clear	Crosses the paper. Gap to the stand.
+w4	60.01	uncertain	Obscured by the stand.
+w4	70.01	uncertain	Cut off on the right.
+w4	75.00	uncertain	Outside on the right.
+w4	85.01	uncertain	Enters from the right.
+w4	90.00	uncertain	Legs overlap the stand in the image.
+w4	95.01	uncertain	Overlap with the stand and cut off at the top.
+w5	10.00	clear	Approach to the disc.
+w5	15.01	uncertain	Very close to the box in shadow.
+w5	60.00	clear	Leaves the disc.
+w5	65.00	uncertain	Foot disappears behind the foreground mount.
+w5	70.00	uncertain	Overlap with the mount then the right boundary.
+w5	75.00	uncertain	At the right boundary.
+w5	80.00	uncertain	Cut off at the top.
+w5	85.00	uncertain	Cut off at the top.
+w5	90.01	uncertain	Enters from above and reaches the box corner.
+w5	95.01	uncertain	Leg against the box in the image.
+w5	105.01	clear	Leaves the disc for the open floor.
+w5	110.00	uncertain	Foot against the upholstery in the image.
+w5	115.01	uncertain	Overlap with the foreground mount.
+w5	120.00	uncertain	At the right boundary.
+w5	125.00	uncertain	At the right boundary.
+w5	130.00	uncertain	Foot very close to the foreground mount.
+w6	35.01	uncertain	Claw disappears against the dark chair foot.
+w6	40.01	clear	Turn across the paper.
+w6	45.00	uncertain	Claw in line with the chair leg.
+w6	50.00	uncertain	Claw close to the upper boundary.
+w7	10.00	uncertain	Foot disappears against the upholstery.
+w7	15.01	uncertain	Claw over the sofa edge in the image.
+w7	25.00	clear	Gap to the chair legs on the way past.
+w7	30.00	uncertain	Cut off at the top.
+w7	35.01	clear	Turn back from the upper edge.
