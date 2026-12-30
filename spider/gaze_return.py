@@ -66,13 +66,14 @@ class Gaze(rim_return.PixelTrial):
 
 
 class Scene(guard_return.Scene):
-    def __init__(self, seeds, layout, trial, guard="full"):
+    def __init__(self, seeds, layout, trial, guard="full", meter=None):
         extend = guard in ("bridge", "extended")
         kind = "narrow" if extend else guard
         super().__init__(seeds, layout, "plain" if trial.mode == "plain" else kind)
         if extend and self.guard is not None:
             self.guard.extend_narrow(PAUSE, trial.start if guard == "bridge" else None)
         self.trial = trial
+        self.meter = meter
 
     def act(self, t, odom, heading, asleep, command):
         if self.trial.mode != "dual":
@@ -85,7 +86,10 @@ class Scene(guard_return.Scene):
             lost = slip_step(self.trial, body, asleep, before)
         if "loss" in self.log:
             self.log["loss"][t] = self.trial.lost
-        return super().walked(t, body, asleep, yaw, before, lost)
+        step = super().walked(t, body, asleep, yaw, before, lost)
+        if self.meter is not None:
+            step = self.meter(t, self.trial.start, step, body.pos - before)
+        return step
 
 
 def slip_step(trial, body, asleep, before):
@@ -107,9 +111,10 @@ def slip_step(trial, body, asleep, before):
     return lost
 
 
-def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False, patch=None):
+def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False, patch=None,
+            meter=None):
     trial = Gaze(len(seeds), mode, slip, table)
-    scene = Scene(seeds, layout, trial, guard)
+    scene = Scene(seeds, layout, trial, guard, meter)
     if patch is not None:
         if bool(slip) != (patch[1] > 0.):
             raise ValueError("patch length must agree with the slip condition")

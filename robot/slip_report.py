@@ -13,8 +13,8 @@ METRICS = ("measured", "timeout", "touch", "blows", "arrived", "belly", "clean",
 LABELS = {"forward": "Walk", "blank": "Blank", "glance": "Glance", "precise": "Glance 2 cm"}
 
 
-def describe(rows, patch, layout, arm):
-    data = gaze_report.group(rows, slip_return.SEEDS)
+def describe(rows, patch, layout, arm, seeds=slip_return.SEEDS):
+    data = gaze_report.group(rows, seeds)
     for k in ("arrived", "pad3", "lost"):
         data[k] = np.array([float(r[k]) for r in rows])
     counts = dict(patch=patch, layout=layout, arm=arm, n=len(rows))
@@ -41,6 +41,8 @@ def matching_prefix(a, b, end):
     time = a["time"]
     for k in ("pos", "yaw", "seen", "use", "target", "walls", "echo", "down", "command", "asleep",
               "held", "changed", "cost", "push", "blows"):
+        if k == "held" and k not in a and k not in b:
+            continue
         x, y = a[k], b[k]
         equal = (x == y) | (np.isnan(x) & np.isnan(y))
         if equal.ndim == 3:

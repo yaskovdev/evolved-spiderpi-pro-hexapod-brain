@@ -1,6 +1,6 @@
 import numpy as np
 
-from spider import bridge_return, forage2d, gaze_return, guard_return, near_view, rim_return, world2d
+from spider import bridge_return, forage2d, gaze_return, guard_return, near_view, rim_return, stride_return, world2d
 
 
 def test_combining_posts_and_slip_preserves_each_in_isolation(monkeypatch):
@@ -112,3 +112,40 @@ def test_slip_removes_a_would_be_hit_but_not_a_post_the_shorter_step_still_reach
     np.testing.assert_allclose(body.pos[:, 0] - 2.5, [0.35 * full, 0.005])
     np.testing.assert_allclose(scene.log["push"][0], [0., world2d.DT])
     np.testing.assert_allclose(step[:, 0], [full, full])
+
+
+def test_step_measurement_switches_at_restart_independently_for_each_glance():
+    predicted = np.tile([0.1, 0.04], (3, 1))
+    actual = np.tile([0.02, -0.02], (3, 1))
+    start = np.array([1, 2, -1])
+    early = stride_return.Meter(3, "through")(6, start, predicted, actual)
+    late = stride_return.Meter(3, "restart")(6, start, predicted, actual)
+    np.testing.assert_array_equal(early, [predicted[0], actual[1], actual[2]])
+    np.testing.assert_array_equal(late, [actual[0], predicted[1], predicted[2]])
+    np.testing.assert_allclose(stride_return.Meter(3, "half")(6, start, predicted, actual),
+                               np.tile([0.06, 0.01], (3, 1)))
+
+
+def test_measuring_translation_cannot_undo_the_collision_or_the_slip():
+    def run(meter):
+        posts = np.array([[[2.810, 0.]], [[3.6, 0.]]])
+        body = world2d.Discs([8, 9], 1, arena=(np.full(2, 16.), posts, np.full((2, 1), 0.025)))
+        body.heading[:] = 0.
+        body.pos[:] = [2.5, 0.]
+        body.gains[:] = 1.
+        body.drift[:] = 0.
+        body.lag = world2d.DT
+        scene = gaze_return.Scene([8, 9], "last", gaze_return.Gaze(2, "full", True, None), meter=meter)
+        before = body.pos.copy()
+        body.move(np.array([[0., 1., 0.], [0., 1., 0.]]))
+        step = scene.walked(0, body, np.zeros(2, bool), np.zeros(2), before)
+        return step, body.pos - before, scene.log["push"][0]
+
+    reported, motion, hits = run(None)
+    meter = stride_return.Meter(2, "meter")
+    measured, new_motion, new_hits = run(meter)
+    np.testing.assert_array_equal(new_motion, motion)
+    np.testing.assert_array_equal(new_hits, hits)
+    np.testing.assert_array_equal(measured, motion)
+    assert hits.tolist() == [world2d.DT, 0.] and (reported[:, 0] > motion[:, 0]).all()
+    np.testing.assert_allclose(meter.change[0], np.linalg.norm(reported - motion, axis=1))

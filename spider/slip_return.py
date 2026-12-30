@@ -20,14 +20,25 @@ def lost_at_reading(track):
     return last, before
 
 
+def approach(seeds, layout, name, table, mode, arm, *, deadline=True, meter=None):
+    patch = PATCHES[name]
+    stop = stop_return.rule(*stop_return.RULES["face10"]) if deadline else None
+    sample, track = gaze_return.returns(seeds, layout, mode, patch[1] > 0., table, guard="narrow",
+                                        local_stop=stop, at_expiry=deadline, patch=patch, meter=meter)
+    entry = stop_return.first_overlap(track)
+    last, before = lost_at_reading(track)
+    for i, r in enumerate(sample):
+        measured = last[i] >= 0
+        r.update(arm=arm, patch=name, entry=int(entry[i]), arrived=int(entry[i] >= 0),
+                 last_down=int(last[i]) if measured else None, before_reading=before[i] if measured else None,
+                 after_reading=r["lost"] - before[i] if measured else None)
+    return sample, track
+
+
 def compare(seeds, layout, name, table, directory):
     rows = []
-    patch = PATCHES[name]
     for arm, mode in ARMS.items():
-        deadline = arm != "precise"
-        stop = stop_return.rule(*stop_return.RULES["face10"]) if deadline else None
-        sample, track = gaze_return.returns(seeds, layout, mode, patch[1] > 0., table, guard="narrow",
-                                            local_stop=stop, at_expiry=deadline, patch=patch)
+        sample, track = approach(seeds, layout, name, table, mode, arm, deadline=arm != "precise")
         if arm == "blank":
             blank = track
         if arm == "precise":
@@ -35,13 +46,6 @@ def compare(seeds, layout, name, table, directory):
         if arm == "glance":
             bridge_return.same_pause(blank, track, same_readings=False)
             stop_return.same_approach(precise, track)
-        entry = stop_return.first_overlap(track)
-        last, before = lost_at_reading(track)
-        for i, r in enumerate(sample):
-            measured = last[i] >= 0
-            r.update(arm=arm, patch=name, entry=int(entry[i]), arrived=int(entry[i] >= 0),
-                     last_down=int(last[i]) if measured else None, before_reading=before[i] if measured else None,
-                     after_reading=r["lost"] - before[i] if measured else None)
         np.savez_compressed(directory / f"{layout}-{name}-{arm}.npz", **track)
         rows.extend(sample)
         print(name, layout, arm, {k: sum(r[k] for r in sample) for k in ("touch", "belly", "clean", "pad15")})

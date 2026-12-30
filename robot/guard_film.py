@@ -92,6 +92,9 @@ def compare(sources, i, caption, output):
             detail = f"Contact through this step: {pushed:.1f} s"
             if "loss" in track:
                 detail = f"Contact: {pushed:.1f} s     Lost: {100 * track['loss'][t]:.1f} cm"
+            if "correction" in track:
+                change = 100 * track["correction"][:t + 1].sum()
+                detail = f"Contact {pushed:.1f} s   Slip {100 * track['loss'][t]:.0f} cm   Fix {change:.0f} cm"
             d.text((15 + j * 310, 363), detail, fill=RED if pushed > 0 else GREEN, font=FONT)
         d.text((15, 388), "Green disc: mat      Red cross: target      Red leg outline: contact during this step",
                font=FONT, fill=INK)
