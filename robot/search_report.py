@@ -36,8 +36,9 @@ def batches(groups):
     return sets
 
 
-def views(row, z):
+def views(row, z, *, hold_parent=None):
     arm = row["arm"]
+    policy = hold_parent or arm
     decisions = z[arm + "_decision"]
     actions = z[arm + "_action"]
     signals = z[arm + "_signal"]
@@ -48,7 +49,7 @@ def views(row, z):
     touch = z[arm + "_touch"][:None if mark is None else mark * 20].any()
     if touch != int(row["touched_before"]) or actions[:mark, 1:3].any() != int(row["moved_before"]):
         raise ValueError("incorrect pre-confirmation score")
-    if arm not in target_search.ARMS:
+    if policy not in target_search.ARMS:
         return
     log = z[arm + "_views"]
     moves = np.flatnonzero(log[:, 1:3].any(axis=1))
@@ -61,7 +62,7 @@ def views(row, z):
     np.testing.assert_array_equal(probe, z[arm + "_probe"])
     if float(row["search_s"]) != probe.sum() / return_body.HZ or actions[probe, 1:].any():
         raise ValueError("search must end before the approach scan")
-    belief = target_search.Belief(arm == "search") if arm in ("search", "nomiss") else None
+    belief = target_search.Belief(policy == "search") if policy in ("search", "nomiss") else None
     for i, entry in enumerate(log):
         tick = int(decisions[i, 0])
         if mark is not None and tick >= mark:
@@ -77,6 +78,8 @@ def views(row, z):
             if active:
                 expected, scores = belief.choose(i)
                 np.testing.assert_allclose(entry[4:], np.r_[expected, scores], rtol=0., atol=1e-12)
+        if hold_parent and seen and active:
+            angle = 0.
         if tick < len(actions):
             command = [sonar_route.turn(angle), 0., 0.] if active else entry[:3]
             np.testing.assert_array_equal(actions[tick, :3], command)

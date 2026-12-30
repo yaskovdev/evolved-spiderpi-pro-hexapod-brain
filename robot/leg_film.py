@@ -31,6 +31,10 @@ def label(draw, left, row, actions, k, probe=None):
         status = "Second look" if row["arm"] == "look" else "Waiting"
         if "trigger_tick" in row and row["arm"] != "wait":
             status = "Seeking disc"
+        if "search_frames" in row:
+            frame = k - k % return_body.HZ
+            view = "Disc" if row["search_frames"][frame] else "Blank"
+            status = f"{view}   |   " + ("Turn" if actions[k, 0] else "Hold")
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
@@ -57,6 +61,15 @@ def label(draw, left, row, actions, k, probe=None):
         draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
 
 
+def scene(directory, start, seed, layout, condition):
+    if layout in apartment_trial.LAYOUTS:
+        from robot import apartment, paired_report
+
+        _, disc, scale = paired_report.track(directory / start["walk"])
+        return apartment.Apartment(start, disc, scale, seed, layout, condition).physics()
+    return return_body.Room(start, seed, layout, condition).physics()
+
+
 def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, causes=None):
     key = f"{condition}-{layout}-{seed}"
     rows = {r["arm"]: r for r in guard_report.read(out / "returns.tsv")
@@ -80,14 +93,10 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, c
             np.testing.assert_array_equal(z[f"{arm}_q"][:n + 1], parts[-1][1][:n + 1])
             parts.append((dict(old, clock="   |   24 s"), z[f"{arm}_q"], z[f"{arm}_action"], z[f"{arm}_probe"]))
         rows[arm]["clock"] = "   |   40 s"
+    m = scene(directory, start, seed, layout, condition)
     if layout in apartment_trial.LAYOUTS:
-        from robot import apartment, paired_report
-
-        _, disc, scale = paired_report.track(directory / start["walk"])
-        m = apartment.Apartment(start, disc, scale, seed, layout, condition).physics()
         study = "315" if "goal" in parts[0][0] else "314"
     else:
-        m = return_body.Room(start, seed, layout, condition).physics()
         study = "310" if "goal" in parts[0][0] else "308"
     if "rotations" in parts[0][0]:
         study = "318"

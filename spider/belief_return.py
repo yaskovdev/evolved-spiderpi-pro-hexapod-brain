@@ -44,6 +44,7 @@ class Room:
         self.body.most = self.radii.copy()
         self.body.most[:, -1] = landing.DISC
         self.camera = forage2d.CameraErrors(seeds, self.half)
+        self.mat_camera = forage2d.camera
         self.rng = np.random.default_rng([seeds[0], n, 303])
         faults = np.random.default_rng([seeds[0], n, 303, 1]).random((LIMIT, n, 2)) < .5
         self.silent = errors == "silent"
@@ -65,7 +66,7 @@ class Room:
 
     def sight(self, t):
         body = self.body
-        view = forage2d.camera(body, self.disc[:, None], np.zeros_like(self.disc[:, None]),
+        view = self.mat_camera(body, self.disc[:, None], np.zeros_like(self.disc[:, None]),
                                np.zeros((len(self.disc), 1), bool), self.rng)
         seen, angle, distance, _ = forage2d.told_sight(view, self.rng)
         # live_brain.Pose.saw_mats also gates the measured vector, not just the physical view.
