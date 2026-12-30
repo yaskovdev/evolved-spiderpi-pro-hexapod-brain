@@ -81,11 +81,12 @@ def attempt(arm, error, seeds=SEEDS, *, trial=None, scene=None):
             before, yaw = body.pos.copy(), body.heading.copy()
             body.move(command[:, :3])
             body.pos[asleep], body.heading[asleep], body.velocity[asleep] = before[asleep], yaw[asleep], 0.
-            step = body.pos - before
-            if scene is not None:
-                step = scene.walked(t, body, asleep, yaw, step)
+            if scene is None:
+                step = body.pos - before
+            else:
+                step = scene.walked(t, body, asleep, yaw, before)
             odom += scale[:, None] * forage2d.turned(step, heading - yaw)
-            if trial is not None:
+            if trial is not None and scene is None:
                 trial.slide(before, body.pos, mat)
             heading += body.heading - yaw + bias * world2d.DT * ~asleep
     return dict(memory=loose, **{k: np.stack([s[k] for s in track]) for k in track[0]})

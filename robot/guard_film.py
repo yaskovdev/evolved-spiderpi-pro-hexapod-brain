@@ -67,7 +67,15 @@ def compare(sources, i, caption, output):
         d.text((11, 8), f"{caption}    |    {t} s    |    Black: post    Blue: belly and legs",
                font=FONT, fill=INK)
         for j, (track, name) in enumerate(tracks):
-            title = name + ("   |   Changed step" if track["changed"][t] else "")
+            title = name
+            if "down" in track and not track["asleep"][t]:
+                walls = np.isfinite(track["walls"][t, 0])
+                if track["down"][t]:
+                    title += " / down + front" if walls else " / down"
+                elif not walls:
+                    title += " / moving camera"
+            elif track["changed"][t]:
+                title += "   |   Changed step"
             posts = list(zip(track["posts"], track["radii"]))
             image.paste(panel(track, t, title, posts=posts), (6 + 310 * j, 35))
             pushed = track["push"][:t + 1].sum()

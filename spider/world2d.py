@@ -276,7 +276,11 @@ class Discs:
         c, si = np.cos(self.heading), np.sin(self.heading)
         v = self.velocity
         world = np.stack([c * v[:, 1] - si * v[:, 2], si * v[:, 1] + c * v[:, 2]], -1)
-        pos = self.pos + DT * world
+        return self.resolve(self.pos + DT * world, world)
+
+    def resolve(self, pos, world):
+        """Resolve contacts for the proposed positions and ground velocities, without advancing the gait."""
+        self.impact.fill(-1.)
         touched = np.zeros(len(pos), bool)
         delta = pos[:, None, :] - self.centres
         dist = np.linalg.norm(delta, axis=2)

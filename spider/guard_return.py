@@ -48,8 +48,9 @@ class Scene:
         self.previous[:] = command[:, :3]
         self.previous[asleep] = 0.
 
-    def walked(self, t, body, asleep, yaw, step):
+    def walked(self, t, body, asleep, yaw, before, lost=None):
         """Scorer and simulated odometry only. A newly blocked body still counts its attempted travel."""
+        step = body.pos - before
         hit = (body.impact >= 0.) & ~asleep
         near = np.linalg.norm(body.pos - [3., 0.], axis=1) < 0.40
         self.log["push"][t] += hit * world2d.DT
@@ -60,6 +61,8 @@ class Scene:
         held = hit & (np.linalg.norm(step, axis=1) < 0.30 * np.linalg.norm(free, axis=1))
         self.stalled = np.where(held, self.stalled + world2d.DT, 0.)
         blind = held & (self.stalled <= 2.2)
+        if lost is not None:
+            step += lost
         step[blind] = forage2d.turned(free[blind], yaw[blind])
         return step
 
@@ -67,6 +70,10 @@ class Scene:
 def returns(seeds, layout, arm):
     scene = Scene(seeds, layout, arm)
     track = mat_return.attempt("local", 1., seeds, scene=scene)
+    return score(seeds, layout, arm, scene, track), track
+
+
+def score(seeds, layout, arm, scene, track):
     track.update(scene.log, posts=scene.posts, radii=scene.radii)
     vector = forage2d.turned([3., 0.] - track["pos"][-1], -track["yaw"][-1])
     rows = list(mat_return.score(track, arm, 1., seeds))
@@ -78,7 +85,7 @@ def returns(seeds, layout, arm):
                  touch=int(push > 0.), push=round(push, 1), blows=int(track["blows"][:, i].sum()),
                  near_touch=int(near_push > 0.), near_push=round(near_push, 1),
                  belly=int(belly), clean=int(belly and push == 0.))
-    return rows, track
+    return rows
 
 
 def main():

@@ -42,6 +42,9 @@ class Trial:
     def down(self, t):
         return (self.start >= 0) & (t >= self.start + 2) & (self.arm == "C" or self.arm.startswith("D"))
 
+    def forward(self, t):
+        return (self.start < 0) | (t <= self.start)
+
     def near(self, t):
         return np.where(self.down(t) & (self.arm != "C"), 0., forage2d.MAT_NEAR)[:, None]
 
@@ -52,7 +55,7 @@ class Trial:
             # P and M both walk blind afterwards. Only M reads the two stationary frames.
             seen &= ~after | ((self.arm == "M") & (t <= self.start + 2))
         elif self.arm != "L":
-            seen &= ~after | self.down(t)
+            seen &= self.forward(t) | self.down(t)
             return tilted(view, self.down(t), self.pitch)
         return seen, angle, distance, np.where(seen, which, -1)
 

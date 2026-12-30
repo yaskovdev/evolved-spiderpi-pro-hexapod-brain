@@ -1,0 +1,77 @@
+import numpy as np
+
+from spider import forage2d, gaze_return, guard_return, near_view, rim_return, world2d
+
+
+def test_combining_posts_and_slip_preserves_each_in_isolation(monkeypatch):
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", np.pi)
+    monkeypatch.setattr(forage2d, "MAT_NOISE", (4., 0.08))
+    monkeypatch.setattr(forage2d, "MISS", 0.45)
+    monkeypatch.setattr(forage2d, "WALL_LENS", True)
+    seeds = range(280000, 280016)
+    table = np.stack(np.meshgrid(rim_return.X, rim_return.Y, indexing="ij"), axis=-1) * rim_return.STEP
+    _, reference = guard_return.returns(seeds, "last", "full")
+    _, joint = gaze_return.returns(seeds, "last", "full", False, table)
+    assert reference["push"].any()
+    for key in reference:
+        np.testing.assert_array_equal(joint[key], reference[key])
+
+    trial = rim_return.PixelTrial(len(seeds), 50, True, table)
+    _, reference = near_view.returns(seeds, "rim50", True, trial=trial)
+    _, joint = gaze_return.returns(seeds, "clear", "dual", True, table)
+    assert (trial.remaining < 0.4).any() and reference["down"].any()
+    for key in reference:
+        np.testing.assert_allclose(joint[key], reference[key], rtol=0., atol=1e-10)
+
+
+def test_stationary_glance_pays_both_moves_and_restores_the_forward_view():
+    table = np.full((len(rim_return.X), len(rim_return.Y), 2), np.nan)
+    table[rim_return.X.index(16), rim_return.Y.index(0)] = [0.39, 0.]
+    for mode in ("glance", "blank"):
+        trial = gaze_return.Gaze(1, mode, False, table)
+        scene = gaze_return.Scene([12], "clear", trial)
+        for t in range(7):
+            distance = 0.4 if t in (2, 3) else 0.7
+            visible = distance >= trial.near(t)[:, 0]
+            seen, _, _, _ = trial.view(t, (visible, np.zeros(1), np.array([distance]), np.zeros(1, int)))
+            assert seen[0] == (t in (0, 5, 6) or (t in (2, 3) and mode == "glance"))
+            command = np.array([[0., 1., 0., -1.]])
+            trial.act(t, np.ones(1, bool), np.array([[0.4, 0.]]), command)
+            scene.echo = np.array([4.])
+            scene.walls = np.full((1, forage2d.WALL_RAYS), 2.)
+            pos = np.array([[0.15 * max(0, t - 5), 0.]])
+            scene.act(t, pos, np.zeros(1), np.zeros(1, bool), command)
+            assert np.isfinite(scene.walls).all() == (t in (0, 5, 6))
+            assert command[0, 1] == int(t >= 5)
+
+
+def test_continuous_tilt_cannot_certify_free_floor_with_a_missing_echo():
+    for mode in ("dual", "tilt"):
+        trial = gaze_return.Gaze(1, mode, False, None)
+        trial.start[:] = 0
+        scene = gaze_return.Scene([12], "clear", trial)
+        scene.echo = np.array([4.])
+        scene.walls = np.full((1, forage2d.WALL_RAYS), 2.)
+        command = np.array([[0., 1., 0., -1.]])
+        scene.act(2, np.zeros((1, 2)), np.zeros(1), np.zeros(1, bool), command)
+        assert command[0, 1] == int(mode == "dual")
+
+
+def test_slip_removes_a_would_be_hit_but_not_a_post_the_shorter_step_still_reaches():
+    posts = np.array([[[2.815, 0.]], [[2.810, 0.]]])
+    body = world2d.Discs([8, 9], 1, arena=(np.full(2, 16.), posts, np.full((2, 1), 0.025)))
+    body.heading[:] = 0.
+    body.pos[:] = [2.5, 0.]
+    body.gains[:] = 1.
+    body.drift[:] = 0.
+    body.lag = world2d.DT
+    trial = gaze_return.Gaze(2, "plain", True, None)
+    scene = gaze_return.Scene([8, 9], "last", trial)
+    before = body.pos.copy()
+    assert body.move(np.array([[0., 1., 0.], [0., 1., 0.]])).all()
+    step = scene.walked(0, body, np.zeros(2, bool), np.zeros(2), before)
+    full = world2d.FORWARD * world2d.DT
+    np.testing.assert_allclose(body.pos[:, 0] - 2.5, [0.35 * full, 0.005])
+    np.testing.assert_allclose(scene.log["push"][0], [0., world2d.DT])
+    np.testing.assert_allclose(step[:, 0], [full, full])
