@@ -59,7 +59,7 @@ def add_mat(spec, centre, *, fixed=False, friction=None):
 class Room(belief_return.Room):
     mat_friction = None
 
-    def __init__(self, start, seed, layout, condition):
+    def __init__(self, start, seed, layout, condition, *, posts=None):
         dx, dy = float(start["dx"]), float(start["dy"])
         d = math.hypot(dx, dy)
         self.layout, self.seed, self.condition = layout, seed, condition
@@ -71,9 +71,14 @@ class Room(belief_return.Room):
         index = start_index(seed)
         sign = (-1.) ** (index % 12 + index // 12 + (seed >= REVERSED))
         offset = OFFSETS[index // 12] if 0 <= index < 12 * len(OFFSETS) else 0.
-        if not offset and layout != "clear" and layout not in TRANSFER:
+        if not offset and layout != "clear" and layout not in TRANSFER and posts is None:
             raise ValueError("no furniture placement for this seed")
-        if layout == "chair":
+        if posts is not None or layout in TRANSFER:
+            centres = posts if posts is not None else transfer_posts(layout, seed, d)
+            offset = abs(centres[0][1])
+            sign = math.copysign(1., centres[0][1])
+            radius = .025
+        elif layout == "chair":
             radius = .025
             columns = (d / 2, d / 2 + .38)
             dx = min(abs(d - x) for x in columns)
@@ -83,11 +88,6 @@ class Room(belief_return.Room):
             centres = [(x, sign * y) for x in columns for y in (offset, offset + .40)]
         elif layout == "slot":
             centres = [(d / 2, sign * y) for y in (offset, offset - .78)]
-            radius = .025
-        elif layout in TRANSFER:
-            centres = transfer_posts(layout, seed, d)
-            offset = abs(centres[0][1])
-            sign = math.copysign(1., centres[0][1])
             radius = .025
         elif layout == "wall":
             # The frozen camera uses exp305's row of overlapping circles. The physical end is square.
@@ -120,7 +120,7 @@ class Room(belief_return.Room):
         for sign in (-1, 1):
             obstacle(f"x{sign}", sign * (h + .02), 0., [.02, h, .25], 1)
             obstacle(f"y{sign}", 0., sign * (h + .02), [h, .02, .25], 1)
-        if self.layout in ("chair", "slot", *TRANSFER):
+        if self.layout not in ("clear", "wall"):
             for i, (x, y) in enumerate(self.centres[0, :-1]):
                 obstacle(f"leg{i}", x, y, [.025, .25, 0.], kind=cylinder)
         elif self.layout == "wall":
