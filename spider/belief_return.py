@@ -53,6 +53,7 @@ class Room:
         elif errors == "measured":
             faults[:] = False
         self.hidden, self.ghost = faults[:, :, 0] & (layout != "clear"), faults[:, :, 1]
+        self.missed_posts = None
 
     def observe(self, t):
         body = self.body
@@ -73,6 +74,8 @@ class Room:
         seen &= np.array([forage2d.in_mat_sight(b, d) for b, d in zip(angle, distance)])
         visible = self.radii.copy()
         visible[self.hidden[t], :-1] = 0.
+        if self.missed_posts is not None:
+            visible[:, :-1] = np.where(self.missed_posts, 0., visible[:, :-1])
         visible[self.ghost[t], -1] = landing.DISC
         body.swap(visible)
         try:

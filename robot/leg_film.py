@@ -1,5 +1,6 @@
 """Exp308. Side-by-side MuJoCo replays from the scored poses, not new rolls of the sensor noise."""
 import argparse
+from contextlib import ExitStack
 from pathlib import Path
 import subprocess
 
@@ -132,8 +133,7 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, c
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
-def render(m, parts, output, study, key, walk, prior=None):
-    d = mujoco.MjData(m)
+def render(m, parts, output, study, key, walk, prior=None, *, layouts=None):
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
     mat = m.body("mat").pos[:2]
@@ -148,7 +148,14 @@ def render(m, parts, output, study, key, walk, prior=None):
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
            "-final_delay", "160", str(output)]
-    with mujoco.Renderer(m, H, W - 4) as renderer, subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
+    with ExitStack() as stack, subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
+        scenes = {}
+        for row, *_ in parts:
+            name = row["layout"] if layouts else None
+            if name not in scenes:
+                model = layouts[name] if layouts else m
+                renderer = stack.enter_context(mujoco.Renderer(model, H, W - 4))
+                scenes[name] = model, mujoco.MjData(model), renderer
         for tick in range(0, last + 5, 5):
             k = min(tick, last)
             image = Image.new("RGB", size, "white")
@@ -158,8 +165,9 @@ def render(m, parts, output, study, key, walk, prior=None):
             title = f"Exp{study}   |   MuJoCo   |   {key}   |   Start {walk.upper()}   |   {clock}"
             draw.text((6, 7), title, fill=BLUE, font=FONT)
             for j, (row, q, acts, probe) in enumerate(parts):
+                model, d, renderer = scenes[row["layout"] if layouts else None]
                 d.qpos[:] = q[min(k, len(q) - 1)]
-                mujoco.mj_forward(m, d)
+                mujoco.mj_forward(model, d)
                 renderer.update_scene(d, view, scene_option=options)
                 image.paste(Image.fromarray(renderer.render()), (j * W + 2, 57))
                 label(draw, j * W, row, acts, k, probe)
