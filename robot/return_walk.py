@@ -43,7 +43,7 @@ def replay(folder, start, seed):
     return row
 
 
-def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None):
+def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None):
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
     if scan is None and route in LOOKERS:
@@ -53,11 +53,11 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
     yaw = pose.heading = 0. if first is None else first["heading"][0]
     bias = math.radians(.02 * np.random.default_rng([room.seed, 79]).normal(size=2)[1])
     battery = np.array([.60]) if first is None else first["battery"].copy()
-    command = np.zeros(3)
+    demand = command = np.zeros(3)
     usable, noise = return_scan.clock(room.seed, body.seconds)
     base = body.m.body("body").id
     scanning = False
-    signals, actions, decisions = [], [], []
+    signals, actions, decisions, demands = [], [], [], []
     for k in range(HZ * body.seconds + 1):
         if k % echo_clock.EVERY == 0:
             i = k // echo_clock.EVERY
@@ -77,7 +77,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 check.observe(sample)
             if scanning:
                 scan.buffer.append(sample)
-            if command[1] > 0. and echo < .25:
+            if demand[1] > 0. and echo < .25:
                 stop = "near"
                 break
         if (k or first is not None) and k % HZ == 0:
@@ -85,7 +85,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 o = first
             else:
                 t = k // HZ - int(first is None)
-                battery -= forage2d.drain(command) / belief_return.LIFE
+                battery -= forage2d.drain(demand) / belief_return.LIFE
                 senses = (np.array([echo]), *room.view(t, body.d.qpos))
                 state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
                 o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
@@ -118,10 +118,16 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 correction(o, action[0])
             scanning = bool(scan and scan.records[-1]["scan"][0])
             belief_return.sent(teacher, o, previous, action)
-            command = action[0].copy()
-            if command[1] > 0. and echo < .25:
+            demand = action[0].copy()
+            if demand[1] > 0. and echo < .25:
                 stop = "near"
                 break
+        if k % echo_clock.EVERY == 0:
+            # The planner holds its demand for a second. Odometry and the gait get each fresh 5 Hz cut.
+            command = demand
+            if regulate is not None:
+                demands.append(demand)
+                command = regulate(demand, echo)
         actions.append((*command, scanning))
         yaw += body.walk(command) + bias / HZ
         if body.d.qpos[2] < .04 or body.d.xmat[base, 8] < .3:
@@ -130,8 +136,11 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
         if first is not None and room.outside(body.d.qpos[:2]):
             stop = "edge"
             break
-    return stop, scan, dict(signal=np.array(signals), action=np.array(actions).reshape(-1, 4),
-                            decision=np.array(decisions).reshape(-1, 18))
+    track = dict(signal=np.array(signals), action=np.array(actions).reshape(-1, 4),
+                 decision=np.array(decisions).reshape(-1, 18))
+    if regulate is not None:
+        track["demand"] = np.array(demands).reshape(-1, 3)
+    return stop, scan, track
 
 
 def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
@@ -140,7 +149,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
 
 
 def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
-        extra_rest=None):
+        extra_rest=None, regulate=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -150,7 +159,7 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
         stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
-                                  extra_rest=extra_rest)
+                                  extra_rest=extra_rest, regulate=regulate)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)

@@ -41,7 +41,13 @@ def endpoint(row, z):
                 obstacle=row["obstacle"], touch=row["touch"], hit=row["hit"], clean=row["clean"])
 
 
-def audit(rows, out):
+def belly_contacts(row, belly, end):
+    """Keep even a single 2 ms load separate from a sustained, requested landing."""
+    return dict(condition=row["condition"], layout=row["layout"], seed=row["seed"], arm=row["arm"],
+                walking_ms=2 * np.count_nonzero(belly[:end]), lowering_ms=2 * np.count_nonzero(belly[end:]))
+
+
+def audit(rows, out, *, contacts=None):
     """Rescore the gait histories and 500 Hz contact samples without invoking a controller."""
     endpoints = []
     for condition, layout in sorted({(r["condition"], r["layout"]) for r in rows}):
@@ -55,6 +61,8 @@ def audit(rows, out):
                     n = len(acts)
                     assert len(q) == n + 1 + return_body.SETTLE * return_body.HZ
                     assert len(hits) == len(belly) == (len(q) - 1) * 20
+                    if contacts is not None:
+                        contacts.append(belly_contacts(r, belly, n * 20))
                     rest = bool(len(decisions) and decisions[-1, -1])
                     loaded = np.count_nonzero(belly[-250:]) / 250
                     assert loaded == float(r["loaded"])

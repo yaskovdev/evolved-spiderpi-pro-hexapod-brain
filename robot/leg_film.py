@@ -44,6 +44,8 @@ def label(draw, left, row, actions, k, probe=None):
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
     name = (row.get("label") or row.get("floor") or NAMES[row["arm"]]) + row.get("clock", "")
+    if on_foot and "retained" in row:
+        name += f"   |   {row['retained'][k]:.0%} of demand"
     if "mark_tick" in row:
         mark = int(row["mark_tick"]) if row["mark_tick"] else None
         name += f"   |   Mark at {mark / return_body.HZ:.0f} s" if mark is not None and k >= mark else "   |   No mark"
