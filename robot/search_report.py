@@ -36,9 +36,9 @@ def batches(groups):
     return sets
 
 
-def views(row, z, *, hold_parent=None):
+def views(row, z, *, hold_parent=None, search=None):
     arm = row["arm"]
-    policy = hold_parent or arm
+    policy = hold_parent or search or arm
     decisions = z[arm + "_decision"]
     actions = z[arm + "_action"]
     signals = z[arm + "_signal"]
