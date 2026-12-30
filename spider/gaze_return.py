@@ -112,9 +112,9 @@ def slip_step(trial, body, asleep, before):
 
 
 def returns(seeds, layout, mode, slip, table, *, guard="full", local_stop=None, at_expiry=False, patch=None,
-            meter=None):
+            meter=None, scene_type=Scene):
     trial = Gaze(len(seeds), mode, slip, table)
-    scene = Scene(seeds, layout, trial, guard, meter)
+    scene = scene_type(seeds, layout, trial, guard, meter)
     if patch is not None:
         if bool(slip) != (patch[1] > 0.):
             raise ValueError("patch length must agree with the slip condition")

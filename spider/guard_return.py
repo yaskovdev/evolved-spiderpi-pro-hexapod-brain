@@ -40,10 +40,13 @@ class Scene:
         self.walls = forage2d.wall_ranges(body, self.rng, True, self.camera, sector=9)
         return self.echo
 
+    def constraints(self, t, odom, heading, asleep):
+        return self.guard.observe(t, odom, heading, self.echo, self.walls, self.previous, awake=~asleep)
+
     def act(self, t, odom, heading, asleep, command):
         proposed = command[:, :3].copy()
         if self.guard:
-            points, stop = self.guard.observe(t, odom, heading, self.echo, self.walls, self.previous, awake=~asleep)
+            points, stop = self.constraints(t, odom, heading, asleep)
             step_guard.apply(command, self.previous, points, stop)
         self.log["echo"][t] = self.echo
         self.log["walls"][t] = self.walls

@@ -76,6 +76,8 @@ def compare(sources, i, caption, output):
                font=FONT, fill=INK)
         for j, (track, name) in enumerate(tracks):
             title = name
+            if "supplied" in track and track["supplied"][t]:
+                title += " + post"
             if "down" in track and not track["asleep"][t]:
                 walls = np.isfinite(track["walls"][t, 0])
                 if "held" in track and track["held"][t]:

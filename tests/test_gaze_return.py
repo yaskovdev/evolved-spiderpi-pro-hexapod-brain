@@ -1,6 +1,7 @@
 import numpy as np
 
-from spider import bridge_return, forage2d, gaze_return, guard_return, near_view, rim_return, stride_return, world2d
+from spider import (bridge_return, forage2d, gaze_return, guard_return, near_view, post_return, rim_return,
+                    stride_return, world2d)
 
 
 def test_combining_posts_and_slip_preserves_each_in_isolation(monkeypatch):
@@ -149,3 +150,32 @@ def test_measuring_translation_cannot_undo_the_collision_or_the_slip():
     np.testing.assert_array_equal(measured, motion)
     assert hits.tolist() == [world2d.DT, 0.] and (reported[:, 0] > motion[:, 0]).all()
     np.testing.assert_allclose(meter.change[0], np.linalg.norm(reported - motion, axis=1))
+
+
+def test_exact_post_is_body_relative_only_after_evidence_and_never_clears_a_blind_stop():
+    for arm in post_return.ARMS:
+        trial = gaze_return.Gaze(2, "glance_hold", False, None)
+        scene = post_return.KnownPost([4, 5], "way", trial, "narrow", None, arm=arm)
+        body = world2d.Discs([4, 5], 1, arena=scene.arena)
+        body.heading[:] = np.pi / 2.
+        body.pos[:] = scene.posts[:, 0] - [0.1, 0.5]
+        odom = np.zeros_like(body.pos)
+
+        def read(t, echo=4.):
+            scene.observe(body)
+            scene.walls.fill(np.nan)
+            scene.echo = np.array([echo, 4.])
+            return scene.constraints(t, odom, np.zeros(2), np.zeros(2, bool))
+
+        assert not read(0)[0].any()
+        points, stop = read(1, 0.4)
+        radius = 0.33 if arm == "room" else 0.305
+        np.testing.assert_allclose(points[0, 0], [0.5, -0.1, radius])
+        assert stop.tolist() == [False, True] and not points[1].any()
+        body.pos[:, 1] += 0.05
+        points, stop = read(4)
+        assert stop.all() and not points[1].any()
+        if arm == "active":
+            assert not points[0].any()
+        else:
+            np.testing.assert_allclose(points[0, 0], [0.45, -0.1, radius])
