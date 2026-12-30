@@ -10,7 +10,33 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "robot"))
 import live_brain  # noqa: E402
+import session  # noqa: E402
 from spider import forage2d  # noqa: E402
+
+
+def test_bounded_walk_refuses_missing_or_hot_servo_even_when_pack_is_full():
+    ids = [*range(1, 19), *range(21, 26)]
+    health = dict(battery=12., temp=dict.fromkeys(ids, 40), vin=dict.fromkeys(ids, 11900))
+    assert session.ready(health)
+    assert not session.ready(dict(health, vin={**health["vin"], 22: None}))
+    assert not session.ready(dict(health, temp={**health["temp"], 5: 72}))
+    assert not session.ready(dict(health, battery=11.1))
+
+
+def test_single_walk_terminates_on_loss_of_power_data_or_control(monkeypatch):
+    clock = 100.
+    monkeypatch.setattr(session.time, "monotonic", lambda: clock)
+    limit = session.ReturnLimit(25)
+    assert limit.check(12000, 0., 1., 0.90, False) is None
+    assert limit.check(None, 0.5, 1., 0.90, False) is None
+    clock += 2.1
+    assert limit.check(None, 0., 1., 0.90, False) == "no voltage"
+    assert limit.check(12000, 2., 1., 0.90, False) == "link"
+    assert limit.check(11100, 0., 1., 0.90, False) == "battery"
+    assert limit.check(12000, 0., 1., 0.24, False) == "near echo"
+    assert limit.check(12000, 0., -1., 0.24, False) is None
+    clock += 23.
+    assert limit.check(12000, 0., 1., 0.90, False) == "time"
 
 
 def test_delayed_decision_logs_the_pose_it_saw_and_keeps_the_intervening_walk(tmp_path, monkeypatch):

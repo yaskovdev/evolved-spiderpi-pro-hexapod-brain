@@ -378,6 +378,9 @@ def main():
     parser.add_argument("--room", type=float, default=25.0)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--still", action="store_true")
+    parser.add_argument("--one-approach", action="store_true",
+                        help="begin with a settled standing view and stop after the first lie command "
+                             "(use with body_server.py limit=25)")
     parser.add_argument("--out", default="live.jsonl")
     parser.add_argument("--world-args", metavar="FLAGS",
                         help="planner2d score's flags the brain ran with (one string), in place of its args.json's")
@@ -444,12 +447,22 @@ def main():
     sensed = body.tell(command, lie=True)
     start = last = time.time()
     heading0 = sensed["heading"]
-    lie = True
+    lie = not args.one_approach
     awake = 0.0
     held = []
     stalled = False
     out = open(args.out, "w")
     try:
+        if args.one_approach:
+            while True:
+                sensed = body.tell(command, False)
+                if not sensed["lying"]:
+                    break
+                if time.time() - start > 7.:
+                    raise RuntimeError("body did not stand up")
+                time.sleep(0.2)
+            start = last = time.time()
+            heading0 = sensed["heading"]
         while time.time() - start < args.seconds and battery > 0:
             wait = start + math.ceil((time.time() - start) / world2d.DECIDE + 1e-6) * world2d.DECIDE - time.time()
             time.sleep(max(0.0, wait))
@@ -495,6 +508,9 @@ def main():
             jpeg = np.frombuffer(base64.b64decode(sensed["frame"]), np.uint8) \
                 if "frame" in sensed and sensed["frame_age"] < FRESH else None
             frame_fresh = moving and (jpeg is not None if mats else bool(sensed["tags"]))
+            if args.one_approach and not frame_fresh:
+                print("no fresh standing frame, ending approach", flush=True)
+                break
             saved = None
             if args.frames and "frame" in sensed:
                 saved = f"{decision:05d}-{now - start:07.2f}.jpg"
@@ -545,6 +561,8 @@ def main():
                      asleep=np.array([float(asleep or getting_up > 0)]), charging=np.array([float(charging)]),
                      docked=np.array([False]),  # no contact to sense: the charge is counted from the believed place
                      frame_fresh=np.array([frame_fresh]), sonar_fresh=np.array([sonar_fresh]),
+                     frame_age=np.array([sensed["frame_age"] if frame_fresh and jpeg is not None else np.inf]),
+                     stalled=np.array([stalled]),
                      **({} if walls is None else {"walls": walls[None], "walls_near": eyes.near}),
                      **(dict(mat_seen=np.array([dark_mat[0]]), mat_bearing=np.array([dark_mat[1]]),
                              mat_distance=np.array([dark_mat[2]]), mat_which=np.array([dark_mat[3]]))
@@ -599,6 +617,9 @@ def main():
                           marks={str(key): k for key, k in pose.marks.items()} if pose.marks else None,
                           frame=saved, frame_age=sensed.get("frame_age"), stalled=stalled,
                           pitch_spread=sensed.get("pitch_spread"), **belief)
+            if args.one_approach and getattr(brain, "local", None) is not None:
+                record["steered"] = int(brain.steered[0])
+                record["local"] = brain.local.point[0].tolist() if brain.local.valid[0] else None
             out.write(json.dumps(record, default=lambda v: v.item()) + "\n")
             out.flush()
             found_mats = (" ".join(f"mat {d:.2f}m {math.degrees(b):+.0f}°" for b, d, _ in detected) or "no mat") + " " \
@@ -610,13 +631,15 @@ def main():
                   f"{' CHARGING' if charging else ''}{' STALL' if stalled else ''} "
                   f"{'' if walls is None else 'walls ' + ' '.join(f'{w:.1f}' for w in walls) + ' '}"
                   f"cmd {np.round(command, 2).tolist()} wish {decided[3] if len(decided) > 3 else 0:+.2f}", flush=True)
+            if args.one_approach and lie:
+                break
     except KeyboardInterrupt:
         print("stopped")
     finally:
         print(f"awake {awake / 60:.2f} min of {(time.time() - start) / 60:.2f}, battery {battery:.3f}")
         try:
             body.tell(np.zeros(3), lie=True, end=True)
-        except OSError:
+        except (OSError, json.JSONDecodeError):
             pass
         out.close()
 

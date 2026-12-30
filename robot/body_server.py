@@ -5,7 +5,10 @@ gait 25 times a second with the latest commands, lies down and stands up when to
 Hiwonder service first: sudo systemctl stop spiderpi.
 
     python3 body_server.py gaits/omni5.npz [port=5005] [wrist=260] [arm=550:91:450] [sizes=1:0.15,0:0.05]
-        [exposure=100|auto] [charge=PIN]
+        [exposure=100|auto] [charge=PIN] [limit=SECONDS]
+
+limit: one approach only, at most 25 s on foot, with a local stop on silence, low supply, stall or a close echo.
+Use a fresh working directory. Includes servo health and the camera stream, separate from the control decisions.
 
 One client at a time over TCP, a JSON object a line each way. The client sends {"command": [turn, forward, sideways],
 "lie": bool, "end": bool}; the body answers at once with what it sensed since the last message: {"time": s, "heading":
@@ -114,7 +117,16 @@ def serve(body, camera, port):
         print("client gone", flush=True)
 
 
-def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=None, charge=None):
+def save_frames(camera, stop):
+    last = None
+    while not stop.wait(0.10):
+        latest = camera.frame
+        if latest is not None and latest[0] != last:
+            last, frame = latest
+            cv2.imwrite(f"eye-{last:.6f}.jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+
+def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=None, charge=None, limit=None):
     sizes = {int(k): float(v) for k, v in (pair.split(":") for pair in sizes.split(","))}
     pose = [[24, wrist]] if arm is None else [[21, 500]] + [[s, int(v)] for s, v in zip((22, 23, 24), arm.split(":"))]
     camera = tag_camera.TagCamera(exposure=exposure)
@@ -123,6 +135,11 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
     board = Board()
     board.enable_reception()
     time.sleep(0.5)
+    if limit is not None:
+        import session
+        if not 0 < limit <= 25 or not session.ready(session.health(board, "before")):
+            camera.close()
+            raise SystemExit("not ready for a bounded walk")
     threading.Thread(target=serve, args=(body, camera, port), daemon=True).start()
     brain = walk_brain.load_brain(path)
     print(f"detector {camera.name}, listening on {port}", flush=True)
@@ -131,12 +148,24 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
         with body.lock:
             if body.lie or body.end:
                 return None
+            if limit is not None:
+                guard.status = guard.check(board.get_battery(), time.time() - body.heard, body.command[1],
+                                           reading, body.stall.stalled)
+                if guard.status:
+                    body.end = True
+                    return None
             return body.command if time.time() - body.heard < STALE else [0.0, 0.0, 0.0]
 
-    walks = 0
+    walks, rising = 0, False
+    if limit is not None:
+        stop = threading.Event()
+        recorder = threading.Thread(target=save_frames, args=(camera, stop), daemon=True)
+        recorder.start()
     try:
         while not body.end:
             if body.lie:
+                if limit is not None and time.time() - body.start > 75:
+                    break
                 if not body.lying:
                     walk_brain.finish(board)
                     if arm is not None:
@@ -145,26 +174,40 @@ def main(path, port=5005, wrist=260, sizes="1:0.15,0:0.05", exposure=100, arm=No
                 body.sonar(bus)
                 time.sleep(0.2)
                 continue
+            rising = True
             body.bias = walk_brain.stand_up(board)
             if arm is not None:
                 # camera_probe.rest_arm leaves the shoulder released; the SDK's False loads it (camera_probe.arm).
                 board.bus_servo_enable_torque(22, False)
             board.bus_servo_set_position(0.5, pose)
-            body.lying = False
+            body.lying = rising = False
+            if limit is not None:
+                guard = session.ReturnLimit(limit)
             began = time.time()
             log = walk_brain.walk(board, brain, 1e6, commands, body.bias, sonar=lambda: body.sonar(bus),
                                   on_sample=body.turned)
             walks += 1
+            record = {"began": began, "gyro_bias": [float(b) for b in body.bias], "log": log}
+            if limit is not None:
+                record.update(stop=guard.status, supply=guard.supply)
+                print("end of approach", guard.status, flush=True)
             with open(f"body-walk-{walks}.json", "w") as f:
-                json.dump({"began": began, "gyro_bias": [float(b) for b in body.bias], "log": log}, f)
+                json.dump(record, f)
+            if limit is not None:
+                break
     except KeyboardInterrupt:
         print("stopped")
     finally:
-        if not body.lying:
+        if rising or not body.lying:
             walk_brain.finish(board)
             if arm is not None:
                 camera_probe.rest_arm(board)
+        if limit is not None:
+            stop.set()
+            recorder.join(timeout=1.)
         camera.close()
+        if limit is not None:
+            session.health(board, "after")
         if body.charge is not None:
             body.charge.close()
 
@@ -173,4 +216,5 @@ if __name__ == "__main__":
     given = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
     main(sys.argv[1], int(given.get("port", 5005)), int(given.get("wrist", 260)), given.get("sizes", "1:0.15,0:0.05"),
          None if given.get("exposure") == "auto" else int(given.get("exposure", 100)), given.get("arm"),
-         int(given["charge"]) if "charge" in given else None)
+         int(given["charge"]) if "charge" in given else None,
+         float(given["limit"]) if "limit" in given else None)

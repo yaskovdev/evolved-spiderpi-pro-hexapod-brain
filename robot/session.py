@@ -27,6 +27,7 @@ are on the wiki page "Robot sessions".
 """
 import argparse
 import math
+import json
 import os
 import subprocess
 import sys
@@ -256,6 +257,62 @@ def battery(out, log, sim):
         return float(text.split()[0])
     except ValueError:
         return None
+
+
+def health(board, label):
+    """Before and after a bounded return, with the legs unloaded. Keep missing channels explicit."""
+    import battery_session
+    import servo_temps
+    import shutdown
+    record = dict(label=label, time=time.time(), battery=shutdown.battery(board),
+                  temp={s: servo_temps.read(board, s) for s in servo_temps.SERVOS},
+                  vin={s: battery_session.servo_vin(board, s) for s in servo_temps.SERVOS})
+    with open("health.jsonl", "a") as f:
+        print(json.dumps(record), file=f)
+    temps = [v for v in record["temp"].values() if v is not None]
+    print(label, "V", record["battery"], "max C", max(temps, default=None),
+          "temps", len(temps), "VIN", sum(v is not None for v in record["vin"].values()), flush=True)
+    return record
+
+
+def ready(record):
+    return (record["battery"] is not None and record["battery"] > 11.3 and
+            len(record["temp"]) == 23 and record["temp"].keys() == record["vin"].keys() and
+            all(t is not None and 0 < t < 60 for t in record["temp"].values()) and
+            all(v is not None and v > 11100 for v in record["vin"].values()))
+
+
+class ReturnLimit:
+    """Single walk. The Pi ends it even if the network or controller stops."""
+
+    def __init__(self, seconds):
+        if not 0 < seconds <= 25:
+            raise ValueError("limit must be in (0, 25] seconds")
+        self.seconds = seconds
+        self.supply = []
+        self.last_voltage = self.started = time.monotonic()
+        self.status = None
+
+    def check(self, voltage, age, forward, echo, stalled):
+        now = time.monotonic()
+        if voltage:
+            self.supply.append((time.time(), voltage))
+            self.last_voltage = now
+            if voltage <= 11100:
+                return "battery"
+        if now - self.last_voltage > 2.:
+            return "no voltage"
+        if now - self.started >= self.seconds:
+            return "time"
+        if age > 1.6:
+            return "link"
+        if stalled:
+            return "stall"
+        if forward > 0 and echo is not None and 0 < echo < 0.25:
+            return "near echo"
+        return None
+
+
 # A stall is not a walk (wiki Plan 28, issue #66): what tells, without the pose, that the legs walk but the body does
 # not move. Each film has the claw camera's frames, the IMU and the servos 25 times a second and the sonar 5 times;
 # the overhead camera films it all on the Mac for the truth. stop_at=0: it does not stop by the sonar, it pushes.

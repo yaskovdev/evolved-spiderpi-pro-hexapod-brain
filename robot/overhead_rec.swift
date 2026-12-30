@@ -2,7 +2,7 @@
 // saves one frame when OUT ends in .jpg: swiftc -O robot/overhead_rec.swift -o /tmp/rec && /tmp/rec OUT.mov SECONDS
 // [CAMERA] (Ctrl-C or SIGINT stops it; CAMERA a part of the camera's name, default Canyon). An iPhone (CAMERA iPhone,
 // Continuity Camera; locked, on a tripod) is set to its widest lens (Apple's 0.5x): 4:3, 1920x1440, recorded at about 24
-// fps; at about 1.3 m it sees about 3.5 x 2.7 m of floor.
+// fps; at about 1.3 m it sees about 3.5 x 2.7 m of floor. A fourth argument names a rolling supervision JPEG.
 import AVFoundation
 import AppKit
 import CoreImage
@@ -10,6 +10,7 @@ import Foundation
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let seconds = Double(CommandLine.arguments[2])!
 let name = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "Canyon"
+let preview = CommandLine.arguments.count > 4 ? URL(fileURLWithPath: CommandLine.arguments[4]) : nil
 let devs = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .continuityCamera], mediaType: .video,
     position: .unspecified).devices
 // An iPhone also offers its Desk View, a cropped view of the desk below it.
@@ -38,8 +39,12 @@ class Grab: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let b0 = CMSampleBufferGetImageBuffer(b)!
         guard CVPixelBufferGetHeight(b0) == Int(dims.height) else { return }
         n += 1
-        guard keep && n == 45 else { return }
-        let rep = NSBitmapImageRep(ciImage: CIImage(cvPixelBuffer: CMSampleBufferGetImageBuffer(b)!))
+        guard keep ? n == 45 : (preview != nil && n % 4 == 0) else { return }
+        let rep = NSBitmapImageRep(ciImage: CIImage(cvPixelBuffer: b0))
+        if !keep, let path = preview {
+            try? rep.representation(using: .jpeg, properties: [:])?.write(to: path, options: .atomic)
+            return
+        }
         try! rep.representation(using: .jpeg, properties: [:])!.write(to: out)
         print("saved", rep.pixelsWide, rep.pixelsHigh); exit(0)
     }
