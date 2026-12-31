@@ -49,7 +49,7 @@ def scene(key):
     return width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], name, sample=draw)
 
 
-def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None):
+def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -57,7 +57,7 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None):
     room.camera_delay = delays
     room.mat_camera = view_persistence.Detector(seed, "view")
     room.mat_report = centre_error.Report(room, None, model="nearby")
-    body = (body_type or weak_post.Body)(room, region_trial.SECONDS)
+    body = (body_type or weak_post.Body)(room, seconds)
     parent = "spinhold" if arm in EXTRA else arm
     observe = None
     if arm == "finish":
@@ -65,9 +65,9 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None):
         observe = scan.reports.append
     elif arm in EXTRA:
         scan = closer_route.Approach(return_walk.SPEEDS, arm)
-    else:
+    elif scan is None:
         scan = staged_trial.policy(arm, return_walk.SPEEDS)
-    row, track = return_walk.run(make, room, str(seed), parent, region_trial.SECONDS,
+    row, track = return_walk.run(make, room, str(seed), parent, seconds,
                                  scan=scan, body=body, observe=observe)
     body.record(row, track)
     handoff = None

@@ -11,17 +11,17 @@ from robot import leg_trial, passage_trial as trial, region_trial, staged_trial
 
 
 @lru_cache(maxsize=trial.COUNT)
-def clocks(seed):
+def clocks(seed, seconds=region_trial.SECONDS):
     from robot import return_scan
     from spider import forage2d
 
     rng = np.random.default_rng([seed, 1, 303])
     noise = []
-    for _ in range(region_trial.SECONDS):
+    for _ in range(seconds):
         rng.random()
         rng.normal(size=2)
         noise.append(rng.normal(size=forage2d.WALL_RAYS))
-    return np.array(noise), *return_scan.clock(seed, region_trial.SECONDS)
+    return np.array(noise), *return_scan.clock(seed, seconds)
 
 
 class Sectors:
@@ -33,7 +33,7 @@ class Sectors:
         return next(self.columns)[:size]
 
 
-def readings(row, track, *, delays=None, omit=None, draw=trial.draw):
+def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=region_trial.SECONDS):
     from robot import echo_clock, return_body, settle_trial, view_persistence
     from spider import forage2d, landing, world2d
 
@@ -45,7 +45,7 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw):
         if n or count or track["belly"].any() or track["touch"].any() or track["action"].any():
             raise ValueError("nonzero standing history")
         return
-    wall_noise, usable, noise = clocks(seed)
+    wall_noise, usable, noise = clocks(seed, seconds)
     np.testing.assert_array_equal(signals[:, 5], usable[:count])
     raw = signals[:, 4]
     valid = usable[:count] & (raw < world2d.SONAR_MAX)

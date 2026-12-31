@@ -15,7 +15,7 @@ def reconstruct(row, track, *, model=None):
     if model is None:
         _, model, _ = row["condition"].split("-")
     log, decisions = track["detection"], track["decision"]
-    noise = persistence_report.clocks(int(row["seed"]))[:len(log), 2:].copy()
+    noise = persistence_report.clocks(int(row["seed"]), max(40, len(log)))[:len(log), 2:].copy()
     if model == "fresh" or not len(log):
         return noise
     selected = np.flatnonzero(log[:, -1])

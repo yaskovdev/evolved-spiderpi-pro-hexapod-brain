@@ -34,10 +34,10 @@ def ages(directory):
     return np.array(pairs)
 
 
-def clocks(pairs, seed, setting):
+def clocks(pairs, seed, setting, *, seconds=region_trial.SECONDS):
     from robot.return_body import HZ
 
-    indices = np.random.default_rng([seed, 348]).integers(len(pairs), size=region_trial.SECONDS - 1)
+    indices = np.random.default_rng([seed, 348]).integers(len(pairs), size=seconds - 1)
     actual, reported = pairs[indices].T
     return np.r_[0, np.rint((actual + OFFSETS[setting]) * HZ).astype(int)], np.r_[0., reported]
 

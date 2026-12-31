@@ -66,7 +66,7 @@ def compare(rows, tracks):
     return events
 
 
-def motion(row, data, trace, *, errors=None, initial=None, parent=None, original=None):
+def motion(row, data, trace, *, errors=None, initial=None, parent=None, original=None, check_route=route):
     arm = parent or row["arm"]
     model = row["condition"].split("-", 1)[0]
     views = list(search_report.views(row, data, search=trial.SEARCH.get(arm),
@@ -77,7 +77,7 @@ def motion(row, data, trace, *, errors=None, initial=None, parent=None, original
     reports = trace["decision"] if original is None else original
     stats = persistence_report.detections(model, int(row["seed"]), trace["detection"], reports,
                                           errors=errors, initial=initial)
-    route(row, trace)
+    check_route(row, trace)
     touched = np.flatnonzero(trace["touch"])
     first = round(float(row["first_s"]) * 500) if row["first_s"] else None
     if first != (touched[0] if len(touched) else None):

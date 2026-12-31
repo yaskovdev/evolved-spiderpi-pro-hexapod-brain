@@ -14,11 +14,11 @@ from spider import forage2d
 
 
 @lru_cache(maxsize=240)
-def clocks(seed):
+def clocks(seed, seconds=40):
     rng = np.random.default_rng([seed, 1, 303])
     coins = np.random.default_rng([seed, 328])
     values = []
-    for _ in range(40):
+    for _ in range(seconds):
         values.append((rng.random(), coins.random(), *rng.normal(size=2)))
         rng.normal(size=forage2d.WALL_RAYS)
     return np.asarray(values)
@@ -29,7 +29,7 @@ def detections(model, seed, log, decisions, *, errors=None, initial=None):
     simulated = decisions[decisions[:, 0] > 0]
     if len(log) != len(simulated):
         raise ValueError("wrong number of simulated views")
-    draws = clocks(seed)[:len(log)]
+    draws = clocks(seed, max(40, len(log)))[:len(log)]
     np.testing.assert_array_equal(log[:, 3:5], draws[:, :2])
     raw = np.zeros(len(log), bool)
     for i in np.flatnonzero(log[:, 0]):

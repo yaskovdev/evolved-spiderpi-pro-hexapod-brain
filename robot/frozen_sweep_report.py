@@ -45,7 +45,7 @@ def index(out, *, schedule=trial.keys, draw=trial.draw):
     return groups
 
 
-def join(out, groups):
+def join(out, groups, *, extras=trial.EXTRA):
     from robot import speed_loop_report
 
     events = speed_loop_report.indexed(out / "audit.tsv")
@@ -56,8 +56,8 @@ def join(out, groups):
             r.update(any_load=int(load), any_clean=int(load and not int(r["touch"])), audit=event)
             if int(r["hit"]) and not load or a == "still" and (int(r["touch"]) or load):
                 raise ValueError("invalid physical result")
-        if "finish" not in g:
-            g.update(dict.fromkeys(trial.EXTRA, g["spinhold"]))
+        for a in extras:
+            g.setdefault(a, g["spinhold"])
     if events:
         raise ValueError("extra audited motion")
 
