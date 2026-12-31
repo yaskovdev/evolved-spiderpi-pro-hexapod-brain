@@ -110,8 +110,11 @@ class Bank:
     def scores(self, x, method):
         return np.stack([rank_fit.forward(x, w) for w in self.models[method]])
 
+    def weights(self, x):
+        return distributions(self.scores(x, "ratio"), self.features)
+
     def ratio(self, x):
-        weights = distributions(self.scores(x, "ratio"), self.features)
+        weights = self.weights(x)
         values = (weights @ self.tables).reshape(self.shape)
         clear, hit, clean, load = values.T
         if (not np.isfinite(values).all() or np.any(clean > np.minimum(clear, hit) + 1e-12)

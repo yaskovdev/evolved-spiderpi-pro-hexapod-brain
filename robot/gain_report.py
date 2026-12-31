@@ -14,11 +14,11 @@ def collect(directory, runs):
     return route_support_report.approaches(directory, runs, METHODS)
 
 
-def records(root, runs, rooms, originals, sets, transfer):
+def records(root, runs, rooms, originals, sets, transfer, *, methods=METHODS):
     from robot import guard_report
 
     old = guard_report.read(root / "exp421/menus.tsv")
-    visits = bank_report.records(root, runs, rooms, originals, sets, transfer, methods=METHODS)
+    visits = bank_report.records(root, runs, rooms, originals, sets, transfer, methods=methods)
     for row, previous in zip(visits, old, strict=True):
         if any(("" if row[k] is None else str(row[k])) != v for k, v in previous.items()):
             raise ValueError("changed exp421 motion, choice or probability error")
