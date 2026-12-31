@@ -1,0 +1,122 @@
+import numpy as np
+import pytest
+import torch
+
+from robot import early_trial, rank_choices, rank_fit, rank_report, rank_routes as routes, rank_trial as trial
+from robot import return_body, return_scan
+from spider import forage2d, world2d
+
+
+def test_holdout_changes_only_the_sounder_between_repeats_and_never_enters_training():
+    train = {seed for _, _, seed in trial.keys("train")}
+    test = list(trial.keys("test"))
+    assert train.isdisjoint(seed for _, _, seed in [*test, *early_trial.keys(), *trial.keys("pilot")])
+    for shape in ("chair", "gate"):
+        key = next(k for k in test if k[1].endswith(shape))
+        _, layout, seed = key
+        with pytest.raises(ValueError):
+            trial.draw(seed, "ahead-scatter")
+        with pytest.raises(ValueError):
+            trial.draw(trial.TRAIN, layout)
+        rooms = [trial.scene(k) for k in test if k[2] == seed]
+        assert {r.condition for r in rooms} == set(trial.omit_trial.MODES)
+        for name in ("half", "initial_disc", "initial", "centres", "missed_posts", "ghost", "hidden"):
+            for r in rooms[1:]:
+                np.testing.assert_array_equal(getattr(r, name), getattr(rooms[0], name))
+
+
+def history():
+    seconds = 8
+    views = np.zeros((seconds, 13))
+    views[:, 0] = return_body.HZ * np.arange(1, seconds + 1)
+    views[:, 4:11] = forage2d.WALL_REACH
+    views[:, 11] = 1.
+    reports = np.zeros((seconds * return_scan.RATE + 1, 4))
+    reports[:, 3] = world2d.SONAR_MAX
+    return reports, views, np.zeros((seconds * return_body.HZ, 3))
+
+
+def test_missing_ranges_differ_from_long_ranges_even_if_no_path_is_close():
+    reports, views, commands = h = history()
+    blank = routes.replay(h).inputs
+    reports[-1, 3] = world2d.SONAR_MAX - .1
+    long = routes.replay(h).inputs
+    np.testing.assert_array_equal(blank[:, :routes.PLAN], long[:, :routes.PLAN])
+    np.testing.assert_array_equal(blank[:, -9:], long[:, -9:])
+    assert not np.array_equal(blank, long)
+    with pytest.raises(ValueError):
+        routes.replay((np.column_stack([reports, reports[:, 3]]), views, commands))
+
+
+def test_early_selection_preserves_the_goal_and_rejects_a_gain_at_the_expense_of_load():
+    h = history()
+    h[0][-1, 3] = .47
+    scores = np.zeros((len(routes.MENU), 4))
+    base = routes.replay(h, lambda _: scores)
+    assert base.choice == "spinhold"
+    scores[routes.MENU.index("wide-72")] = [1., 1., 3., -.2]
+    scores[routes.MENU.index("taper-48")] = [0., 1., 2., 1.]
+    for arm in ("hold+24", "wide+60"):
+        scores[routes.MENU.index(arm)] = [1., 0., 1., 0.]
+    changed = routes.replay(h, lambda _: scores)
+    assert changed.choice == "hold+24" and changed.second_fraction == 1.
+    assert base.original == changed.original and base.goal == changed.goal
+    np.testing.assert_array_equal(base.inputs, changed.inputs)
+
+
+def test_comparisons_ignore_ties_and_balance_starts_not_the_number_of_winning_paths():
+    y = torch.tensor([[[1.], [0.], [0.], [0.]], [[1.], [1.], [0.], [0.]]])
+    scores = torch.zeros_like(y, requires_grad=True)
+    loss = rank_fit.paired_loss(scores, y)
+    loss.backward()
+    assert scores.grad[0, 0] < 0 and (scores.grad[0, 1:] > 0).all()
+    torch.testing.assert_close(scores.grad[0, 0], scores.grad[1, :2].sum(dim=0))
+    assert rank_fit.paired_loss(scores, torch.ones_like(y)) == 0
+    assert rank_fit.paired_loss(y, y) < loss < rank_fit.paired_loss(-y, y)
+    torch.testing.assert_close(rank_fit.paired_loss(y + 2, y), rank_fit.paired_loss(y, y))
+
+
+def test_fitting_rejects_test_starts_old_challenge_pilots_and_duplicate_draws():
+    for other in (trial.TEST, trial.PILOT, next(early_trial.keys())[-1], trial.TRAIN):
+        with pytest.raises(ValueError):
+            rank_fit.check_seeds([trial.TRAIN, other])
+
+
+def test_the_same_history_gives_the_same_choice_without_access_to_the_room_or_outcomes():
+    h = history()
+    keys = list(trial.keys("test"))
+    scans = dict.fromkeys([keys[0], keys[15]], h)
+
+    def scores(x):
+        return np.repeat(x[:, 6:7], 4, axis=1)
+
+    rows, x, _ = rank_choices.choose(scans, dict.fromkeys(rank_fit.METHODS, scores))
+    np.testing.assert_array_equal(x[0], x[1])
+    assert [r["rank"] for r in rows] == ["wide+84"] * 2
+    no_route = {"spinhold": dict(bend="")}
+    with pytest.raises(ValueError):
+        rank_report.assign({keys[0]: no_route}, {keys[0]: rows[0]})
+    rank_report.assign({keys[0]: no_route}, {})
+    assert all(no_route[m] is no_route["spinhold"] for m in rank_fit.METHODS)
+
+
+def test_rate_shuffles_departures_across_headings_not_shapes_or_modes_and_refits_each_draw():
+    def entry(seed, layout, choice, old, new, mode="both", departed=True):
+        def motion(arm, value):
+            return dict(arm=arm, seed=seed, condition=mode, layout=layout, bend="0" if departed else "",
+                        **dict.fromkeys(rank_report.METRICS, value))
+        g = dict(spinhold=motion("spinhold", old), straight=motion("straight", new))
+        g["rank"] = g[choice]
+        return (mode, layout, seed), g
+
+    groups = dict([entry(1, "ahead-chair", "straight", 0, 1),
+                   entry(2, "away-chair", "spinhold", 1, 0),
+                   entry(3, "ahead-chair", "spinhold", 1, 0, departed=False),
+                   entry(4, "away-gate", "straight", 0, 1),
+                   entry(1, "ahead-chair", "spinhold", 1, 0, mode="mixed")])
+    batch = rank_report.collect(groups, False)["both+mixed", "all"]
+    np.testing.assert_equal(rank_report.totals(batch, "rate")[:, 0], [.5, .5, 1., 1., 1.])
+    w = np.array([[1, 1, 1, 1, 1], [2, 1, 0, 0, 2], [0, 0, 5, 0, 0]])
+    np.testing.assert_allclose(rank_report.shuffled(batch, w)[:, 0], [4., 5 / 3 + 2, 5.])
+    rows = rank_report.intervals({("both+mixed", "all"): batch}, ["spinhold"])
+    assert next(rows)["draws"] == 4

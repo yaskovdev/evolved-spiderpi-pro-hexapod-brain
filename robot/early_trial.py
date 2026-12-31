@@ -19,14 +19,17 @@ def keys():
 
 
 def scene(key):
-    room = prior.scene(key)
+    return extend(prior.scene(key))
+
+
+def extend(room):
     # The trial has permanent masks, even past the 60 s limit of the original flat world.
     room.hidden = np.repeat(room.hidden[:1], SECONDS, axis=0)
     room.ghost = np.repeat(room.ghost[:1], SECONDS, axis=0)
     return room
 
 
-def run(job):
+def run(job, *, make_scene=scene, reference="exp356"):
     directory, out, key = job
     make = leg_trial.controller(directory)
     from robot import early_routes, region_report, return_walk
@@ -35,42 +38,43 @@ def run(job):
     name = mirror_trial.filename(key)
     rows, data = {}, {}
     departure = None
-    with np.load(directory.parent / "exp356" / name) as old:
-        for arm in (*prior.CONTROLS, *early_routes.PATHS):
-            fixed = arm in early_routes.PATHS
-            if fixed and departure is None:
-                break
-            scan = early_routes.Fixed(return_walk.SPEEDS, arm) if fixed else None
-            parent = "spinhold" if fixed else arm
-            row, trace = prior.motion(make, key, delays, parent, None, make_scene=scene, seconds=SECONDS, scan=scan)
-            row["arm"] = arm
-            if fixed:
-                ref = rows["spinhold"]
-                if (row["bend"] != early_routes.PATHS[arm][0] or row["goal"] != ref["goal"]
-                        or row["mark_tick"] != ref["mark_tick"]):
-                    raise ValueError(f"different departure: {key} {arm}")
-                if leg_trial.match(original, trace) < departure:
-                    raise ValueError("command changed before the choice")
-            if arm == "spinhold" and row["bend"] is not None:
-                original = trace
-                departure = np.flatnonzero(trace["action"][:, 3])[-1] + 1
-            rows[arm] = row
-            data.update({f"{arm}_{k}": v for k, v in trace.items()})
-            if not fixed:
+    for arm in (*prior.CONTROLS, *early_routes.PATHS):
+        fixed = arm in early_routes.PATHS
+        if fixed and departure is None:
+            break
+        scan = early_routes.Fixed(return_walk.SPEEDS, arm) if fixed else None
+        parent = "spinhold" if fixed else arm
+        row, trace = prior.motion(make, key, delays, parent, None, make_scene=make_scene, seconds=SECONDS, scan=scan)
+        row["arm"] = arm
+        if fixed:
+            ref = rows["spinhold"]
+            if (row["bend"] != early_routes.PATHS[arm][0] or row["goal"] != ref["goal"]
+                    or row["mark_tick"] != ref["mark_tick"]):
+                raise ValueError(f"different departure: {key} {arm}")
+            if leg_trial.match(original, trace) < departure:
+                raise ValueError("command changed before the choice")
+        if arm == "spinhold" and row["bend"] is not None:
+            original = trace
+            departure = np.flatnonzero(trace["action"][:, 3])[-1] + 1
+        rows[arm] = row
+        data.update({f"{arm}_{k}": v for k, v in trace.items()})
+    if reference is not None:
+        with np.load(directory.parent / reference / name) as old:
+            for arm in prior.CONTROLS:
                 region_report.reference(data, old, arm)
     np.savez_compressed(out / name, **data)
     return list(rows.values())
 
 
-def main(directory, out, workers):
+def main(directory, out, workers, *, schedule=keys, execute=run):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
     out.mkdir(exist_ok=True, parents=True)
-    jobs = [(directory, out, k) for k in keys()]
+    jobs = [(directory, out, k) for k in schedule()]
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for i, batch in enumerate(pool.map(run, jobs), 1):
+        for i, batch in enumerate(pool.map(execute, jobs), 1):
             rows.extend(batch)
             if i % 32 == 0 or i == len(jobs):
                 write(out / "returns.tsv", rows)

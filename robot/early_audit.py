@@ -61,25 +61,26 @@ def fixed_route(row, trace):
         raise ValueError("wrong first waypoint")
 
 
-def check(job):
+def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=crossings, record_change=False):
     directory, out, key, group = job
     leg_trial.controller(directory)
     from robot import centre_audit, early_routes, leg_report, passage_audit, post_pair_report
     from robot import region_report, return_body, speed_loop_trial, staged_audit
 
-    _, layout, seed = key
-    start, posts, _, _ = trial.prior.draw(seed, layout)
+    condition, layout, seed = key
+    start, posts, _, _ = draw(seed, layout)
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=trial.SECONDS)
     name = mirror_trial.filename(key)
     with np.load(out / name) as z:
         data = {k: z[k] for k in z.files if not k.endswith("_height_mm")}
-    with np.load(directory.parent / "exp356" / name) as old:
-        for arm in trial.prior.CONTROLS:
-            region_report.reference(data, old, arm)
-            for field in ("detection", "error", "probe", "views"):
-                k = f"{arm}_{field}"
-                if k in old:
-                    np.testing.assert_array_equal(data[k][:len(old[k])], old[k], err_msg=k)
+    if reference is not None:
+        with np.load(directory.parent / reference / name) as old:
+            for arm in trial.prior.CONTROLS:
+                region_report.reference(data, old, arm)
+                for field in ("detection", "error", "probe", "views"):
+                    k = f"{arm}_{field}"
+                    if k in old:
+                        np.testing.assert_array_equal(data[k][:len(old[k])], old[k], err_msg=k)
     ref = speed_loop_trial.trace(data, "spinhold")
     history = post_pair_report.history(ref) if group["spinhold"]["bend"] else None
     loads, records = [], []
@@ -89,31 +90,34 @@ def check(job):
         row = group[arm]
         trace = dict(speed_loop_trial.trace(data, arm), detection=data[f"{arm}_detection"])
         fixed = arm in early_routes.PATHS
+        change = None
         if fixed:
             if not post_pair_report.same_inputs(history, post_pair_report.history(trace)):
                 raise ValueError("changed delivered history before branching")
-            staged_audit.divergence(ref, trace)
-        passage_audit.readings(row, trace, delays=delays, draw=trial.prior.draw, seconds=trial.SECONDS)
+            change = staged_audit.divergence(ref, trace)
+        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=trial.SECONDS)
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, data[arm + "_error"], rtol=0., atol=1e-12)
         stats = staged_audit.motion(row, data, trace, errors=errors, parent="spinhold" if fixed else arm,
                                     check_route=fixed_route if fixed else staged_audit.route)
-        readings = weak_audit.sources(row, trace, start, posts, "both")
-        crossing = crossings(trace["q"], posts)
+        readings = weak_audit.sources(row, trace, start, posts, condition.split("-")[-1])
+        crossing = crossing_test(trace["q"], posts) if crossing_test else {}
+        if record_change:
+            stats["change_tick"] = change
         if len(trace["action"]) > trial.SECONDS * return_body.HZ:
             raise ValueError("exceeded the extended clock")
         records.append(dict(**load, **stats, **readings, **crossing))
     return key, records, history
 
 
-def audit(directory, out, groups, workers):
+def audit(directory, out, groups, workers, *, verify=check):
     from robot import post_pair_report
     from robot.mat_replay import write
 
     records, histories = [], {}
     jobs = ((directory, out, key, group) for key, group in groups.items())
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for i, (key, batch, history) in enumerate(pool.map(check, jobs), 1):
+        for i, (key, batch, history) in enumerate(pool.map(verify, jobs), 1):
             records.extend(batch)
             if history is not None:
                 histories[key] = history

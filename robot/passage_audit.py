@@ -72,7 +72,7 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=reg
     centres = np.concatenate((np.tile(posts, (n, 1, 1)), mat[:, None]), axis=1)
     body = SimpleNamespace(pos=q[:, :2].copy(), heading=np.radians([settle_trial.heading(p) for p in q]),
                            half=np.full(n, half), centres=centres,
-                           radii=np.tile([.025, .025, .025, .025, 0.], (n, 1)))
+                           radii=np.tile([.025] * len(posts) + [0.], (n, 1)))
     seen, angle, depth, _ = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), np.zeros((n, 1), bool),
                                              view_persistence.Visible)
     np.testing.assert_allclose(track["detection"][:, :3], np.column_stack((seen, angle, depth)), atol=1e-12, rtol=0.)

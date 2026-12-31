@@ -1,6 +1,7 @@
 """Exp359. Count clean alternatives and common choices, not a selector that knows the room."""
 import argparse
 from collections import defaultdict
+import math
 from pathlib import Path
 
 import numpy as np
@@ -8,17 +9,18 @@ import numpy as np
 from robot import early_trial as trial, frozen_sweep_report, leg_trial
 
 
-def index(out, *, schedule=trial.keys):
+def index(out, *, schedule=trial.keys, draw=trial.prior.draw):
     from robot import early_routes, leg_report, speed_loop_report
 
     rows = speed_loop_report.indexed(out / "returns.tsv")
     groups = {}
     for key in schedule():
         _, layout, seed = key
-        start, posts, mask, ghost = trial.prior.draw(seed, layout)
+        start, posts, mask, ghost = draw(seed, layout)
         g = groups[key] = {a: rows.pop((*key, a)) for a in trial.prior.CONTROLS}
         ref = g["spinhold"]
         if (not np.isclose(float(ref["distance"]), start["dx"]) or float(ref["offset"]) != posts[0][1]
+                or float(ref["heading"]) != math.remainder(math.radians(start["heading"]), math.tau)
                 or ref["masked"] != "".join(map(str, mask.astype(int))) or int(ref["ghost"]) != ghost
                 or int(ref["hidden"]) != mask.all() or ref["walk"] != str(seed)):
             raise ValueError("wrong start or mask")

@@ -13,11 +13,15 @@ FEATURES = {"proposal": 4, "echo": 10, "pair": 22}
 def nearest(sites, bend, distance):
     """One minimum per path segment, full bend followed by half bend."""
     lines = np.stack([echo_clock.path(b, distance) for b in (bend, bend / 2)])
+    return segment_gaps(sites, lines).ravel()
+
+
+def segment_gaps(sites, lines):
     v = np.diff(lines, axis=1)
     delta = sites[:, None, None, :2] - lines[:, :-1]
     t = (delta * v).sum(axis=-1) / np.maximum(1e-12, (v * v).sum(axis=-1))
     gaps = np.linalg.norm(delta - np.clip(t, 0., 1.)[..., None] * v, axis=-1)
-    return gaps.min(axis=0, initial=.60).ravel()
+    return gaps.min(axis=0, initial=.60)
 
 
 def features(bend, goal, centre, aim, points, samples, walls):
