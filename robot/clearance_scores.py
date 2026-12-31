@@ -64,11 +64,12 @@ def records(root, runs, sets, originals, transfer):
             yield measure(row, paths, runs["old"][2].get(key), None, None, None)
 
 
-def summarize(rows):
+def summarize(rows, *, seed=416, primary="bands", forecasts=clearance_fit.METHODS,
+              metrics=("rank", "contact", "clean", "gap")):
     groups = defaultdict(list)
     for row in rows:
         groups[row["condition"], row["room"], row["search"]].append(row)
-    rng = np.random.default_rng(416)
+    rng = np.random.default_rng(seed)
     for (condition, room, search), batch in groups.items():
         seeds = sorted({r["seed"] for r in batch})
         n = len(seeds)
@@ -76,10 +77,10 @@ def summarize(rows):
             raise ValueError("incomplete draw set")
         index = {s: j for j, s in enumerate(seeds)}
         weights = rng.multinomial(n, np.full(n, 1 / n), size=10000).astype(float)
-        for metric in ("rank", "contact", "clean", "gap"):
+        for metric in metrics:
             if metric == "gap" and room == "old":
                 continue
-            methods = ("bands", "shuffle", "line") if metric == "gap" else clearance_fit.METHODS
+            methods = ("bands", "shuffle", "line") if metric == "gap" else forecasts
             values = np.zeros((n, len(methods)))
             counts = np.zeros(n)
             for r in batch:
@@ -89,13 +90,14 @@ def summarize(rows):
                     counts[j] += 1
             totals = dict(zip(methods, values.T, strict=True))
             for other in methods:
-                if other != "bands":
-                    totals[f"bands-{other}"] = totals["bands"] - totals[other]
+                if other != primary:
+                    totals[f"{primary}-{other}"] = totals[primary] - totals[other]
             denom = weights @ counts
             if not denom.all():
                 raise ValueError("empty bootstrap draw")
             for method, v in totals.items():
                 low, high = np.percentile((weights @ v) / denom, [2.5, 97.5])
+                pairs = dict(pairs=sum(r["pairs"] for r in batch)) if "pairs" in batch[0] else {}
                 yield dict(condition=condition, room=room, search=search, metric=metric, method=method,
                            starts=len(batch), draws=n, menus=int(counts.sum()), contributing=np.count_nonzero(counts),
-                           pairs=sum(r["pairs"] for r in batch), mean=v.sum() / counts.sum(), low=low, high=high)
+                           **pairs, mean=v.sum() / counts.sum(), low=low, high=high)

@@ -15,7 +15,7 @@ def collect(directory, runs):
     return route_support_report.approaches(directory, runs, METHODS)
 
 
-def ledger(root, runs, rooms, originals, sets, transfer):
+def ledger(root, runs, rooms, originals, sets, transfer, *, methods=METHODS):
     from robot import guard_report, priority_stages, rank_routes
 
     old = guard_report.read(root / "exp419/menus.tsv")
@@ -27,7 +27,7 @@ def ledger(root, runs, rooms, originals, sets, transfer):
         options = [group[row["search"]], *paths]
         prefix = "reveal-" if row["search"] == "reveal" else ""
         indices = {}
-        for m in METHODS:
+        for m in methods:
             i = indices[m] = rank_routes.MENU.index(choices[m]) if choices else 0
             chosen = group[prefix + m]
             fields = ("arm", "touch", "hit", "clean", "any_load", "contact_s", "stop", "part", "obstacle")
@@ -70,6 +70,32 @@ def exercise(directory, out, centre, runs):
                    arm=scan.choice, near=choices[key]["near"], digest=digest)
 
 
+def summaries(out, rooms, sets, transfer, *, controls, candidates, primary, seed, previous, ignore=(), extra=(),
+              check_subsets=True):
+    from robot.mat_replay import write
+
+    methods = (*controls, *candidates)
+    old = (*prior.BASES, *methods)
+    moved = ("reveal", *("reveal-" + m for m in methods))
+    four, eight = route_support_report.across(rooms, (*old, *moved))
+    pooled = {(c, "pooled"): batch + sets[c, "centre"] for (c, room), batch in sets.items() if room == "gate"}
+    parts = {k: v for k, v in subsets(sets) if v}
+    for name, data, metrics in (("summary", sets, prior.METRICS), ("pooled", pooled, prior.METRICS),
+                                ("four", four, family_report.FOUR), ("eight", eight, ("eight_clean",)),
+                                ("transfer", transfer, frozen_sweep_report.METRICS), ("subsets", parts, prior.METRICS)):
+        arms = old if name == "transfer" else moved if name == "subsets" else (*old, *moved)
+        if name != "subsets" or check_subsets:
+            common = [a for a in arms if a.removeprefix("reveal-") not in candidates]
+            midpost_report.check_prior(previous / f"{name}.tsv", data, metrics, common, ignore=ignore)
+        contrasts = [] if name == "subsets" else [*extra, *((primary, b) for b in old if b != primary)]
+        if name != "transfer":
+            arm = "reveal-" + primary
+            contrasts.extend((arm, b) for b in arms if b != arm)
+        twin_report.summarize(out, name, data, metrics, arms=arms, seed=seed, contrasts=contrasts, show=candidates)
+        if name in ("summary", "transfer", "pooled", "subsets"):
+            write(out / f"{name}-changes.tsv", list(clearance_report.changes(data, contrasts)))
+
+
 def report(directory, out, online):
     leg_trial.controller(directory)
     from robot import route_mixture
@@ -82,27 +108,9 @@ def report(directory, out, online):
     if len(records) != 5120:
         raise ValueError("missing visits")
     write(out / "menus.tsv", records)
-    four, eight = route_support_report.across(rooms, ARMS)
-    pooled = {(c, "pooled"): batch + sets[c, "centre"] for (c, room), batch in sets.items() if room == "gate"}
-    parts = {k: v for k, v in subsets(sets) if v}
-    for name, data, metrics in (("summary", sets, prior.METRICS), ("pooled", pooled, prior.METRICS),
-                                ("four", four, family_report.FOUR), ("eight", eight, ("eight_clean",)),
-                                ("transfer", transfer, frozen_sweep_report.METRICS), ("subsets", parts, prior.METRICS)):
-        arms = OLD if name == "transfer" else ARMS
-        if name != "subsets":
-            common = [a for a in arms if a.removeprefix("reveal-") not in practice_fit.FITS]
-            ignore = set(route_mixture.RULES) | {"reveal-" + a for a in route_mixture.RULES}
-            midpost_report.check_prior(root / f"exp419/{name}.tsv", data, metrics, common, ignore=ignore)
-        contrasts = [("shade", "repeat"), *(("practice", b) for b in OLD if b != "practice")]
-        if name != "transfer":
-            contrasts.extend(("reveal-practice", b) for b in arms if b != "reveal-practice")
-        if name == "subsets":
-            arms = ["reveal", *("reveal-" + m for m in METHODS)]
-            contrasts = [("reveal-practice", b) for b in arms if b != "reveal-practice"]
-        twin_report.summarize(out, name, data, metrics, arms=arms, seed=420, contrasts=contrasts,
-                              show=("repeat", "shade", "near", "practice"))
-        if name in ("summary", "transfer", "pooled", "subsets"):
-            write(out / f"{name}-changes.tsv", list(clearance_report.changes(data, contrasts)))
+    ignore = set(route_mixture.RULES) | {"reveal-" + a for a in route_mixture.RULES}
+    summaries(out, rooms, sets, transfer, controls=CONTROLS, candidates=practice_fit.FITS, primary="practice",
+              seed=420, previous=root / "exp419", ignore=ignore, extra=(("shade", "repeat"),), check_subsets=False)
     if online:
         write(out / "online.tsv", list(exercise(directory, out, rooms["centre"], runs)))
 
