@@ -16,7 +16,7 @@ def relative(poses):
     return local
 
 
-def windows(track, blocks):
+def windows(track, blocks, *, first=1, seconds=1):
     """Return the same windows for every alignment, never filling a missing span with a held pose."""
     if len(track) < 2:
         return
@@ -25,7 +25,7 @@ def windows(track, blocks):
         raise ValueError("unusable phone clock")
     heading = np.unwrap(heading, period=360.)
     for block in range(blocks):
-        ticks = 1 + block * reach.HZ + np.arange(reach.HZ)
+        ticks = block * reach.HZ + np.arange(first, seconds * reach.HZ + 1)
         times = ticks / reach.HZ + np.array(SHIFTS)[:, None]
         if times.min() < t[0] or times.max() > t[-1]:
             continue
