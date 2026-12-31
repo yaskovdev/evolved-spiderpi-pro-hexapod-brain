@@ -43,20 +43,22 @@ def library(directory):
     return bank
 
 
-def blocks(seed, bank):
+def blocks(seed, bank, seconds=region_trial.SECONDS):
+    if seconds <= 0 or seconds % WIDTH:
+        raise ValueError("expected whole blocks")
     rng = np.random.default_rng([seed, 362])
     names = tuple(bank)
-    for _ in range(region_trial.SECONDS // WIDTH):
+    for _ in range(seconds // WIDTH):
         walk = names[rng.integers(len(names))]
         first = int(rng.integers(len(bank[walk]) - WIDTH + 1))
         yield walk, first, rng.permutation(WIDTH)
 
 
 @lru_cache(maxsize=64)
-def sequences(directory, seed):
+def sequences(directory, seed, seconds=region_trial.SECONDS):
     bank = library(directory)
     ordered, shuffled = [], []
-    for name, first, order in blocks(seed, bank):
+    for name, first, order in blocks(seed, bank, seconds):
         part = bank[name][first:first + WIDTH]
         ordered.append(part)
         shuffled.append(part[order])

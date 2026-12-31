@@ -61,7 +61,8 @@ def fixed_route(row, trace):
         raise ValueError("wrong first waypoint")
 
 
-def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=crossings, record_change=False):
+def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=crossings, record_change=False,
+          sectors=None):
     directory, out, key, group = job
     leg_trial.controller(directory)
     from robot import centre_audit, early_routes, leg_report, passage_audit, post_pair_report
@@ -95,7 +96,7 @@ def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=cross
             if not post_pair_report.same_inputs(history, post_pair_report.history(trace)):
                 raise ValueError("changed delivered history before branching")
             change = staged_audit.divergence(ref, trace)
-        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=trial.SECONDS)
+        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=trial.SECONDS, sectors=sectors)
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, data[arm + "_error"], rtol=0., atol=1e-12)
         stats = staged_audit.motion(row, data, trace, errors=errors, parent="spinhold" if fixed else arm,

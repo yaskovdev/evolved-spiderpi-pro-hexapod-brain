@@ -75,12 +75,12 @@ def draw(seed, layout):
     return start, tuple(map(tuple, posts)), mask, rng.random() < .5
 
 
-def scene(key):
+def scene(key, *, sample=draw):
     from spider import forage2d
 
     condition, layout, seed = key
-    start, _, _, _ = draw(seed, layout)
-    room = width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], layout, sample=draw)
+    start, _, _, _ = sample(seed, layout)
+    room = width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], layout, sample=sample)
     room.half[0] = room.body.half[0] = start["half"]
     room.camera = forage2d.CameraErrors([seed], np.array([start["canvas"]]))
     return early_trial.extend(room)

@@ -161,11 +161,11 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, c
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
-def render(m, parts, output, study, key, walk, prior=None, *, layouts=None):
+def render(m, parts, output, study, key, walk, prior=None, *, layouts=None, bounds=()):
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
     mat = m.body("mat").pos[:2]
-    path = np.vstack([mat, *[q[:, :2] for _, q, _, _ in parts]])
+    path = np.vstack([mat, *bounds, *[q[:, :2] for _, q, _, _ in parts]])
     view.lookat[:] = *((path.max(axis=0) + path.min(axis=0)) / 2), .08
     w, h = np.ptp(path, axis=0) + .82
     view.distance = max(w * H / W, h, 1.48) * 1.34

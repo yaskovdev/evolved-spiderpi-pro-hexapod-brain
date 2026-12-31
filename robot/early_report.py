@@ -9,7 +9,7 @@ import numpy as np
 from robot import early_trial as trial, frozen_sweep_report, leg_trial
 
 
-def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None):
+def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None, routes=None):
     from robot import early_routes, leg_report, speed_loop_report
 
     rows = speed_loop_report.indexed(out / "returns.tsv")
@@ -25,7 +25,8 @@ def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None)
                 or int(ref["hidden"]) != mask.all() or ref["walk"] != str(seed)):
             raise ValueError("wrong start or mask")
         if ref["bend"] and (alternatives is None or alternatives(key)):
-            for a, (first, _) in early_routes.PATHS.items():
+            for a in early_routes.PATHS if routes is None else routes(ref):
+                first, _ = early_routes.PATHS[a]
                 r = g[a] = rows.pop((*key, a))
                 if (float(r["bend"]) != first or any(r[k] != ref[k] for k in
                         ("goal", "used", "scan_s", "gap", "intrusion_cm", "trigger_tick", "mark_tick"))):
