@@ -100,6 +100,9 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         self.seen = False
         self.gaps, self.scores = {}, {}
 
+    def check_step(self, i, heading):
+        return self.tried is None and abs(heading - self.polls[return_scan.RATE][2]) >= math.tau
+
     def decide(self, o, teacher, previous, proposed):
         i = len(self.records)
         action, reason = super().decide(o, teacher, previous, proposed)
@@ -109,9 +112,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         self.sectors.append(o["walls"][0].copy())
         if self.trigger is None:
             return action, reason
-        if self.tried is None:
-            if abs(o["heading"][0] - self.polls[return_scan.RATE][2]) < math.tau:
-                return action, reason
+        if self.check_step(i, o["heading"][0]):
             self.tried = i
             samples = np.asarray(self.polls)
             camera = views(samples, np.asarray(self.sectors))

@@ -9,7 +9,16 @@ from robot import flank_trial, leg_trial, post_visibility
 
 
 def replay(make, history):
-    from robot import branch_readings, echo_clock, rank_routes, return_scan, return_walk
+    from robot import branch_readings, rank_routes, return_walk
+
+    # Only the prefix is recorded. No choice at the final reading can affect its inputs.
+    neutral = np.zeros((len(rank_routes.MENU), len(rank_routes.TARGETS)))
+    scan = branch_readings.Scan(return_walk.SPEEDS, flank_trial.SECONDS, "update", lambda _: neutral)
+    return replay_scan(make, history, scan, finished=lambda: scan.observation is not None)
+
+
+def replay_scan(make, history, scan, *, finished=None):
+    from robot import echo_clock, return_scan, return_walk
     from spider import belief_return, belief_step, forage2d
 
     reports, views, commands = history
@@ -18,9 +27,6 @@ def replay(make, history):
     pose = return_walk.live_brain.Pose()
     battery = np.array([.60])
     sent = np.zeros(3)
-    # Only the prefix is recorded. No choice at the final reading can affect its inputs.
-    neutral = np.zeros((len(rank_routes.MENU), len(rank_routes.TARGETS)))
-    scan = branch_readings.Scan(return_walk.SPEEDS, flank_trial.SECONDS, "update", lambda _: neutral)
     if len(reports) != len(commands) // echo_clock.EVERY + 1:
         raise ValueError("incomplete polling clock")
     positions = []
@@ -39,7 +45,7 @@ def replay(make, history):
             continue
         t = tick // hz - 1
         d = views[t]
-        if d[0] != tick or scan.observation is not None:
+        if d[0] != tick or (finished is not None and finished()):
             raise ValueError("wrong view time or history continued past the fork")
         battery -= forage2d.drain(sent) / belief_return.LIFE
         state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
