@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from robot import early_trial, rank_choices, rank_fit, rank_report, rank_routes as routes, rank_trial as trial
-from robot import return_body, return_scan, sided_fit, width_pair
+from robot import family_fit, masked_fit, return_body, return_scan, sided_fit, width_pair
 from spider import forage2d, world2d
 
 
@@ -80,6 +80,43 @@ def test_delivered_scan_keeps_the_original_inputs_and_cannot_change_the_referenc
             np.testing.assert_array_equal(x[:, :old.inputs.shape[1]], old.inputs)
             np.testing.assert_array_equal(x[:, old.inputs.shape[1]::2].reshape(len(x), -1, 2).min(axis=-1),
                                           old.inputs[:, -9:])
+
+
+def test_masked_copy_ignores_camera_ranges_but_preserves_the_proposal_echoes_and_labels():
+    reports, views, _ = history()
+    samples = reports[-return_scan.BLOCK:]
+    sectors = views[-len(return_scan.LOOKS):, 4:11]
+
+    def menu(bend=.12):
+        return routes.features(8, (0., 1.), (0., 1.), 0, bend, np.array([[.5, .1]]), samples, sectors)
+
+    clear = menu()
+    sectors[:] = np.linspace(.3, .6, 7)
+    near = menu()
+    assert not np.array_equal(clear, near)
+    x = family_fit.mark_default(np.stack((clear, near)))
+    y = np.arange(2 * len(routes.MENU) * 4).reshape(2, -1, 4)
+    mean = x.mean(axis=(0, 1))
+    hidden, _ = masked_fit.copies(x, y, mean, shared=False)
+    np.testing.assert_array_equal(hidden[0], hidden[1])
+    assert not np.array_equal(hidden, x)
+    both, labels = masked_fit.copies(x, y, mean, shared=True)
+    np.testing.assert_array_equal(both, np.concatenate((x, hidden), axis=1))
+    np.testing.assert_array_equal(labels, np.tile(y, (1, 2, 1)))
+    assert not np.array_equal(masked_fit.masked(menu(.24), mean), hidden[0, :, :-1])
+    samples[-1, 3] = .47
+    assert not np.array_equal(masked_fit.masked(menu(), mean), hidden[0, :, :-1])
+
+
+def test_smaller_gain_compares_with_the_default_on_each_view_before_combining():
+    visible = np.full((len(routes.MENU), 4), .2)
+    hidden = np.full_like(visible, .7)
+    visible[1], hidden[1] = .9, .6
+    visible[2], hidden[2] = .3, .8
+    assert routes.select(masked_fit.combine(visible, hidden, agree=False)) == routes.MENU[1]
+    assert routes.select(masked_fit.combine(visible, hidden, agree=True)) == routes.MENU[2]
+    hidden[2, -1] = .69
+    assert routes.select(masked_fit.combine(visible, hidden, agree=True)) == "spinhold"
 
 
 def test_early_selection_preserves_the_goal_and_rejects_a_gain_at_the_expense_of_load():

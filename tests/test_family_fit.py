@@ -61,3 +61,16 @@ def test_online_sample_balances_all_eight_cells_without_reusing_a_draw():
     sample = list(family_report.repeat_keys(decisions))
     assert len({k[:2] for k in sample}) == 8
     assert {k[2] for k in sample} == set(range(1, 9))
+
+
+def test_agreement_separates_retaining_the_default_from_picking_another_detour():
+    ref = dict(arm="spinhold", layout="left-block", seed=1, bend="0.0", touch=0, hit=1, clean=1, any_load=1)
+    turn = dict(ref, arm="wide-84", touch=1, clean=0)
+    other = dict(ref, arm="taper+12")
+    batch = [dict(spinhold=ref, visible=turn, hidden=other, average=turn, agree=result)
+             for result in (ref, other, turn)]
+    batch.append(dict.fromkeys(batch[0], dict(ref, bend="")))
+    rows = list(family_report.responses({("both-block", "busy"): batch}, "busy"))
+    assert [r["change"] for r in rows] == ["decline", "replace", "same", "no_departure"]
+    assert [(r["disagree"], r["touch"], r["clean"]) for r in rows] == [
+        (1, -1, 1), (1, -1, 1), (1, 0, 0), (0, 0, 0)]

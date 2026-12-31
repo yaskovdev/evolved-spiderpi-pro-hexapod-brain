@@ -81,10 +81,44 @@ def interaction_summary(out, name, sets, metrics, *, summarize, seed, names):
     write(out / f"{name}-interaction.tsv", list(changes))
 
 
-def main(directory, out, replay, online, *, opposite=False, lane=False, action_sets=False, sides=False):
+def responses(sets, layout):
+    for (condition, subset), batch in sets.items():
+        if subset != layout:
+            continue
+        for g in batch:
+            a, b = g["average"], g["agree"]
+            if not g["spinhold"]["bend"]:
+                change = "no_departure"
+            elif a["arm"] == b["arm"]:
+                change = "same"
+            elif b["arm"] == "spinhold":
+                change = "decline"
+            elif a["arm"] == "spinhold":
+                raise ValueError("a turn passing both checks must pass the average")
+            else:
+                change = "replace"
+            yield dict(condition=condition, layout=a["layout"], seed=a["seed"],
+                       disagree=int(g["visible"]["arm"] != g["hidden"]["arm"]), change=change,
+                       average=a["arm"], agree=b["arm"],
+                       **{m: int(b[m]) - int(a[m]) for m in ("touch", "hit", "clean", "any_load")})
+
+
+def mask_summary(out, name, sets, metrics, *, summarize):
+    from robot.mat_replay import write
+
+    summarize(out, name, sets, metrics)
+    if name in ("summary", "transfer"):
+        rows = responses(sets, "busy" if name == "summary" else "all")
+        write(out / f"{name}-responses.tsv", list(rows))
+
+
+def main(directory, out, replay, online, *, opposite=False, lane=False, action_sets=False, sides=False, mask=False):
     leg_trial.controller(directory)
     names = None
-    if sides:
+    if mask:
+        from robot import masked_fit as fit
+        seed, primary = 408, "agree"
+    elif sides:
         from robot import sided_fit as fit
         seed, primary, names = 407, "sidedpair", ("fold", "sided")
     elif action_sets:
@@ -109,6 +143,8 @@ def main(directory, out, replay, online, *, opposite=False, lane=False, action_s
     summarize = partial(twin_report.summarize, arms=arms, seed=seed, contrasts=contrasts, show=fit.FITS)
     if names:
         summarize = partial(interaction_summary, summarize=summarize, seed=seed, names=names)
+    elif mask:
+        summarize = partial(mask_summary, summarize=summarize)
     for name, source in (("gate", root / "exp397"), ("old", root / "exp360/test")):
         histories, choices = clutter_report.choices(directory, source, out, name, verify=not replay, models=models,
                                                     sides=sides)
@@ -132,9 +168,10 @@ if __name__ == "__main__":
     study.add_argument("--lane", action="store_true", help="exp404, with exp403/swap.npz alongside")
     study.add_argument("--sets", action="store_true", help="exp405, with exp403/own.npz and swap.npz alongside")
     study.add_argument("--sides", action="store_true", help="exp407, with exp403/own.npz and swap.npz alongside")
+    study.add_argument("--mask", action="store_true", help="exp408, with exp403/swap.npz alongside")
     flags = parser.add_mutually_exclusive_group()
     flags.add_argument("--replay", action="store_true", help="seal decisions from observations alone")
     flags.add_argument("--online", action="store_true", help="also rerun eight decisions and compare movements")
     args = parser.parse_args()
     main(args.directory, args.out, args.replay, args.online, opposite=args.opposite, lane=args.lane,
-         action_sets=args.sets, sides=args.sides)
+         action_sets=args.sets, sides=args.sides, mask=args.mask)
