@@ -161,7 +161,7 @@ def film(directory, out, condition, layout, seed, arms, prior=None, veto=None, c
     render(m, parts, out / f"exp{study}-{key}.gif", study, key, start["walk"], prior)
 
 
-def render(m, parts, output, study, key, walk, prior=None, *, layouts=None, bounds=()):
+def render(m, parts, output, study, key, walk, prior=None, *, layouts=None, bounds=(), footer=None, extra_height=0):
     view = mujoco.MjvCamera()
     view.azimuth, view.elevation = 90., -76.
     mat = m.body("mat").pos[:2]
@@ -171,7 +171,8 @@ def render(m, parts, output, study, key, walk, prior=None, *, layouts=None, boun
     view.distance = max(w * H / W, h, 1.48) * 1.34
     options = mujoco.MjvOption()
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
-    size = (len(parts) * W, H + 119 + (22 if "sectors" in parts[0][0] else 0))
+    bottom = H + 119 + (22 if "sectors" in parts[0][0] else 0)
+    size = (len(parts) * W, bottom + extra_height)
     last = max(len(q) - 1 for _, q, _, _ in parts)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
@@ -199,6 +200,8 @@ def render(m, parts, output, study, key, walk, prior=None, *, layouts=None, boun
                 renderer.update_scene(d, view, scene_option=options)
                 image.paste(Image.fromarray(renderer.render()), (j * W + 2, 57))
                 label(draw, j * W, row, acts, k, probe)
+                if footer is not None:
+                    footer(draw, j * W, bottom, row, k)
                 if "floor" in row:
                     shift = 100 * np.linalg.norm(d.qpos[25:27])
                     draw.text((j * W + 210, H + 68), f"{shift:.1f} cm", fill=BLUE, font=FONT)
