@@ -26,10 +26,9 @@ def collect(directory, runs):
     return rooms, originals, sets, transfer
 
 
-def comparisons(out, runs, sets, originals):
+def menus(sets, originals):
     from robot import early_routes, region_report
 
-    surveyed = {name: swept_pairs.surveyed(out, name, data[0]) for name, data in runs.items() if name != "old"}
     for (condition, room), batch in sets.items():
         for g in batch:
             key = region_report.key(g["choice"])
@@ -38,12 +37,18 @@ def comparisons(out, runs, sets, originals):
                 source = room + "-step" if step else room
                 menu = g if step else originals[room][key]
                 active = bool(g[search]["bend"])
-                if active != (key in surveyed[source]):
-                    raise ValueError("unknown departure")
                 row = dict(condition=condition, room=room, search=search, layout=key[1], seed=key[2],
                            step=int(step), departure=int(active))
                 paths = [menu[a] for a in early_routes.PATHS] if active else []
-                yield swept_pairs.compare(row, paths, runs[source][2].get(key), surveyed[source].get(key))
+                yield source, key, row, paths
+
+
+def comparisons(out, runs, sets, originals):
+    surveyed = {name: swept_pairs.surveyed(out, name, data[0]) for name, data in runs.items() if name != "old"}
+    for source, key, row, paths in menus(sets, originals):
+        if bool(paths) != (key in surveyed[source]):
+            raise ValueError("unknown departure")
+        yield swept_pairs.compare(row, paths, runs[source][2].get(key), surveyed[source].get(key))
 
 
 def changes(sets, contrasts):

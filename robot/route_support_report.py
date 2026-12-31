@@ -71,12 +71,10 @@ def approaches(directory, runs, methods):
     return rooms, originals, sets, transfer
 
 
-def collect(directory, runs):
-    root = directory.parent
-    rooms, _, sets, transfer = approaches(directory, runs, fit.FITS)
+def across(rooms, arms):
     four, eight = {}, defaultdict(list)
     for room, groups in rooms.items():
-        fours, _ = family_report.fours(groups, ARMS)
+        fours, _ = family_report.fours(groups, arms)
         four.update({(c, room): batch for (c, _), batch in fours.items()})
     for (c, room), batch in four.items():
         if room != "gate":
@@ -85,7 +83,14 @@ def collect(directory, runs):
             if a["region"]["seed"] != b["region"]["seed"]:
                 raise ValueError("different draws across rooms")
             eight[c, "all"].append({m: dict(seed=a[m]["seed"], eight_clean=a[m]["four_clean"] * b[m]["four_clean"])
-                                    for m in ARMS})
+                                    for m in arms})
+    return four, eight
+
+
+def collect(directory, runs):
+    root = directory.parent
+    rooms, _, sets, transfer = approaches(directory, runs, fit.FITS)
+    four, eight = across(rooms, ARMS)
     check_paired(root, "summary", sets, flank_report.METRICS)
     check_paired(root, "four", four, family_report.FOUR)
     check_paired(root, "eight", eight, ("eight_clean",))

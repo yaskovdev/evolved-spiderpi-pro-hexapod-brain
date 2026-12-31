@@ -12,14 +12,19 @@ def fraction(scores, clean, contact):
     return ((left > right) + .5 * (left == right)).mean(axis=(-2, -1))
 
 
-def compare(row, paths, observed, survey):
-    from robot import swept_clearance
-
+def flags(paths):
     clean = np.array([int(r["clean"]) for r in paths], bool)
     posts = np.array([r["obstacle"].startswith("leg") for r in paths], bool)
     walls = np.array([int(r["touch"]) for r in paths], bool) & ~posts
     if (clean & (posts | walls)).any():
         raise ValueError("contact counted as clean")
+    return clean, posts, walls
+
+
+def compare(row, paths, observed, survey):
+    from robot import swept_clearance
+
+    clean, posts, walls = flags(paths)
     scores = fraction(np.stack((observed, survey)), clean, posts) if paths else None
     result = dict(row, clean=clean.sum(), post=posts.sum(), wall=walls.sum(),
                   pairs=clean.sum() * posts.sum())

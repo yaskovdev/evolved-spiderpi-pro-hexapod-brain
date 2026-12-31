@@ -1,4 +1,4 @@
-"""Exp414-415. Compare four route choices after an identical search."""
+"""Exp414-416. Compare four route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -36,19 +36,25 @@ def footer(draw, left, top, row, tick):
             observed, surveyed = row["clearances"]
             text = f"Parts (cm): seen {100 * observed:+.1f}, posts {100 * surveyed:+.1f}"
             draw.text((left + 6, top + 22), text, fill=BLUE, font=FONT)
+        if "forecast" in row:
+            touch, clean, gap = row["forecast"]
+            draw.text((left + 6, top + 22), f"Bands: contact {touch:.0%}, clean {clean:.0%}", fill=BLUE, font=FONT)
+            draw.text((left + 6, top + 44), f"Bands: positive gap {gap:.0%}", fill=BLUE, font=FONT)
 
 
-def film(directory, out, room, key, case, job, *, clearances=None):
+def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if clearances is None:
-        study, methods = "414", (baseline, *fit.FITS)
+    if forecasts is not None:
+        study, methods, height = "416", ("history", "outcome", "shuffle", "bands"), 66
+    elif clearances is not None:
+        study, methods, height = "415", ("history", "line", "follow", "parts"), 44
     else:
-        study, methods = "415", ("history", "line", "follow", "parts")
+        study, methods, height = "414", (baseline, *fit.FITS), 22
     rows = [case["reveal-" + m if step and m != baseline else m] for m in methods]
     data = recover(directory, room, key, case, job, rows)
     model = rank_trial.scene(key, sample=post_visibility.ROOMS[room]).physics()
@@ -62,6 +68,8 @@ def film(directory, out, room, key, case, job, *, clearances=None):
                    waypoints=early_routes.PATHS.get(r["arm"], (bend, bend / 2)))
         if clearances is not None and r["arm"] in early_routes.PATHS:
             row["clearances"] = clearances[r["arm"]]
+        if forecasts is not None:
+            row["forecast"] = forecasts["spinhold" if r["arm"] == "reveal" else r["arm"]]
         if step:
             tick = int(case["choice"]["tick"])
             side = "left" if int(case["choice"]["reveal"]) > 0 else "right"
@@ -70,15 +78,19 @@ def film(directory, out, room, key, case, job, *, clearances=None):
     mode, layout, seed = key[0].split("-")[-1], key[1], key[2]
     target = out / f"exp{study}-{room}-{mode}-{layout}-{seed}.gif"
     title = f"{room.title()} / {mode.title()} / {layout.title()}"
-    height = 22 if clearances is None else 44
     leg_film.render(model, parts, target, study, title, str(seed), footer=footer, extra_height=height)
     print(target, flush=True)
 
 
-def main(directory, out, walks, *, swept=False):
+def main(directory, out, walks, *, swept=False, bands=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if swept:
+    if bands:
+        from robot import clearance_choices, clearance_fit, clearance_report, rank_routes
+
+        runs = clearance_choices.replay(root, out, verify=True)
+        rooms, *_ = clearance_report.collect(directory, runs)
+    elif swept:
         from robot import early_routes, swept_choices, swept_clearance, swept_pairs, swept_report
 
         runs = {name: (h, d, g) for name, h, d, g in swept_choices.replay(root, out)}
@@ -91,20 +103,26 @@ def main(directory, out, walks, *, swept=False):
     for room, mode, layout, seed in walks:
         key = "view-mid-" + mode, layout, int(seed)
         job = jobs.get((room, key))
-        clearances = None
-        if swept:
-            name = room + "-step" if job else room
+        clearances = forecasts = None
+        name = room + "-step" if job else room
+        if bands:
+            scores = runs[name][2][key][clearance_fit.METHODS.index("bands")]
+            gap = runs[name][3][key][0]
+            forecasts = dict(zip(rank_routes.MENU, zip(1 - scores[:, 0], scores[:, 2], gap, strict=True), strict=True))
+        elif swept:
             i = swept_clearance.METHODS.index("parts")
             values = zip(runs[name][2][key][i], survey[name][key][i], strict=True)
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
-        film(directory, out, room, key, rooms[room][key], job, clearances=clearances)
+        film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--swept", action="store_true", help="show exp415 choices and both Parts estimates")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--swept", action="store_true", help="show exp415 choices and both Parts estimates")
+    group.add_argument("--bands", action="store_true", help="show exp416 choices and the Bands forecast for each")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
-    main(args.directory, args.out, args.walk, swept=args.swept)
+    main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands)
