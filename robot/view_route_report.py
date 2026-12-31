@@ -45,12 +45,13 @@ def interventions(starts):
 
 
 def report(out):
-    from robot import width_pair_report
+    from robot import guard_report, view_route_replay, width_pair_report
     from robot.mat_replay import write
 
     starts = fixed.collect(out)
     frozen = fixed.freeze(starts, out, verify=True)
     executions = list(select(starts, frozen))
+    view_route_replay.verify(starts, guard_report.read(out / "online.tsv"))
     groups, details, totals, paired = compare(starts)
     comparisons = [("constant", a) for a in bounds.POLICIES if a != "constant"]
     contrasts = [("common", "view"), ("common", "first"), ("split", "either"), ("separate", "split"),
