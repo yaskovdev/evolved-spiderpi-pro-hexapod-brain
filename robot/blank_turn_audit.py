@@ -116,11 +116,12 @@ def audit_traces(out, rows, tracks, delays, tick, sides, *, compare, draw, secon
     for load in loads:
         arm = load["arm"]
         row, trace = rows[arm], tracks[arm]
-        changed = compare(rows, tracks, arm, tick)
+        when = tick[arm] if isinstance(tick, dict) else tick
+        changed = compare(rows, tracks, arm, when)
         passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=seconds, sectors=sectors)
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, trace["error"], rtol=0., atol=1e-12)
         stats = persistence_report.detections("view", seed, trace["detection"], trace["decision"], errors=errors)
         readings = weak_audit.sources(row, trace, start, posts, condition.split("-")[-1])
-        movement = search(row, trace, tick, sides.get(arm))
+        movement = search(row, trace, when, sides.get(arm))
         yield dict(**load, change_tick=changed, **movement, **stats, **readings)

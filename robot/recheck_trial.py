@@ -64,11 +64,23 @@ def check_route(base, trace, row, path):
     return tick
 
 
+def check_choice(row, trace, scan, predict):
+    from robot import gain_choices, post_pair_report, rank_routes
+
+    if (row["bend"] is not None) != (scan.choice is not None):
+        raise ValueError("missing or spurious route")
+    if scan.choice is not None:
+        inputs = rank_routes.replay(post_pair_report.history(trace)).inputs
+        np.testing.assert_array_equal(inputs, scan.inputs)
+        expected = gain_choices.compare(*predict(inputs))["gain"] if predict else "spinhold"
+        if expected != scan.choice:
+            raise ValueError("online selector disagrees with replay")
+
+
 def walk(work):
     (directory, room, key, _, old, old_audit), trigger = work
     leg_trial.controller(directory)
-    from robot import blank_turn_audit, gain_choices, post_pair_report, rank_routes, recheck_search
-    from robot import return_walk, staged_audit
+    from robot import recheck_search, return_walk, staged_audit
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=flank_trial.SECONDS)
     motion = early_branch_trial.motions(directory, room, key, delays)
@@ -81,14 +93,7 @@ def walk(work):
             scan = recheck_search.Scan(return_walk.SPEEDS, search, predict if gain else None)
             row, trace = motion(search_move=scan)
             sides[arm] = check_search(scan, trigger, trace)
-            if (row["bend"] is not None) != (scan.choice is not None):
-                raise ValueError("missing or spurious route")
-            if scan.choice is not None:
-                inputs = rank_routes.replay(post_pair_report.history(trace)).inputs
-                np.testing.assert_array_equal(inputs, scan.inputs)
-                expected = gain_choices.compare(*predict(inputs))["gain"] if gain else "spinhold"
-                if expected != scan.choice:
-                    raise ValueError("online selector disagrees with replay")
+            check_choice(row, trace, scan, predict if gain else None)
             rows[arm] = prior.strings(dict(row, arm=arm))
             tracks[arm], paths[arm] = trace, scan.choice
             if arm == "reveal":
@@ -107,6 +112,12 @@ def walk(work):
 
     if staged_audit.divergence(tracks["hold"], tracks["retry"]) != start:
         raise ValueError("step and pause were not paired")
+    return judge(directory, room, key, rows, tracks, delays, start, sides, compare, paths, route_ticks)
+
+
+def judge(directory, room, key, rows, tracks, delays, start, sides, compare, paths, route_ticks):
+    from robot import blank_turn_audit
+
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
         fields = ("q", "action", "decision", "touch", "belly", "initial")
