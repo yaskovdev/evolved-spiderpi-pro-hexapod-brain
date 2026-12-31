@@ -21,13 +21,13 @@ def choose(histories, predictors):
     return rows, np.stack(inputs), np.stack(scores)
 
 
-def online(directory, out, key, predict, choice, inputs):
+def online(directory, out, key, predict, choice, inputs, *, make_scene=rank_trial.scene):
     make = leg_trial.controller(directory)
     from robot import rank_routes, return_walk
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[-1], "mid", seconds=early_trial.SECONDS)
     scan = rank_routes.Scan(return_walk.SPEEDS, predict)
-    _, trace = early_trial.prior.motion(make, key, delays, "spinhold", None, make_scene=rank_trial.scene,
+    _, trace = early_trial.prior.motion(make, key, delays, "spinhold", None, make_scene=make_scene,
                                         seconds=early_trial.SECONDS, scan=scan)
     if scan.choice != choice:
         raise ValueError("different live choice")

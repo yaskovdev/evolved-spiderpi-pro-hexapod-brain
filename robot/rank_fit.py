@@ -109,10 +109,13 @@ class Predictor:
         self.width = rank_routes.PLAN if method == "plan" else len(self.mean)
         self.weights = [[data[f"{method}_{seed}_{i}"] for i in range(6)] for seed in SEEDS]
 
-    def __call__(self, inputs):
+    def members(self, inputs):
         x = ((inputs - self.mean) / self.scale)[..., :self.width]
         scores = np.stack([forward(x, w) for w in self.weights])
-        return (expit(scores) if self.method == "point" else scores).mean(axis=0)
+        return expit(scores) if self.method == "point" else scores
+
+    def __call__(self, inputs):
+        return self.members(inputs).mean(axis=0)
 
 
 if __name__ == "__main__":
