@@ -122,6 +122,10 @@ class Policy:
     def destination(self, i, target, heading):
         return target
 
+    def steer(self, i, goal, heading):
+        return follow(goal, self.axis[i] - heading, self.distance[i], self.offset[i],
+                      self.leg[i], self.speeds, second_fraction=self.second_fraction)
+
     def decide(self, o, teacher, previous, proposed):
         out = proposed[:, :3].copy()
         out[:, 1:] *= .5
@@ -170,8 +174,7 @@ class Policy:
                 if self.offset[i] == 0.:
                     self.leg[i] = 2
             goal = self.destination(i, target[i], heading)
-            out[i], self.leg[i] = follow(goal, self.axis[i] - heading, self.distance[i], self.offset[i],
-                                         self.leg[i], self.speeds, second_fraction=self.second_fraction)
+            out[i], self.leg[i] = self.steer(i, goal, heading)
             brake(out[i], previous[i], echo)
             reason[i] = belief_step.AVOID
         self.records.append(dict(scan=scan, used=used, bearing=bearings, bend=self.offset.copy(), leg=self.leg.copy()))

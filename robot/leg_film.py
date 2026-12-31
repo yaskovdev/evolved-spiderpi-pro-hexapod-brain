@@ -47,6 +47,8 @@ def label(draw, left, row, actions, k, probe=None):
             status, looking = "Brake: zero demand", True
         elif on_foot:
             status = "Released"
+    if on_foot and "aligning" in row and k // return_body.HZ in row["aligning"]:
+        status, looking = "Turn before walking", True
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
