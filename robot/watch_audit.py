@@ -39,7 +39,7 @@ def boundary(q, stop, disc, scale, initial, watch, delay=0):
         return outside[0] + 1 if len(outside) else np.inf
 
     survey = first(echo_room.PATCH)
-    crossing = first(apartment.PILOT) if watch == "pilot" else np.inf
+    crossing = first(apartment.PILOT) if watch in ("pilot", "short") else np.inf
     end = min(survey, crossing + delay)
     if end < len(pixels) or (stop == "edge") != (end == len(pixels) and stop != "fall"):
         raise ValueError("wrong boundary stop")
@@ -64,26 +64,28 @@ def views(room, track, ages, first, furniture):
     from spider import forage2d, landing, world2d
 
     d, s = track["decision"], track["signal"]
-    np.testing.assert_array_equal(d[0, 1:11], [first["seen"][0], first["bearing"][0], first["distance"][0],
-                                               *first["walls"][0]])
-    np.testing.assert_array_equal(s[0, :4], [*first["pos"][0], first["heading"][0], first["reading"][0]])
-    wall_noise, usable, noise = passage_audit.clocks(room.seed, trial.SECONDS)
-    np.testing.assert_array_equal(s[1:, 5], usable[1:len(s)])
-    raw = s[1:, 4]
+    start = int(first is not None)
+    if start:
+        np.testing.assert_array_equal(d[0, 1:11], [first["seen"][0], first["bearing"][0], first["distance"][0],
+                                                   *first["walls"][0]])
+        np.testing.assert_array_equal(s[0, :4], [*first["pos"][0], first["heading"][0], first["reading"][0]])
+    wall_noise, usable, noise = passage_audit.clocks(room.seed, trial.SECONDS + 1 - start)
+    np.testing.assert_array_equal(s[start:, 5], usable[start:len(s)])
+    raw = s[start:, 4]
     if len(raw):
-        q = track["q"][np.arange(1, len(s)) * echo_clock.EVERY]
+        q = track["q"][np.arange(start, len(s)) * echo_clock.EVERY]
         rotations = Rotation.from_quat(q[:, [4, 5, 6, 3]])
         origins = q[:, :3] + rotations.apply([.115, 0., .01])
         axes = rotations.apply([1., 0., 0.])
         expected = [return_body.ray_echo(*furniture, p, a) for p, a in zip(origins, axes, strict=True)]
         np.testing.assert_allclose(raw, expected, rtol=0., atol=1e-10)
-    valid = usable[1:len(s)] & (raw < world2d.SONAR_MAX)
-    echo = np.clip(raw + noise[1:len(s)], .02, world2d.SONAR_MAX)
-    np.testing.assert_array_equal(s[1:, 3], np.where(valid, echo, world2d.SONAR_MAX))
-    n = len(d) - 1
+    valid = usable[start:len(s)] & (raw < world2d.SONAR_MAX)
+    echo = np.clip(raw + noise[start:len(s)], .02, world2d.SONAR_MAX)
+    np.testing.assert_array_equal(s[start:, 3], np.where(valid, echo, world2d.SONAR_MAX))
+    n = len(d) - start
     if not n:
         return
-    ticks = np.arange(1, n + 1) * echo_clock.HZ - ages[1:n + 1]
+    ticks = np.arange(1, n + 1) * echo_clock.HZ - ages[start:len(d)]
     q = track["q"][ticks]
     centres = np.repeat(room.centres, n, axis=0)
     mat = centres[:, -1] = room.initial_disc + q[:, 25:27]
@@ -92,21 +94,23 @@ def views(room, track, ages, first, furniture):
     visible = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), np.zeros((n, 1), bool),
                               view_persistence.Visible)
     np.testing.assert_allclose(track["detection"][:, :3], np.column_stack(visible[:3]), rtol=0., atol=1e-12)
-    body.radii[room.hidden[1:n + 1, 0], :-1] = 0.
-    body.radii[room.ghost[1:n + 1, 0], -1] = landing.DISC
+    body.radii[room.hidden[start:len(d), 0], :-1] = 0.
+    body.radii[room.ghost[start:len(d), 0], -1] = landing.DISC
     walls = forage2d.wall_ranges(body, passage_audit.Sectors(wall_noise), True, room.camera, sector=9)
-    np.testing.assert_allclose(d[1:, 4:11], walls, rtol=0., atol=1e-12)
+    np.testing.assert_allclose(d[start:, 4:11], walls, rtol=0., atol=1e-12)
 
 
-def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0):
+def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
     start, disc, scale, first, raw = inputs
-    room = apartment.Apartment(start, disc, scale, key[2], key[1], "ordinary")
+    room = (room_type or apartment.Apartment)(start, disc, scale, key[2], key[1], "ordinary")
     furniture = echoes(room)
     point = complex(*room.initial_disc) * np.exp(-1j * room.initial[0]) - forage2d.CAMERA_X
-    initial = (np.angle(point), abs(point), raw) if forage2d.in_mat_sight(np.angle(point), abs(point)) else None
+    initial = None
+    if first is not None and forage2d.in_mat_sight(np.angle(point), abs(point)):
+        initial = (np.angle(point), abs(point), raw)
     with np.load(out / mirror_trial.filename(key)) as z:
         data = {k: z[k] for k in z.files}
     contacts, records, tracks = [], [], {}
@@ -123,7 +127,7 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0):
         n, stop = len(track["action"]), row["stop"]
         np.testing.assert_array_equal(track["initial"], room.initial_disc)
         boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1], delay)
-        requested = late_audit.queue(trial.CLOCKS[clock], row, track, first_view=True)
+        requested = late_audit.queue(trial.CLOCKS[clock], row, track, first_view=first is not None)
         if a == "still":
             if any(track[k].any() for k in ("touch", "belly", "action", "decision", "signal")):
                 raise ValueError("nonzero standing control")
@@ -133,7 +137,7 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0):
                 raise ValueError("wrong count of sonar polls")
             late_audit.odometry(track)
             views(room, track, ages, first, furniture)
-            if a == "stock" and start["walk"].startswith("a"):
+            if logged is not None and a == "stock" and start["walk"].startswith("a"):
                 np.testing.assert_array_equal(np.round(track["queue"][0, 2:5], 3), logged["decided"][:3])
         errors = centre_audit.reconstruct(row, track, model="nearby")
         np.testing.assert_allclose(data[a + "_error"], errors, atol=1e-12, rtol=0.)

@@ -59,6 +59,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
     demand = command = np.zeros(3)
     usable, noise = return_scan.clock(room.seed, body.seconds)
     base = body.m.body("body").id
+    outside = getattr(room, "outside", None)
     scanning = False
     signals, actions, decisions, demands = [], [], [], []
     for k in range(HZ * body.seconds + 1):
@@ -160,7 +161,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
         if body.d.qpos[2] < .04 or body.d.xmat[base, 8] < .3:
             stop = "fall"
             break
-        if first is not None and room.outside(body.d.qpos[:2]):
+        if outside is not None and outside(body.d.qpos[:2]):
             stop = "edge"
             break
     track = dict(signal=np.array(signals), action=np.array(actions).reshape(-1, 4),

@@ -75,3 +75,14 @@ class Apartment(return_body.Room):
             if self.burst is not None and tick < self.burst + 4 * return_body.HZ:
                 return min(raw, .43)
         return raw
+
+
+class ShortClaw(Apartment):
+    """Exp391. Shorten only the massless collision capsule, keeping its base and axis."""
+
+    def spec(self):
+        spec = super().spec()
+        ends = spec.geom("claw").fromto
+        direction = ends[3:] - ends[:3]
+        ends[3:] -= .02 / direction[0] * direction
+        return spec
