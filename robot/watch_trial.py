@@ -28,7 +28,7 @@ def inputs(directory, seed):
     return start, disc, scale, first, raw
 
 
-def run(job):
+def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None):
     directory, out, seed = job
     make = leg_trial.controller(directory)
     from robot import apartment, slide_body
@@ -37,10 +37,10 @@ def run(job):
     ages, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=SECONDS + 1)
 
     def scene(key):
-        return apartment.Apartment(start, disc, scale, seed, key[1], "ordinary")
+        return (room_type or apartment.Apartment)(start, disc, scale, seed, key[1], "ordinary")
 
     rows = []
-    for clock, watch in product(CLOCKS, WATCHES):
+    for clock, watch in cells:
         key = f"view-{clock}-ordinary", watch, seed
         data = {}
         for arm in ARMS:

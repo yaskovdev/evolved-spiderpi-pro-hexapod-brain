@@ -27,17 +27,23 @@ def groups(out, pilot):
     return batches
 
 
-def boundary(q, stop, disc, scale, initial, watch):
+def boundary(q, stop, disc, scale, initial, watch, delay=0):
     from robot import apartment, echo_room
 
     # Work directly in the overhead image, independently of Apartment.outside.
     pixels = (q[1:, :2] + disc - initial) / [scale, -scale]
-    limits = [echo_room.PATCH] if watch == "patch" else [echo_room.PATCH, apartment.PILOT]
-    inside = np.ones(len(pixels), bool)
-    for box in limits:
-        inside &= ((pixels > box.min(axis=0)) & (pixels < box.max(axis=0))).all(axis=1)
-    if not inside[:-1].all() or (stop == "edge") != bool(len(inside) and not inside[-1] and stop != "fall"):
+
+    def first(box):
+        inside = ((pixels > box.min(axis=0)) & (pixels < box.max(axis=0))).all(axis=1)
+        outside = np.flatnonzero(~inside)
+        return outside[0] + 1 if len(outside) else np.inf
+
+    survey = first(echo_room.PATCH)
+    crossing = first(apartment.PILOT) if watch == "pilot" else np.inf
+    end = min(survey, crossing + delay)
+    if end < len(pixels) or (stop == "edge") != (end == len(pixels) and stop != "fall"):
         raise ValueError("wrong boundary stop")
+    return crossing, survey
 
 
 def echoes(room):
@@ -92,7 +98,7 @@ def views(room, track, ages, first, furniture):
     np.testing.assert_allclose(d[1:, 4:11], walls, rtol=0., atol=1e-12)
 
 
-def replay(out, key, clock, rows, inputs, ages, logged):
+def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -116,7 +122,7 @@ def replay(out, key, clock, rows, inputs, ages, logged):
                       if f"{a}_{k}" in data})
         n, stop = len(track["action"]), row["stop"]
         np.testing.assert_array_equal(track["initial"], room.initial_disc)
-        boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1])
+        boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1], delay)
         requested = late_audit.queue(trial.CLOCKS[clock], row, track, first_view=True)
         if a == "still":
             if any(track[k].any() for k in ("touch", "belly", "action", "decision", "signal")):
