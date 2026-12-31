@@ -33,8 +33,8 @@ def features(bend, goal, centre, aim, points, samples, walls):
 
 
 class Predictor:
-    def __init__(self, x, delta, method):
-        self.size = FEATURES[method]
+    def __init__(self, x, delta, method=None):
+        self.size = x.shape[1] if method is None else FEATURES[method]
         train = x[:, :self.size]
         self.mean = train.mean(axis=0)
         self.scale = np.maximum(.05, train.std(axis=0))
