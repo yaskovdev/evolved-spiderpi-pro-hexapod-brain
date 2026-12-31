@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from robot import branch_comparison, branch_learning, branch_readings as readings
+from robot import branch_audit, branch_comparison, branch_learning, branch_readings as readings
 from robot import cause_report, rank_routes, return_body, return_scan
 from spider import forage2d, world2d
 
@@ -83,6 +83,15 @@ def test_all_occupied_flanks_and_streams_of_a_draw_are_excluded_from_its_fit():
     assert [k[2] for k, use in zip(keys, held, strict=True) if use] == [4, 4]
     with pytest.raises(ValueError, match="empty fit"):
         branch_learning.split(keys, 0, dict.fromkeys(assignment, 0))
+
+
+def test_independent_choice_rejects_a_clean_gain_at_the_expense_of_another_outcome():
+    scores = np.tile([.6, .6, .4, .8], (len(rank_routes.MENU), 1))
+    scores[1:5] = [[.6, .8, .59, .9], [.8, .5, .49, .9], [.8, .6, .58, .7], [.8, .7, .4, .9]]
+    assert branch_audit.choose(scores) == 0
+    scores[5:7] = [.7, .6, .45, .8]
+    assert branch_audit.choose(scores) == 5
+    assert rank_routes.select(scores) == rank_routes.MENU[5]
 
 
 def test_error_averages_both_good_and_bad_options_including_the_original():
