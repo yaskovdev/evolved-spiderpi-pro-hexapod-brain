@@ -1,8 +1,22 @@
 import numpy as np
 import pytest
 
-from robot import centre_audit, passage_audit, passage_trial as trial, persistence_report
+from robot import centre_audit, frozen_sweep_trial as transfer, passage_audit, passage_trial as trial
+from robot import persistence_report
 from spider import landing
+
+
+def test_a_shift_moves_only_the_far_gap_and_does_not_pin_the_disc():
+    for seed in range(transfer.FIRST, transfer.FIRST + transfer.COUNT):
+        with pytest.raises(ValueError):
+            trial.draw(seed, transfer.layout(seed, False))
+        a, posts, mask, ghost = transfer.draw(seed, transfer.layout(seed, False))
+        b, changed, hidden, wall = transfer.draw(seed, transfer.layout(seed, True))
+        assert a == b and ghost == wall and posts[::2] == changed[::2]
+        np.testing.assert_array_equal(mask, hidden)
+        shift = np.array(changed)[1::2] - np.array(posts)[1::2]
+        np.testing.assert_allclose(shift, [[0., -.18 * np.sign(posts[0][1])]] * 2)
+        assert np.min(np.linalg.norm(np.array(changed) - [a["dx"], 0.], axis=1)) > landing.DISC + .025
 
 
 def test_both_rows_change_direction_without_redrawing_the_entry_or_the_blind_spots():

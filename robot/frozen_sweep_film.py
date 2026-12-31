@@ -1,0 +1,52 @@
+"""Exp356. Compare the same start before and after the rear posts move."""
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+from robot import frozen_sweep_trial as trial, guard_report, leg_film, mirror_trial, return_body, return_scan
+from robot import staged_film
+
+
+def film(out, seed, mode, panels):
+    condition = f"view-mid-{mode}"
+    rows = {(r["layout"], r["arm"]): r for r in guard_report.read(out / "returns.tsv")
+            if r["condition"] == condition and int(r["seed"]) == seed}
+    parts, models = [], {}
+    for panel in panels:
+        shape, arm = panel.split(":")
+        layout = trial.layout(seed, shape == "shift")
+        key = condition, layout, seed
+        if layout not in models:
+            models[layout] = trial.scene(key).physics()
+        row = rows.get((layout, arm), rows[layout, "spinhold"])
+        with np.load(out / mirror_trial.filename(key)) as z:
+            part = staged_film.panel(models[layout], z, row)
+        info = part[0]
+        info.pop("mark_tick")
+        name = {"spinhold": "SpinHold", "lookplan": "LookPlan"}.get(arm, arm.title())
+        if arm in trial.EXTRA:
+            if info["interrupt"]:
+                start = int(info["interrupt"])
+                info["review"] = start, start + len(return_scan.LOOKS) * return_body.HZ
+            if arm == "finish":
+                info["arm"] = "lookplan" if row["accepted"] == "1" else "look"
+                name += " / " + {"0": "keep", "1": "switch", "": "no choice"}[row["accepted"]]
+            elif info["arm"] == "spinhold":
+                name += " / no sweep"
+        info["label"] = f"{shape.title()} / {name}"
+        parts.append(part)
+    target = out / f"exp356-{mode}-{seed}.gif"
+    title = f"{mode.title()}   |   {trial.layout(seed, False)}"
+    leg_film.render(next(iter(models.values())), parts, target, "356", title, str(seed), layouts=models)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("seed", type=int)
+    parser.add_argument("mode", choices=trial.omit_trial.MODES)
+    options = [f"{s}:{a}" for s in ("original", "shift") for a in (*trial.CONTROLS, *trial.EXTRA)]
+    parser.add_argument("panels", nargs="+", choices=options)
+    args = parser.parse_args()
+    film(args.out, args.seed, args.mode, args.panels)

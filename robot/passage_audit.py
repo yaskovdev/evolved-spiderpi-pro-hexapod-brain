@@ -33,7 +33,7 @@ class Sectors:
         return next(self.columns)[:size]
 
 
-def readings(row, track, *, delays=None, omit=None):
+def readings(row, track, *, delays=None, omit=None, draw=trial.draw):
     from robot import echo_clock, return_body, settle_trial, view_persistence
     from spider import forage2d, landing, world2d
 
@@ -63,7 +63,7 @@ def readings(row, track, *, delays=None, omit=None):
     elif clock == "lag":
         ticks[1:] -= round(.48 * return_body.HZ)
     q = track["q"][ticks]
-    start, posts, mask, ghost = trial.draw(seed, layout)
+    start, posts, mask, ghost = draw(seed, layout)
     half = start["dx"] + .5
     initial = np.array([half - .5, 0.])
     np.testing.assert_array_equal(track["initial"], initial)

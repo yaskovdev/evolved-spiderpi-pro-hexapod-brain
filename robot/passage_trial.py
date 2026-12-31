@@ -24,8 +24,14 @@ def batches():
 
 
 def draw(seed, layout):
+    if not FIRST <= seed < FIRST + COUNT:
+        raise ValueError((seed, layout))
+    return placement(seed, layout)
+
+
+def placement(seed, layout):
     facing, passage = layout.split("-")
-    if facing not in staged_trial.FACING or passage not in LAYOUTS or not FIRST <= seed < FIRST + COUNT:
+    if facing not in staged_trial.FACING or passage not in LAYOUTS:
         raise ValueError((seed, layout))
     rng = np.random.default_rng([seed, 346])
     distance, yaw = rng.uniform([1.05, -20.], [1.50, 20.])

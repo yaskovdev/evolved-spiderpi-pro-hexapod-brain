@@ -44,7 +44,7 @@ def replay(folder, start, seed):
 
 
 def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None,
-          transport=None):
+          transport=None, observe=None):
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
     if scan is None and route in LOOKERS:
@@ -74,6 +74,8 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                     echo = np.clip(raw + noise[i], .02, echo)
             sample = (*pose.pos, yaw, echo)
             signals.append((*sample, raw, usable[i]))
+            if observe is not None:
+                observe(sample)
             if check is not None:
                 check.observe(sample)
             if scanning:
@@ -153,7 +155,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
 
 
 def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
-        extra_rest=None, regulate=None, transport=None):
+        extra_rest=None, regulate=None, transport=None, observe=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -163,7 +165,7 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
         stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
-                                  extra_rest=extra_rest, regulate=regulate, transport=transport)
+                                  extra_rest=extra_rest, regulate=regulate, transport=transport, observe=observe)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)
