@@ -1,13 +1,30 @@
 """Exp429. Lock a constant search and approach outside each held-out group of draws."""
 import argparse
 from collections import defaultdict
+import csv
 from itertools import product
 from pathlib import Path
+from zipfile import ZipFile
 
 import numpy as np
 
 from robot import blank_turn_report as prior, blank_turn_trial, leg_trial, search_menu_fixed as previous
 from robot import view_route_trial as trial, view_route_walk as walk
+
+
+def check_survey(out, survey):
+    from robot import guard_report
+
+    with ZipFile(survey) as archive:
+        for name in ("blocks.tsv", "offers.tsv"):
+            if (out / name).read_bytes() != archive.read(f"exp429/{name}"):
+                raise ValueError(f"changed survey: {name}")
+        controls = guard_report.read(out / "controls.tsv")
+        locked = csv.DictReader(archive.read("exp429/digests.tsv").decode().splitlines(), delimiter="\t")
+        fields = ("room", "condition", "layout", "seed", "arm", "digest")
+        for row, expected in zip(controls, locked, strict=True):
+            if {k: row[k] for k in fields} != expected:
+                raise ValueError("control differs from the locked survey")
 
 
 def merge(directory, out, shards):
@@ -214,6 +231,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--survey", type=Path, required=True, help="exp429-offers.zip published before the walks")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--verify", action="store_true")
     options.add_argument("--shards", nargs="+", type=Path)
@@ -221,6 +239,7 @@ if __name__ == "__main__":
     leg_trial.controller(args.directory)
     if args.shards:
         merge(args.directory, args.out, args.shards)
+    check_survey(args.out, args.survey)
     cases = collect(args.out, replay=True, directory=args.directory)
     frozen = freeze(cases, args.out, verify=args.verify)
     print(len(frozen), "draws,", len(cases), "starts, held-out choices checked")

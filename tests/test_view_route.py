@@ -52,6 +52,33 @@ def test_include_the_hold_control_only_if_there_was_a_veto_before_the_opening():
     assert view_route.schedules(checks) == dict(turn=None, right0=425, left1=450, left2=475, right2=475)
 
 
+def test_the_survey_binds_every_check_and_control_to_its_original_flank(tmp_path):
+    from zipfile import ZipFile
+
+    import pytest
+
+    from robot import view_route_fixed as fixed
+    from robot.mat_replay import write
+
+    survey = tmp_path / "survey.zip"
+    row = dict(room="centre", condition="view-mid-both", layout="left-block", seed=1, arm="slow", digest="first")
+    with ZipFile(survey, "w") as archive:
+        for name, records in (("blocks", [dict(seed=1, block=1)]), ("offers", [dict(tick=425)]), ("digests", [row])):
+            path = tmp_path / f"{name}.tsv"
+            write(path, records)
+            archive.write(path, "exp429/" + path.name)
+    write(tmp_path / "controls.tsv", [dict(row, hit=0)])
+    fixed.check_survey(tmp_path, survey)
+    for change in (dict(layout="right-block"), dict(digest="second")):
+        write(tmp_path / "controls.tsv", [dict(row, **change)])
+        with pytest.raises(ValueError, match="control differs"):
+            fixed.check_survey(tmp_path, survey)
+    write(tmp_path / "controls.tsv", [row])
+    write(tmp_path / "offers.tsv", [dict(tick=450)])
+    with pytest.raises(ValueError, match="offers.tsv"):
+        fixed.check_survey(tmp_path, survey)
+
+
 def test_fixed_search_and_route_are_ranked_as_a_pair_not_as_two_independent_decisions():
     from robot import search_menu_fixed, view_route_fixed
 
