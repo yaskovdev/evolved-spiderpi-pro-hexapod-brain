@@ -22,30 +22,31 @@ def scene(key):
     return extend(prior.scene(key))
 
 
-def extend(room):
+def extend(room, seconds=SECONDS):
     # The trial has permanent masks, even past the 60 s limit of the original flat world.
-    room.hidden = np.repeat(room.hidden[:1], SECONDS, axis=0)
-    room.ghost = np.repeat(room.ghost[:1], SECONDS, axis=0)
+    room.hidden = np.repeat(room.hidden[:1], seconds, axis=0)
+    room.ghost = np.repeat(room.ghost[:1], seconds, axis=0)
     return room
 
 
-def run(job, *, make_scene=scene, reference="exp356", alternatives=True):
+def run(job, *, make_scene=scene, reference="exp356", alternatives=True, paths=None, seconds=SECONDS):
     directory, out, key = job
     make = leg_trial.controller(directory)
     from robot import early_routes, region_report, return_walk
 
-    delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=SECONDS)
+    delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=seconds)
     name = mirror_trial.filename(key)
     rows, data = {}, {}
     departure = None
-    paths = early_routes.PATHS if alternatives else ()
-    for arm in (*prior.CONTROLS, *paths):
+    if paths is None:
+        paths = early_routes.PATHS
+    for arm in (*prior.CONTROLS, *(paths if alternatives else ())):
         fixed = arm in early_routes.PATHS
         if fixed and departure is None:
             break
         scan = early_routes.Fixed(return_walk.SPEEDS, arm) if fixed else None
         parent = "spinhold" if fixed else arm
-        row, trace = prior.motion(make, key, delays, parent, None, make_scene=make_scene, seconds=SECONDS, scan=scan)
+        row, trace = prior.motion(make, key, delays, parent, None, make_scene=make_scene, seconds=seconds, scan=scan)
         row["arm"] = arm
         if fixed:
             ref = rows["spinhold"]

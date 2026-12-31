@@ -43,6 +43,11 @@ def test_sample_clock_preserves_a_real_block_and_is_independent_of_the_route():
         np.testing.assert_array_equal(old, new[:len(old)])
     for i in range(200, 300, 25):
         assert np.any(np.all(return_scan.windows() == extended[0][i:i + 25], axis=1))
+    full = return_scan.clock(308012, 96)
+    for old, new in zip(extended, full, strict=True):
+        np.testing.assert_array_equal(old, new[:len(old)])
+    for i in range(300, 475, 25):
+        assert np.any(np.all(return_scan.windows() == full[0][i:i + 25], axis=1))
 
 
 def test_only_a_conflicted_centre_allows_steering_to_one_side_without_moving_the_mark():

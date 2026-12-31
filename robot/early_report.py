@@ -9,10 +9,12 @@ import numpy as np
 from robot import early_trial as trial, frozen_sweep_report, leg_trial
 
 
-def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None):
+def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None, paths=None, seconds=trial.SECONDS):
     from robot import early_routes, leg_report, speed_loop_report
 
     rows = speed_loop_report.indexed(out / "returns.tsv")
+    if paths is None:
+        paths = early_routes.PATHS
     groups = {}
     for key in schedule():
         _, layout, seed = key
@@ -25,7 +27,8 @@ def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None)
                 or int(ref["hidden"]) != mask.all() or ref["walk"] != str(seed)):
             raise ValueError("wrong start or mask")
         if ref["bend"] and (alternatives is None or alternatives(key)):
-            for a, (first, _) in early_routes.PATHS.items():
+            for a in paths:
+                first, _ = early_routes.PATHS[a]
                 r = g[a] = rows.pop((*key, a))
                 if (float(r["bend"]) != first or any(r[k] != ref[k] for k in
                         ("goal", "used", "scan_s", "gap", "intrusion_cm", "trigger_tick", "mark_tick"))):
@@ -35,7 +38,7 @@ def index(out, *, schedule=trial.keys, draw=trial.prior.draw, alternatives=None)
                 raise ValueError("unpaired starts")
             if r["stop"] not in leg_report.STOPS or (r["stop"] == "still") != (a == "still"):
                 raise ValueError("invalid stop")
-            if r["stop"] in ("timeout", "still") and float(r["seconds"]) != trial.SECONDS:
+            if float(r["seconds"]) > seconds or r["stop"] in ("timeout", "still") and float(r["seconds"]) != seconds:
                 raise ValueError("wrong deadline")
     if rows:
         raise ValueError("unexpected route or motion without a departure")

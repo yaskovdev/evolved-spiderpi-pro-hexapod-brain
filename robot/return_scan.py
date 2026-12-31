@@ -37,8 +37,8 @@ def clock(seed, seconds):
     prefix = min(count, 24 * RATE + 1)
     usable = blocks[rng.integers(len(blocks), size=(prefix + BLOCK - 1) // BLOCK)].ravel()
     noise = rng.normal(0., world2d.SONAR_NOISE, prefix)
-    # Preserve exp310's 40 s prefix too, including the unused end of its last loss block.
-    for end in (min(count, 40 * RATE + 1), count):
+    # Keep the 40 s and 64 s trials intact, including unused tails of their last loss blocks.
+    for end in (min(count, 40 * RATE + 1), min(count, 64 * RATE + 1), count):
         if end <= len(noise):
             continue
         more = (end - len(usable) + BLOCK - 1) // BLOCK

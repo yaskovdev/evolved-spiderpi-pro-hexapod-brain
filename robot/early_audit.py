@@ -61,7 +61,8 @@ def fixed_route(row, trace):
         raise ValueError("wrong first waypoint")
 
 
-def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=crossings, record_change=False):
+def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=crossings, record_change=False,
+          seconds=trial.SECONDS):
     directory, out, key, group = job
     leg_trial.controller(directory)
     from robot import centre_audit, early_routes, leg_report, passage_audit, post_pair_report
@@ -69,7 +70,7 @@ def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=cross
 
     condition, layout, seed = key
     start, posts, _, _ = draw(seed, layout)
-    delays, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=trial.SECONDS)
+    delays, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=seconds)
     name = mirror_trial.filename(key)
     with np.load(out / name) as z:
         data = {k: z[k] for k in z.files if not k.endswith("_height_mm")}
@@ -95,7 +96,7 @@ def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=cross
             if not post_pair_report.same_inputs(history, post_pair_report.history(trace)):
                 raise ValueError("changed delivered history before branching")
             change = staged_audit.divergence(ref, trace)
-        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=trial.SECONDS)
+        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=seconds)
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, data[arm + "_error"], rtol=0., atol=1e-12)
         stats = staged_audit.motion(row, data, trace, errors=errors, parent="spinhold" if fixed else arm,
@@ -104,7 +105,7 @@ def check(job, *, draw=trial.prior.draw, reference="exp356", crossing_test=cross
         crossing = crossing_test(trace["q"], posts) if crossing_test else {}
         if record_change:
             stats["change_tick"] = change
-        if len(trace["action"]) > trial.SECONDS * return_body.HZ:
+        if len(trace["action"]) > seconds * return_body.HZ:
             raise ValueError("exceeded the extended clock")
         records.append(dict(**load, **stats, **readings, **crossing))
     return key, records, history
