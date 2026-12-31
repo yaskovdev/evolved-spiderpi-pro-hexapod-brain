@@ -43,6 +43,32 @@ def test_unavailable_decision_does_not_defer_a_change_to_another_tick(monkeypatc
     assert available == [25]
 
 
+@pytest.mark.parametrize("choice, seconds, bend, changed", [("spinhold", 64, .12, None), ("taper-48", 64, -.48, 6),
+                                                            ("taper-48", 7, .12, None)])
+def test_gain_locks_at_departure_and_keeps_the_original_until_due(monkeypatch, choice, seconds, bend, changed):
+    from robot import rank_routes
+
+    def follow(scan, *args):
+        scan.records.append(scan.offset[0])
+
+    def predict(x):
+        assert x == (5, .4)
+        return choice
+
+    monkeypatch.setattr(blank_turn.Scan, "choose", lambda *args: .12)
+    monkeypatch.setattr(blank_turn.Scan, "decide", follow)
+    monkeypatch.setattr(rank_routes, "features", lambda t, *args: (t, args[-1][0, 0]))
+    monkeypatch.setattr(early_branch.belief_step, "relative_marks", lambda memory: (memory, None))
+    scan = early_branch.Gain(None, 2, predict, seconds)
+    scan.records, scan.walls = [None] * 4, np.array([[.4]])
+    scan.offset[0] = scan.choose(0, None)
+    scan.walls[0, 0] = .1
+    for _ in range(4):
+        scan.decide(dict(alive=[True]), SimpleNamespace(memory=np.array([[.6, .3]])), None, np.zeros((1, 4)))
+    assert scan.records[4:] == [.12, .12, bend, bend]
+    assert scan.choice == choice and scan.changed == changed
+
+
 def test_a_shadow_can_increase_the_delivered_range_and_the_exposure_precedes_delivery():
     actual = np.array([[2., .3], [.8, .5]])
     absent = np.array([[.9, .302], [.805, .75]])
