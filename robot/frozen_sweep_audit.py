@@ -36,13 +36,13 @@ def decision(rows, tracks, data, model, departure):
     return selected
 
 
-def check(job):
+def replay(job, *, draw=trial.draw):
     directory, out, key, rows = job
     leg_trial.controller(directory)
     from robot import bend_report, centre_audit, frozen_sweep, leg_report, passage_audit, speed_loop_trial, staged_audit
 
     condition, layout, seed = key
-    start, posts, _, _ = trial.draw(seed, layout)
+    start, posts, _, _ = draw(seed, layout)
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid")
     mode = condition.split("-")[-1]
     with np.load(out / mirror_trial.filename(key)) as z:
@@ -60,7 +60,7 @@ def check(job):
     for load in loads:
         a = load["arm"]
         row, track = rows[a], tracks[a]
-        passage_audit.readings(row, track, delays=delays, draw=trial.draw)
+        passage_audit.readings(row, track, delays=delays, draw=draw)
         errors = centre_audit.reconstruct(row, track, model="nearby")
         np.testing.assert_allclose(errors, data[a + "_error"], rtol=0., atol=1e-12)
         original, parent = track, a
@@ -77,7 +77,11 @@ def check(job):
         stats = staged_audit.motion(row, data, original, errors=errors, parent=parent)
         readings = weak_audit.sources(row, original, start, posts, mode)
         records.append(dict(**load, **stats, **readings, phase=phase, changed=changed, rerouted=rerouted))
-    return records
+    return records, tracks
+
+
+def check(job):
+    return replay(job)[0]
 
 
 def audit(directory, out, groups, workers):

@@ -1,5 +1,7 @@
 """Exp358. Separate the distance to the boundary from the availability of its echo."""
+import argparse
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 
@@ -52,3 +54,29 @@ def sounder(room, seconds):
     if room.layout.endswith("-mute"):
         body.groups[1] = 0
     return body
+
+
+def run(job):
+    return prior.run(job, make_scene=scene, body_type=sounder)
+
+
+def frozen(reference, out):
+    with np.load(reference / "training.npz") as old, np.load(out / "training.npz") as current:
+        for k in old.files:
+            np.testing.assert_array_equal(old[k], current[k])
+    if (reference / "pilot.tsv").read_bytes() != (out / "pilot.tsv").read_bytes():
+        raise ValueError("changed old Finish choices or motions")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="exp297, alongside the exp356 inputs and pilot")
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--workers", type=int, default=1)
+    args = parser.parse_args()
+    if args.pilot:
+        prior.main(args.directory, args.out, 1, True, execute=run)
+    frozen(args.directory.parent / "exp356", args.out)
+    if not args.pilot:
+        prior.main(args.directory, args.out, args.workers, False, schedule=keys, execute=run)

@@ -49,15 +49,15 @@ def scene(key):
     return width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], name, sample=draw)
 
 
-def motion(make, key, delays, arm, model):
+def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
-    room = scene(key)
+    room = make_scene(key)
     room.camera_delay = delays
     room.mat_camera = view_persistence.Detector(seed, "view")
     room.mat_report = centre_error.Report(room, None, model="nearby")
-    body = weak_post.Body(room, region_trial.SECONDS)
+    body = (body_type or weak_post.Body)(room, region_trial.SECONDS)
     parent = "spinhold" if arm in EXTRA else arm
     observe = None
     if arm == "finish":
@@ -97,7 +97,7 @@ def motion(make, key, delays, arm, model):
     return row, track
 
 
-def run(job):
+def run(job, *, make_scene=scene, body_type=None):
     directory, out, path, key = job
     make = leg_trial.controller(directory)
     from robot import frozen_sweep
@@ -107,7 +107,8 @@ def run(job):
     for arm in (*CONTROLS, *EXTRA):
         if arm in EXTRA and rows["spinhold"]["bend"] != 0.:
             break
-        row, track = motion(make, key, delays, arm, frozen_sweep.load(path) if arm == "finish" else None)
+        model = frozen_sweep.load(path) if arm == "finish" else None
+        row, track = motion(make, key, delays, arm, model, make_scene=make_scene, body_type=body_type)
         rows[arm], tracks[arm] = row, track
         if arm == "finish":
             selected = "lookplan" if row["accepted"] else "look"
@@ -118,7 +119,7 @@ def run(job):
     return list(rows.values())
 
 
-def pilot(directory, out, path):
+def pilot(directory, out, path, *, execute=run):
     from robot import guard_report, omit_audit, region_report
     from robot.mat_replay import write
 
@@ -131,7 +132,7 @@ def pilot(directory, out, path):
         for mode, name, i in PILOT:
             key = f"view-mid-{mode}", name, passage_trial.FIRST + i
             file = mirror_trial.filename(key)
-            write(folder / "returns.tsv", run((directory, folder, path, key)))
+            write(folder / "returns.tsv", execute((directory, folder, path, key)))
             rows = guard_report.read(folder / "returns.tsv")
             for r in rows:
                 a = r["arm"]
@@ -152,7 +153,7 @@ def pilot(directory, out, path):
     print("Old controls and continuations reproduced. Pilot choices:", [r["accepted"] for r in results])
 
 
-def main(directory, out, workers, prepare):
+def main(directory, out, workers, prepare, *, schedule=keys, execute=run):
     leg_trial.controller(directory)
     from robot import frozen_sweep
     from robot.mat_replay import write
@@ -162,14 +163,14 @@ def main(directory, out, workers, prepare):
     if prepare:
         train = frozen_sweep.training(directory.parent / "exp354", directory.parent / "exp355")
         np.savez_compressed(path, **train)
-        pilot(directory, out, path)
+        pilot(directory, out, path, execute=execute)
         return
     if not (out / "pilot.tsv").is_file() or not path.is_file():
         raise ValueError("prepare the frozen training bank and verify old controls with --pilot")
-    jobs = ((directory, out, path, k) for k in keys())
+    jobs = ((directory, out, path, k) for k in schedule())
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for i, batch in enumerate(pool.map(run, jobs), 1):
+        for i, batch in enumerate(pool.map(execute, jobs), 1):
             rows.extend(batch)
             if i % 128 == 0:
                 write(out / "returns.tsv", rows)

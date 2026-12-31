@@ -10,16 +10,16 @@ METRICS = ("touch", "hit", "clean", "any_load", "any_clean", "contact_s")
 ARMS = (*trial.CONTROLS, *trial.EXTRA)
 
 
-def index(out):
+def index(out, *, schedule=trial.keys, draw=trial.draw):
     from robot import leg_report, speed_loop_report
 
     rows = speed_loop_report.indexed(out / "returns.tsv")
     groups = {}
-    for key in trial.keys():
+    for key in schedule():
         _, layout, seed = key
         g = groups[key] = {a: rows.pop((*key, a)) for a in trial.CONTROLS}
         ref = g["spinhold"]
-        start, _, mask, ghost = trial.draw(seed, layout)
+        start, _, mask, ghost = draw(seed, layout)
         if (not math.isclose(float(ref["heading"]), math.remainder(math.radians(start["heading"]), math.tau))
                 or not math.isclose(float(ref["distance"]), start["dx"]) or ref["walk"] != start["walk"]
                 or ref["masked"] != "".join(map(str, mask.astype(int))) or int(ref["ghost"]) != ghost
@@ -45,16 +45,11 @@ def index(out):
     return groups
 
 
-def collect(out, groups):
+def join(out, groups):
     from robot import speed_loop_report
 
     events = speed_loop_report.indexed(out / "audit.tsv")
-    sets = defaultdict(list)
     for key, g in groups.items():
-        c, layout, seed = key
-        facing, passage = layout.split("-")
-        shape = "shift" if passage == "shift" else "original"
-        source = trial.layout(seed, False).split("-")[1]
         for a, r in g.items():
             event = events.pop((*key, a))
             load = int(event["walking_ms"]) + int(event["lowering_ms"]) > 0
@@ -63,12 +58,21 @@ def collect(out, groups):
                 raise ValueError("invalid physical result")
         if "finish" not in g:
             g.update(dict.fromkeys(trial.EXTRA, g["spinhold"]))
+    if events:
+        raise ValueError("extra audited motion")
+
+
+def collect(out, groups):
+    join(out, groups)
+    sets = defaultdict(list)
+    for (c, layout, seed), g in groups.items():
+        facing, passage = layout.split("-")
+        shape = "shift" if passage == "shift" else "original"
+        source = trial.layout(seed, False).split("-")[1]
         mode = c.split("-")[-1]
         for setting in (mode, "both+mixed") if mode in ("both", "mixed") else (mode,):
             for section in (shape, f"{shape}-{facing}", f"{shape}-{source}"):
                 sets[setting, section].append(g)
-    if events:
-        raise ValueError("extra audited motion")
     for (setting, section), batch in sets.items():
         if setting == "both+mixed" or "-" in section:
             continue

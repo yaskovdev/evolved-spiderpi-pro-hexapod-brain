@@ -103,3 +103,39 @@ def test_an_absorbing_room_with_silent_posts_has_no_range_even_when_facing_the_n
         a = math.atan2(y, x) / 2
         body.d.qpos[3:7] = math.cos(a), 0., 0., math.sin(a)
         assert body.echo() == 4.
+
+
+def test_paired_report_keeps_the_unoffered_control_and_checks_contact_order(tmp_path):
+    from robot.mat_replay import write
+
+    seed = trial.FIRST
+    groups, tracks = {}, {}
+    for cell in trial.CELLS:
+        rows = groups[cell] = {}
+        traces = tracks[cell] = {}
+        for arm in trial.prior.CONTROLS:
+            rows[arm] = dict(arm=arm, stop="timeout", hit="0", clean="0", touch="0", first_s="")
+            traces[arm] = dict(q=np.zeros((26, 27)), action=np.zeros((25, 4)), decision=np.empty((0, 18)),
+                               signal=np.zeros((6, 6)), touch=np.zeros(500), belly=np.zeros(500))
+    for cell in ("near-echo", "large-echo"):
+        groups[cell]["spinhold"].update(first_s=".1", touch="1")
+        track = tracks[cell]["spinhold"]
+        track["touch"][50] = 1
+        track["signal"][0, 3] = .8
+        track["action"][:, 1] = 1.
+    events = list(enclosure_pairs.switches("both", seed, groups, tracks))
+    joined = {("view-mid-both", trial.layout(seed, c), seed):
+              {**rows, **dict.fromkeys(trial.prior.EXTRA, rows["spinhold"])} for c, rows in groups.items()}
+    path = tmp_path / "switches.tsv"
+    write(path, events)
+    totals = enclosure_pairs.motion_totals(enclosure_pairs.checked_events(tmp_path, joined))
+    finish, = [r for r in totals if r["condition"] == "both" and r["arm"] == "finish"
+               and r["base"] == "near-echo" and r["cell"] == "near-mute"]
+    assert finish["echo_only"] == finish["removed_touch"] == 1
+    write(path, events[:-1])
+    with pytest.raises(ValueError, match="incomplete"):
+        list(enclosure_pairs.checked_events(tmp_path, joined))
+    next(r for r in events if r["before_contact"])["first_action"] = 5
+    write(path, events)
+    with pytest.raises(ValueError, match="chronology"):
+        list(enclosure_pairs.checked_events(tmp_path, joined))

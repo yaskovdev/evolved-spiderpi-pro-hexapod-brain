@@ -64,8 +64,9 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw):
         ticks[1:] -= round(.48 * return_body.HZ)
     q = track["q"][ticks]
     start, posts, mask, ghost = draw(seed, layout)
-    half = start["dx"] + .5
-    initial = np.array([half - .5, 0.])
+    original = start["dx"] + .5
+    half = start.get("half", original)
+    initial = np.array([original - .5, 0.])
     np.testing.assert_array_equal(track["initial"], initial)
     mat = initial + q[:, 25:27]
     centres = np.concatenate((np.tile(posts, (n, 1, 1)), mat[:, None]), axis=1)
@@ -79,7 +80,7 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw):
         mask[omit] = True
     body.radii[:, :-1] *= ~mask
     body.radii[:, -1] = landing.DISC * ghost
-    field = forage2d.CameraErrors([seed], body.half)
+    field = forage2d.CameraErrors([seed], np.array([start.get("canvas", half)]))
     walls = forage2d.wall_ranges(body, Sectors(wall_noise), True, field, sector=9)
     np.testing.assert_allclose(decisions[:, 4:11], walls, atol=1e-12, rtol=0.)
 

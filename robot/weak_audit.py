@@ -53,7 +53,9 @@ def geometry(q, half, posts):
 
 
 def forecast(q, start, posts, mode):
-    xy, h, wall, r, cosine = geometry(q, start["dx"] + .5, posts)
+    xy, h, wall, r, cosine = geometry(q, start.get("half", start["dx"] + .5), posts)
+    if start.get("mute"):
+        wall.fill(np.inf)
     blocked = (r < wall) & (mode != "silent")
     accepted = blocked & (mode != "shadow")
     if mode in ("angle", "both", "mixed"):

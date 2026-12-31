@@ -61,6 +61,31 @@ def switches(mode, seed, groups, tracks):
                        **{k: int(b[k]) - int(a[k]) for k in prior.METRICS[:3]})
 
 
+def checked_events(out, groups):
+    from robot import guard_report, region_report
+
+    seen = set()
+    for row in guard_report.read(out / "switches.tsv"):
+        mode, arm, seed = row["condition"], row["arm"], int(row["seed"])
+        edge = row["base"], row["cell"]
+        key = mode, seed, edge, arm
+        if key in seen or edge not in EDGES or arm not in prior.ARMS:
+            raise ValueError(f"unexpected motion pair: {key}")
+        seen.add(key)
+        a, b = (groups[f"view-mid-{mode}", trial.layout(seed, cell), seed][arm] for cell in edge)
+        if any(int(row[k]) != int(b[k]) - int(a[k]) for k in prior.METRICS[:3]):
+            raise ValueError(f"wrong paired outcomes: {key}")
+        touch = min((round(float(r["first_s"]) * 500) for r in (a, b) if r["first_s"]), default=None)
+        tick = int(row["first_action"]) if row["first_action"] else None
+        early = tick is not None and (touch is None or tick * region_report.STEPS <= touch)
+        if (row["first_touch_sample"] != ("" if touch is None else str(touch))
+                or int(row["changed"]) != (tick is not None) or int(row["before_contact"]) != early):
+            raise ValueError(f"wrong contact chronology: {key}")
+        yield row
+    if len(seen) * len(trial.CELLS) != len(groups) * len(EDGES) * len(prior.ARMS):
+        raise ValueError("incomplete set of motion pairs")
+
+
 def motion_totals(events):
     """Count changed inputs by the first different command, not later on two different paths."""
     by_pair = defaultdict(list)
@@ -120,7 +145,7 @@ def effects(sets):
 
 
 def summarize(out, groups):
-    from robot import bend_report, guard_report, width_pair_report
+    from robot import bend_report, width_pair_report
     from robot.mat_replay import write
 
     sets = cells(groups)
@@ -132,7 +157,7 @@ def summarize(out, groups):
     coverage = [dict(condition=mode, layout=cell, n=len(batch), **prior.coverage(batch))
                 for (mode, cell), batch in sets.items()]
     intervals = width_pair_report.intervals({**sets, **effects(sets)}, seed=358, contrasts=CONTRASTS, metrics=METRICS)
-    motions = list(motion_totals(guard_report.read(out / "switches.tsv")))
+    motions = list(motion_totals(checked_events(out, groups)))
     for name, rows in (("summary", summary), ("coverage", coverage), ("pairs", pairs),
                        ("motions", motions), ("intervals", list(intervals))):
         write(out / f"{name}.tsv", rows)
