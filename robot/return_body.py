@@ -258,9 +258,11 @@ class Body:
         spin = d.sensordata[self.gyro:self.gyro + 3].copy()
         spin[0] = walker.ROLL_STEP * np.round(spin[0] / walker.ROLL_STEP)
         x = np.r_[math.sin(phase), math.cos(phase), self.angles - self.stand, self.gravity, spin / 5, command]
-        demand = np.clip(self.stand + gait()(x), self.bounds[:, 0], self.bounds[:, 1])
-        self.actuate(pulses(demand))
+        self.actuate(self.motor_target(self.stand + gait()(x)))
         return spin[2] / HZ
+
+    def motor_target(self, angles):
+        return pulses(np.clip(angles, self.bounds[:, 0], self.bounds[:, 1]))
 
     def actuate(self, target_pulses):
         demand = (target_pulses - B) / K
