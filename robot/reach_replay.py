@@ -20,24 +20,28 @@ def verify(body, folder, name, track):
     return len(poses)
 
 
-def replay(start, seed, values, folder):
+def rollout(start, seed, values, folder, name):
     n = len(values["command"])
+    room = Room(start, seed, "clear", "ordinary")
+    room.disc[0, 0] = room.initial_disc[0] = 8.
+    room.half[0] = 8.5
+    body = Body(room, seconds=(n + HZ - 1) // HZ)
+    for command, target in zip(values["command"], values["demand"], strict=True):
+        if name == "gait":
+            body.walk(command)
+        else:
+            body.actuate(target)
+    path = np.array(body.frames)
+    if (len(path) != n + 1 or not np.isfinite(path).all() or body.touch.any() or body.belly.any()
+            or np.max(np.abs(path[:, :2])) >= 7. or np.min(path[:, 2]) < .04):
+        raise ValueError(f"not a free walk on {folder.stem} {name}")
+    return path, verify(body, folder, name, values["track"])
+
+
+def replay(start, seed, values, folder):
     traces, counts = {}, {}
     for name in ("gait", "motors"):
-        room = Room(start, seed, "clear", "ordinary")
-        room.disc[0, 0] = room.initial_disc[0] = 8.
-        room.half[0] = 8.5
-        body = Body(room, seconds=(n + HZ - 1) // HZ)
-        for command, target in zip(values["command"], values["demand"], strict=True):
-            if name == "gait":
-                body.walk(command)
-            else:
-                body.actuate(target)
-        path = np.array(body.frames)
-        if (len(path) != n + 1 or not np.isfinite(path).all() or body.touch.any() or body.belly.any()
-                or np.max(np.abs(path[:, :2])) >= 7. or np.min(path[:, 2]) < .04):
-            raise ValueError(f"not a free walk on {folder.stem} {name}")
-        counts[name] = verify(body, folder, name, values["track"])
+        path, counts[name] = rollout(start, seed, values, folder, name)
         # The reading at tick k precedes the motor targets of k.
         traces[name] = path[:-1, 7:25]
     return traces, counts
