@@ -44,8 +44,8 @@ def replay(folder, start, seed):
 
 
 def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None,
-          transport=None, observe=None, dispatch=None):
-    if dispatch is not None and (first is not None or regulate is not None or correction is not None):
+          transport=None, observe=None, dispatch=None, estimate=None):
+    if dispatch is not None and any(x is not None for x in (first, regulate, correction, estimate)):
         raise ValueError("delayed dispatch requires the simulated decision clock and unmodified demands")
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
@@ -67,7 +67,8 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
             if dispatch is not None:
                 dispatch.integrate(k, pose, yaw, command)
             elif k:
-                pose.walked(command, pose.heading, yaw, 1. / return_scan.RATE)
+                motion = command if estimate is None else estimate(command)
+                pose.walked(motion, pose.heading, yaw, 1. / return_scan.RATE)
             if first is not None and not k:
                 echo = raw = first["reading"][0]
                 usable[i] = echo < world2d.SONAR_MAX
@@ -176,7 +177,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
 
 
 def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
-        extra_rest=None, regulate=None, transport=None, observe=None, dispatch=None):
+        extra_rest=None, regulate=None, transport=None, observe=None, dispatch=None, estimate=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -187,7 +188,7 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
     else:
         stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
                                   extra_rest=extra_rest, regulate=regulate, transport=transport, observe=observe,
-                                  dispatch=dispatch)
+                                  dispatch=dispatch, estimate=estimate)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)

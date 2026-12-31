@@ -15,18 +15,20 @@ def reference(directory, pilot):
     return directory.parent / ("exp383-pilot" if pilot else "exp383")
 
 
-def run(job):
+def run(job, *, insets=INSETS, estimates=None):
     directory, out, key = job
     make = leg_trial.controller(directory)
     from robot import return_walk, staged_trial, stance_body
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=prior.SECONDS)
     rows, data = [], {}
-    for arm, inset in INSETS.items():
+    for arm, inset in insets.items():
         scan = staged_trial.policy("spinhold", return_walk.SPEEDS)
         body = partial(stance_body.Body, inset=inset, scan=scan)
+        estimate = None if estimates is None else partial(estimates[arm], scan=scan, speeds=return_walk.SPEEDS)
         row, trace = early_trial.prior.motion(make, key, delays, "spinhold", None, scan=scan, body_type=body,
-                                             seconds=prior.SECONDS, make_scene=partial(prior.scene, directory=directory))
+                                             seconds=prior.SECONDS, make_scene=partial(prior.scene, directory=directory),
+                                             estimate=estimate)
         row["arm"] = arm
         rows.append(row)
         data.update({f"{arm}_{k}": v for k, v in trace.items() if k != "height_mm"})
@@ -34,7 +36,7 @@ def run(job):
     return rows
 
 
-def index(directory, out, pilot):
+def index(directory, out, pilot, *, arms=INSETS):
     from robot import leg_report, speed_loop_report
 
     original = prior.index(reference(directory, pilot), pilot)
@@ -42,7 +44,7 @@ def index(directory, out, pilot):
     groups = {}
     for key, controls in original.items():
         ref = controls["spinhold"]
-        batch = groups[key] = {a: rows.pop((*key, a)) for a in INSETS}
+        batch = groups[key] = {a: rows.pop((*key, a)) for a in arms}
         for r in batch.values():
             if any(r[k] != ref[k] for k in ("walk", "heading", "distance", "offset", "masked", "hidden", "ghost",
                                              "trigger_tick", "mark_tick", "scan_s", "used", "gap", "goal", "bend",

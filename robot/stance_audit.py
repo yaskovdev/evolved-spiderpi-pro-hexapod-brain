@@ -1,5 +1,7 @@
 """Exp387. Reconstruct the stance clock from the original sweep, replay motors and verify inputs."""
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+import math
 
 import numpy as np
 
@@ -24,7 +26,7 @@ def prefix(row, ref, track):
     return n
 
 
-def motors(key, directory, row, trace, begin):
+def motors(key, directory, row, trace, begin, *, insets=trial.INSETS):
     """Drive the ordinary body, with a pose schedule derived without using the new body's scan state."""
     from robot import echo_clock, return_body, stance_body, weak_post
     from robot.sim_robot import B, K
@@ -45,27 +47,39 @@ def motors(key, directory, row, trace, begin):
     body = weak_post.Body(trial.prior.scene(key, directory=directory), trial.prior.SECONDS)
     body.motor_target = target
     wide = body.stand.copy()
-    narrow = stance_body.neutral(trial.INSETS[row["arm"]])
+    inset = insets[row["arm"]]
+    narrow = stance_body.neutral(inset) if inset else wide
+    bias = math.radians(.02 * np.random.default_rng([key[2], 79]).normal(size=2)[1])
+    yaw = [0.]
     for k, action in enumerate(trace["action"]):
         if not k % echo_clock.EVERY:
             body.echo()
         if k >= begin:
             body.stand = wide + (narrow - wide) * min((k - begin + 1) / 20, 1.)
-        body.walk(action[:3])
+        yaw.append(yaw[-1] + (body.walk(action[:3]) + bias / return_body.HZ))
     if (len(trace["signal"]) - 1) * echo_clock.EVERY == len(trace["action"]):
         body.echo()
     body.settle()
+    np.testing.assert_array_equal(yaw[::echo_clock.EVERY][:len(trace["signal"])], trace["signal"][:, 2])
     np.testing.assert_array_equal(np.array(pulses).reshape(-1, 18), trace["targets"])
     np.testing.assert_array_equal(body.frames, trace["q"])
     np.testing.assert_array_equal(body.touch[:body.tick], trace["touch"])
     np.testing.assert_array_equal(body.belly[:body.tick], trace["belly"])
     if (joint, bus, body.obstacle) != (int(row["joint_clips"]), int(row["pulse_clips"]), row["obstacle"]):
         raise ValueError("wrong clipping or first obstacle")
+    if body.first_mat != (int(row["disc_tick"]) if row["disc_tick"] else None):
+        raise ValueError("wrong first mat contact")
+    first = np.flatnonzero(trace["touch"])
+    if len(first):
+        geom = trace["touch"][first[0]] - 1
+        part = body.m.geom(geom).name or body.m.body(body.m.geom_bodyid[geom]).name
+        if part != row["part"]:
+            raise ValueError("wrong first contact part")
     if body.tick != (len(trace["action"]) + return_body.SETTLE * return_body.HZ) * body.steps:
         raise ValueError("wrong lowering clock")
 
 
-def check(job):
+def check(job, *, insets=trial.INSETS, verify=None):
     directory, out, old, key, rows, donor = job
     leg_trial.controller(directory)
     from robot import centre_audit, delivery_audit, leg_report, passage_audit, sector_audit
@@ -94,21 +108,22 @@ def check(job):
         delivery_audit.local_stop(row, trace, trial.prior.SECONDS)
         echoes = weak_audit.sources(row, trace, start, posts, condition.split("-")[-1])
         stats = staged_audit.motion(row, data, trace, errors=errors, parent="spinhold", check_route=delivery_audit.route)
-        motors(key, directory, row, trace, begin)
-        records.append(dict(**load, **stats, **echoes, prefix=begin, ticks=len(trace["targets"])))
+        extra = {} if verify is None else verify(directory, key, row, trace, begin, ref)
+        motors(key, directory, row, trace, begin, insets=insets)
+        records.append(dict(**load, **stats, **echoes, prefix=begin, ticks=len(trace["targets"]), **extra))
     return records
 
 
-def audit(directory, out, pilot, workers):
+def audit(directory, out, pilot, workers, *, insets=trial.INSETS, verify=None):
     from robot.mat_replay import write
 
     old = trial.reference(directory, pilot)
-    _, groups = trial.index(directory, out, pilot)
+    _, groups = trial.index(directory, out, pilot, arms=insets)
     plans = flank_audit.donors(directory, old, pilot)
     jobs = ((directory, out, old, key, rows, plans[key[2]]) for key, rows in groups.items())
     records = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for batch in pool.map(check, jobs):
+        for batch in pool.map(partial(check, insets=insets, verify=verify), jobs):
             records.extend(batch)
             if len(records) % 128 == 0:
                 print(len(records), "motions replayed", flush=True)
