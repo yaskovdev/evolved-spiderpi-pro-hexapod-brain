@@ -75,6 +75,14 @@ def label(draw, left, row, actions, k, probe=None):
         draw.text((left + 6, y + 22), f"Contact: {row['part']} at {float(row['first_s']):.2f} s", fill=RED, font=FONT)
     else:
         draw.text((left + 6, y + 22), "No obstacle contact", fill=GREEN, font=FONT)
+    if "sectors" in row:
+        tick = min(k, len(actions))
+        frame = row["sectors"].get(tick - tick % return_body.HZ)
+        if frame is not None:
+            draw.text((left + 6, y + 44), "cm", fill=INK, font=FONT)
+            for i, distance in enumerate(reversed(frame)):
+                value = f"{distance * 100:.0f}" if distance < 2. else "-"
+                draw.text((left + 40 + 39 * i, y + 44), value, fill=RED if distance <= .70 else BLUE, font=FONT)
 
 
 def scene(directory, start, seed, layout, condition):
@@ -158,7 +166,7 @@ def render(m, parts, output, study, key, walk, prior=None, *, layouts=None):
     view.distance = max(w * H / W, h, 1.48) * 1.34
     options = mujoco.MjvOption()
     options.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = False
-    size = (len(parts) * W, H + 119)
+    size = (len(parts) * W, H + 119 + (22 if "sectors" in parts[0][0] else 0))
     last = max(len(q) - 1 for _, q, _, _ in parts)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", "10", "-i", "-", "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",

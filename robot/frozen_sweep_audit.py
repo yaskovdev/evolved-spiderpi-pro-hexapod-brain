@@ -36,7 +36,7 @@ def decision(rows, tracks, data, model, departure):
     return selected
 
 
-def replay(job, *, draw=trial.draw):
+def replay(job, *, draw=trial.draw, sectors=None):
     directory, out, key, rows = job
     leg_trial.controller(directory)
     from robot import bend_report, centre_audit, frozen_sweep, leg_report, passage_audit, speed_loop_trial, staged_audit
@@ -60,7 +60,7 @@ def replay(job, *, draw=trial.draw):
     for load in loads:
         a = load["arm"]
         row, track = rows[a], tracks[a]
-        passage_audit.readings(row, track, delays=delays, draw=draw)
+        passage_audit.readings(row, track, delays=delays, draw=draw, sectors=sectors)
         errors = centre_audit.reconstruct(row, track, model="nearby")
         np.testing.assert_allclose(errors, data[a + "_error"], rtol=0., atol=1e-12)
         original, parent = track, a

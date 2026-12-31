@@ -26,19 +26,24 @@ def keys():
 def draw(seed, name):
     if seed < FIRST:
         return prior.draw(seed, name)
-    facing, passage, cell = name.split("-", 2)
+    cell = name.split("-", 2)[2]
     if layout(seed, cell) != name:
         raise ValueError((seed, name))
+    return placement(seed, name)
+
+
+def placement(seed, name):
+    facing, passage, cell = name.split("-", 2)
     start, posts, mask, ghost = passage_trial.placement(seed, f"{facing}-{passage}")
     half = CANVAS if cell.startswith("large-") else start["dx"] + .5
     return dict(start, half=half, canvas=CANVAS, mute=cell.endswith("-mute")), posts, mask, ghost
 
 
-def scene(key):
+def scene(key, *, sample=draw):
     from spider import forage2d
 
     condition, name, seed = key
-    room = width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], name, sample=draw)
+    room = width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], name, sample=sample)
     if seed >= FIRST:
         if "-large-" in name:
             room.half[0] = room.body.half[0] = CANVAS

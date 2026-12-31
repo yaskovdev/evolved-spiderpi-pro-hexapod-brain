@@ -33,7 +33,7 @@ class Sectors:
         return next(self.columns)[:size]
 
 
-def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=region_trial.SECONDS):
+def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=region_trial.SECONDS, sectors=None):
     from robot import echo_clock, return_body, settle_trial, view_persistence
     from spider import forage2d, landing, world2d
 
@@ -82,6 +82,8 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=reg
     body.radii[:, -1] = landing.DISC * ghost
     field = forage2d.CameraErrors([seed], np.array([start.get("canvas", half)]))
     walls = forage2d.wall_ranges(body, Sectors(wall_noise), True, field, sector=9)
+    if sectors is not None:
+        walls = sectors(walls)
     np.testing.assert_allclose(decisions[:, 4:11], walls, atol=1e-12, rtol=0.)
 
 
