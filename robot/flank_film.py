@@ -8,7 +8,7 @@ import numpy as np
 from robot import early_routes, flank_trial as trial, guard_report, leg_film, mirror_trial, rank_trial, staged_film
 
 
-def film(out, seed, mode, panels):
+def comparison(out, seed, mode, panels):
     condition = "view-mid-" + mode
     groups = {}
     for r in guard_report.read(out / "returns.tsv"):
@@ -34,6 +34,11 @@ def film(out, seed, mode, panels):
                 second = early_routes.PATHS.get(row["arm"], (first, first if arm == "region" else first / 2))[1]
                 info.update(goal=row["goal"], rules=f"{100 * first:+.0f}/{100 * second:+.0f}")
             parts.append(part)
+    return parts, layouts, bounds
+
+
+def film(out, seed, mode, panels):
+    parts, layouts, bounds = comparison(out, seed, mode, panels)
     target = out / f"exp383-{mode}-{seed}.gif"
     leg_film.render(next(iter(layouts.values())), parts, target, "383", mode.title(), str(seed),
                     layouts=layouts, bounds=bounds)
