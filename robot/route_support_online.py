@@ -9,12 +9,13 @@ from robot import blank_turn_trial, clutter_film, family_report, flank_trial as 
 from robot import leg_trial, mirror_trial, post_visibility, shared_trial, transport_trial
 
 
-def verified_motion(directory, room, key, move, g, prefix, model, method):
+def verified_motion(directory, room, key, move, g, prefix, model, method, *, scan=None):
     from robot import post_pair_report, rank_routes, return_walk, route_support
 
     step = move and bool(g["choice"]["reveal"])
     selected = g["reveal-" + method if move else method]
-    scan = route_support.Scan(return_walk.SPEEDS, move, model, method)
+    if scan is None:
+        scan = route_support.Scan(return_walk.SPEEDS, move, model, method)
     scene = partial(gate.scene, directory=directory, sample=post_visibility.ROOMS[room])
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=gate.SECONDS)
     row, trace = frozen_sweep_trial.motion(leg_trial.controller(directory), key, delays, "spinhold", None,
@@ -22,7 +23,7 @@ def verified_motion(directory, room, key, move, g, prefix, model, method):
     if bool(scan.lateral) != step or not post_pair_report.same_inputs(prefix, post_pair_report.history(trace)):
         raise ValueError("different search or departure history")
     replay = rank_routes.replay(prefix)
-    x = route_support.inputs(replay, prefix[0], prefix[1][:, 4:11], method)
+    x = route_support.inputs(replay, prefix[0], prefix[1][:, 4:11], scan.support_method)
     np.testing.assert_array_equal(scan.inputs, x)
     arm = "reveal" if step and scan.choice == "spinhold" else scan.choice
     if any(selected[k] != v for k, v in blank_turn_trial.strings(dict(row, arm=arm)).items()):

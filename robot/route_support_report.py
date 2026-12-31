@@ -13,13 +13,13 @@ PRIMARY = "reveal-history"
 CONTRASTS = [(a, b) for a, arms in (("history", OLD), (PRIMARY, ARMS)) for b in arms if b != a]
 
 
-def shifted(case, decision):
+def shifted(case, decision, *, methods=fit.FITS):
     ref = case["reveal"]
     if bool(ref["bend"]) != bool(decision):
         raise ValueError("missing or spurious post-step choice")
     if decision and (decision["goal"] != int(ref["goal"]) or decision["bend"] != float(ref["bend"])):
         raise ValueError("changed post-step proposal")
-    for method in fit.FITS:
+    for method in methods:
         label = decision[method] if decision else "spinhold"
         case["reveal-" + method] = ref if label == "spinhold" else case[label]
 
@@ -29,17 +29,17 @@ def check_paired(root, name, sets, metrics):
                                ignore=set(regret_report.ARMS) - {*prior.BASES, "paired"})
 
 
-def collect(directory, runs):
+def approaches(directory, runs, methods):
     from robot import early_routes, post_pair_report, region_report
 
     root = directory.parent
     sets = after_shift_report.collect(directory, root / "exp413")
     midpost_report.check_prior(root / "exp413/summary.tsv", sets, prior.METRICS, after_shift_report.ARMS)
-    rooms, four, eight = {}, {}, defaultdict(list)
+    rooms, originals = {}, {}
     for room, draw in post_visibility.ROOMS.items():
         source = root / ("exp397" if room == "gate" else "exp409/centre")
-        original = midpost_report.menus(source, draw, runs[room][1], methods=fit.FITS)
-        histories, decisions = runs[room + "-step"]
+        original = originals[room] = midpost_report.menus(source, draw, runs[room][1], methods=methods)
+        histories, decisions = runs[room + "-step"][:2]
         groups = rooms[room] = {}
         steps = set()
         for (_, layout), batch in sets.items():
@@ -47,23 +47,35 @@ def collect(directory, runs):
                 continue
             for g in batch:
                 key = region_report.key(g["choice"])
-                old = original.pop(key)
+                if key in groups:
+                    raise ValueError("duplicate start")
+                old = original[key]
                 groups[key] = g
                 g["menu_sha256"] = old["spinhold"]["audit"]["motion_sha256"]
                 prefix = g.pop("history")
-                for m in fit.FITS:
+                for m in methods:
                     g[m] = prior.score(old[m], old[m]["audit"])
                 if g["choice"]["reveal"]:
-                    shifted(g, decisions.get(key))
+                    shifted(g, decisions.get(key), methods=methods)
                     if prefix is not None:
                         steps.add(key)
                         if not post_pair_report.same_inputs(histories[key], prefix):
                             raise ValueError("post-step prefix mismatch")
                 else:
-                    for m in fit.FITS:
+                    for m in methods:
                         g["reveal-" + m] = g[m]
-        if original or steps != decisions.keys():
+        if groups.keys() != original.keys() or steps != decisions.keys():
             raise ValueError("unmatched departure")
+    transfer = twin_report.transfer_sets(root / "exp360/test", runs["old"][1], methods=methods,
+                                         extras=early_routes.PATHS)
+    return rooms, originals, sets, transfer
+
+
+def collect(directory, runs):
+    root = directory.parent
+    rooms, _, sets, transfer = approaches(directory, runs, fit.FITS)
+    four, eight = {}, defaultdict(list)
+    for room, groups in rooms.items():
         fours, _ = family_report.fours(groups, ARMS)
         four.update({(c, room): batch for (c, _), batch in fours.items()})
     for (c, room), batch in four.items():
@@ -74,8 +86,6 @@ def collect(directory, runs):
                 raise ValueError("different draws across rooms")
             eight[c, "all"].append({m: dict(seed=a[m]["seed"], eight_clean=a[m]["four_clean"] * b[m]["four_clean"])
                                     for m in ARMS})
-    transfer = twin_report.transfer_sets(root / "exp360/test", runs["old"][1], methods=fit.FITS,
-                                         extras=early_routes.PATHS)
     check_paired(root, "summary", sets, flank_report.METRICS)
     check_paired(root, "four", four, family_report.FOUR)
     check_paired(root, "eight", eight, ("eight_clean",))
