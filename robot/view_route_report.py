@@ -18,6 +18,12 @@ def select(starts, frozen):
                    **{k: r[k] for k in prior.METRICS})
 
 
+def locked(out):
+    starts = fixed.collect(out)
+    frozen = fixed.freeze(starts, out, verify=True)
+    return starts, list(select(starts, frozen))
+
+
 def compare(starts):
     groups, matched, paired = defaultdict(list), defaultdict(list), defaultdict(list)
     details = []
@@ -48,9 +54,7 @@ def report(out):
     from robot import guard_report, view_route_replay, width_pair_report
     from robot.mat_replay import write
 
-    starts = fixed.collect(out)
-    frozen = fixed.freeze(starts, out, verify=True)
-    executions = list(select(starts, frozen))
+    starts, executions = locked(out)
     view_route_replay.verify(starts, guard_report.read(out / "online.tsv"))
     groups, details, totals, paired = compare(starts)
     comparisons = [("constant", a) for a in bounds.POLICIES if a != "constant"]

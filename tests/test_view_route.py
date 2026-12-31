@@ -106,3 +106,38 @@ def test_do_not_count_a_pause_or_a_veto_as_a_shared_step_or_an_earlier_opening()
     b["menus"].pop("left2")
     d = pairs.compare((a, b))
     assert not d["separate"] and d["right"] == "miss"
+
+
+def test_movies_and_replays_use_the_same_held_out_choice_not_the_one_winning_draw(tmp_path, monkeypatch):
+    import pytest
+
+    from robot import rank_routes, view_route_fixed as fixed, view_route_replay as online, view_route_report as report
+    from robot.mat_replay import write
+
+    monkeypatch.setattr(trial, "SEEDS", range(16))
+    monkeypatch.setattr(trial, "ROOMS", ("centre",))
+    starts, offers, rolls = {}, [], []
+    for room, (_, layout, seed) in trial.starts(trial.SEEDS):
+        tag = dict(room=room, layout=layout, seed=seed)
+        offers.append(tag)
+        menus = {}
+        for schedule in ("turn", "left0"):
+            menu = menus[schedule] = {}
+            for arm in rank_routes.MENU:
+                clean = int(seed == 0 and schedule == "left0" and arm == "straight")
+                r = dict(tag, schedule=schedule, arm=arm, clean=clean, touch=0, contact_s=0, gain="spinhold")
+                rolls.append(r)
+                menu[arm] = dict(dict.fromkeys(report.prior.METRICS, 0), **r, bend=".1", digest=arm)
+        starts[room, layout, seed] = dict(offers=[tag], menus=menus, turn=menus["turn"]["spinhold"])
+    write(tmp_path / "offers.tsv", offers)
+    write(tmp_path / "returns.tsv", rolls)
+    frozen = fixed.freeze(starts, tmp_path, verify=False)
+    assert frozen[0][1:] == ("turn", "gain")
+    assert all(r[1:] == ("left0", "straight") for r in frozen.values() if r[0] != frozen[0][0])
+    with pytest.raises(ValueError, match="independent ranking"):
+        fixed.audit(tmp_path, {**frozen, 0: (frozen[0][0], "left0", "straight")})
+    monkeypatch.setattr(fixed, "collect", lambda path: starts)
+    _, movies = report.locked(tmp_path)
+    requests = online.assignments(tmp_path / "fixed.tsv")
+    assert all(requests[r["seed"]] == (r["request"], r["route"]) for r in movies)
+    assert not any(r["clean"] for r in movies)

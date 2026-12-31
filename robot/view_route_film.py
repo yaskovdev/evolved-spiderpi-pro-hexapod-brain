@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from robot import blank_turn_trial, leg_trial, view_route_fixed as fixed, view_route_replay as online
+from robot import blank_turn_trial, leg_trial, view_route_replay as online
 from robot import view_route_trial as trial
 
 
@@ -64,8 +64,7 @@ def panel(model, target, g, policy, label):
 def render(directory, out, pairs, base):
     from robot import leg_film, search_menu_film, view_route_report
 
-    starts = fixed.collect(out)
-    list(view_route_report.select(starts, online.assignments(out / "fixed.tsv")))
+    starts, _ = view_route_report.locked(out)
     for room, stream, seed, choice in pairs:
         parts, models = [], {}
         for key, policy, label, name in panels(room, stream, int(seed), base, choice):

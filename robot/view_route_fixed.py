@@ -115,8 +115,8 @@ def collect(out, seeds=trial.SEEDS, *, replay=False, directory=None):
     return starts
 
 
-def pairs(starts, seeds=trial.SEEDS):
-    for seed, room, stream in product(seeds, trial.ROOMS, trial.gate.STREAMS):
+def pairs(starts):
+    for seed, room, stream in product(trial.SEEDS, trial.ROOMS, trial.gate.STREAMS):
         yield seed, room, stream, tuple(starts[room, f"{side}-{stream}", seed] for side in trial.FLANKS)
 
 
@@ -151,12 +151,55 @@ def choices(starts):
         yield dict(fold=fold, held=",".join(map(str, held)), schedule=schedule, route=route)
 
 
+def audit(out, frozen):
+    """Re-rank from raw rolls, without the policy's fallback code, paired table or split."""
+    from robot import early_routes, guard_report
+
+    def key(r):
+        return int(r["seed"]), r["room"], r["layout"]
+
+    blank = {key(r) for r in guard_report.read(out / "offers.tsv")}
+    raw = defaultdict(lambda: defaultdict(dict))
+    for r in guard_report.read(out / "returns.tsv"):
+        raw[key(r)][r["schedule"]][r["arm"]] = r
+    schedules = ["turn", *(f"{side}{d}" for d in range(6) for side in ("left", "right"))]
+    actions = list(product(schedules, ("gain", *early_routes.PATHS)))
+    scores = np.zeros((len(trial.SEEDS), len(actions), 4), dtype=np.int64)
+    for i, seed in enumerate(trial.SEEDS):
+        for room, stream in product(trial.ROOMS, trial.gate.STREAMS):
+            clean = []
+            for side in trial.FLANKS:
+                tag = seed, room, f"{side}-{stream}"
+                searches = raw[tag]
+                results = []
+                for schedule, route in actions:
+                    if tag not in blank:
+                        schedule, route = "turn", "gain"
+                    menu = searches.get(schedule, searches["turn"])
+                    gain = menu["spinhold"]["gain"]
+                    chosen = gain if route == "gain" else route
+                    r = menu[chosen if gain else "spinhold"]
+                    results.append((int(r["touch"]), -int(r["clean"]), round(1000 * float(r["contact_s"]))))
+                scores[i, :, 1:] += results
+                clean.append(np.asarray(results)[:, 1])
+            scores[i, :, 0] -= clean[0] * clean[1]
+    indices = np.arange(len(trial.SEEDS))
+    np.random.default_rng(429).shuffle(indices)
+    for fold, held in enumerate(indices.reshape(8, -1)):
+        ranking = np.delete(scores, held, axis=0).sum(axis=0)
+        best = actions[np.lexsort(ranking.T[::-1])[0]]
+        if any(frozen[trial.SEEDS[j]] != (fold, *best) for j in held):
+            raise ValueError("independent ranking disagrees with held-out choice")
+
+
 def freeze(starts, out, *, verify):
     from robot import guard_report
     from robot.mat_replay import write
 
     path = out / "fixed.tsv"
     records = list(choices(starts))
+    frozen = {int(s): (r["fold"], r["schedule"], r["route"]) for r in records for s in r["held"].split(",")}
+    audit(out, frozen)
     if verify:
         if [blank_turn_trial.strings(r) for r in records] != guard_report.read(path):
             raise ValueError("changed Constant choice")
@@ -164,7 +207,7 @@ def freeze(starts, out, *, verify):
         if path.exists():
             raise FileExistsError(path)
         write(path, records)
-    return {int(s): (r["fold"], r["schedule"], r["route"]) for r in records for s in r["held"].split(",")}
+    return frozen
 
 
 if __name__ == "__main__":
