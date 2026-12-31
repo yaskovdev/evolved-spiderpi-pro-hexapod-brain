@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from robot import family_fit, family_report
+from robot import family_fit, family_report, regret_fit
 
 
 def test_a_family_can_disagree_on_obstacles_but_not_motion_or_destination():
@@ -29,6 +29,28 @@ def test_success_is_intersected_per_route_and_outcome_not_pooled_across_the_menu
     np.testing.assert_array_equal(targets["all"][1], y[1])
     with pytest.raises(ValueError, match="one family"):
         family_fit.labels(y, [[0, 1], [1, 2]])
+
+
+def test_a_swap_of_which_room_succeeds_is_a_loss_in_the_worst_pair_not_a_tie():
+    y = np.array([[[1, 0], [0, 1]], [[0, 0], [1, 1]], [[1, 1], [0, 1]]], dtype=np.uint8)
+    targets = regret_fit.labels(y, [[0, 1], [2]])
+    np.testing.assert_array_equal(targets["local"][:2, 1], [[-1, 1], [1, 1]])
+    for name in ("mean", "floor"):
+        np.testing.assert_array_equal(targets[name][:2, 1], [[0, 1], [0, 1]])
+    np.testing.assert_array_equal(targets["paired"][:2, 1], [[-1, 1], [-1, 1]])
+    for values in targets.values():
+        assert not values[:, 0].any()
+        np.testing.assert_array_equal(values[2, 1], [-1, 0])
+
+
+def test_regret_training_ignores_a_shared_offset_but_not_a_change_in_the_default():
+    import torch
+
+    scores = torch.tensor([[[3., -4.], [2., -3.]]])
+    targets = torch.tensor([[[0., 0.], [-1., 1.]]])
+    assert regret_fit.loss(scores, targets) == 0
+    scores[0, 0, 0] -= 1.
+    assert regret_fit.loss(scores, targets) > 0
 
 
 def test_keeping_the_adaptive_rule_differs_from_fixing_the_same_offset():
