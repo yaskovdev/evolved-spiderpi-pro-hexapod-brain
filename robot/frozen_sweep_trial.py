@@ -50,7 +50,7 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None):
+           buffer=None, dispatch=None, observe=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -60,7 +60,6 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
     room.mat_report = centre_error.Report(room, None, model="nearby")
     body = (body_type or weak_post.Body)(room, seconds)
     parent = "spinhold" if arm in EXTRA else arm
-    observe = None
     if arm == "finish":
         scan = frozen_sweep.Finish(return_walk.SPEEDS, model)
         observe = scan.reports.append
