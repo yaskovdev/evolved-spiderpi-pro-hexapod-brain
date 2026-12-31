@@ -54,7 +54,7 @@ class Approach(rank_routes.Scan):
     """Use the original first command and its feedback up to the waypoint transition."""
     def __init__(self, speeds, method, predict):
         super().__init__(speeds)
-        self.method, self.score = method, predict
+        self.turn_method, self.score = method, predict
         self.reports = deque(maxlen=SAMPLES)
         self.departure = self.turn = self.offer = self.selected = None
 
@@ -73,7 +73,7 @@ class Approach(rank_routes.Scan):
         n = min(WINDOW, elapsed)
         samples = np.asarray(self.reports)[-n * return_scan.RATE:]
         self.offer = features(self, self.original, elapsed, samples, np.asarray(self.walls)[-n:], previous[0], target)
-        self.selected = select(self.score(self.offer[self.method]))
+        self.selected = select(self.score(self.offer[self.turn_method]))
         if self.selected:
             self.second_fraction = 1.
             yaw = o["heading"][0]

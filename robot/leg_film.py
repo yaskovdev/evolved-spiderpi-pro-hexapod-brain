@@ -67,6 +67,8 @@ def label(draw, left, row, actions, k, probe=None):
     if "mark_tick" in row:
         mark = int(row["mark_tick"]) if row["mark_tick"] else None
         name += f"   |   Mark at {mark / return_body.HZ:.0f} s" if mark is not None and k >= mark else "   |   No mark"
+    if "turn_label" in row and k >= row["turn_label"][0]:
+        name = row["turn_label"][1]
     if row.get("goal") and k >= np.flatnonzero(actions[:, 3])[-1] + 1:
         if "rules" not in row:
             name += "   |   " + ("Centre" if row["goal"] == "0" else f"Point {row['goal']}")
