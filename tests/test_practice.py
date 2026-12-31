@@ -56,6 +56,20 @@ def test_step_and_adjacent_examples_replace_only_the_same_complete_pairs():
         assert selected[k] == dict(repeat="old", shade="old", near="near", practice="step")
 
 
+def test_training_lock_preserves_repeated_and_substituted_rows_even_with_identical_inputs():
+    from robot.practice_fit import slots, training
+
+    a, b, c, d = list(lane_trial.keys(False))[:4]
+    data = {"old": {k: (0, i, 1) for i, k in enumerate((d, a, b, c))},
+            "shade": {a: (0, 4, 1), b: (0, 5, 1)},
+            "near": {d: (0, 6, 1), c: (0, 7, 1)},
+            "step": {c: (0, 8, 0), d: (0, 9, 0)}}
+    arrays = training(data, list(slots([a, b, c, d], data)))
+    for name, tail in (("repeat", [1, 2, 3, 0]), ("shade", [4, 5, 3, 0]),
+                       ("near", [4, 5, 7, 6]), ("practice", [4, 5, 8, 9])):
+        np.testing.assert_array_equal(arrays["labels"][arrays[name]], [0, 1, 2, 3, *tail])
+
+
 def test_step_subset_includes_failed_searches_and_shared_contacts_use_the_actual_search():
     from robot import practice_report
 

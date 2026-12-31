@@ -100,6 +100,17 @@ def examples(root, out):
     return data, list(slots(keys, data))
 
 
+def training(data, changes):
+    """Store each source menu once, with the exact row order used by each fit."""
+    menus = {(source, *key): menu for source, batch in data.items() for key, menu in batch.items()}
+    index = {key: i for i, key in enumerate(menus)}
+    original = [index["old", *key] for key in data["old"]]
+    rows = {name: np.array(original + [index[s[name], *k] for k, s in changes]) for name in FITS}
+    inputs, labels, paired = zip(*menus.values(), strict=True)
+    return dict(keys=np.array(list(menus)), inputs=np.stack(inputs), labels=np.stack(labels),
+                paired=np.array(paired), **rows)
+
+
 def coverage(root, data, changes):
     """Training-only diagnostic for the four common bypasses on exp419 draw 3830023 and their reflections."""
     from robot import guard_report, rank_routes, region_report
@@ -156,11 +167,12 @@ def train(directory, out):
           sum(r["practice"] == "step" for r in rows) // 2, "matched step pairs", flush=True)
     seeds = np.unique([k[2] for k in data["old"]])
     rank_fit.check_seeds(seeds)
+    arrays = training(data, changes)
+    np.savez_compressed(out / "training.npz", **arrays)
     for name in FITS:
-        batch = [*data["old"].values(), *(data[source[name]][k] for k, source in changes)]
-        inputs, labels, _ = zip(*batch, strict=True)
+        rows = arrays[name]
         print(name, flush=True)
-        params = rank_fit.parameters(np.stack(inputs), np.stack(labels), seeds, methods=("point",))
+        params = rank_fit.parameters(arrays["inputs"][rows], arrays["labels"][rows], seeds, methods=("point",))
         np.savez_compressed(out / f"{name}.npz", **params, objective=name)
 
 

@@ -33,13 +33,16 @@ def ledger(root, runs, rooms, originals, sets, transfer):
             fields = ("arm", "touch", "hit", "clean", "any_load", "contact_s", "stop", "part", "obstacle")
             if any(options[i][k] != chosen[k] for k in fields):
                 raise ValueError("selected motion differs from the lock")
-        clean, touch = (sum(int(r[k]) << i for i, r in enumerate(options)) for k in ("clean", "touch"))
+        masks = {k: sum(int(r[k]) << i for i, r in enumerate(options)) for k in ("clean", "touch", "hit", "any_load")}
+        if masks["clean"] != masks["hit"] & ~masks["touch"] or masks["hit"] & ~masks["any_load"]:
+            raise ValueError("inconsistent contact or landing in menu")
         shared = sum(int(options[indices[m]]["touch"]) for m in CONTROLS[:2])
-        checked = dict(row, source=source, expert_contacts=shared, clean=clean, touch=touch,
+        checked = dict(row, source=source, expert_contacts=shared, clean=masks["clean"], touch=masks["touch"],
                        **{m: indices[m] for m in CONTROLS})
         if any(str(v) != reference[k] for k, v in checked.items()):
             raise ValueError("changed exp419 case or control")
-        yield dict(checked, **indices)
+        contacts = {f"{m}_{k}": options[i][k] for m, i in indices.items() for k in ("obstacle", "part", "contact_s")}
+        yield dict(checked, **indices, **masks, **contacts)
 
 
 def subsets(sets):
