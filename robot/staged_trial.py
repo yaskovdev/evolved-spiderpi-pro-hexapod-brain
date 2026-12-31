@@ -61,7 +61,7 @@ def policy(arm, speeds):
     return scan
 
 
-def run(job, *, measurement=None, make_scene=scene, transports=None):
+def run(job, *, measurement=None, make_scene=scene, transports=None, body_type=None):
     directory, out, start, seed, condition, layout = job
     make = leg_trial.controller(directory)
     from robot import return_walk, slide_body, view_persistence
@@ -80,7 +80,7 @@ def run(job, *, measurement=None, make_scene=scene, transports=None):
         if measurement is not None:
             room.mat_report = measurement(room, first)
         scan = policy(parent, return_walk.SPEEDS)
-        body = slide_body.Body(room, seconds)
+        body = (body_type or slide_body.Body)(room, seconds)
         row, track = return_walk.run(make, room, start["walk"], parent, seconds, first=first, scan=scan, body=body,
                                      transport=transport)
         row["arm"] = arm
