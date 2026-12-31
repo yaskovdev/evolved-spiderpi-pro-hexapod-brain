@@ -1,8 +1,8 @@
-"""Exp402. Show the selected motions, not the best choices in hindsight."""
+"""Exp402/403. Show the selected motions, not the best choices in hindsight."""
 import argparse
 from pathlib import Path
 
-from robot import family_fit, flank_trial, twin_film
+from robot import family_fit, flank_trial, opposite_fit, twin_film
 
 
 if __name__ == "__main__":
@@ -12,5 +12,8 @@ if __name__ == "__main__":
     parser.add_argument("seed", type=int)
     parser.add_argument("mode", choices=flank_trial.MODES)
     parser.add_argument("panels", nargs="+", help="layout:arm, e.g. left-block:all")
+    parser.add_argument("--opposite", action="store_true", help="exp403 opposite-flank teaching")
     args = parser.parse_args()
-    twin_film.film(args.directory, args.out, args.seed, args.mode, args.panels, study="402", methods=family_fit.METHODS)
+    fit = opposite_fit if args.opposite else family_fit
+    twin_film.film(args.directory, args.out, args.seed, args.mode, args.panels,
+                   study="403" if args.opposite else "402", methods=fit.METHODS)

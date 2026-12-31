@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from robot import clutter_trial, opposite_trial as trial, rank_trial
+from robot import clutter_trial, opposite_fit, opposite_trial as trial, rank_trial
 
 
 def test_only_the_added_posts_move_and_the_sector_tape_stays_with_the_draw():
@@ -35,3 +35,43 @@ def test_an_overlapping_reflection_is_excluded_not_redrawn_or_substituted():
     row, = [r for r in trial.manifest() if r["seed"] == seed and r["layout"] == layout]
     assert not row["include"] and row["min_gap"] < .14
     assert (row["condition"], layout, seed) not in set(trial.keys())
+
+
+def test_compare_requires_three_departures_with_the_same_goal_and_motion_not_the_same_echo():
+    keys = next(trial.triples())
+    index = {k: i for i, k in enumerate(keys)}
+    histories = {k: (np.zeros((6, 4)), np.zeros((1, 13)), np.zeros((25, 3))) for k in keys}
+    y = np.zeros((3, 2, 4), dtype=int)
+    y[1:, 0, 2] = 1
+    y[2, 1, 2] = 1
+    x = np.zeros((3, 2, 49))
+
+    def result(goals=(1, 1, 1)):
+        return opposite_fit.compare(keys, index, histories, goals, x, y)
+
+    assert result()["same_history"] and result()["same_inputs"]
+    assert result()["different_clean"] and result()["shared_clean"] == 1
+    histories[keys[1]][0][0, 3] = .27
+    histories[keys[2]][1][0, 6] = .9
+    x[1, 0, 2] = .27
+    assert result()["complete"] and not result()["same_history"] and not result()["same_inputs"]
+    assert not result((2, 1, 1))["complete"]
+    histories[keys[2]][2][3, 1] = .1
+    assert not result()["complete"]
+    histories[keys[2]][2][3, 1] = 0.
+    index.pop(keys[0])
+    assert not result()["complete"]
+
+
+def test_only_occupied_rows_of_a_complete_triple_change_and_bare_is_not_a_third_vote():
+    y = np.array([[[0, 1], [1, 1]], [[1, 0], [1, 1]], [[1, 1], [0, 1]], [[1, 0], [0, 0]]])
+    targets = opposite_fit.labels(y, [(0, 1, 2)])
+    for values in targets.values():
+        np.testing.assert_array_equal(values[[0, 3]], y[[0, 3]])
+    np.testing.assert_array_equal(targets["own"], y)
+    np.testing.assert_array_equal(targets["bare"][1:], [[[0, 0], [1, 1]], [[0, 1], [0, 1]], y[3]])
+    for i in (1, 2):
+        np.testing.assert_array_equal(targets["half"][i], [[1, .5], [.5, 1]])
+        np.testing.assert_array_equal(targets["swap"][i], [[1, 0], [0, 1]])
+    with pytest.raises(ValueError, match="distinct"):
+        opposite_fit.labels(y, [(0, 1, 2), (3, 2, 1)])

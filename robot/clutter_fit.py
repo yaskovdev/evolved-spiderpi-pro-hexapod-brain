@@ -8,11 +8,11 @@ import numpy as np
 from robot import clutter_trial as trial, early_report, frozen_sweep_report, leg_trial, rank_fit, rank_trial
 
 
-def load(source, original):
+def load(source, original, *, schedule=trial.keys, draw=trial.draw):
     from robot import post_pair_report
 
     groups = (rank_trial.index(source, "train") if original else
-              early_report.index(source, schedule=trial.keys, draw=trial.draw))
+              early_report.index(source, schedule=schedule, draw=draw))
     frozen_sweep_report.join(source, groups, extras=())
     histories = post_pair_report.load(source / "histories.npz")
     if histories.keys() != {k for k, g in groups.items() if g["spinhold"]["bend"]}:

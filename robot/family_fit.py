@@ -50,16 +50,20 @@ def mark_default(x):
     return np.concatenate((x, flag), axis=-1)
 
 
-def examples(root):
+def training_rooms(root):
     groups, histories = clutter_fit.load(root / "exp360/train", True)
     extra, scans = clutter_fit.load(root / "exp390/train", False)
     if groups.keys() & extra.keys():
         raise ValueError("repeated training scene")
     groups.update(extra)
     histories.update(scans)
+    return groups, histories
+
+
+def departures(groups, histories, variants):
     keys, xs, ys = [], [], []
-    for variant in clutter_trial.VARIANTS:
-        subset = {k: g for k, g in groups.items() if k[1].endswith("-" + variant)}
+    for variant in variants:
+        subset = {k: g for k, g in groups.items() if k[1].split("-", 1)[1] == variant}
         observed = {k: histories[k] for k in subset if k in histories}
         x, y, seeds = rank_fit.examples(subset, observed)
         np.testing.assert_array_equal(seeds, [k[2] for k in observed])
@@ -69,9 +73,14 @@ def examples(root):
     if len(keys) != len(histories) or set(keys) != histories.keys():
         raise ValueError("missing or repeated training departure")
     goals = [int(groups[k]["spinhold"]["goal"]) for k in keys]
+    return keys, goals, np.concatenate(xs), np.concatenate(ys)
+
+
+def examples(root):
+    groups, histories = training_rooms(root)
+    keys, goals, x, y = departures(groups, histories, clutter_trial.VARIANTS)
     batches = families(keys, histories, goals)
-    x = np.concatenate(xs)
-    targets = labels(np.concatenate(ys), batches)
+    targets = labels(y, batches)
     audit = []
     for family, batch in enumerate(batches):
         for i in batch:
@@ -91,20 +100,24 @@ def train(directory, out):
     x, targets, rows = examples(directory.parent)
     out.mkdir(parents=True, exist_ok=True)
     write(out / "families.tsv", rows)
-    seeds = np.unique([r["seed"] for r in rows])
-    rank_fit.check_seeds(seeds)
-    np.savez_compressed(out / "training.npz", inputs=x, **targets)
     print(len(rows), "departures,", sum(r["size"] > 1 for r in rows), "matched,",
           sum(r["changed_clean"] for r in rows), "changed clean", flush=True)
-    for method in FITS:
+    fit(out, x, targets, [r["seed"] for r in rows])
+
+
+def fit(out, x, targets, draws):
+    seeds = np.unique(draws)
+    rank_fit.check_seeds(seeds)
+    np.savez_compressed(out / "training.npz", inputs=x, **targets)
+    for method in targets:
         print(method, flush=True)
         params = rank_fit.parameters(x, targets[method], seeds, methods=("point",))
         np.savez_compressed(out / f"{method}.npz", **params, objective=method)
 
 
 class Predictor:
-    def __init__(self, archive, method):
-        if method not in FITS or str(archive["objective"]) != method:
+    def __init__(self, archive, method, *, fits=FITS):
+        if method not in fits or str(archive["objective"]) != method:
             raise ValueError("wrong family target")
         self.predict = rank_fit.Predictor(archive, "point")
 
