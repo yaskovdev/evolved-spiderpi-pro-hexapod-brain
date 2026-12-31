@@ -29,7 +29,7 @@ def extend(room):
     return room
 
 
-def run(job, *, make_scene=scene, reference="exp356"):
+def run(job, *, make_scene=scene, reference="exp356", alternatives=True):
     directory, out, key = job
     make = leg_trial.controller(directory)
     from robot import early_routes, region_report, return_walk
@@ -38,7 +38,8 @@ def run(job, *, make_scene=scene, reference="exp356"):
     name = mirror_trial.filename(key)
     rows, data = {}, {}
     departure = None
-    for arm in (*prior.CONTROLS, *early_routes.PATHS):
+    paths = early_routes.PATHS if alternatives else ()
+    for arm in (*prior.CONTROLS, *paths):
         fixed = arm in early_routes.PATHS
         if fixed and departure is None:
             break

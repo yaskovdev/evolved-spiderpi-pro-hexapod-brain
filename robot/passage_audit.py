@@ -76,6 +76,10 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=reg
     seen, angle, depth, _ = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), np.zeros((n, 1), bool),
                                              view_persistence.Visible)
     np.testing.assert_allclose(track["detection"][:, :3], np.column_stack((seen, angle, depth)), atol=1e-12, rtol=0.)
+    if "sector_posts" in start:
+        posts = start["sector_posts"]
+        body.centres = np.concatenate((np.tile(posts, (n, 1, 1)), mat[:, None]), axis=1)
+        body.radii = np.tile([.025] * len(posts) + [0.], (n, 1))
     if omit is not None:
         mask[omit] = True
     body.radii[:, :-1] *= ~mask

@@ -73,6 +73,10 @@ class Room:
         seen, angle, distance, _ = self.mat_report(view, self.rng)
         # live_brain.Pose.saw_mats also gates the measured vector, not just the physical view.
         seen &= np.array([forage2d.in_mat_sight(b, d) for b, d in zip(angle, distance)])
+        return self.sector_view(t), seen, np.where(seen, angle, 0.), np.where(seen, distance, 0.)
+
+    def sector_view(self, t):
+        body = self.body
         visible = self.radii.copy()
         visible[self.hidden[t], :-1] = 0.
         if self.missed_posts is not None:
@@ -80,10 +84,9 @@ class Room:
         visible[self.ghost[t], -1] = landing.DISC
         body.swap(visible)
         try:
-            walls = forage2d.wall_ranges(body, self.rng, True, self.camera, sector=9)
+            return forage2d.wall_ranges(body, self.rng, True, self.camera, sector=9)
         finally:
             body.swap(self.radii)
-        return walls, seen, np.where(seen, angle, 0.), np.where(seen, distance, 0.)
 
 
 class Odometry:
