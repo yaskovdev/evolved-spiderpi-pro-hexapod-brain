@@ -15,13 +15,19 @@ SEEDS = (360, 1360, 2360)
 
 
 def training(out):
-    from robot import early_routes, post_pair_report, rank_routes
+    from robot import early_routes, post_pair_report
 
     groups = rank_trial.index(out, "train")
     histories = post_pair_report.load(out / "histories.npz")
+    frozen_sweep_report.join(out, groups, extras=early_routes.PATHS)
+    return examples(groups, histories)
+
+
+def examples(groups, histories):
+    from robot import rank_routes
+
     if histories.keys() != {k for k, g in groups.items() if g["spinhold"]["bend"]}:
         raise ValueError("missing or extra training histories")
-    frozen_sweep_report.join(out, groups, extras=early_routes.PATHS)
     x, y, seeds = [], [], []
     for key, history in histories.items():
         g = groups[key]
@@ -75,16 +81,15 @@ def forward(x, weights):
     return (x * expit(x)) @ u.T + c
 
 
-def train(out, path):
+def parameters(x, y, seeds, methods=METHODS):
     from robot import rank_routes
 
     torch.set_num_threads(1)
-    x, y, seeds = training(out)
     mean = x.mean(axis=(0, 1))
     scale = np.maximum(x.std(axis=(0, 1)), .05)
     print(len(x), "departures, starts differing by target:", np.ptp(y, axis=1).sum(axis=0), flush=True)
     data = dict(mean=mean, scale=scale, seeds=seeds, menu=rank_routes.MENU, targets=rank_routes.TARGETS)
-    for method in METHODS:
+    for method in methods:
         design = (x - mean) / scale
         if method == "plan":
             design = design[:, :, :rank_routes.PLAN]
@@ -92,7 +97,11 @@ def train(out, path):
             params = fit(design, y, seed, point=method == "point")
             data.update({f"{method}_{seed}_{i}": v for i, v in enumerate(params)})
             print("fitted", method, seed, flush=True)
-    np.savez_compressed(path, **data)
+    return data
+
+
+def train(out, path):
+    np.savez_compressed(path, **parameters(*training(out)))
 
 
 class Predictor:
