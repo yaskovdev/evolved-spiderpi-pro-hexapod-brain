@@ -1,4 +1,4 @@
-"""Exp414-416. Compare four route choices after an identical search."""
+"""Exp414-417. Compare four route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -40,16 +40,22 @@ def footer(draw, left, top, row, tick):
             touch, clean, gap = row["forecast"]
             draw.text((left + 6, top + 22), f"Bands: contact {touch:.0%}, clean {clean:.0%}", fill=BLUE, font=FONT)
             draw.text((left + 6, top + 44), f"Bands: positive gap {gap:.0%}", fill=BLUE, font=FONT)
+        if "priority" in row:
+            passed, kept, touch, clean = row["priority"]
+            draw.text((left + 6, top + 22), f"Admitted {passed} of 22, kept {kept}", fill=INK, font=FONT)
+            draw.text((left + 6, top + 44), f"Bands: contact {touch:.1%}, clean {clean:.1%}", fill=BLUE, font=FONT)
 
 
-def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None):
+def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if forecasts is not None:
+    if priorities is not None:
+        study, methods, height = "417", ("bands", "risk5", "near5", "open-risk5"), 66
+    elif forecasts is not None:
         study, methods, height = "416", ("history", "outcome", "shuffle", "bands"), 66
     elif clearances is not None:
         study, methods, height = "415", ("history", "line", "follow", "parts"), 44
@@ -70,6 +76,9 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
             row["clearances"] = clearances[r["arm"]]
         if forecasts is not None:
             row["forecast"] = forecasts["spinhold" if r["arm"] == "reveal" else r["arm"]]
+        if priorities is not None:
+            row["label"] = {"bands": "Clean", "open-risk5": "Open Risk5"}.get(method, method.title())
+            row["priority"] = priorities[method]
         if step:
             tick = int(case["choice"]["tick"])
             side = "left" if int(case["choice"]["reveal"]) > 0 else "right"
@@ -82,10 +91,15 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
     print(target, flush=True)
 
 
-def main(directory, out, walks, *, swept=False, bands=False):
+def main(directory, out, walks, *, swept=False, bands=False, priority=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if bands:
+    if priority:
+        from robot import clearance_fit, priority_choices, priority_report
+
+        runs = priority_choices.replay(root, out, verify=True)
+        rooms, *_ = priority_report.collect(directory, runs)
+    elif bands:
         from robot import clearance_choices, clearance_fit, clearance_report, rank_routes
 
         runs = clearance_choices.replay(root, out, verify=True)
@@ -103,9 +117,14 @@ def main(directory, out, walks, *, swept=False, bands=False):
     for room, mode, layout, seed in walks:
         key = "view-mid-" + mode, layout, int(seed)
         job = jobs.get((room, key))
-        clearances = forecasts = None
+        clearances = forecasts = priorities = None
         name = room + "-step" if job else room
-        if bands:
+        if priority:
+            scores = runs[name][2][key]
+            values = scores[clearance_fit.METHODS.index("bands")]
+            priorities = {m: (c.admitted.sum(), c.retained.sum(), 1 - values[c.index, 0], values[c.index, 2])
+                          for m, c in priority_choices.decisions(scores).items() if not m.startswith("outcome")}
+        elif bands:
             scores = runs[name][2][key][clearance_fit.METHODS.index("bands")]
             gap = runs[name][3][key][0]
             forecasts = dict(zip(rank_routes.MENU, zip(1 - scores[:, 0], scores[:, 2], gap, strict=True), strict=True))
@@ -113,7 +132,8 @@ def main(directory, out, walks, *, swept=False, bands=False):
             i = swept_clearance.METHODS.index("parts")
             values = zip(runs[name][2][key][i], survey[name][key][i], strict=True)
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
-        film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts)
+        film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
+             priorities=priorities)
 
 
 if __name__ == "__main__":
@@ -123,6 +143,7 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--swept", action="store_true", help="show exp415 choices and both Parts estimates")
     group.add_argument("--bands", action="store_true", help="show exp416 choices and the Bands forecast for each")
+    group.add_argument("--priority", action="store_true", help="show exp417 choices and surviving menu sizes")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
-    main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands)
+    main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority)

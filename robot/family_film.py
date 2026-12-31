@@ -18,19 +18,23 @@ if __name__ == "__main__":
     study.add_argument("--sets", action="store_true", help="exp405 set-valued supervision")
     study.add_argument("--sides", action="store_true", help="exp407 left and right evidence")
     study.add_argument("--mask", action="store_true", help="exp408 masked camera obstacle evidence")
+    study.add_argument("--priority", action="store_true", help="exp417 Gate before any search step")
     args = parser.parse_args()
-    if args.mask:
-        from robot import masked_fit as fit
-        number = "408"
+    if args.priority:
+        from robot import priority_choices
+        number, methods = "417", tuple(priority_choices.RULES)
+    elif args.mask:
+        from robot import masked_fit
+        number, methods = "408", masked_fit.METHODS
     elif args.sides:
-        number, fit = "407", sided_fit
+        number, methods = "407", sided_fit.METHODS
     elif args.sets:
-        number, fit = "405", set_fit
+        number, methods = "405", set_fit.METHODS
     elif args.lane:
-        number, fit = "404", lane_fit
+        number, methods = "404", lane_fit.METHODS
     elif args.opposite:
-        number, fit = "403", opposite_fit
+        number, methods = "403", opposite_fit.METHODS
     else:
-        number, fit = "402", family_fit
+        number, methods = "402", family_fit.METHODS
     twin_film.film(args.directory, args.out, args.seed, args.mode, args.panels,
-                   study=number, methods=fit.METHODS)
+                   study=number, methods=methods)
