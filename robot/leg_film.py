@@ -42,6 +42,11 @@ def label(draw, left, row, actions, k, probe=None):
             status = "Second sweep" if row["arm"] in ("look", "lookplan") else "Holding still"
         elif k >= end and row["new_goal"]:
             status = f"New route   |   Bend {100 * float(row['new_bend']):g} cm"
+    if on_foot and "delay" in row:
+        start, end, waiting = row["delay"]
+        if start <= k < end:
+            status = waiting
+            looking = True
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
