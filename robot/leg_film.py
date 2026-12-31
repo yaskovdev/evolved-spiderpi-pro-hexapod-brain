@@ -42,6 +42,11 @@ def label(draw, left, row, actions, k, probe=None):
             status = "Second sweep" if row["arm"] in ("look", "lookplan") else "Holding still"
         elif k >= end and row["new_goal"]:
             status = f"New route   |   Bend {100 * float(row['new_bend']):g} cm"
+    if "pause_tick" in row and k >= row["pause_tick"]:
+        if k < row["resume_tick"]:
+            status, looking = "Brake: zero demand", True
+        elif on_foot:
+            status = "Released"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (
@@ -57,6 +62,8 @@ def label(draw, left, row, actions, k, probe=None):
     hit = row["first_s"] and k / return_body.HZ >= float(row["first_s"])
     style = GREEN if status == "Belly on mat" else BLUE if looking else INK
     name = (row.get("label") or row.get("floor") or NAMES[row["arm"]]) + row.get("clock", "")
+    if "resume_tick" in row and k >= row["resume_tick"]:
+        name += "   |   " + row["last_pair"]
     if on_foot and "retained" in row:
         name += f"   |   {row['retained'][k]:.0%} of demand"
     if "mark_tick" in row:

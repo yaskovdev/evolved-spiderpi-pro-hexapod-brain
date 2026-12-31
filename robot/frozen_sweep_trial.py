@@ -49,7 +49,8 @@ def scene(key):
     return width_pair_trial.scene(seed, "drag-" + condition.split("-")[-1], name, sample=draw)
 
 
-def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None):
+def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
+           pause=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -68,7 +69,7 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
     elif scan is None:
         scan = staged_trial.policy(arm, return_walk.SPEEDS)
     row, track = return_walk.run(make, room, str(seed), parent, seconds,
-                                 scan=scan, body=body, observe=observe)
+                                 scan=scan, body=body, observe=observe, pause=pause)
     body.record(row, track)
     handoff = None
     if row["bend"]:

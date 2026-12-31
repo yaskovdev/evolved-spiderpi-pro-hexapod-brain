@@ -44,7 +44,7 @@ def replay(folder, start, seed):
 
 
 def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None,
-          transport=None, observe=None):
+          transport=None, observe=None, pause=None):
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
     if scan is None and route in LOOKERS:
@@ -80,9 +80,14 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 check.observe(sample)
             if scanning:
                 scan.buffer.append(sample)
-            if demand[1] > 0. and echo < .25:
+            if pause is not None and pause.lower(k, echo):
                 stop = "near"
                 break
+            if demand[1] > 0. and echo < .25:
+                if pause is None or not pause.brake(k, HZ * body.seconds):
+                    stop = "near"
+                    break
+                demand = np.zeros(3)
         if (k or first is not None) and k % HZ == 0:
             if not k:
                 o = first
@@ -108,6 +113,12 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 rest = options["choice"][0]
                 if extra_rest is not None:
                     rest = extra_rest(k, options) or rest
+            if pause is not None:
+                if not rest and action[0, 1] > 0. and echo < .25 and k < HZ * body.seconds:
+                    pause.brake(k, HZ * body.seconds)
+                if pause.waiting:
+                    action[0] = 0.
+                    rest = False
             target = belief_step.confirmed(teacher.memory)[0][0]
             decisions.append((k, o["seen"][0], o["bearing"][0], o["distance"][0], *o["walls"][0],
                               *target, *proposed[0, :4], rest))
@@ -155,7 +166,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
 
 
 def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
-        extra_rest=None, regulate=None, transport=None, observe=None):
+        extra_rest=None, regulate=None, transport=None, observe=None, pause=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -165,7 +176,8 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
         track = dict(signal=np.empty((0, 6)), action=np.zeros((seconds * HZ, 4)), decision=np.empty((0, 18)))
     else:
         stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
-                                  extra_rest=extra_rest, regulate=regulate, transport=transport, observe=observe)
+                                  extra_rest=extra_rest, regulate=regulate, transport=transport, observe=observe,
+                                  pause=pause)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)
