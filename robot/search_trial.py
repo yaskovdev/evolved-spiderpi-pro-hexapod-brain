@@ -28,7 +28,7 @@ def rotation(seed):
     return (70, -70, 140, -140)[(pose + block // 2) % 4]
 
 
-def events(track, trigger):
+def events(track, trigger, *, lateral=None):
     from robot import return_body
 
     decisions, actions = track["decision"], track["action"]
@@ -43,8 +43,17 @@ def events(track, trigger):
     if trigger is not None:
         tick = int(decisions[trigger, 0])
         probe[tick:mark] = True
-        if (mark is not None and tick >= mark) or moved or actions[probe, 3].any():
+        if (mark is not None and tick >= mark) or actions[probe, 3].any():
             raise ValueError("invalid search interval")
+        if moved or lateral:
+            expected = np.zeros_like(before[:, 1:3])
+            for i, side in (lateral or {}).items():
+                start = int(decisions[i, 0])
+                if i < trigger or (mark is not None and start >= mark) or abs(side) != .5:
+                    raise ValueError("invalid lateral search demand")
+                expected[start:start + return_body.HZ, 1] = side
+            if not np.array_equal(before[:, 1:3], expected):
+                raise ValueError("unplanned translation during search")
     track["probe"] = probe
     return dict(mark_tick=mark, trigger_tick=tick, search_s=probe.sum() / return_body.HZ,
                 moved_before=int(moved), touched_before=int(touched))

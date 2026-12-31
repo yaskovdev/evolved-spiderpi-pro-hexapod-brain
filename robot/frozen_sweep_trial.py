@@ -50,7 +50,7 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None):
+           buffer=None, dispatch=None, search_move=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -61,7 +61,12 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
     body = (body_type or weak_post.Body)(room, seconds)
     parent = "spinhold" if arm in EXTRA else arm
     observe = None
-    if arm == "finish":
+    if search_move is not None:
+        if arm != "spinhold" or scan is not None or dispatch is not None:
+            raise ValueError("a search move requires the original SpinHold clock")
+        scan = search_move
+        observe = scan.polls.append
+    elif arm == "finish":
         scan = frozen_sweep.Finish(return_walk.SPEEDS, model)
         observe = scan.reports.append
     elif arm in EXTRA:
@@ -83,7 +88,7 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
     row.update(arm=arm, condition=condition, heading=room.initial[0], distance=np.linalg.norm(room.initial_disc),
                masked="".join(map(str, room.missed_posts[0].astype(int))), handoff=handoff,
                departure=None, interrupt=None, new_goal=None, new_bend=None, accepted=None,
-               **search_trial.events(track, trigger))
+               **search_trial.events(track, trigger, lateral=search_move.lateral if search_move is not None else None))
     track.update(detection=np.asarray(room.mat_camera.log).reshape(-1, 9),
                  error=np.asarray(room.mat_report.log).reshape(-1, 2))
     if parent in staged_trial.SEARCH:
