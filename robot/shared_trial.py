@@ -26,15 +26,16 @@ def match(original, expanded):
         return ",".join(sorted(arms)), len(overlap)
 
 
-def walk(directory, out, key, *, archive=None):
+def walk(directory, out, key, *, archive=None, draw=gate.draw):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
-    rows = early_trial.run((directory, out, key), make_scene=partial(gate.scene, directory=directory), reference=None)
+    scene = partial(gate.scene, directory=directory, sample=draw)
+    rows = early_trial.run((directory, out, key), make_scene=scene, reference=None)
     write(out / "returns.tsv", rows)
-    group = early_report.index(out, schedule=lambda: [key], draw=gate.draw)[key]
+    group = early_report.index(out, schedule=lambda: [key], draw=draw)[key]
     frames = sector_blocks.sequences(directory, key[2], gate.SECONDS)["block"]
-    _, audit, history = flank_audit.check((directory, out, key, (group, frames)))
+    _, audit, history = flank_audit.check((directory, out, key, (group, frames)), draw=draw)
     path = out / mirror_trial.filename(key)
     if archive is not None:
         arms, arrays = match(archive / path.name, path)

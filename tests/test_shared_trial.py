@@ -1,7 +1,20 @@
 import numpy as np
 import pytest
 
-from robot import shared_trial
+from robot import flank_trial, midpost_trial, shared_trial
+
+
+def test_centre_twin_moves_one_post_without_changing_the_original_or_resampling_the_sensor_errors():
+    for _, layout, seed in shared_trial.keys(pilot=True):
+        start, posts, mask, ghost = flank_trial.draw(seed, layout)
+        before = np.asarray(posts).copy()
+        moved, sites, hidden, phantom = midpost_trial.draw(seed, layout)
+        assert moved == start and phantom == ghost
+        np.testing.assert_array_equal(hidden, mask)
+        assert before[0, 1] != 0.
+        np.testing.assert_array_equal(flank_trial.draw(seed, layout)[1], before)
+        before[0, 1] = 0.
+        np.testing.assert_array_equal(sites, before)
 
 
 def test_extra_routes_can_be_added_but_the_old_selected_motion_must_still_match(tmp_path):
