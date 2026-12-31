@@ -36,6 +36,12 @@ def label(draw, left, row, actions, k, probe=None):
             frame = k - k % return_body.HZ
             view = "Disc" if row["search_frames"][frame] else "Blank"
             status = f"{view}   |   " + ("Turn" if actions[k, 0] else "Hold")
+    if on_foot and "review" in row:
+        begin, end = row["review"]
+        if begin <= k < end:
+            status = "Second sweep" if row["arm"] in ("look", "lookplan") else "Holding still"
+        elif k >= end and row["new_goal"]:
+            status = f"New route   |   Bend {100 * float(row['new_bend']):g} cm"
     if k >= len(actions) + return_body.HZ * return_body.SETTLE and row["stop"] == "rest":
         status = "Belly on mat" if int(row["hit"]) else "Missed mat"
     if ("clock" in row or "trigger_tick" in row or "rules" in row) and row["stop"] == "timeout" and (

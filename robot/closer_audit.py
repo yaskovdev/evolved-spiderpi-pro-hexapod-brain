@@ -134,3 +134,25 @@ def audit(directory, prior, weak, out, rows, workers):
     jobs = ((directory, prior, weak, out, key, batch) for key, batch in rows.items())
     with ProcessPoolExecutor(max_workers=workers) as pool:
         write(out / "audit.tsv", [r for batch in pool.map(check, jobs) for r in batch])
+    write(out / "bursts.tsv", list(bursts(out, rows)))
+
+
+def bursts(out, rows):
+    """Post hoc: which new decisions did the same injected pulse reach on identical motion?"""
+    from robot import return_body, return_scan, speed_loop_trial
+
+    starts = {m: {(l, s) for c, l, s in rows if c == f"view-mid-{m}"} for m in ("both", "mixed")}
+    if starts["both"] != starts["mixed"]:
+        raise ValueError("different eligible starts for the clutter comparison")
+    for layout, seed in sorted(starts["both"]):
+        base, mixed = (("view-mid-" + m, layout, seed) for m in ("both", "mixed"))
+        with np.load(out / mirror_trial.filename(base)) as x, np.load(out / mirror_trial.filename(mixed)) as y:
+            for arm, old in rows[base].items():
+                new = rows[mixed][arm]
+                a, b = (speed_loop_trial.trace(z, arm) for z in (x, y))
+                diff = weak_audit.compare(a, b, old, new)
+                tick = diff["first_action"]
+                release = int(old["interrupt"]) + len(return_scan.LOOKS) * return_body.HZ
+                yield dict(layout=layout, seed=seed, arm=arm, **diff, release=release,
+                           early=int(tick is not None and tick < release),
+                           **{k: int(new[k]) - int(old[k]) for k in ("touch", "hit", "clean")})
