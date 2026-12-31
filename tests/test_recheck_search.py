@@ -77,3 +77,28 @@ def test_missing_poll_or_duplicate_decision_cannot_authorise_a_retry():
     views[8, 0] = views[7, 0]
     with pytest.raises(ValueError, match="delivery"):
         recheck_prefix.decide((reports, views, actions))
+
+
+def test_only_ranges_received_by_the_retry_can_open_the_step():
+    _, _, history = spin("reveal", [390, 390, 390], beam=180)
+    reports, _, _ = history
+    assert recheck_prefix.decide(history)["retry_tick"] is None
+    reports[46:48, 2:] = [np.radians(300), 1.]
+    row = recheck_prefix.decide(history)
+    assert row["retry_tick"] == 250 and row["side"] == -1 and not row["old_side"]
+    reports[41:43, 2:] = [np.radians(300), .38]
+    assert recheck_prefix.decide(history)["retry_tick"] is None
+
+
+def test_unchanged_starts_keep_the_matching_route_and_new_departures_are_not_clean_by_default():
+    from robot import recheck_search_report as report
+
+    unchanged = dict(check=dict(veto=1, retry_tick=None), reveal=dict(departed=0, hit=0),
+                     **{"reveal-gain": dict(departed=0, hit=0)})
+    report.pair(unchanged, unchanged["check"], {})
+    assert unchanged["retry"] is unchanged["reveal"] and unchanged["hold-gain"] is unchanged["reveal-gain"]
+    changed = dict(check=dict(veto=1, retry_tick=450), reveal=dict(departed=0),
+                   retry=dict(departed=1, override=50, during=0, touch=1, hit=1, clean=0, any_load=1))
+    result = report.recovery([unchanged, changed], "retry")
+    assert result["no_route"] == 2 and result["recovered"] == result["recovered_hit"] == 1
+    assert result["during"] == result["recovered_clean"] == 0 and result["recovered_touch"] == 1
