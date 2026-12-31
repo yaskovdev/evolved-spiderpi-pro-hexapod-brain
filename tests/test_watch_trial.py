@@ -25,6 +25,20 @@ def test_exit_ends_the_gait_before_a_pending_rest_and_the_next_echo():
     late_audit.queue("usual", dict(row, pending="0"), earlier, first_view=True)
 
 
+@pytest.mark.parametrize("exit_tick", [26, 27])
+def test_cut_comparison_requires_the_same_rest_request_not_later_acceptance(exit_tick):
+    q = np.array([[0, 8, 0, 1, 0, 0], [25, 27, 0, 0, 0, 1]])
+    full = dict(action=np.zeros((27, 4)), queue=q, decision=np.array([[0, 1, 0], [25, 1, 1]]))
+    cut = dict(full, action=full["action"][:exit_tick], decision=np.array([[0, 1, 0], [25, 1, 0]]))
+    watch_audit.compare(full, cut, False)
+    with pytest.raises(AssertionError):
+        watch_audit.compare(full, dict(cut, decision=np.array([[0, 1, 0], [25, 0, 0]])), False)
+    with pytest.raises(AssertionError):
+        watch_audit.compare(full, dict(cut, queue=q * [1, 1, 1, 1, 1, 0]), False)
+    with pytest.raises((AssertionError, ValueError)):
+        watch_audit.compare(full, cut, True)
+
+
 def test_pilot_watch_checks_the_clipped_rectangle_and_first_crossing():
     disc = np.array([.8, -1.4])
     q = np.array([[0., 0.], [0., .1], [0., .25]])

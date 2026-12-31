@@ -153,6 +153,14 @@ def compare(full, short, complete):
         raise ValueError("unexpected earlier finish")
     for k in short:
         end = None if complete else len(short[k])
+        # The last decision records acceptance retrospectively. An exit wins even at the delivery tick.
+        if k == "decision" and not complete and len(short.get("queue", ())):
+            last = short["queue"][-1]
+            if last[5] and last[1] >= n and full[k][end - 1, -1] and not short[k][-1, -1]:
+                if len(full["action"]) != last[1]:
+                    raise ValueError("rest not delivered at the expected tick")
+                np.testing.assert_array_equal(full[k][end - 1, :-1], short[k][-1, :-1], err_msg=k)
+                end -= 1
         if not complete and k in ("touch", "belly"):
             end = n * STEPS
         if not complete and k == "q":
