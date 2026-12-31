@@ -1,0 +1,77 @@
+import numpy as np
+import pytest
+
+from robot import branch_learning, branch_readings as readings, cause_report, rank_routes, return_body, return_scan
+from spider import forage2d, world2d
+
+
+def history():
+    seconds = len(return_scan.LOOKS) + readings.DELAY
+    reports = np.zeros((seconds * return_scan.RATE + 1, 4))
+    reports[:, 3] = world2d.SONAR_MAX
+    reports[-1 - readings.POLLS, 3] = .47
+    views = np.zeros((seconds, 13))
+    views[:, 0] = np.arange(1, seconds + 1) * return_body.HZ
+    views[:, 4:11] = forage2d.WALL_REACH
+    views[:, 11] = 1.
+    return reports, views, np.zeros((seconds * return_body.HZ, 3))
+
+
+def test_update_does_not_override_the_proposal_at_departure():
+    reports, views, commands = history()
+    start = reports[:-readings.POLLS], views[:-readings.DELAY], commands[:-readings.DELAY * return_body.HZ]
+    expected = rank_routes.replay(start)
+    scan = readings.Scan(None, 64, "update", lambda x: pytest.fail("prediction before the fork"))
+    scan.records = [None] * (len(start[1]) - 1)
+    _, bend = cause_report.replay(start[0][1:], start[1][:, 4:11], start[1][-1, 11:13], scan)
+    assert bend == expected.original != 0.
+    np.testing.assert_array_equal(scan.initial, expected.inputs)
+
+
+def test_cutoff_includes_current_sensors_not_current_command_and_separates_presence():
+    reports, views, commands = history()
+    tick = int(views[-3, 0])
+
+    def inputs():
+        result = readings.replay((reports, views, commands), tick)
+        return {m: readings.design(result, m) for m in readings.METHODS}
+
+    def changed(a, b):
+        return {m for m in a if not np.array_equal(a[m], b[m])}
+
+    base = inputs()
+    reports[-1, 3] = .18
+    echo = inputs()
+    assert changed(echo, base) == {"echo", "update"}
+    assert np.count_nonzero(echo["echo"][0] != base["echo"][0]) == 2
+    views[-1, 4] = .32
+    sector = inputs()
+    assert changed(sector, echo) == {"sectors", "update"}
+    reports[-readings.POLLS, 3] = .28
+    assert changed(inputs(), sector) == {"echo", "update"}
+    views[-1, 11] -= .05
+    assert changed(inputs(), base) == set(readings.METHODS) - {"scan"}
+    with pytest.raises(ValueError, match="through the fork"):
+        readings.replay((reports, views, np.vstack((commands, [0., 1., 0.]))), tick)
+
+
+def test_back_uses_the_older_window_instead_of_copying_updated_values():
+    reports, views, commands = history()
+    reports[-readings.POLLS:, 3] = .31
+    views[-2:, 4] = .46
+    result = readings.replay((reports, views, commands), int(views[-3, 0]))
+    reports[-readings.POLLS:, 3] = reports[-2 * readings.POLLS:-readings.POLLS, 3]
+    views[-2:, 4:11] = views[-4:-2, 4:11]
+    copied = readings.replay((reports, views, commands), int(views[-3, 0]))
+    np.testing.assert_array_equal(readings.design(result, "back"), readings.design(copied, "update"))
+
+
+def test_all_occupied_flanks_and_streams_of_a_draw_are_excluded_from_its_fit():
+    keys = [("gate", "left-native", 4), ("centre", "right-block", 2),
+            ("centre", "right-block", 4), ("gate", "right-native", 3)]
+    assignment = {2: 1, 3: 1, 4: 0}
+    train, held = branch_learning.split(keys, 0, assignment)
+    assert [k[2] for k, use in zip(keys, train, strict=True) if use] == [2, 3]
+    assert [k[2] for k, use in zip(keys, held, strict=True) if use] == [4, 4]
+    with pytest.raises(ValueError, match="empty fit"):
+        branch_learning.split(keys, 0, dict.fromkeys(assignment, 0))
