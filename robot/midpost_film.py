@@ -11,16 +11,22 @@ DEFAULT = ("gate:lanepair", "centre:carry", "centre:lanepair", "centre:spinhold"
 NAMES = dict(spinhold="SpinHold", lanepair="LanePair", loosepair="LoosePair")
 
 
-def film(directory, out, seed, mode, layout, panels):
+def film(directory, out, seed, mode, layout, panels, *, gains=False):
     leg_trial.controller(directory)
     from robot import early_routes, flank_film, guard_report, leg_film, region_report
 
     key = "view-mid-" + mode, layout, seed
     root = directory.parent
+    if gains:
+        from robot import regret_fit
+
+        study, methods, gate_choices, centre = "410", regret_fit.METHODS, out, root / "exp409"
+    else:
+        study, methods, gate_choices, centre = "409", lane_fit.METHODS, root / "exp404", out
     groups, models, bounds = {}, {}, []
     for room, source, choices, draw, walk in (
-            ("gate", root / "exp397", root / "exp404", gate.draw, shared_trial.walk),
-            ("centre", out / "centre", out, midpost_trial.draw, midpost_trial.walk)):
+            ("gate", root / "exp397", gate_choices, gate.draw, shared_trial.walk),
+            ("centre", centre / "centre", out, midpost_trial.draw, midpost_trial.walk)):
         records = [r for r in guard_report.read(choices / f"{room}-choices.tsv") if region_report.key(r) == key]
         group = {r["arm"]: r for r in guard_report.read(source / "returns.tsv") if region_report.key(r) == key}
         for arm in early_routes.PATHS:
@@ -29,7 +35,7 @@ def film(directory, out, seed, mode, layout, panels):
         if records:
             record, = records
             decision[key] = dict(record, bend=float(record["bend"]), goal=int(record["goal"]))
-        rank_report.assign({key: group}, decision, methods=lane_fit.METHODS)
+        rank_report.assign({key: group}, decision, methods=methods)
         groups[room] = group
         if not any(p.startswith(room + ":") for p in panels):
             continue
@@ -48,8 +54,8 @@ def film(directory, out, seed, mode, layout, panels):
         label = f"{room.title()} / {NAMES.get(arm, arm.title())}"
         with np.load(out / room / mirror_trial.filename(key)) as z:
             parts.append(flank_film.motion_panel(models[room], z, dict(row, layout=room), label))
-    target = out / f"exp409-{mode}-{layout}-{seed}.gif"
-    leg_film.render(next(iter(models.values())), parts, target, "409", f"{mode.title()} / {layout.title()}",
+    target = out / f"exp{study}-{mode}-{layout}-{seed}.gif"
+    leg_film.render(next(iter(models.values())), parts, target, study, f"{mode.title()} / {layout.title()}",
                     str(seed), layouts=models, bounds=bounds)
 
 
@@ -61,5 +67,6 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=gate.MODES)
     parser.add_argument("layout", choices=[s + "-" + t for s in ("left", "right") for t in gate.STREAMS])
     parser.add_argument("panels", nargs="*", default=DEFAULT, help="room:arm, e.g. centre:straight")
+    parser.add_argument("--gains", action="store_true", help="use exp410 decisions on the same rooms")
     args = parser.parse_args()
-    film(args.directory, args.out, args.seed, args.mode, args.layout, args.panels)
+    film(args.directory, args.out, args.seed, args.mode, args.layout, args.panels, gains=args.gains)

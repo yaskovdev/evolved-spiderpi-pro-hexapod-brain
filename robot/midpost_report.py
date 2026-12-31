@@ -23,12 +23,12 @@ def carry(original, centre):
     return centre[original[PRIMARY]["arm"]]
 
 
-def menus(source, draw, decisions):
+def menus(source, draw, decisions, *, methods=lane_fit.METHODS):
     from robot import early_routes
 
     groups = early_report.index(source, schedule=shared_trial.keys, draw=draw)
     frozen_sweep_report.join(source, groups, extras=early_routes.PATHS)
-    rank_report.assign(groups, decisions, methods=lane_fit.METHODS)
+    rank_report.assign(groups, decisions, methods=methods)
     return groups
 
 
@@ -61,7 +61,7 @@ def pairs(original, centre, histories, features, paths):
                    **{m: int(chosen[m]) - int(prior[m]) for m in ("touch", "hit", "clean", "any_load")})
 
 
-def draws(original, centre, paths):
+def draws(original, centre, paths, *, arms=ARMS):
     for mode, seed in product(gate.MODES, gate.SEEDS):
         keys = [(f"view-mid-{mode}", f"{side}-{stream}", seed)
                 for side, stream in product(("left", "right"), gate.STREAMS)]
@@ -70,7 +70,7 @@ def draws(original, centre, paths):
         for name, batch in (("gate", a), ("centre", b), ("eight", a + b)):
             common = shared_report.common(batch, paths)
             row.update({f"{name}_{k}": v for k, v in common.items()})
-            row.update({f"{name}_{arm}": int(all(int(g[arm]["clean"]) for g in batch)) for arm in ARMS})
+            row.update({f"{name}_{arm}": int(all(int(g[arm]["clean"]) for g in batch)) for arm in arms})
         yield row
 
 
@@ -103,10 +103,11 @@ def opportunities(rows, *, paired):
                        low=low, high=high)
 
 
-def check_prior(path, sets, metrics, arms):
+def check_prior(path, sets, metrics, arms, *, ignore=()):
     from robot import guard_report
 
-    expected = {tuple(r[k] for k in ("condition", "layout", "arm")): r for r in guard_report.read(path)}
+    expected = {tuple(r[k] for k in ("condition", "layout", "arm")): r for r in guard_report.read(path)
+                if r["arm"] not in ignore}
     for row in flank_report.totals(sets, metrics, arms=arms):
         key = row["condition"], row["layout"], row["arm"]
         if expected.pop(key) != {k: str(v) for k, v in row.items()}:
@@ -115,12 +116,12 @@ def check_prior(path, sets, metrics, arms):
         raise ValueError(f"missing prior results: {path}")
 
 
-def tables(groups, histories, name, root):
+def tables(groups, histories, name, root, *, arms=ARMS, methods=lane_fit.METHODS):
     from robot import early_routes
 
-    arms = (*ARMS, *[a for a in early_routes.PATHS if a not in ARMS])
-    _, sets, paired, _ = flank_report.paired_sets(groups, histories, arms, lane_fit.METHODS, getitem)
-    four, _ = family_report.fours(groups, ARMS)
+    all_arms = (*arms, *[a for a in early_routes.PATHS if a not in arms])
+    _, sets, paired, _ = flank_report.paired_sets(groups, histories, all_arms, methods, getitem)
+    four, _ = family_report.fours(groups, arms)
     if name == "gate":
         check_prior(root / "exp397/summary.tsv", sets, flank_report.METRICS,
                     (*gate.early_trial.prior.CONTROLS, *early_routes.PATHS, "rank"))

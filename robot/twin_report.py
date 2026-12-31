@@ -107,9 +107,9 @@ def gates(directory, source, out, histories, decisions, predictor, online):
     summarize(out, "joint", paired, flank_report.PAIRED)
 
 
-def transfer_sets(source, decisions, *, methods=twin_fit.METHODS):
+def transfer_sets(source, decisions, *, methods=twin_fit.METHODS, extras=shared_trial.gate.WIDE):
     groups = rank_trial.index(source, "test")
-    frozen_sweep_report.join(source, groups, extras=shared_trial.gate.WIDE)
+    frozen_sweep_report.join(source, groups, extras=extras)
     rank_report.assign(groups, decisions, methods=methods)
     sets = defaultdict(list)
     for (condition, layout, _), group in groups.items():
