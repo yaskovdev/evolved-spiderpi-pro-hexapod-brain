@@ -57,11 +57,11 @@ def odometry(track):
     np.testing.assert_allclose(points, signal[:, :2], atol=1e-13, rtol=0.)
 
 
-def queue(clock, row, track, *, first_view=False):
+def queue(clock, row, track, *, first_view=False, seconds=trial.SECONDS, transform=None):
     from robot.echo_clock import EVERY, HZ
 
     q, action, decision = track["queue"], track["action"], track["decision"]
-    n, limit = len(action), (trial.SECONDS - int(first_view)) * HZ
+    n, limit = len(action), (seconds - int(first_view)) * HZ
     if n > limit or row["stop"] in ("still", "timeout") and n != limit:
         raise ValueError("wrong deadline")
     if row["stop"] == "still":
@@ -93,7 +93,11 @@ def queue(clock, row, track, *, first_view=False):
     executed = demands[np.searchsorted(due, times, side="right")]
     if event is not None and clock == "tread":
         executed[event + 2:event + 20] = 0.
-    np.testing.assert_array_equal(executed[:n], action[:, :3])
+    if transform is None:
+        np.testing.assert_array_equal(executed[:n], action[:, :3])
+    else:
+        executed = transform(executed, due, starts)
+        np.testing.assert_allclose(executed[:n], action[:, :3], atol=1e-14, rtol=0.)
     pending = bool(len(q) and q[-1, 5])
     if pending and due[-1] < n or int(row["pending"]) != (pending and row["stop"] != "rest"):
         raise ValueError("missed or mislabelled rest")
