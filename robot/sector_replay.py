@@ -227,7 +227,7 @@ def rates(rows):
         r["rate"] = n[1] / n.sum()
 
 
-def score(rows):
+def score(rows, models=MODELS):
     groups = defaultdict(list)
     for r in rows:
         for scope in ("all", "inside") if r["inside"] else ("all",):
@@ -236,7 +236,7 @@ def score(rows):
     walks = []
     for (setting, event, scope, walk), batch in groups.items():
         y = np.array([r["actual"] for r in batch])
-        for model in (*MODELS, "rate", "still"):
+        for model in (*models, "rate", "still"):
             p = np.array([r[model] for r in batch])
             loss = (p - y) ** 2
             row = dict(setting=setting, event=event, scope=scope, walk=walk, model=model,
