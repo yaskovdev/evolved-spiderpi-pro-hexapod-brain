@@ -11,21 +11,20 @@ SHAPES = ("circle", "box", "parts")
 RULES = (*SHAPES, "clear")
 
 
-def pursuit(target, goal, bend):
+def pursuit(target, goal, bend, *, second_fraction=.5, seconds=24, leg=0):
     end = np.array(target, float)
     if goal:
         end += path_correction.axes(math.atan2(*end[::-1])) @ return_scan.GOALS[goal - 1]
     axis, distance = math.atan2(*end[::-1]), np.linalg.norm(end)
     pose = live_brain.Pose()
     speeds = live_brain.FORWARD, live_brain.BACK, live_brain.SIDE
-    leg = 0
     trajectory = [(0., 0., 0.)]
-    for _ in range(24):
+    for _ in range(seconds):
         local = path_correction.axes(pose.heading).T @ (end - pose.pos)
         if np.linalg.norm(local) <= .05:
             break
         command, leg = sonar_route.follow(local, axis - pose.heading, distance, bend, leg, speeds,
-                                          second_fraction=.5)
+                                          second_fraction=second_fraction)
         for _ in range(10):
             yaw = pose.heading + .1 * command[0] * step_guard.TURN
             pose.walked(command, pose.heading, yaw, .1)

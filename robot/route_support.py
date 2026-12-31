@@ -101,9 +101,12 @@ class Scan(blank_turn.Scan):
                                            self.goal, self.original, points, np.asarray(self.buffer),
                                            np.asarray(self.walls))
         self.inputs = inputs(self, np.asarray(self.polls), np.asarray(self.ranges), self.support_method)
-        self.choice = rank_routes.select(self.predictor(self.inputs))
+        self.choice = self.select(self.predictor(self.inputs))
         if self.choice == "spinhold":
             return self.original
         first, second = early_routes.PATHS[self.choice]
         self.second_fraction = second / first if first else 0.
         return first
+
+    def select(self, scores):
+        return rank_routes.select(scores)
