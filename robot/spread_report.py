@@ -38,9 +38,8 @@ def checked(out, pilot):
     return prefixes, index
 
 
-def collect(out, pilot):
-    prefixes, selected = checked(out, pilot)
-    test, rooms = choices.sources(out.parent, pilot)
+def walks(root, pilot, selected, rules):
+    test, rooms = choices.sources(root, pilot)
     groups = rank_trial.index(test, "pilot" if pilot else "test")
     twins = decoy_trial.index(rooms, pilot)
     for path, batch in ((test, groups), (rooms, twins)):
@@ -49,9 +48,14 @@ def collect(out, pilot):
     groups.update({k: g for k, g in twins.items() if decoy_trial.alternatives(k)})
     rank_report.assign(groups, selected)
     for key, g in groups.items():
-        for rule in choices.VETOES:
+        for rule in rules:
             g[rule] = g[selected[key][rule]] if key in selected else g["spinhold"]
-    return groups, prefixes
+    return groups
+
+
+def collect(out, pilot):
+    prefixes, selected = checked(out, pilot)
+    return walks(out.parent, pilot, selected, choices.VETOES), prefixes
 
 
 def cells(groups):
@@ -88,8 +92,8 @@ def thin(batch, weights):
     return result
 
 
-def estimates(sets):
-    rng = np.random.default_rng(375)
+def estimates(sets, *, seed=375, arms=ARMS, target="spread", include_thin=True):
+    rng = np.random.default_rng(seed)
     draws = {}
     for (mode, family), batch in sets.items():
         seeds, index = np.unique([g["spinhold"]["seed"] for g in batch], return_inverse=True)
@@ -97,23 +101,24 @@ def estimates(sets):
         if n not in draws:
             draws[n] = rng.multinomial(n, np.full(n, 1. / n), size=10000).astype(float)
         w = np.vstack((np.ones(n), draws[n]))[:, index]
-        scores = {a: w @ rank_report.totals(batch, a) for a in ARMS}
-        scores["thin"] = thin(batch, w)
+        scores = {a: w @ rank_report.totals(batch, a) for a in arms}
+        if include_thin:
+            scores["thin"] = thin(batch, w)
         info = dict(mode=mode, family=family, draws=n, n=len(batch))
         for a, sample in scores.items():
             fields = dict(**info, arm=a)
             yield "summary", dict(**fields, **dict(zip(METRICS, sample[0], strict=True)))
-            if a != "spread":
-                diff = scores["spread"] - sample
+            if a != target:
+                diff = scores[target] - sample
                 low, high = np.percentile(diff[1:], [2.5, 97.5], axis=0)
                 for j, metric in enumerate(METRICS):
-                    yield "intervals", dict(**info, arm="spread", base=a, metric=metric,
+                    yield "intervals", dict(**info, arm=target, base=a, metric=metric,
                                             net=diff[0, j], low=low[j], high=high[j])
 
 
-def transitions(sets):
+def transitions(sets, methods=METHODS):
     for (mode, family), batch in sets.items():
-        for method in METHODS:
+        for method in methods:
             info = dict(mode=mode, family=family, arm=method, n=len(batch))
             yield "coverage", dict(**info, departures=sum(bool(g["spinhold"]["bend"]) for g in batch),
                                     selected=sum(g[method]["arm"] != "spinhold" for g in batch),
@@ -124,7 +129,7 @@ def transitions(sets):
                     yield "flows", dict(**info, base=base, before=before, after=after, count=count)
 
 
-def paired(groups, prefixes):
+def paired(groups, prefixes, methods=METHODS):
     from robot import decoy_report, early_routes, post_pair_report
 
     for condition, layout, seed in groups:
@@ -134,10 +139,10 @@ def paired(groups, prefixes):
         a, b = (groups[k] for k in keys)
         same = all(k in prefixes for k in keys) and post_pair_report.same_inputs(*(prefixes[k] for k in keys))
         common = decoy_report.compare(a, b, early_routes.PATHS, same)
-        if same and any(a[m]["arm"] != b[m]["arm"] for m in METHODS):
+        if same and any(a[m]["arm"] != b[m]["arm"] for m in methods):
             raise ValueError("a choice depended on which post was real")
         row = dict(mode=condition.split("-")[-1], seed=seed, same=int(same), common=common["shared"])
-        for arm in ARMS:
+        for arm in (*decoy_trial.CONTROLS, *methods):
             row[arm] = int(a[arm]["clean"]) * int(b[arm]["clean"])
         yield row, a, b
 
@@ -145,7 +150,6 @@ def paired(groups, prefixes):
 def pair_scores(cases, draw):
     rows, left, right = zip(*cases, strict=True)
     same = np.array([r["same"] for r in rows])
-    possible = np.array([r["common"] for r in rows])
     p = retained([*left, *right], np.hstack((draw, draw)))[:, None]
     data = {a: np.array([r[a] for r in rows]) for a in ARMS}
 
@@ -157,16 +161,22 @@ def pair_scores(cases, draw):
     # A random veto uses one coin on identical inputs, independent coins on different inputs.
     shared = (1. - p) * data["spinhold"] + p * data["rank"]
     data["thin"] = np.where(same, shared, success(left) * success(right))
+    yield from joint(rows, draw, data, "spread")
+
+
+def joint(rows, draw, data, target):
+    same = np.array([r["same"] for r in rows])
+    possible = np.array([r["common"] for r in rows])
     for subset, keep in (("all", np.ones_like(same)), ("same", same)):
         weights = draw * keep
-        reference = weights @ data["spread"]
+        reference = weights @ data[target]
         for a, values in data.items():
             score = (weights * values).sum(axis=1)
             delta = reference - score
             low, high = np.percentile(delta[1:], [2.5, 97.5])
             yield dict(mode=rows[0]["mode"], subset=subset, n=keep.sum(), arm=a, common=possible @ keep,
                        both_clean=score[0], missed_common=((1. - values) * weights * possible)[0].sum(),
-                       spread_minus_arm=delta[0], low=low, high=high)
+                       **{f"{target}_minus_arm": delta[0]}, low=low, high=high)
 
 
 def report(directory, out, pilot):
