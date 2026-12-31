@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 from robot import clutter_gate as trial, leg_trial, mirror_trial
 
 
-def restore(directory, out, key, digest):
+def restore(directory, out, key, digest, *, walk=trial.walk):
     path = out / mirror_trial.filename(key)
     if not path.exists():
         with TemporaryDirectory(dir=out) as tmp:
-            trial.walk(directory, Path(tmp), key)
+            walk(directory, Path(tmp), key)
             recovered = Path(tmp) / path.name
             if sha256(recovered.read_bytes()).hexdigest() != digest:
                 raise ValueError(f"regenerated motion differs: {key}")
@@ -21,7 +21,7 @@ def restore(directory, out, key, digest):
         raise ValueError(f"wrong stored motion: {key}")
 
 
-def film(directory, out, seed, mode, panels):
+def film(directory, out, seed, mode, panels, *, study="390", experiment=trial, walk=trial.walk):
     leg_trial.controller(directory)
     from robot import flank_film, guard_report, region_report
 
@@ -29,8 +29,8 @@ def film(directory, out, seed, mode, panels):
                 if r["arm"] == "spinhold"}
     for layout in dict.fromkeys(p.split(":")[0] for p in panels):
         key = f"view-mid-{mode}", layout, seed
-        restore(directory, out, key, expected[key])
-    flank_film.film(out, seed, mode, panels, study="390", experiment=trial)
+        restore(directory, out, key, expected[key], walk=walk)
+    flank_film.film(out, seed, mode, panels, study=study, experiment=experiment)
 
 
 if __name__ == "__main__":
