@@ -106,6 +106,8 @@ class Room(belief_return.Room):
     def capture(self, t, frames):
         # The first view is current. Later views must use the same exposure for body and sliding disc.
         delay = self.camera_delay if t else 0
+        if not np.isscalar(delay):
+            delay = delay[t]
         if not 0 <= delay < HZ:
             raise ValueError("camera delay must be less than one decision")
         return self.view(t, frames[-1 - delay])

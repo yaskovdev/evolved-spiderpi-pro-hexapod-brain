@@ -17,8 +17,8 @@ COUNTS = ("walking", "lowering", "any_load", "any_clean", "held", "held_clean", 
           "triggered", "changed_search", "changed_turn", "searching", "turning", "unconfirmed_timeout")
 
 
-def index(out, *, schedule=trial.batches, reference="independent-ordinary", draw=trial.draw):
-    groups = bend_report.index(guard_report.read(out / "returns.tsv"), schedule, trial.ARMS)
+def index(out, *, schedule=trial.batches, reference="independent-ordinary", draw=trial.draw, arms=trial.ARMS):
+    groups = bend_report.index(guard_report.read(out / "returns.tsv"), schedule, arms)
     for key, g in groups.items():
         _, layout, seed = key
         ref = g["region"]
@@ -72,8 +72,8 @@ def collect(groups, out):
     return sets
 
 
-def summarize(sets):
-    summary, pairs = bend_report.summarize(sets, trial.ARMS)
+def summarize(sets, arms=trial.ARMS):
+    summary, pairs = bend_report.summarize(sets, arms)
     for r in summary:
         batch = [g[r["arm"]] for g in sets[r["condition"], r["layout"]]]
         r.update({k: sum(int(a[k]) for a in batch) for k in COUNTS})

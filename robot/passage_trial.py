@@ -55,27 +55,35 @@ def run(job):
     return staged_trial.run(job, measurement=partial(Report, model="nearby"), make_scene=scene)
 
 
-def controls(directory, old):
+def reproduce(directory, old, selected, first, execute):
     leg_trial.controller(directory)
-    from robot import centre_error, guard_report
+    from robot import guard_report
     from robot.mat_replay import write
 
     reference = {(r["condition"], r["layout"], int(r["seed"]), r["arm"]): r
                  for r in guard_report.read(old / "returns.tsv")}
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        for seed, (condition, layout) in enumerate(CONTROLS, staged_trial.FIRST):
+        for seed, (condition, layout) in enumerate(selected, first):
             job = directory, out, dict(walk=str(seed)), seed, condition, layout
-            rows = staged_trial.run(job, measurement=partial(centre_error.Report, model="fresh"))
+            rows = execute(job)
             write(out / "returns.tsv", rows)
             for r in guard_report.read(out / "returns.tsv"):
                 if r != reference[condition, layout, seed, r["arm"]]:
-                    raise ValueError(f"changed exp341 outcome: {seed} {r['arm']}")
+                    raise ValueError(f"changed control outcome: {seed} {r['arm']}")
             name = f"{condition}-{layout}-{seed}.npz"
             with np.load(old / name) as prior, np.load(out / name) as current:
                 for k in prior.files:
                     np.testing.assert_array_equal(current[k], prior[k], err_msg=f"{name} {k}")
             print(name, len(rows), "motions reproduced", flush=True)
+
+
+def controls(directory, old):
+    leg_trial.controller(directory)
+    from robot.centre_error import Report
+
+    execute = partial(staged_trial.run, measurement=partial(Report, model="fresh"))
+    reproduce(directory, old, CONTROLS, staged_trial.FIRST, execute)
 
 
 if __name__ == "__main__":

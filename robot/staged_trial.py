@@ -61,7 +61,7 @@ def policy(arm, speeds):
     return scan
 
 
-def run(job, *, measurement=None, make_scene=scene):
+def run(job, *, measurement=None, make_scene=scene, transports=None):
     directory, out, start, seed, condition, layout = job
     make = leg_trial.controller(directory)
     from robot import return_walk, slide_body, view_persistence
@@ -72,16 +72,22 @@ def run(job, *, measurement=None, make_scene=scene):
         _, first, _, patch = correction_trial.setup(directory, start, seed, "ordinary", layout)
         seconds -= 1
     rows, traces = {}, {}
-    for arm in ARMS:
+    transports = transports or {}
+    for arm in (*ARMS, *transports):
+        parent, transport = transports.get(arm, (arm, None))
         room = patch() if layout == "patch" else make_scene(seed, condition, layout)
         room.mat_camera = view_persistence.Detector(seed, camera)
         if measurement is not None:
             room.mat_report = measurement(room, first)
-        scan = policy(arm, return_walk.SPEEDS)
+        scan = policy(parent, return_walk.SPEEDS)
         body = slide_body.Body(room, seconds)
-        row, track = return_walk.run(make, room, start["walk"], arm, seconds, first=first, scan=scan, body=body)
+        row, track = return_walk.run(make, room, start["walk"], parent, seconds, first=first, scan=scan, body=body,
+                                     transport=transport)
+        row["arm"] = arm
+        if transport is not None:
+            track["original"] = np.asarray(transport.log).reshape(-1, 4)
         body.record(row, track)
-        trigger = scan.trigger if arm in SEARCH else None
+        trigger = scan.trigger if parent in SEARCH else None
         handoff = None
         if row["bend"]:
             handoff = next((int(d[0]) for d, r in zip(track["decision"], scan.records, strict=True)
@@ -92,7 +98,7 @@ def run(job, *, measurement=None, make_scene=scene):
         track["detection"] = np.asarray(room.mat_camera.log).reshape(-1, 9)
         if measurement is not None:
             track["error"] = np.asarray(room.mat_report.log).reshape(-1, 2)
-        if arm in SEARCH:
+        if parent in SEARCH:
             track["views"] = np.asarray(scan.views).reshape(-1, 10)
             if row["moved_before"]:
                 raise ValueError("translation before confirmation")
