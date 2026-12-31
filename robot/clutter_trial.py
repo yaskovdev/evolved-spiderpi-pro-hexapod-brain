@@ -1,7 +1,7 @@
 """Exp390. Change the physical bypass and the reported sectors independently on Scatter."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -76,22 +76,22 @@ def interference(seed):
 
 
 def noisy(layout):
-    return layout.split("-")[1] in ("noise", "cross")
+    return layout.rsplit("-", 1)[1] in ("noise", "cross")
 
 
-def scene(key):
-    room = rank_trial.scene(key, sample=draw)
+def scene(key, *, sample=draw):
+    room = rank_trial.scene(key, sample=sample)
     if noisy(key[1]):
         sector_blocks.inject(room, "block", {"block": interference(key[2])})
     return room
 
 
-def check(job):
+def check(job, *, sample=draw):
     directory, _, key, _ = job
     leg_trial.controller(directory)
     _, layout, seed = key
-    _, posts, _, _ = draw(seed, layout)
-    model = scene(key).physics()
+    _, posts, _, _ = sample(seed, layout)
+    model = scene(key, sample=sample).physics()
     np.testing.assert_array_equal(model.geom_pos[model.geom_group == 2, :2], posts)
 
     def delivered(native):
@@ -100,10 +100,10 @@ def check(job):
         extra = interference(seed)[:len(native)]
         return np.where(native <= extra, native, extra)
 
-    return early_audit.check(job, draw=draw, reference=None, crossing_test=None, record_change=True, sectors=delivered)
+    return early_audit.check(job, draw=sample, reference=None, crossing_test=None, record_change=True, sectors=delivered)
 
 
-def run(job):
+def run(job, *, sample=draw):
     directory, key = job
     leg_trial.controller(directory)
     from robot.mat_replay import write
@@ -111,10 +111,10 @@ def run(job):
     # Audit the 500 Hz traces before releasing them. Only the ledgers and sensor prefixes are needed for fits.
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        rows = early_trial.run((directory, out, key), make_scene=scene, reference=None)
+        rows = early_trial.run((directory, out, key), make_scene=partial(scene, sample=sample), reference=None)
         write(out / "returns.tsv", rows)
-        group = early_report.index(out, schedule=lambda: [key], draw=draw)[key]
-        _, audit, history = check((directory, out, key, group))
+        group = early_report.index(out, schedule=lambda: [key], draw=sample)[key]
+        _, audit, history = check((directory, out, key, group), sample=sample)
     return rows, audit, history
 
 
