@@ -33,7 +33,7 @@ class Sectors:
         return next(self.columns)[:size]
 
 
-def readings(row, track, *, delays=None):
+def readings(row, track, *, delays=None, omit=None):
     from robot import echo_clock, return_body, settle_trial, view_persistence
     from spider import forage2d, landing, world2d
 
@@ -75,6 +75,8 @@ def readings(row, track, *, delays=None):
     seen, angle, depth, _ = forage2d.camera(body, mat[:, None], np.zeros((n, 1, 2)), np.zeros((n, 1), bool),
                                              view_persistence.Visible)
     np.testing.assert_allclose(track["detection"][:, :3], np.column_stack((seen, angle, depth)), atol=1e-12, rtol=0.)
+    if omit is not None:
+        mask[omit] = True
     body.radii[:, :-1] *= ~mask
     body.radii[:, -1] = landing.DISC * ghost
     field = forage2d.CameraErrors([seed], body.half)
