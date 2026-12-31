@@ -63,3 +63,46 @@ def test_fixed_search_and_route_are_ranked_as_a_pair_not_as_two_independent_deci
     actions = tuple((s, r) for s in ("turn", "left0") for r in ("gain", "straight"))
     case = view_route_fixed.alternatives(g, actions)
     assert search_menu_fixed.fit({1: [(case, case)], 2: None}, [1], actions) == ("left0", "straight")
+
+
+def flank(*, turn=(), **steps):
+    from robot import view_route_pairs as pairs
+
+    menus = {}
+    for schedule, clean in dict(turn=turn, **steps).items():
+        tick = "" if schedule == "turn" else str(425 + int(schedule[-1]) * 25)
+        menus[schedule] = {a: dict(clean=int(a in clean), hit=int(a in clean), touch=int(a not in clean),
+                                   tick=tick, inputs="same", gain="straight", bend=".24")
+                           for a in ("spinhold", "straight", "hold+36", "hold-36")}
+    return dict(menus=menus, offers=[dict(prefix="same")], **dict.fromkeys(pairs.POLICIES, menus["turn"]["straight"]))
+
+
+def test_distinguish_learning_the_route_from_knowing_the_side_before_or_after_the_search():
+    from robot import view_route_pairs as pairs
+
+    a = flank(left0=["hold+36"])
+    b = flank(left0=["hold-36"])
+    c = flank(right0=["hold+36"])
+    d = pairs.compare((a, a))
+    assert d["common"] and d["rescued"] and d["first"] and not d["view"]
+    d = pairs.compare((a, b))
+    assert not d["either"] and d["split"] and d["same_split"] and not d["extra_original"]
+    d = pairs.compare((a, c))
+    assert d["separate"] and not d["split"]
+    original = flank(turn=["spinhold"])
+    d = pairs.compare((original, original))
+    assert d["split"] and d["extra_original"] and not d["common"]
+
+
+def test_do_not_count_a_pause_or_a_veto_as_a_shared_step_or_an_earlier_opening():
+    from robot import view_route_pairs as pairs
+
+    a = flank(left0=[], left2=["hold+36"], pause0=["straight"])
+    b = flank(left2=["hold+36"], pause0=["straight"])
+    d = pairs.compare((a, b))
+    assert d["timing"] and not d["view"] and not d["first"]
+    b["menus"]["left2"]["spinhold"]["tick"] = "500"
+    assert not pairs.compare((a, b))["split"]
+    b["menus"].pop("left2")
+    d = pairs.compare((a, b))
+    assert not d["separate"] and d["right"] == "miss"

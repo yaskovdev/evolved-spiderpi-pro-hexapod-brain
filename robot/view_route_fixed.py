@@ -10,6 +10,45 @@ from robot import blank_turn_report as prior, blank_turn_trial, leg_trial, searc
 from robot import view_route_trial as trial, view_route_walk as walk
 
 
+def merge(directory, out, shards):
+    from robot import flank_audit, guard_report, post_pair_report
+    from robot.mat_replay import write
+
+    tables = {name: [] for name in ("blocks", "controls", "offers", "returns")}
+    inputs = {room: {} for room in trial.ROOMS}
+    claimed = set()
+    for shard in shards:
+        rows = guard_report.read(shard / "controls.tsv")
+        seeds = sorted({int(r["seed"]) for r in rows})
+        if not seeds or claimed.intersection(seeds) or not set(seeds).issubset(trial.SEEDS):
+            raise ValueError("duplicate, split or unregistered draw")
+        claimed.update(seeds)
+        flank_audit.donors(directory, shard, False, seeds=seeds)
+        list(walk.survey(shard, seeds))
+        for name, table in tables.items():
+            path = shard / f"{name}.tsv"
+            if name == "offers" and not path.exists():
+                continue
+            part = rows if name == "controls" else guard_report.read(path)
+            if any(int(r["seed"]) not in seeds for r in part):
+                raise ValueError("motion outside its shard")
+            table.extend(part)
+        for room, records in inputs.items():
+            path = shard / f"{room}.npz"
+            if path.exists():
+                batch = post_pair_report.load(path)
+                if any(k[2] not in seeds for k in batch):
+                    raise ValueError("departure outside its shard")
+                records.update(batch)
+    if claimed != set(trial.SEEDS):
+        raise ValueError("missing draws")
+    out.mkdir(parents=True, exist_ok=False)
+    for name, table in tables.items():
+        write(out / f"{name}.tsv", sorted(table, key=lambda r: int(r["seed"])))
+    for room, records in inputs.items():
+        post_pair_report.save(out / f"{room}.npz", records)
+
+
 def group(rows, checks, base, schedules):
     from robot import rank_routes, search_menu, view_route
 
@@ -132,9 +171,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--verify", action="store_true")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--verify", action="store_true")
+    options.add_argument("--shards", nargs="+", type=Path)
     args = parser.parse_args()
     leg_trial.controller(args.directory)
+    if args.shards:
+        merge(args.directory, args.out, args.shards)
     cases = collect(args.out, replay=True, directory=args.directory)
     frozen = freeze(cases, args.out, verify=args.verify)
     print(len(frozen), "draws,", len(cases), "starts, held-out choices checked")
