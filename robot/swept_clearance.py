@@ -27,6 +27,11 @@ def endpoints(reports, walls):
     return (np.vstack(sites) - xy) @ path_correction.axes(yaw)
 
 
+def line(distance, first, second, rotation):
+    points = np.array([[0., 0.], [.25 * distance, first], [.75 * distance, second], [distance, 0.]])
+    return points @ rotation.T
+
+
 def routes(scan, yaw, elapsed):
     seconds = early_trial.SECONDS - elapsed
     if seconds < 0:
@@ -35,15 +40,14 @@ def routes(scan, yaw, elapsed):
     distance = scan.distance[0]
     end = rotation[:, 0] * distance
     for first, second in early_routes.PATHS.values():
-        line = np.array([[0., 0.], [.25 * distance, first], [.75 * distance, second], [distance, 0.]])
         poses = envelope_route.pursuit(end, 0, first, second_fraction=second / first if first else 0.,
                                        seconds=seconds, leg=0 if first else 2)
-        yield line @ rotation.T, poses
+        yield line(distance, first, second, rotation), poses
 
 
 @njit(cache=True)
-def closest(sites, line, poses, boxes):
-    segment = centre = parts = np.inf
+def line_gap(sites, line):
+    segment = np.inf
     for i in range(len(line) - 1):
         x, y = line[i]
         dx, dy = line[i + 1, 0] - x, line[i + 1, 1] - y
@@ -52,6 +56,12 @@ def closest(sites, line, poses, boxes):
             t = ((u - x) * dx + (v - y) * dy) / d2 if d2 else 0.
             t = min(1., max(0., t))
             segment = min(segment, (u - x - t * dx)**2 + (v - y - t * dy)**2)
+    return math.sqrt(segment) - world2d.RADIUS
+
+
+@njit(cache=True)
+def closest(sites, line, poses, boxes):
+    centre = parts = np.inf
     for x, y, yaw in poses:
         c, s = math.cos(yaw), math.sin(yaw)
         for u, v in sites:
@@ -64,7 +74,7 @@ def closest(sites, line, poses, boxes):
                 if max(px, py) < parts:
                     gap = math.sqrt(px * px + py * py) if min(px, py) > 0. else max(px, py)
                     parts = min(parts, gap)
-    return math.sqrt(segment) - world2d.RADIUS, math.sqrt(centre) - world2d.RADIUS, parts
+    return line_gap(sites, line), math.sqrt(centre) - world2d.RADIUS, parts
 
 
 def forecast(scan, yaw, elapsed, sites, boxes):
