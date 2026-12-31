@@ -1,4 +1,4 @@
-"""Exp414-421. Compare four route choices after an identical search."""
+"""Exp414-422. Compare route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -60,17 +60,25 @@ def footer(draw, left, top, row, tick):
             draw.text((left + 6, top + 22), text, fill=BLUE, font=FONT)
             if count is not None:
                 draw.text((left + 6, top + 44), f"Effective tables: {count:.1f}", fill=BLUE, font=FONT)
+        if "switch" in row:
+            contact, clean, selected = row["switch"]
+            text = f"Ratio: contact {contact:.1%}, clean {clean:.1%}"
+            draw.text((left + 6, top + 22), text, fill=BLUE, font=FONT)
+            if selected:
+                draw.text((left + 6, top + 44), "Chosen by " + selected, fill=INK, font=FONT)
 
 
 def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None,
-         mixture=None, reference=None, practice=False, bank=None):
+         mixture=None, reference=None, practice=False, bank=None, switch=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if bank is not None:
+    if switch is not None:
+        study, methods, height = "422", tuple(switch), 66
+    elif bank is not None:
         study, methods, height = "421", tuple(bank), 66
     elif practice:
         from robot import practice_fit
@@ -129,6 +137,8 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
                                    near="Training: adjacent, no step", practice="Training: after a step")[method]
         if bank is not None:
             row["bank"] = bank[method]
+        if switch is not None:
+            row["switch"] = switch[method]
         if step:
             tick = int(case["choice"]["tick"])
             side = "left" if int(case["choice"]["reveal"]) > 0 else "right"
@@ -142,10 +152,15 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
 
 
 def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False, mixture=False,
-         reference=None, practice=False, bank=False):
+         reference=None, practice=False, bank=False, gain=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if bank:
+    if gain:
+        from robot import bank_choices, gain_choices, gain_report, rank_routes
+
+        runs = gain_choices.replay(root, out, verify=True)
+        rooms, *_ = gain_report.collect(directory, runs)
+    elif bank:
         from robot import bank_choices, bank_report, rank_routes
 
         runs = bank_choices.replay(root, out, verify=True)
@@ -199,8 +214,17 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
             if example["arm"] != reference:
                 raise ValueError("missing example path")
         name = room + "-step" if job else room
-        comparison = None
-        if bank:
+        comparison = switch = None
+        if gain:
+            _, decisions, scores, _ = runs[name]
+            choice = decisions[key]
+            switch = {}
+            for method in ("practice", "ratio"):
+                i = rank_routes.MENU.index(choice[method])
+                clear, _, clean, _ = scores[key][bank_choices.FORECASTS.index("ratio"), i]
+                selected = [m.title() for m in ("gain", "guard") if choice[m] == choice[method]]
+                switch[method] = 1 - clear, clean, " and ".join(selected)
+        elif bank:
             _, decisions, scores, counts = runs[name]
             comparison = {}
             for method in ("practice", "closest", "whole", "ratio"):
@@ -222,7 +246,8 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
         film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
              priorities=priorities, shadow=runs[name][1][key] if shadow else None,
-             mixture=runs[name][1][key] if mixture else None, reference=example, practice=practice, bank=comparison)
+             mixture=runs[name][1][key] if mixture else None, reference=example, practice=practice, bank=comparison,
+             switch=switch)
 
 
 if __name__ == "__main__":
@@ -237,8 +262,10 @@ if __name__ == "__main__":
     group.add_argument("--mixture", action="store_true", help="show exp419 hard, restricted and full-menu choices")
     group.add_argument("--practice", action="store_true", help="show exp420 training substitutions")
     group.add_argument("--bank", action="store_true", help="show exp421 predictions for each selected route")
+    group.add_argument("--gain", action="store_true", help="compare both exp422 proposals under one forecast")
     parser.add_argument("--reference", help="replace Short with a labelled hindsight example in an exp419 film")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
     main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority,
-         shadow=args.shadow, mixture=args.mixture, reference=args.reference, practice=args.practice, bank=args.bank)
+         shadow=args.shadow, mixture=args.mixture, reference=args.reference, practice=args.practice, bank=args.bank,
+         gain=args.gain)

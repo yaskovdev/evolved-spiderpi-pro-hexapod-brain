@@ -34,11 +34,11 @@ def losses(row, scores):
     return result
 
 
-def records(root, runs, rooms, originals, sets, transfer):
+def records(root, runs, rooms, originals, sets, transfer, *, methods=METHODS):
     from robot import guard_report
 
     old = guard_report.read(root / "exp420/menus.tsv")
-    visits = practice_report.ledger(root, runs, rooms, originals, sets, transfer, methods=METHODS)
+    visits = practice_report.ledger(root, runs, rooms, originals, sets, transfer, methods=methods)
     for row, previous in zip(visits, old, strict=True):
         if any(str(row[k]) != v for k, v in previous.items()):
             raise ValueError("changed exp420 motion, menu or choice")
