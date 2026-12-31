@@ -57,11 +57,15 @@ def jobs(directory, seeds, frozen):
                 yield directory, room, key, name, None
 
 
-def verify(starts, records):
+def verify(starts, records, *, seeds=None):
+    if seeds is None:
+        seeds = trial.SEEDS
     expected = {(room, key[1], key[2], name) for _, room, key, name, _ in
-                jobs(None, trial.SEEDS, dict.fromkeys(trial.SEEDS))}
+                jobs(None, seeds, dict.fromkeys(seeds))}
     for r in records:
         tag = r["room"], r["layout"], int(r["seed"])
+        if (*tag, r["policy"]) not in expected:
+            raise ValueError("unexpected or duplicate online replay")
         expected.remove((*tag, r["policy"]))
         ref = starts[tag][r["policy"]]
         if ((ref["arm"] if ref["bend"] else "") != r["path"] or ref["schedule"] != r["schedule"]
@@ -69,6 +73,23 @@ def verify(starts, records):
             raise ValueError(f"online motion differs: {tag} {r['policy']}")
     if expected:
         raise ValueError("missing online replay")
+
+
+def merge(starts, out, shards):
+    from robot import guard_report
+    from robot.mat_replay import write
+
+    lock = (out / "fixed.tsv").read_bytes()
+    records = []
+    for shard in shards:
+        if (shard / "fixed.tsv").read_bytes() != lock:
+            raise ValueError("changed lock on replay shard")
+        seeds = {int(r["seed"]) for r in guard_report.read(shard / "controls.tsv")}
+        batch = guard_report.read(shard / "online.tsv")
+        verify(starts, batch, seeds=seeds)
+        records.extend(batch)
+    verify(starts, records)
+    write(out / "online.tsv", sorted(records, key=lambda r: int(r["seed"])))
 
 
 def main(directory, out, seeds, workers):

@@ -50,11 +50,13 @@ def interventions(starts):
                    departed=sum(r["departed"] for r in rows))
 
 
-def report(out):
+def report(out, shards=None):
     from robot import guard_report, view_route_replay, width_pair_report
     from robot.mat_replay import write
 
     starts, executions = locked(out)
+    if shards:
+        view_route_replay.merge(starts, out, shards)
     view_route_replay.verify(starts, guard_report.read(out / "online.tsv"))
     groups, details, totals, paired = compare(starts)
     comparisons = [("constant", a) for a in bounds.POLICIES if a != "constant"]
@@ -77,6 +79,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--shards", nargs="+", type=Path, help="original shards with the lock and online replays")
     args = parser.parse_args()
     leg_trial.controller(args.directory)
-    report(args.out)
+    report(args.out, args.shards)

@@ -168,3 +168,39 @@ def test_movies_and_replays_use_the_same_held_out_choice_not_the_one_winning_dra
     requests = online.assignments(tmp_path / "fixed.tsv")
     assert all(requests[r["seed"]] == (r["request"], r["route"]) for r in movies)
     assert not any(r["clean"] for r in movies)
+
+
+def test_a_complete_set_of_replays_cannot_trade_draws_between_the_original_shards(tmp_path, monkeypatch):
+    import pytest
+
+    from robot import view_route_replay as online
+    from robot.mat_replay import write
+
+    monkeypatch.setattr(trial, "SEEDS", range(8))
+    starts = {}
+    shards = [tmp_path / "first", tmp_path / "last"]
+    write(tmp_path / "fixed.tsv", [dict(route="straight")])
+    for shard, seeds in zip(shards, (range(4), range(4, 8))):
+        shard.mkdir()
+        write(shard / "fixed.tsv", [dict(route="straight")])
+        write(shard / "controls.tsv", [dict(seed=s) for s in seeds])
+        records = []
+        for room, (_, layout, seed) in trial.starts(seeds):
+            g = starts[room, layout, seed] = {}
+            for policy in ("constant", *online.REFERENCES):
+                digest = f"{room}-{layout}-{seed}-{policy}"
+                g[policy] = dict(arm="straight", bend=".1", schedule="turn", digest=digest)
+                records.append(dict(room=room, layout=layout, seed=seed, policy=policy,
+                                    path="straight", schedule="turn", digest=digest))
+        write(shard / "online.tsv", records)
+    online.merge(starts, tmp_path, shards[::-1])
+    first, last = shards
+    write(first / "fixed.tsv", [dict(route="gain")])
+    with pytest.raises(ValueError, match="changed lock"):
+        online.merge(starts, tmp_path, shards)
+    write(first / "fixed.tsv", [dict(route="straight")])
+    (first / "online.tsv").replace(tmp_path / "first.tsv")
+    (last / "online.tsv").replace(first / "online.tsv")
+    (tmp_path / "first.tsv").replace(last / "online.tsv")
+    with pytest.raises(ValueError, match="unexpected"):
+        online.merge(starts, tmp_path, shards)
