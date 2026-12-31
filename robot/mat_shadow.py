@@ -93,5 +93,8 @@ class Scan(route_support.Scan):
 
     def choose(self, i, points):
         self.evidence = evidence(np.asarray(self.polls), self.sightings, self.axis[i], self.distance[i])
-        self.predictor = self.experts[switches(self.evidence)["distinct"]]
+        self.predictor = self.forecast
         return super().choose(i, points)
+
+    def forecast(self, inputs):
+        return self.experts[switches(self.evidence)["distinct"]](inputs)
