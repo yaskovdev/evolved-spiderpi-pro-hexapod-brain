@@ -27,13 +27,14 @@ def summarize(out, name, sets, metrics, *, arms=ARMS, seed=399, contrasts=CONTRA
             print(r["condition"], r["layout"], r["arm"], *(int(r[k]) for k in metrics[:5]))
 
 
-def controls(path, sets, metrics):
+def controls(path, sets, metrics, methods):
     from robot import guard_report
 
-    expected = {(*key, arm) for key in sets for arm in (*BASES, "rank")}
+    controls = (*BASES, "rank") if "rank" in methods else BASES
+    expected = {(*key, arm) for key in sets for arm in controls}
     for r in guard_report.read(path):
         key = r["condition"], r["layout"]
-        if key not in sets or r["arm"] not in ARMS:
+        if key not in sets or r["arm"] not in controls:
             continue
         expected.remove((*key, r["arm"]))
         batch = sets[key]
@@ -52,7 +53,7 @@ def gate_groups(source, histories, decisions, *, pilot=False, methods=twin_fit.M
     frozen_sweep_report.join(source, groups, extras=shared_trial.gate.WIDE)
     rank_report.assign(groups, decisions, methods=methods)
     _, sets, paired, details = flank_report.paired_sets(groups, histories, (*BASES, *methods), methods, getitem)
-    controls(source / "summary.tsv", sets, flank_report.METRICS)
+    controls(source / "summary.tsv", sets, flank_report.METRICS, methods)
     return groups, sets, paired, details
 
 
@@ -111,7 +112,7 @@ def transfer_sets(source, decisions, *, methods=twin_fit.METHODS):
     for (condition, layout, _), group in groups.items():
         for shape in ("all", layout.split("-")[-1]):
             sets[condition.split("-")[-1], shape].append(group)
-    controls(source.parent / "test-summary.tsv", sets, frozen_sweep_report.METRICS)
+    controls(source.parent / "test-summary.tsv", sets, frozen_sweep_report.METRICS, methods)
     return sets
 
 

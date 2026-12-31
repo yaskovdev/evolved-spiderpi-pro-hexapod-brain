@@ -116,10 +116,10 @@ def fit(out, x, targets, draws):
 
 
 class Predictor:
-    def __init__(self, archive, method, *, fits=FITS):
+    def __init__(self, archive, method, *, fits=FITS, scoring="point"):
         if method not in fits or str(archive["objective"]) != method:
             raise ValueError("wrong family target")
-        self.predict = rank_fit.Predictor(archive, "point")
+        self.predict = rank_fit.Predictor(archive, scoring)
 
     def __call__(self, inputs):
         return self.predict(mark_default(inputs))

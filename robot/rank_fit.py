@@ -56,13 +56,13 @@ def paired_loss(scores, outcomes):
     return ((loss * diff.abs()).sum(dim=1) / n.clamp_min(1)).mean()
 
 
-def fit(x, y, seed, *, point=False, epochs=50):
+def fit(x, y, seed, *, point=False, epochs=50, rank_loss=paired_loss):
     torch.manual_seed(seed)
     model = nn.Sequential(nn.Linear(x.shape[-1], 64), nn.SiLU(), nn.Linear(64, 64), nn.SiLU(),
                           nn.Linear(64, y.shape[-1]))
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
     features, outcomes = (torch.as_tensor(a, dtype=torch.float32) for a in (x, y))
-    objective = F.binary_cross_entropy_with_logits if point else paired_loss
+    objective = F.binary_cross_entropy_with_logits if point else rank_loss
     for _ in range(epochs):
         for batch in torch.randperm(len(x)).split(64):
             optimizer.zero_grad(set_to_none=True)
@@ -81,7 +81,7 @@ def forward(x, weights):
     return (x * expit(x)) @ u.T + c
 
 
-def parameters(x, y, seeds, methods=METHODS):
+def parameters(x, y, seeds, methods=METHODS, *, rank_loss=paired_loss):
     from robot import rank_routes
 
     torch.set_num_threads(1)
@@ -94,7 +94,7 @@ def parameters(x, y, seeds, methods=METHODS):
         if method == "plan":
             design = design[:, :, :rank_routes.PLAN]
         for seed in SEEDS:
-            params = fit(design, y, seed, point=method == "point")
+            params = fit(design, y, seed, point=method == "point", rank_loss=rank_loss)
             data.update({f"{method}_{seed}_{i}": v for i, v in enumerate(params)})
             print("fitted", method, seed, flush=True)
     return data
