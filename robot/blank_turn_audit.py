@@ -89,12 +89,21 @@ def search(row, trace, tick, side):
     return dict(override=override, lateral_cm=lateral, during=int(contact))
 
 
-def audit(directory, out, room, rows, tracks, delays, tick, sides):
+def compare_search(rows, tracks, arm, tick):
+    staged_audit.route(rows[arm], tracks[arm])
+    if arm == "spinhold":
+        return None
+    changed = staged_audit.divergence(tracks["spinhold"], tracks[arm])
+    if changed != tick:
+        raise ValueError("did not branch at the blank turn")
+    return changed
+
+
+def audit(directory, out, room, rows, tracks, delays, tick, sides, *, compare=compare_search):
     loads = []
     leg_report.audit(list(rows.values()), out, contacts=loads)
     draw = post_visibility.ROOMS[room]
-    ref = rows["spinhold"]
-    condition, layout, seed = region_report.key(ref)
+    condition, layout, seed = region_report.key(next(iter(rows.values())))
     stream = layout.split("-")[-1]
     seconds = post_visibility.gate.SECONDS
     frames = sector_blocks.sequences(directory, seed, seconds)
@@ -102,17 +111,12 @@ def audit(directory, out, room, rows, tracks, delays, tick, sides):
     for load in loads:
         arm = load["arm"]
         row, trace = rows[arm], tracks[arm]
-        changed = None
-        if arm != "spinhold":
-            changed = staged_audit.divergence(tracks["spinhold"], trace)
-            if changed != tick:
-                raise ValueError("did not branch at the blank turn")
+        changed = compare(rows, tracks, arm, tick)
         passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=seconds,
                                sectors=lambda x: sector_audit.expected(x, stream, frames))
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, trace["error"], rtol=0., atol=1e-12)
         stats = persistence_report.detections("view", seed, trace["detection"], trace["decision"], errors=errors)
         readings = weak_audit.sources(row, trace, start, posts, condition.split("-")[-1])
-        staged_audit.route(row, trace)
         movement = search(row, trace, tick, sides.get(arm))
         yield dict(**load, change_tick=changed, **movement, **stats, **readings)
