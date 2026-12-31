@@ -100,20 +100,24 @@ def compare_search(rows, tracks, arm, tick):
 
 
 def audit(directory, out, room, rows, tracks, delays, tick, sides, *, compare=compare_search):
-    loads = []
-    leg_report.audit(list(rows.values()), out, contacts=loads)
-    draw = post_visibility.ROOMS[room]
-    condition, layout, seed = region_report.key(next(iter(rows.values())))
+    _, layout, seed = region_report.key(next(iter(rows.values())))
     stream = layout.split("-")[-1]
     seconds = post_visibility.gate.SECONDS
     frames = sector_blocks.sequences(directory, seed, seconds)
+    yield from audit_traces(out, rows, tracks, delays, tick, sides, compare=compare, draw=post_visibility.ROOMS[room],
+                            seconds=seconds, sectors=lambda x: sector_audit.expected(x, stream, frames))
+
+
+def audit_traces(out, rows, tracks, delays, tick, sides, *, compare, draw, seconds, sectors):
+    loads = []
+    leg_report.audit(list(rows.values()), out, contacts=loads)
+    condition, layout, seed = region_report.key(next(iter(rows.values())))
     start, posts, _, _ = draw(seed, layout)
     for load in loads:
         arm = load["arm"]
         row, trace = rows[arm], tracks[arm]
         changed = compare(rows, tracks, arm, tick)
-        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=seconds,
-                               sectors=lambda x: sector_audit.expected(x, stream, frames))
+        passage_audit.readings(row, trace, delays=delays, draw=draw, seconds=seconds, sectors=sectors)
         errors = centre_audit.reconstruct(row, trace, model="nearby")
         np.testing.assert_allclose(errors, trace["error"], rtol=0., atol=1e-12)
         stats = persistence_report.detections("view", seed, trace["detection"], trace["decision"], errors=errors)

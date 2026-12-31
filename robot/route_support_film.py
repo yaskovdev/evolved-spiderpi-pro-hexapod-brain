@@ -1,4 +1,4 @@
-"""Exp414-419. Compare four route choices after an identical search."""
+"""Exp414-420. Compare four route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -52,17 +52,23 @@ def footer(draw, left, top, row, tick):
             weight, count = row["mixture"]
             draw.text((left + 6, top + 22), f"Blend weight on LoosePair: {weight:.1%}", fill=INK, font=FONT)
             draw.text((left + 6, top + 44), f"At any weight: {count} of 22 routes", fill=BLUE, font=FONT)
+        if "practice" in row:
+            draw.text((left + 6, top + 22), row["practice"], fill=BLUE, font=FONT)
 
 
 def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None,
-         mixture=None, reference=None):
+         mixture=None, reference=None, practice=False):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if mixture is not None:
+    if practice:
+        from robot import practice_fit
+
+        study, methods, height = "420", practice_fit.FITS, 44
+    elif mixture is not None:
         from robot import mat_shadow
 
         study, methods, height = "419", (*mat_shadow.EXPERTS, "short", "blend"), 66
@@ -110,6 +116,9 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
             names = dict(lanepair="LanePair", loosepair="LoosePair")
             row["label"] = names.get(method, name)
             row["shadow"] = shadow, names[mat_shadow.switches(shadow).get(method, method)]
+        if practice:
+            row["practice"] = dict(repeat="Training: original pairs", shade="Training: posts near line",
+                                   near="Training: adjacent, no step", practice="Training: after a step")[method]
         if step:
             tick = int(case["choice"]["tick"])
             side = "left" if int(case["choice"]["reveal"]) > 0 else "right"
@@ -123,10 +132,15 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
 
 
 def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False, mixture=False,
-         reference=None):
+         reference=None, practice=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if mixture:
+    if practice:
+        from robot import practice_choices, practice_report
+
+        runs = practice_choices.replay(root, out, verify=True)
+        rooms, *_ = practice_report.collect(directory, runs)
+    elif mixture:
         from robot import mixture_choices, mixture_report
 
         runs = mixture_choices.replay(root, out, verify=True)
@@ -185,7 +199,7 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
         film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
              priorities=priorities, shadow=runs[name][1][key] if shadow else None,
-             mixture=runs[name][1][key] if mixture else None, reference=example)
+             mixture=runs[name][1][key] if mixture else None, reference=example, practice=practice)
 
 
 if __name__ == "__main__":
@@ -198,8 +212,9 @@ if __name__ == "__main__":
     group.add_argument("--priority", action="store_true", help="show exp417 choices and surviving menu sizes")
     group.add_argument("--shadow", action="store_true", help="show exp418 missing observations and expert switches")
     group.add_argument("--mixture", action="store_true", help="show exp419 hard, restricted and full-menu choices")
+    group.add_argument("--practice", action="store_true", help="show exp420 training substitutions")
     parser.add_argument("--reference", help="replace Short with a labelled hindsight example in an exp419 film")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
     main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority,
-         shadow=args.shadow, mixture=args.mixture, reference=args.reference)
+         shadow=args.shadow, mixture=args.mixture, reference=args.reference, practice=args.practice)
