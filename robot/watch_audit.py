@@ -57,7 +57,7 @@ def echoes(room):
     return model, data
 
 
-def views(room, track, ages, first, furniture):
+def views(room, track, ages, first, furniture, tape=None):
     from scipy.spatial.transform import Rotation
 
     from robot import echo_clock, passage_audit, return_body, settle_trial, view_persistence
@@ -97,10 +97,12 @@ def views(room, track, ages, first, furniture):
     body.radii[room.hidden[start:len(d), 0], :-1] = 0.
     body.radii[room.ghost[start:len(d), 0], -1] = landing.DISC
     walls = forage2d.wall_ranges(body, passage_audit.Sectors(wall_noise), True, room.camera, sector=9)
+    if tape is not None:
+        walls = np.where(walls < tape[:n], walls, tape[:n])
     np.testing.assert_allclose(d[start:, 4:11], walls, rtol=0., atol=1e-12)
 
 
-def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None):
+def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -136,13 +138,24 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=No
             if len(track["signal"]) != count:
                 raise ValueError("wrong count of sonar polls")
             late_audit.odometry(track)
-            views(room, track, ages, first, furniture)
+            views(room, track, ages, first, furniture, tape)
             if logged is not None and a == "stock" and start["walk"].startswith("a"):
                 np.testing.assert_array_equal(np.round(track["queue"][0, 2:5], 3), logged["decided"][:3])
         errors = centre_audit.reconstruct(row, track, model="nearby")
         np.testing.assert_allclose(data[a + "_error"], errors, atol=1e-12, rtol=0.)
         delivered = data[a + "_delivered"] if clock == "current" and a in trial.ARMS[3:] else None
-        chooser = delivery_audit.chooser(dict(track, action=requested), delivered)
+        client = dict(track, action=requested)
+        if old_echo and a != "still":
+            polls = track["signal"]
+            indices = track["decision"][:, 0].astype(int) // echo_clock.EVERY
+            if first is not None or clock != "current" or np.any(indices < 1):
+                raise ValueError("need a previous poll at each client snapshot")
+            np.testing.assert_array_equal(data[a + "_received"], polls[indices - 1, 3])
+            client["signal"] = polls.copy()
+            rate = echo_clock.HZ // echo_clock.EVERY
+            times = np.arange(rate, len(polls), rate)
+            client["signal"][times, 3] = polls[times - 1, 3]
+        chooser = delivery_audit.chooser(client, delivered)
         if a in staged_trial.SEARCH:
             data[a + "_action"] = requested
             if track["action"][:int(row["mark_tick"]) if row["mark_tick"] else None, 1:3].any():

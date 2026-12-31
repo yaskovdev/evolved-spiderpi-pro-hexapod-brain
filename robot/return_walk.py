@@ -60,6 +60,8 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
     usable, noise = return_scan.clock(room.seed, body.seconds)
     base = body.m.body("body").id
     outside = getattr(room, "outside", None)
+    old_echo = getattr(room, "old_echo", False)
+    received = []
     scanning = False
     signals, actions, decisions, demands = [], [], [], []
     for k in range(HZ * body.seconds + 1):
@@ -79,12 +81,14 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                     echo = np.clip(raw + noise[i], .02, echo)
             sample = (*pose.pos, yaw, echo)
             signals.append((*sample, raw, usable[i]))
+            # The client can receive an older reading. The local stop always uses the latest poll.
+            reading = signals[-2][3] if old_echo and k and k % HZ == 0 else echo
             if observe is not None:
                 observe(sample)
             if check is not None:
                 check.observe(sample)
             if scanning:
-                scan.buffer.append(sample)
+                scan.buffer.append((*pose.pos, yaw, reading))
             if (demand if dispatch is None else command)[1] > 0. and echo < .25:
                 stop = "near"
                 break
@@ -97,11 +101,13 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 walls, seen, bearing, distance = room.capture(t, body.frames)
                 if transport is not None:
                     bearing, distance = transport(t, pose.pos, yaw, seen, bearing, distance)
-                senses = (np.array([echo]), walls, seen, bearing, distance)
+                senses = (np.array([reading]), walls, seen, bearing, distance)
                 state = SimpleNamespace(pos=pose.pos[None], yaw=np.array([yaw]))
                 o = belief_return.observation(t, state, battery, np.zeros(1, bool), senses)
                 if first is not None:
                     o["time"] = first["time"] + t
+            if old_echo:
+                received.append(o["reading"][0])
             previous = teacher.previous.copy()
             proposed = teacher(o)
             action, _ = policy.decide(o, teacher, previous, proposed)
@@ -168,6 +174,8 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                  decision=np.array(decisions).reshape(-1, 18))
     if regulate is not None:
         track["demand"] = np.array(demands).reshape(-1, 3)
+    if old_echo:
+        track["received"] = np.asarray(received)
     return stop, scan, track
 
 
