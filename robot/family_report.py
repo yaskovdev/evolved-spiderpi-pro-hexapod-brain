@@ -1,4 +1,4 @@
-"""Exp402/403. Choose from one view, then score the chosen movements on both flanks and both sector streams."""
+"""Exp402-404. Choose from one view, then score the chosen movements on both flanks and both sector streams."""
 import argparse
 from collections import defaultdict
 from functools import partial
@@ -64,19 +64,43 @@ def gates(directory, out, source, histories, decisions, models, online, *, prima
     summarize(out, "four", four, FOUR)
 
 
-def main(directory, out, replay, online, *, opposite=False):
+def effects(group, metrics):
+    result = {"region": group["region"]}
+    for name in ("loose", "lane"):
+        result[name] = {k: float(group[name + "pair"][k]) - float(group[name][k]) for k in metrics}
+    return result
+
+
+def lane_summary(out, name, sets, metrics, *, summarize):
+    from robot import width_pair_report
+    from robot.mat_replay import write
+
+    summarize(out, name, sets, metrics)
+    paired = {k: [effects(g, metrics) for g in batch] for k, batch in sets.items()}
+    changes = width_pair_report.intervals(paired, seed=404, contrasts=[("lane", "loose")], metrics=metrics)
+    write(out / f"{name}-interaction.tsv", list(changes))
+
+
+def main(directory, out, replay, online, *, opposite=False, lane=False):
     leg_trial.controller(directory)
-    if opposite:
+    if lane:
+        from robot import lane_fit as fit
+        seed, primary = 404, "lanepair"
+    elif opposite:
         from robot import opposite_fit as fit
+        seed, primary = 403, "swap"
     else:
         fit = family_fit
+        seed, primary = 402, "all"
     root = directory.parent
     models = fit.predictors(root, out)
-    primary = "swap" if opposite else "all"
     arms = (*twin_report.BASES, *models)
     contrasts = [(primary, base) for base in arms if base != primary]
-    summarize = partial(twin_report.summarize, arms=arms, seed=403 if opposite else 402,
-                        contrasts=contrasts, show=fit.FITS)
+    if lane:
+        contrasts.extend([("loosepair", "loose"), ("lane", "loose")])
+    summarize = partial(twin_report.summarize, arms=arms, seed=seed, contrasts=contrasts, show=fit.FITS)
+    if lane:
+        summarize = partial(lane_summary, summarize=summarize)
     for name, source in (("gate", root / "exp397"), ("old", root / "exp360/test")):
         histories, choices = clutter_report.choices(directory, source, out, name, verify=not replay, models=models)
         print(name, len(choices), "sealed departures", flush=True)
@@ -92,10 +116,12 @@ def main(directory, out, replay, online, *, opposite=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="exp297 alongside exp360, exp390 and exp397")
-    parser.add_argument("out", type=Path, help="exp402 or exp403 with frozen models")
-    parser.add_argument("--opposite", action="store_true", help="exp403, with exp402/all.npz alongside")
+    parser.add_argument("out", type=Path, help="exp402, exp403 or exp404 with frozen models")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--opposite", action="store_true", help="exp403, with exp402/all.npz alongside")
+    study.add_argument("--lane", action="store_true", help="exp404, with exp403/swap.npz alongside")
     flags = parser.add_mutually_exclusive_group()
     flags.add_argument("--replay", action="store_true", help="seal decisions from observations alone")
     flags.add_argument("--online", action="store_true", help="also rerun eight decisions and compare movements")
     args = parser.parse_args()
-    main(args.directory, args.out, args.replay, args.online, opposite=args.opposite)
+    main(args.directory, args.out, args.replay, args.online, opposite=args.opposite, lane=args.lane)
