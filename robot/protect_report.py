@@ -26,11 +26,11 @@ def errors(values, forecast, uniform):
             for i, method in enumerate(route_loss.FORECASTS) for risk, j in RISKS.items()}
 
 
-def records(root, runs, forecasts, uniform, rooms, originals, sets, transfer):
+def records(root, runs, forecasts, uniform, rooms, originals, sets, transfer, *, methods=METHODS):
     from robot import guard_report, priority_stages
 
     old = guard_report.read(root / "exp422/menus.tsv")
-    visits = gain_report.records(root, runs, rooms, originals, sets, transfer, methods=METHODS)
+    visits = gain_report.records(root, runs, rooms, originals, sets, transfer, methods=methods)
     menus = priority_stages.menus(rooms, originals, sets, transfer)
     for row, previous, (source, key, base, paths, group) in zip(visits, old, menus, strict=True):
         if any(("" if row[k] is None else str(row[k])) != v for k, v in previous.items()):

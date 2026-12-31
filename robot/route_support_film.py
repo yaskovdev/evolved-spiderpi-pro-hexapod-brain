@@ -1,4 +1,4 @@
-"""Exp414-423. Compare route choices after an identical search."""
+"""Exp414-424. Compare route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -73,17 +73,26 @@ def footer(draw, left, top, row, tick):
             times = row["exposure"]
             text = f"Pred. added {extra:.1f} s | Contact {times[min(tick, len(times) - 1)]:.2f} s"
             draw.text((left + 6, top + 44), text, fill=INK, font=FONT)
+        if "alarm" in row:
+            risk, cut, action = row["alarm"]
+            text = f"Default risk {risk:.1%} | Cut {cut:.1%}"
+            draw.text((left + 6, top + 22), text, fill=BLUE, font=FONT)
+            times = row["exposure"]
+            text = f"{action} | Contact {times[min(tick, len(times) - 1)]:.2f} s"
+            draw.text((left + 6, top + 44), text, fill=INK, font=FONT)
 
 
 def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None,
-         mixture=None, reference=None, practice=False, bank=None, switch=None, losses=None):
+         mixture=None, reference=None, practice=False, bank=None, switch=None, losses=None, alarm=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if losses is not None:
+    if alarm is not None:
+        study, methods, height = "424", (baseline, "offer", "alarm"), 66
+    elif losses is not None:
         study, methods, height = "423", (baseline, *losses), 66
     elif switch is not None:
         study, methods, height = "422", tuple(switch), 66
@@ -148,12 +157,19 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
             row["bank"] = bank[method]
         if switch is not None:
             row["switch"] = switch[method]
-        if losses is not None:
+        if losses is not None or alarm is not None:
             from robot import return_body
 
             if method == baseline:
                 row["label"] = "Original after search"
-            row["loss"] = losses.get(method, np.zeros(5))
+            if losses is not None:
+                row["loss"] = losses.get(method, np.zeros(5))
+            if alarm is not None:
+                risk, cut, offered = alarm
+                selected = "Warn, change" if offered else "Warn, no offer"
+                action = {baseline: "Original", "offer": "Detour" if offered else "No detour",
+                          "alarm": selected if risk > cut else "No warning"}
+                row["alarm"] = risk, cut, action[method]
             dt = model.opt.timestep
             steps = round(1 / return_body.HZ / dt)
             contacts = data[r["arm"] + "_touch"] != 0
@@ -172,10 +188,15 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
 
 
 def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False, mixture=False,
-         reference=None, practice=False, bank=False, gain=False, protect=None):
+         reference=None, practice=False, bank=False, gain=False, protect=None, alarm=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if protect:
+    if alarm:
+        from robot import alarm_choices, alarm_report
+
+        runs, model, _, _ = alarm_choices.replay(root, out, verify=True)
+        rooms, *_ = alarm_report.collect(directory, runs)
+    elif protect:
         from robot import protect_choices, protect_report, rank_routes
 
         runs, risks, _ = protect_choices.replay(root, out, verify=True)
@@ -239,8 +260,11 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
             if example["arm"] != reference:
                 raise ValueError("missing example path")
         name = room + "-step" if job else room
-        comparison = switch = losses = None
-        if protect:
+        comparison = switch = losses = warning = None
+        if alarm:
+            choice = runs[name][1][key]
+            warning = choice["risk_alarm"], model["cuts"][0], choice["offer"] != "spinhold"
+        elif protect:
             choice = runs[name][1][key]
             losses = {m: risks[name][key][1, rank_routes.MENU.index(choice[m])] for m in (protect, "protect")}
         elif gain:
@@ -275,7 +299,7 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
         film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
              priorities=priorities, shadow=runs[name][1][key] if shadow else None,
              mixture=runs[name][1][key] if mixture else None, reference=example, practice=practice, bank=comparison,
-             switch=switch, losses=losses)
+             switch=switch, losses=losses, alarm=warning)
 
 
 if __name__ == "__main__":
@@ -293,9 +317,10 @@ if __name__ == "__main__":
     group.add_argument("--gain", action="store_true", help="compare both exp422 proposals under one forecast")
     group.add_argument("--protect", choices=("apart", "average", "keep", "seconds", "ratio", "gain"),
                        help="compare original, named control and Protect with exp423 paired loss forecasts")
+    group.add_argument("--alarm", action="store_true", help="show exp424 original, Offer and Alarm")
     parser.add_argument("--reference", help="replace Short with a labelled hindsight example in an exp419 film")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
     main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority,
          shadow=args.shadow, mixture=args.mixture, reference=args.reference, practice=args.practice, bank=args.bank,
-         gain=args.gain, protect=args.protect)
+         gain=args.gain, protect=args.protect, alarm=args.alarm)

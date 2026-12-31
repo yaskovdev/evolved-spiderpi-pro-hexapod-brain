@@ -19,14 +19,19 @@ def outcomes(paths):
     return values
 
 
+def training_sources(root):
+    source = root / "exp420"
+    keys = practice_trial.schedule(root, source)
+    shade = clutter_fit.load(source / "shade", False, schedule=lambda: keys, draw=practice_trial.draw)
+    return dict(old=lane_fit.rooms(root, root / "exp404/train", False), shade=shade,
+                step=practice_fit.steps(source, keys, shade[0]))
+
+
 def training(root):
     from robot import rank_routes, region_report
 
     source = root / "exp420"
-    keys = practice_trial.schedule(root, source)
-    shade = clutter_fit.load(source / "shade", False, schedule=lambda: keys, draw=practice_trial.draw)
-    sources = dict(old=lane_fit.rooms(root, root / "exp404/train", False), shade=shade,
-                   step=practice_fit.steps(source, keys, shade[0]))
+    sources = training_sources(root)
     with np.load(source / "training.npz") as data:
         slots = data["practice"]
         menus = {tuple(k): i for i, k in enumerate(data["keys"])}
