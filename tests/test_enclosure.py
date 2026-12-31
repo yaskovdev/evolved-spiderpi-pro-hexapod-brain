@@ -76,6 +76,26 @@ def test_the_farther_room_can_change_a_command_through_visible_walls_without_an_
     assert result["first_sector"] == result["first_action"] == 25 and result["first_echo"] is None
 
 
+def test_a_wall_hit_can_move_the_robot_before_it_reacts_but_is_not_an_early_warning():
+    a = dict(q=np.zeros((51, 27)), signal=np.zeros((11, 6)), decision=np.zeros((2, 18)),
+             touch=np.zeros(1000), action=np.zeros((50, 4)))
+    a["decision"][:, 0] = [25., 50.]
+    b = {k: v.copy() for k, v in a.items()}
+    a["touch"][499] = 1
+    a["q"][25:, 0] = .1
+    a["signal"][5:, 3] = .1
+    a["decision"][0, 4] = .1
+    a["action"][25:, 0] = .1
+    row = dict(stop="timeout")
+    result = enclosure_pairs.motion(a, b, row, row, False)
+    assert result["first_action"] == 25 and result["first_touch_sample"] == 499
+    assert result["changed"] and not result["before_contact"]
+    assert result["first_echo"] is result["first_sector"] is None
+    a["q"][24, 0] = .1
+    with pytest.raises(AssertionError):
+        enclosure_pairs.motion(a, b, row, row, False)
+
+
 def test_an_absorbing_room_with_silent_posts_has_no_range_even_when_facing_the_nearest_leg():
     for room in rooms("silent")[1::2]:
         body = trial.sounder(room, 1)

@@ -15,6 +15,7 @@ METRICS = (*prior.METRICS, "post", "wall")
 def motion(a, b, old, new, fixed_size):
     from robot import echo_clock, region_report, weak_audit
 
+    touch = min((int(h[0]) for trace in (a, b) if len(h := np.flatnonzero(trace["touch"]))), default=None)
     sector = None
     if fixed_size:
         # Only the sonar may differ on the common path, even at the decision that changes it.
@@ -26,23 +27,24 @@ def motion(a, b, old, new, fixed_size):
         changed = np.flatnonzero((x[:n, :3] != y[:n, :3]).any(axis=1))
         command = int(changed[0]) if len(changed) else n if len(x) != len(y) or old["stop"] != new["stop"] else None
         end = n if command is None else command
+        # A collision can move the body under an unchanged command. Compare reports only up to that step.
+        if touch is not None:
+            end = min(end, touch // region_report.STEPS)
+        np.testing.assert_array_equal(a["q"][:end + 1], b["q"][:end + 1])
         count = min(end // echo_clock.EVERY + 1, len(a["signal"]), len(b["signal"]))
+        np.testing.assert_array_equal(a["signal"][:count, :3], b["signal"][:count, :3])
         changed = np.flatnonzero(a["signal"][:count, 3] != b["signal"][:count, 3])
         first = int(changed[0]) * echo_clock.EVERY if len(changed) else None
         views = [t["decision"][t["decision"][:, 0] <= end] for t in (a, b)]
         count = min(map(len, views))
         va, vb = (v[:count] for v in views)
+        np.testing.assert_array_equal(va[:, :4], vb[:, :4])
         changed = np.flatnonzero((va[:, 4:11] != vb[:, 4:11]).any(axis=1))
         sector = int(va[changed[0], 0]) if len(changed) else None
-    touch = [int(h[0]) for trace in (a, b) if len(h := np.flatnonzero(trace["touch"]))]
-    early = command is not None and (not touch or command * region_report.STEPS <= min(touch))
-    if early:
-        np.testing.assert_array_equal(a["q"][:command + 1], b["q"][:command + 1])
-        if not fixed_size:
-            np.testing.assert_array_equal(va[:, :4], vb[:, :4])
-            if first is None and sector is None:
-                raise ValueError("command changed before a changed range or contact")
-    return dict(first_echo=first, first_sector=sector, first_action=command,
+    early = command is not None and (touch is None or command * region_report.STEPS <= touch)
+    if early and first is None and sector is None:
+        raise ValueError("command changed before a changed range or contact")
+    return dict(first_echo=first, first_sector=sector, first_action=command, first_touch_sample=touch,
                 changed=int(command is not None), before_contact=int(early))
 
 
@@ -57,6 +59,31 @@ def switches(mode, seed, groups, tracks):
                 raise ValueError("different outcomes on identical sonar inputs")
             yield dict(condition=mode, seed=seed, base=base, cell=cell, arm=arm, **event,
                        **{k: int(b[k]) - int(a[k]) for k in prior.METRICS[:3]})
+
+
+def motion_totals(events):
+    """Count changed inputs by the first different command, not later on two different paths."""
+    by_pair = defaultdict(list)
+    for r in events:
+        mode = r["condition"]
+        for setting in (mode, "both+mixed") if mode in ("both", "mixed") else (mode,):
+            by_pair[setting, r["base"], r["cell"], r["arm"]].append(r)
+    for (mode, base, cell, arm), batch in by_pair.items():
+        early = [r for r in batch if int(r["before_contact"])]
+        counts = defaultdict(int)
+        for r in early:
+            echo, sector = (r[k] not in ("", None) for k in ("first_echo", "first_sector"))
+            if not echo and not sector:
+                raise ValueError("early action without a different input")
+            counts["both" if echo and sector else "echo" if echo else "sector"] += 1
+        changed = sum(int(r["changed"]) for r in batch)
+        row = dict(condition=mode, base=base, cell=cell, arm=arm, n=len(batch), same=len(batch) - changed,
+                   late=changed - len(early), echo_only=counts["echo"], sector_only=counts["sector"],
+                   both=counts["both"])
+        for k in prior.METRICS[:3]:
+            delta = [int(r[k]) for r in batch]
+            row[f"added_{k}"], row[f"removed_{k}"] = delta.count(1), delta.count(-1)
+        yield row
 
 
 def cells(groups):
@@ -93,7 +120,7 @@ def effects(sets):
 
 
 def summarize(out, groups):
-    from robot import bend_report, width_pair_report
+    from robot import bend_report, guard_report, width_pair_report
     from robot.mat_replay import write
 
     sets = cells(groups)
@@ -105,7 +132,9 @@ def summarize(out, groups):
     coverage = [dict(condition=mode, layout=cell, n=len(batch), **prior.coverage(batch))
                 for (mode, cell), batch in sets.items()]
     intervals = width_pair_report.intervals({**sets, **effects(sets)}, seed=358, contrasts=CONTRASTS, metrics=METRICS)
-    for name, rows in (("summary", summary), ("coverage", coverage), ("pairs", pairs), ("intervals", list(intervals))):
+    motions = list(motion_totals(guard_report.read(out / "switches.tsv")))
+    for name, rows in (("summary", summary), ("coverage", coverage), ("pairs", pairs),
+                       ("motions", motions), ("intervals", list(intervals))):
         write(out / f"{name}.tsv", rows)
     for r in summary:
         if r["condition"] == "both+mixed":
