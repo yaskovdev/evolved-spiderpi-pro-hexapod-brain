@@ -159,6 +159,43 @@ def intervals(groups):
     return width_pair_report.intervals(sets, seed=374, contrasts=pairs, metrics=METRICS)
 
 
+def fixed_routes(groups, paths):
+    """Supplement the conditional path table with a comparison including every non-departure."""
+    sets = defaultdict(list)
+    for (condition, layout, _), g in groups.items():
+        if not layout.endswith("-twin"):
+            continue
+        ref = g["spinhold"]
+        if any((arm in g) != bool(ref["bend"]) for arm in paths):
+            raise ValueError("missing path or departure")
+        batch = {"region": g["region"]}
+        for arm in ("spinhold", *paths):
+            row = g.get(arm, ref)
+            batch[arm] = dict(row, timeout=int(row["stop"] == "timeout"))
+        sets[condition, "twin"].append(batch)
+    return sets
+
+
+def fixed_report(out, groups, paths):
+    from robot import width_pair_report
+    from robot.mat_replay import write
+
+    sets = fixed_routes(groups, paths)
+    metrics = (*METRICS, "timeout")
+    rows = []
+    for (condition, _), batch in sets.items():
+        for arm in ("spinhold", *paths):
+            counts = defaultdict(int)
+            for g in batch:
+                transitions(counts, g["spinhold"], g[arm])
+            totals = {m: sum(float(g[arm][m]) for g in batch) for m in metrics}
+            rows.append(dict(condition=condition, arm=arm, n=len(batch), **totals, **counts))
+    pairs = [(a, "spinhold") for a in paths]
+    write(out / "fixed.tsv", rows)
+    write(out / "fixed-intervals.tsv", list(width_pair_report.intervals(sets, seed=374, contrasts=pairs,
+                                                                       metrics=metrics)))
+
+
 def report(directory, out, pilot):
     leg_trial.controller(directory)
     from robot import early_routes
@@ -169,6 +206,7 @@ def report(directory, out, pilot):
     pairs = list(matches(out, groups, early_routes.PATHS))
     summary = list(totals(groups))
     common = list(common_choices(pairs, early_routes.PATHS))
+    fixed_report(out, groups, early_routes.PATHS)
     for name, rows in (("summary", summary), ("matches", pairs), ("common", common),
                        ("motions", list(switches(out, groups))), ("reversals", list(reversals(groups))),
                        ("intervals", list(intervals(groups)))):

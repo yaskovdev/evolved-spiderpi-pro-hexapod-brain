@@ -92,3 +92,16 @@ def test_a_split_needs_one_fixed_route_in_both_worlds_not_a_different_one_per_wo
     no_choice = dict(spinhold=dict(hit, bend=""))
     pair = decoy_report.compare(a, no_choice, paths, False)
     assert not pair["both"] and not pair["shared"] and not pair["disjoint"]
+
+
+def test_fixed_route_keeps_a_non_departure_but_cannot_fill_in_a_missing_walk():
+    stop = dict(bend="", stop="timeout", seed="1")
+    rest = dict(bend="0.0", stop="rest", seed="2")
+    groups = {("silent", "left-twin", 1): dict(region=stop, spinhold=stop),
+              ("silent", "left-twin", 2): dict(region=rest, spinhold=rest)}
+    with pytest.raises(ValueError, match="missing path"):
+        decoy_report.fixed_routes(groups, ["straight"])
+    groups["silent", "left-twin", 2]["straight"] = rest
+    first, second = decoy_report.fixed_routes(groups, ["straight"])["silent", "twin"]
+    assert first["straight"] == first["spinhold"]
+    assert first["straight"]["timeout"] and not second["straight"]["timeout"]
