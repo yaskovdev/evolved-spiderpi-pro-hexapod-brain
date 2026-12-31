@@ -74,6 +74,17 @@ def steps(batch):
     two = [g for g in took if g["choice"]["left"] and g["choice"]["right"]]
     result = dict(tried=len(tried), took=len(took), both=len(two),
                   differ=sum(g["choice"]["space"] != g["choice"]["reveal"] for g in two))
+    for name in ("minimum", "total", "clearance"):
+        result[name] = result[name + "_changed"] = 0
+    result["both_zero"] = 0
+    for g in two:
+        c = g["choice"]
+        left, right = [[int(c[f"{side}_{k}"]) for k in ("echo5", "echo10", "both5", "both10")]
+                       for side in ("left", "right")]
+        result["both_zero"] += min(left) == min(right) == 0
+        name = "minimum" if min(left) != min(right) else "total" if sum(left) != sum(right) else "clearance"
+        result[name] += 1
+        result[name + "_changed"] += c["space"] != c["reveal"]
     for arm in ("pause", "space", "reveal"):
         complete = [g for g in took if int(g[arm]["audit"]["override"]) == 2 * return_body.HZ]
         result[arm + "_full"] = len(complete)
