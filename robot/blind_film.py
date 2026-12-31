@@ -10,7 +10,7 @@ from spider import landing
 from spider.show import save_gif
 
 
-def panel(source, rows):
+def panel(source, rows, *, experiment=333, method="one", label="Joint"):
     walk = rows[0]["walk"]
     left = 448 if walk[0] == "b" else 0
     for row in rows:
@@ -20,7 +20,7 @@ def panel(source, rows):
         image.paste(source.crop((left, 0, left + 448, 299)), (0, 0))
         d = ImageDraw.Draw(image)
         d.rectangle((452, 4, 748, 300), fill=FAINT)
-        points = {k: (float(row[k + "_x"]), float(row[k + "_y"])) for k in ("actual", "last", "one")
+        points = {k: (float(row[k + "_x"]), float(row[k + "_y"])) for k in ("actual", "last", method)
                   if row[k + "_x"]}
         radius = max(55., max((abs(c) for p in points.values() for c in p), default=0.) + 16.)
         scale = 146 / radius
@@ -39,23 +39,26 @@ def panel(source, rows):
             if k == "last":
                 d.line((u - 6, v - 6, u + 6, v + 6), fill=RED, width=3)
                 d.line((u - 6, v + 6, u + 6, v - 6), fill=RED, width=3)
-            if k == "one":
+            if k == method:
                 d.circle((u, v), 5, fill=BLUE)
 
         def text(y, message, color=INK):
             d.text((759, y), message, font=FONT, fill=color)
 
-        text(7, f"Exp333   |   {walk.upper()}    {t:.2f} s")
+        text(7, f"Exp{experiment}   |   {walk.upper()}    {t:.2f} s")
         text(32, "Body forward up, grid 10 cm")
         text(52, "Box: belly before lowering")
         text(81, "Mat: phone" if "actual" in points else "No paired reference", GREEN if "actual" in points else INK)
-        for k, y, label, color in (("last", 104, "X  Last", RED), ("one", 126, "Dot  Joint", BLUE)):
+        for k, y, title, color in (("last", 104, "X  Last", RED), (method, 126, "Dot  " + label, BLUE)):
             if k in points:
                 error = f"   error {float(row[k + '_cm']):.1f} cm" if k + "_cm" in row and row[k + "_cm"] else ""
-                text(y, label + error, color)
+                text(y, title + error, color)
         if row["age"]:
             text(158, "Mat seen now" if int(row["seen"]) else f"Blind for {float(row['age']):.2f} s")
-            text(181, f"Joint P(overlap) {float(row['one_prob']):.0%}", BLUE)
+            if method + "_prob" in row:
+                text(181, f"{label} P(overlap) {float(row[method + '_prob']):.0%}", BLUE)
+            else:
+                text(181, f"{label} overlap {float(row[method + '_overlap']):+.1f} cm", BLUE)
         else:
             text(158, "No sighting yet")
         if row["overlap_cm"]:
@@ -67,14 +70,18 @@ def panel(source, rows):
         yield image
 
 
+def render(out, walk, rows, *, experiment=333, **options):
+    with Image.open(f"films/exp297-pair{walk[1:]}.gif") as pair:
+        frames = []
+        for row, frame in zip(rows, panel(pair, rows, experiment=experiment, **options), strict=True):
+            frames.extend([frame] * (4 if int(row["selected"]) else 1))
+    save_gif(frames + [frames[-1]] * 2, out / f"exp{experiment}-{walk}.gif", 2)
+
+
 def film(out, walk):
     rows = [r for r in guard_report.read(out / "histories.tsv") if r["clock"] == "middle" and
             float(r["shift"]) == 0. and r["height"] == "inf" and r["walk"] == walk]
-    with Image.open(f"films/exp297-pair{walk[1:]}.gif") as pair:
-        frames = []
-        for row, frame in zip(rows, panel(pair, rows), strict=True):
-            frames.extend([frame] * (4 if int(row["selected"]) else 1))
-    save_gif(frames + [frames[-1]] * 2, out / f"exp333-{walk}.gif", 2)
+    render(out, walk, rows)
 
 
 if __name__ == "__main__":
