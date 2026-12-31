@@ -8,10 +8,10 @@ import numpy as np
 from robot import early_routes, flank_trial as trial, guard_report, leg_film, mirror_trial, rank_trial, staged_film
 
 
-def film(out, seed, mode, panels, *, study="383", experiment=trial):
+def film(out, seed, mode, panels, *, study="383", experiment=trial, ledger=None):
     condition = "view-mid-" + mode
     groups = {}
-    for r in guard_report.read(out / "returns.tsv"):
+    for r in guard_report.read((ledger or out) / "returns.tsv"):
         if r["condition"] == condition and int(r["seed"]) == seed:
             groups.setdefault(r["layout"], {})[r["arm"]] = r
     parts, layouts, bounds = [], {}, []
