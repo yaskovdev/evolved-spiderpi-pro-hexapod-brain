@@ -45,8 +45,10 @@ def design(observation, method):
 def replay(history, departure):
     reports, views, actions = history
     tick = departure + DELAY * return_body.HZ
+    expected = departure + np.arange(1 - DELAY, DELAY + 1) * return_body.HZ
     if (len(actions) != tick or departure % return_body.HZ or len(views) != tick // return_body.HZ
-            or views[-1, 0] != tick or len(reports) != len(views) * return_scan.RATE + 1):
+            or not np.array_equal(views[-2 * DELAY:, 0], expected)
+            or len(reports) != len(views) * return_scan.RATE + 1):
         raise ValueError("expected the history through the fork, not the new command")
     commands = actions[departure::return_body.HZ]
     np.testing.assert_array_equal(actions[departure:], commands.repeat(return_body.HZ, axis=0))

@@ -57,6 +57,7 @@ def menus(root):
         group = [base]
         if int(start["at2"]):
             group.extend(rows[*key, f"2-{p}"] for p in rank_routes.MENU[1:])
+        # Exp425 writes both load durations into returns.tsv, not a separate audit table.
         yield tag, [blank_turn_report.score(r, r) for r in group]
 
 

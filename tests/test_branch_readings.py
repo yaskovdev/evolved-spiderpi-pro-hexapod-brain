@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from robot import branch_learning, branch_readings as readings, cause_report, rank_routes, return_body, return_scan
+from robot import branch_comparison, branch_learning, branch_readings as readings
+from robot import cause_report, rank_routes, return_body, return_scan
 from spider import forage2d, world2d
 
 
@@ -55,6 +56,13 @@ def test_cutoff_includes_current_sensors_not_current_command_and_separates_prese
         readings.replay((reports, views, np.vstack((commands, [0., 1., 0.]))), tick)
 
 
+def test_duplicate_departure_frame_does_not_count_as_a_post_departure_view():
+    reports, views, commands = history()
+    views[-2] = views[-3]
+    with pytest.raises(ValueError, match="through the fork"):
+        readings.replay((reports, views, commands), int(views[-3, 0]))
+
+
 def test_back_uses_the_older_window_instead_of_copying_updated_values():
     reports, views, commands = history()
     reports[-readings.POLLS:, 3] = .31
@@ -75,3 +83,23 @@ def test_all_occupied_flanks_and_streams_of_a_draw_are_excluded_from_its_fit():
     assert [k[2] for k, use in zip(keys, held, strict=True) if use] == [4, 4]
     with pytest.raises(ValueError, match="empty fit"):
         branch_learning.split(keys, 0, dict.fromkeys(assignment, 0))
+
+
+def test_error_averages_both_good_and_bad_options_including_the_original():
+    strike = dict(touch=1, hit=1, clean=0, any_load=1)
+    good = dict(touch=0, hit=1, clean=1, any_load=1)
+    scores = np.array([[[.8, .7, .6, .8], [.9, .8, .4, .9]]])
+    np.testing.assert_allclose(branch_comparison.errors([strike, good], scores), [[.325, .36]])
+
+
+def test_gains_include_a_clear_miss_and_extra_time_when_both_choices_strike():
+    strike = dict(touch=1, hit=0, clean=0, any_load=0, any_clean=0, contact_s=2.)
+    stop = dict(strike, touch=0, contact_s=0.)
+    good = dict(stop, hit=1, clean=1, any_load=1, any_clean=1)
+    rows = [dict(fork=dict(fresh=1, joint=1, joint_new=0, strike=1), state=strike, update=update)
+            for update in (stop, good, dict(strike, contact_s=9.))]
+    table = list(branch_comparison.changes({("both-native", "gate"): rows}, ["state"]))
+    result, = [r for r in table if r["subset"] == "joint"]
+    assert (result["lost_touch"], result["touch_to_clean"], result["added_clean"]) == (2, 1, 1)
+    assert result["touch_to_touch_seconds"] == 7.
+    assert result["added_contact_s"] - result["lost_contact_s"] == 3.
