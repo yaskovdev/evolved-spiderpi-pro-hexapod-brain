@@ -1,4 +1,4 @@
-"""Exp402-405. Choose from one view, then score the chosen movements on both flanks and both sector streams."""
+"""Choose from one view, then score the chosen movements on both flanks and both sector streams."""
 import argparse
 from collections import defaultdict
 from functools import partial
@@ -42,13 +42,13 @@ def repeat_keys(decisions, primary="all", *, base=None):
         yield key
 
 
-def gates(directory, out, source, histories, decisions, models, online, *, primary, summarize):
+def gates(directory, out, source, histories, decisions, models, online, *, primary, summarize, sides=False):
     from robot.mat_replay import write
 
     groups, sets, paired, details = twin_report.gate_groups(source, histories, decisions, methods=tuple(models))
     if online:
         repeats = twin_report.exercise(directory, out, histories, decisions, groups, models[primary],
-                                       method=primary, keys=repeat_keys(decisions, primary))
+                                       method=primary, keys=repeat_keys(decisions, primary), sides=sides)
         write(out / "online.tsv", list(repeats))
     arms = (*twin_report.BASES, *models)
     four, rows = fours(groups, arms)
@@ -81,10 +81,13 @@ def interaction_summary(out, name, sets, metrics, *, summarize, seed, names):
     write(out / f"{name}-interaction.tsv", list(changes))
 
 
-def main(directory, out, replay, online, *, opposite=False, lane=False, action_sets=False):
+def main(directory, out, replay, online, *, opposite=False, lane=False, action_sets=False, sides=False):
     leg_trial.controller(directory)
     names = None
-    if action_sets:
+    if sides:
+        from robot import sided_fit as fit
+        seed, primary, names = 407, "sidedpair", ("fold", "sided")
+    elif action_sets:
         from robot import set_fit as fit
         seed, primary, names = 405, "masspair", ("even", "mass")
     elif lane:
@@ -107,12 +110,14 @@ def main(directory, out, replay, online, *, opposite=False, lane=False, action_s
     if names:
         summarize = partial(interaction_summary, summarize=summarize, seed=seed, names=names)
     for name, source in (("gate", root / "exp397"), ("old", root / "exp360/test")):
-        histories, choices = clutter_report.choices(directory, source, out, name, verify=not replay, models=models)
+        histories, choices = clutter_report.choices(directory, source, out, name, verify=not replay, models=models,
+                                                    sides=sides)
         print(name, len(choices), "sealed departures", flush=True)
         if replay:
             continue
         if name == "gate":
-            gates(directory, out, source, histories, choices, models, online, primary=primary, summarize=summarize)
+            gates(directory, out, source, histories, choices, models, online, primary=primary, summarize=summarize,
+                  sides=sides)
         else:
             sets = twin_report.transfer_sets(source, choices, methods=tuple(models))
             summarize(out, "transfer", sets, frozen_sweep_report.METRICS)
@@ -121,13 +126,15 @@ def main(directory, out, replay, online, *, opposite=False, lane=False, action_s
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="exp297 alongside exp360, exp390 and exp397")
-    parser.add_argument("out", type=Path, help="exp402-405 with frozen models")
+    parser.add_argument("out", type=Path, help="experiment directory with frozen models")
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--opposite", action="store_true", help="exp403, with exp402/all.npz alongside")
     study.add_argument("--lane", action="store_true", help="exp404, with exp403/swap.npz alongside")
     study.add_argument("--sets", action="store_true", help="exp405, with exp403/own.npz and swap.npz alongside")
+    study.add_argument("--sides", action="store_true", help="exp407, with exp403/own.npz and swap.npz alongside")
     flags = parser.add_mutually_exclusive_group()
     flags.add_argument("--replay", action="store_true", help="seal decisions from observations alone")
     flags.add_argument("--online", action="store_true", help="also rerun eight decisions and compare movements")
     args = parser.parse_args()
-    main(args.directory, args.out, args.replay, args.online, opposite=args.opposite, lane=args.lane, action_sets=args.sets)
+    main(args.directory, args.out, args.replay, args.online, opposite=args.opposite, lane=args.lane,
+         action_sets=args.sets, sides=args.sides)

@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from robot import early_trial, rank_choices, rank_fit, rank_report, rank_routes as routes, rank_trial as trial
-from robot import return_body, return_scan
+from robot import return_body, return_scan, sided_fit, width_pair
 from spider import forage2d, world2d
 
 
@@ -46,6 +46,40 @@ def test_missing_ranges_differ_from_long_ranges_even_if_no_path_is_close():
     assert not np.array_equal(blank, long)
     with pytest.raises(ValueError):
         routes.replay((np.column_stack([reports, reports[:, 3]]), views, commands))
+
+
+def test_each_segment_has_its_own_left_and_right_and_a_finite_end():
+    lines = np.array([[[0., 0.], [1., 0.], [1., 1.]]])
+    sites = np.array([[1.3, .4], [.75, -.1]])
+    gaps = width_pair.segment_gaps(sites, lines, sides=True)
+    np.testing.assert_allclose(gaps[0, :, :, 0], [[.5, .1], [np.hypot(.25, .1), .3]])
+    reflected = width_pair.segment_gaps(sites * [1, -1], lines * [1, -1], sides=True)
+    np.testing.assert_array_equal(reflected, gaps[..., ::-1, :])
+    np.testing.assert_array_equal(sided_fit.folded(reflected), sided_fit.folded(gaps))
+
+
+def test_empty_half_plane_is_not_a_distant_return_and_on_line_constrains_both():
+    lines = np.array([[[0., 0.], [1., 0.]]])
+    gaps = width_pair.segment_gaps(np.array([[.5, -2.]]), lines, sides=True)
+    np.testing.assert_array_equal(gaps[0, 0], [[.6, 0], [.6, 1]])
+    np.testing.assert_array_equal(sided_fit.folded(gaps)[0, 0], [[.6, 1], [.6, 0]])
+    on_line = width_pair.segment_gaps(np.array([[.4, 0.]]), lines, sides=True)
+    np.testing.assert_array_equal(on_line[0, 0], [[0, 1], [0, 1]])
+
+
+def test_delivered_scan_keeps_the_original_inputs_and_cannot_change_the_reference_proposal():
+    h = history()
+    for echo in (world2d.SONAR_MAX, .47):
+        h[0][-1, 3] = echo
+        old = routes.replay(h)
+        scan = routes.replay(h, sides=True)
+        assert (old.goal, old.original) == (scan.goal, scan.original)
+        np.testing.assert_array_equal(sided_fit.design(scan.inputs, "swap"), old.inputs)
+        for method in ("sidedpair", "foldpair"):
+            x = sided_fit.design(scan.inputs, method)
+            np.testing.assert_array_equal(x[:, :old.inputs.shape[1]], old.inputs)
+            np.testing.assert_array_equal(x[:, old.inputs.shape[1]::2].reshape(len(x), -1, 2).min(axis=-1),
+                                          old.inputs[:, -9:])
 
 
 def test_early_selection_preserves_the_goal_and_rejects_a_gain_at_the_expense_of_load():

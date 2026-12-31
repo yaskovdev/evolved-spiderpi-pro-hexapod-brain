@@ -70,16 +70,18 @@ def repeat_keys(decisions, count=8):
     raise ValueError("not enough different gate draws")
 
 
-def exercise(directory, out, histories, decisions, groups, model, *, method="twin", keys=None, checked=True):
+def exercise(directory, out, histories, decisions, groups, model, *, method="twin", keys=None, checked=True,
+             sides=False):
     from robot import rank_routes
 
     scene = partial(shared_trial.gate.scene, directory=directory)
     for key in repeat_keys(decisions) if keys is None else keys:
         digest = groups[key]["spinhold"]["audit"]["motion_sha256"]
         clutter_film.restore(directory, out, key, digest, walk=shared_trial.walk)
-        inputs = rank_routes.replay(histories[key]).inputs
+        inputs = rank_routes.replay(histories[key], sides=sides).inputs
         choice = decisions[key][method]
-        changed = rank_choices.online(directory, out, key, model, choice, inputs, make_scene=scene, checked=checked)
+        changed = rank_choices.online(directory, out, key, model, choice, inputs, make_scene=scene,
+                                      checked=checked, sides=sides)
         if changed != bool(groups[key][method]["audit"]["change_tick"]):
             raise ValueError("changed command in replay")
         yield dict(condition=key[0], layout=key[1], seed=key[2], arm=choice,

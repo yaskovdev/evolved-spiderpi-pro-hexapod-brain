@@ -11,7 +11,7 @@ from robot import rank_choices, rank_report, rank_trial
 CONTRASTS = tuple((a, b) for a in trial.METHODS for b in trial.ARMS if a != b)
 
 
-def choices(directory, source, out, name, *, verify, models=None):
+def choices(directory, source, out, name, *, verify, models=None, sides=False):
     from robot import guard_report, post_pair_report, rank_routes, region_report
     from robot.mat_replay import write
 
@@ -19,7 +19,7 @@ def choices(directory, source, out, name, *, verify, models=None):
         models = clutter_fit.predictors(directory.parent)
     methods = tuple(models)
     histories = post_pair_report.load(source / "histories.npz")
-    rows, x, scores = rank_choices.choose(histories, models, methods=methods)
+    rows, x, scores = rank_choices.choose(histories, models, methods=methods, sides=sides)
     table, data = out / f"{name}-choices.tsv", out / f"{name}-scores.npz"
     fields = dict(keys=list(histories), inputs=x, scores=scores, methods=methods,
                   menu=rank_routes.MENU, targets=rank_routes.TARGETS)

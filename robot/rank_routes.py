@@ -12,7 +12,7 @@ TARGETS = ("clear", "hit", "clean", "any_load")
 PLAN = 10
 
 
-def features(seconds, centre, aim, goal, bend, points, samples, walls):
+def features(seconds, centre, aim, goal, bend, points, samples, walls, *, sides=False):
     centre_axis, centre_range = centre
     axis, distance = aim
     shifts = np.array([(bend, bend / 2), *early_routes.PATHS.values()])
@@ -29,7 +29,10 @@ def features(seconds, centre, aim, goal, bend, points, samples, walls):
     lines = np.zeros((len(shifts), 4, 2))
     lines[:, :, 0] = distance * np.array([0., .25, .75, 1.])
     lines[:, 1:3, 1] = shifts
-    gaps = [width_pair.segment_gaps(sites, lines) for sites in (echoes, full, reduced)]
+    gaps = [width_pair.segment_gaps(sites, lines, sides=sides) for sites in (echoes, full, reduced)]
+    if sides:
+        pairs = np.concatenate(gaps, axis=1)
+        gaps = [pairs[..., 0].min(axis=-1), pairs.reshape(len(shifts), -1)]
 
     def pool(angle, ranges, limit):
         return route_forecast.pool((angle - axis + math.pi) % math.tau - math.pi, ranges, limit)
@@ -58,11 +61,12 @@ def select(scores, *, checked=True):
 
 
 class Scan(target_search.BeforeMark, route_menu.Scan):
-    def __init__(self, speeds, predict=None, *, elapsed=None, checked=True):
+    def __init__(self, speeds, predict=None, *, elapsed=None, checked=True, sides=False):
         super().__init__("spin", "residual", speeds, hold=True)
         self.second_fraction = .5
         self.elapsed, self.predict = elapsed, predict
         self.checked = checked
+        self.sides = sides
         self.inputs = self.choice = self.original = None
 
     def choose(self, i, points):
@@ -71,7 +75,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         aim = self.axis[i], self.distance[i]
         seconds = len(self.records) + 1 if self.elapsed is None else self.elapsed
         self.inputs = features(seconds, centre, aim, self.goal, self.original, points,
-                               np.asarray(self.buffer), np.asarray(self.walls))
+                               np.asarray(self.buffer), np.asarray(self.walls), sides=self.sides)
         self.choice = "spinhold" if self.predict is None else select(self.predict(self.inputs), checked=self.checked)
         if self.choice == "spinhold":
             return self.original
@@ -80,12 +84,12 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         return first
 
 
-def replay(history, predict=None):
+def replay(history, predict=None, *, sides=False):
     reports, views, previous = history
     tick = int(views[-1, 0])
     if (len(previous) != tick or tick % return_body.HZ or len(views) != tick // return_body.HZ
             or reports.shape != (len(views) * return_scan.RATE + 1, 4) or views.shape[1] != 13):
         raise ValueError("wrong departure observations")
     scan, _ = cause_report.replay(reports[-return_scan.BLOCK:], views[-len(return_scan.LOOKS):, 4:11],
-                                  views[-1, 11:13], Scan(None, predict, elapsed=len(views)))
+                                  views[-1, 11:13], Scan(None, predict, elapsed=len(views), sides=sides))
     return scan

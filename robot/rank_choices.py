@@ -7,12 +7,12 @@ import numpy as np
 from robot import early_trial, leg_trial, mirror_trial, rank_fit, rank_trial, transport_trial
 
 
-def choose(histories, predictors, *, methods=rank_fit.METHODS):
+def choose(histories, predictors, *, methods=rank_fit.METHODS, sides=False):
     from robot import rank_routes
 
     rows, inputs, scores = [], [], []
     for (condition, layout, seed), history in histories.items():
-        scan = rank_routes.replay(history)
+        scan = rank_routes.replay(history, sides=sides)
         values = np.stack([predictors[m](scan.inputs) for m in methods])
         choices = {m: rank_routes.select(v) for m, v in zip(methods, values, strict=True)}
         rows.append(dict(condition=condition, layout=layout, seed=seed, goal=scan.goal, bend=scan.original, **choices))
@@ -21,12 +21,12 @@ def choose(histories, predictors, *, methods=rank_fit.METHODS):
     return rows, np.stack(inputs), np.stack(scores)
 
 
-def online(directory, out, key, predict, choice, inputs, *, make_scene=rank_trial.scene, checked=True):
+def online(directory, out, key, predict, choice, inputs, *, make_scene=rank_trial.scene, checked=True, sides=False):
     make = leg_trial.controller(directory)
     from robot import rank_routes, return_walk
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[-1], "mid", seconds=early_trial.SECONDS)
-    scan = rank_routes.Scan(return_walk.SPEEDS, predict, checked=checked)
+    scan = rank_routes.Scan(return_walk.SPEEDS, predict, checked=checked, sides=sides)
     _, trace = early_trial.prior.motion(make, key, delays, "spinhold", None, make_scene=make_scene,
                                         seconds=early_trial.SECONDS, scan=scan)
     if scan.choice != choice:
