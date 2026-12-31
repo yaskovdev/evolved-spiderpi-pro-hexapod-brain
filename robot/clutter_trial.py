@@ -127,29 +127,28 @@ def save(out, results):
     post_pair_report.save(out / "histories.npz", {k: h for k, (_, _, h) in results.items() if h is not None})
 
 
-def main(directory, out, workers):
+def batches(directory, out, workers, schedule, *, execute=run, sample=draw, routes=None):
     leg_trial.controller(directory)
     from robot import guard_report, post_pair_report
     from robot.mat_replay import write
 
     out.mkdir(parents=True, exist_ok=True)
-    schedule = list(keys())
     rows, audit, histories = [], [], {}
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for start in range(0, len(schedule), CHUNK):
             batch = schedule[start:start + CHUNK]
             path = out / f"part-{start:04d}"
             if not path.exists():
-                motions = pool.map(run, ((directory, k) for k in batch))
+                motions = pool.map(execute, ((directory, k) for k in batch))
                 with TemporaryDirectory(dir=out) as tmp:
                     part = Path(tmp) / "checked"
                     part.mkdir()
                     save(part, dict(zip(batch, motions, strict=True)))
                     part.rename(path)
-            groups = early_report.index(path, schedule=lambda: batch, draw=draw)
+            groups = early_report.index(path, schedule=lambda: batch, draw=sample, routes=routes)
             scans = post_pair_report.load(path / "histories.npz")
             if scans.keys() != {k for k, g in groups.items() if g["spinhold"]["bend"]}:
-                raise ValueError("missing or extra training history")
+                raise ValueError("missing or extra departure history")
             rows.extend(guard_report.read(path / "returns.tsv"))
             audit.extend(guard_report.read(path / "audit.tsv"))
             histories.update(scans)
@@ -165,4 +164,4 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
-    main(args.directory, args.out, args.workers)
+    batches(args.directory, args.out, args.workers, list(keys()))

@@ -7,14 +7,14 @@ import numpy as np
 from robot import early_trial, leg_trial, mirror_trial, rank_fit, rank_trial, transport_trial
 
 
-def choose(histories, predictors):
+def choose(histories, predictors, *, methods=rank_fit.METHODS):
     from robot import rank_routes
 
     rows, inputs, scores = [], [], []
     for (condition, layout, seed), history in histories.items():
         scan = rank_routes.replay(history)
-        values = np.stack([predictors[m](scan.inputs) for m in rank_fit.METHODS])
-        choices = {m: rank_routes.select(v) for m, v in zip(rank_fit.METHODS, values, strict=True)}
+        values = np.stack([predictors[m](scan.inputs) for m in methods])
+        choices = {m: rank_routes.select(v) for m, v in zip(methods, values, strict=True)}
         rows.append(dict(condition=condition, layout=layout, seed=seed, goal=scan.goal, bend=scan.original, **choices))
         inputs.append(scan.inputs)
         scores.append(values)

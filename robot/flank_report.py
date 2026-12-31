@@ -35,14 +35,20 @@ def collect(out, pilot):
     groups = trial.index(out, pilot)
     flank_audit.verify_choices(out, groups)
     frozen_sweep_report.join(out, groups, extras=())
-    cases, sets, paired, details = {}, defaultdict(list), defaultdict(list), []
     histories = post_pair_report.load(out / "histories.npz")
+    return paired_sets(groups, histories, trial.ARMS, trial.METHODS, trial.selected)
+
+
+def paired_sets(groups, histories, arms, methods, selected):
+    from robot import post_pair_report
+
+    cases, sets, paired, details = {}, defaultdict(list), defaultdict(list), []
     if histories.keys() != {k for k, g in groups.items() if g["spinhold"]["bend"]}:
         raise ValueError("different prefix population")
     for (condition, layout, seed), group in groups.items():
         room, stream = layout.split("-")
         name = condition.split("-")[-1] + "-" + stream
-        case = cases[condition, layout, seed] = {a: score(trial.selected(group, a)) for a in trial.ARMS}
+        case = cases[condition, layout, seed] = {a: score(selected(group, a)) for a in arms}
         sets[name, room].append(case)
         if room != "open":
             sets[name, "busy"].append(case)
@@ -52,9 +58,9 @@ def collect(out, pilot):
         both = left in histories and right in histories
         same = both and post_pair_report.same_inputs(histories[left], histories[right])
         joint = {}
-        for a in trial.ARMS:
+        for a in arms:
             x, y = cases[left][a], cases[right][a]
-            if same and a in trial.METHODS and (x["arm"], x["goal"], x["bend"]) != (y["arm"], y["goal"], y["bend"]):
+            if same and a in methods and (x["arm"], x["goal"], x["bend"]) != (y["arm"], y["goal"], y["bend"]):
                 raise ValueError("different choice on identical observations")
             joint[a] = together(x, y)
             details.append(dict(condition=name, arm=a, **joint[a], departures=int(both), same=int(same),
@@ -103,9 +109,9 @@ def effects(out, cases):
     return sets
 
 
-def totals(sets, metrics):
+def totals(sets, metrics, *, arms=trial.ARMS):
     for (condition, layout), batch in sets.items():
-        for arm in trial.ARMS:
+        for arm in arms:
             scores = {k: sum(float(g[arm][k]) for g in batch) for k in metrics}
             yield dict(condition=condition, layout=layout, n=len(batch), arm=arm, **scores)
 

@@ -9,12 +9,13 @@ import numpy as np
 from robot import early_audit, flank_trial as trial, leg_trial, mirror_trial, sector_blocks, speed_loop_trial
 
 
-def donors(directory, out, pilot):
+def donors(directory, out, pilot, *, seeds=None):
     from robot import guard_report
 
     bank = sector_blocks.library(directory)
     plans = {}
-    for row, ref in zip(guard_report.read(out / "blocks.tsv"), trial.manifest(directory, pilot), strict=True):
+    manifest = trial.manifest(directory, pilot, seeds=seeds)
+    for row, ref in zip(guard_report.read(out / "blocks.tsv"), manifest, strict=True):
         if row != {k: str(v) for k, v in ref.items()}:
             raise ValueError("different block schedule")
         first = int(row["first"]) - 1
@@ -27,29 +28,29 @@ def donors(directory, out, pilot):
     return plans
 
 
-def check(job):
+def check(job, *, draw=trial.draw):
     directory, out, key, (group, frames) = job
     leg_trial.controller(directory)
     from robot import sector_audit
 
     _, layout, seed = key
     room, stream = layout.split("-")
-    start, posts, mask, ghost = trial.draw(seed, layout)
-    common, gate, hidden, error = trial.draw(seed, "open-native")
+    start, posts, mask, ghost = draw(seed, layout)
+    common, gate, hidden, error = draw(seed, "open-native")
     if (common != start or posts[:2] != gate or ghost != error or not np.array_equal(hidden, mask[:2])
             or len(posts) != (2 if room == "open" else 4)):
         raise ValueError("changed gate or initial state")
     if room != "open":
-        _, other, masked, _ = trial.draw(seed, "left-native")
+        _, other, masked, _ = draw(seed, "left-native")
         np.testing.assert_array_equal(mask, masked)
         np.testing.assert_array_equal(posts[2:], np.array(other[2:]) * [1., 1. if room == "left" else -1.])
-    model = trial.scene(key, directory=directory).physics()
+    model = trial.scene(key, directory=directory, sample=draw).physics()
     legs = np.flatnonzero(model.geom_group == 2)
     if any(model.geom(i).name != f"arena_leg{j}" for j, i in enumerate(legs)):
         raise ValueError("wrong post numbering")
     np.testing.assert_array_equal(model.geom_pos[legs, :2], posts)
     np.testing.assert_array_equal(model.geom_size[legs, :2], [[.025, .25]] * len(posts))
-    return early_audit.check((directory, out, key, group), draw=trial.draw, reference=None, crossing_test=None,
+    return early_audit.check((directory, out, key, group), draw=draw, reference=None, crossing_test=None,
                              record_change=True, sectors=lambda x: sector_audit.expected(x, stream, {"block": frames}))
 
 

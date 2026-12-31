@@ -26,7 +26,7 @@ def checked(out, source, name, models):
     return {region_report.key(r): r for r in rows}
 
 
-def assign(groups, choices):
+def assign(groups, choices, *, methods=rank_fit.METHODS):
     from robot import rank_routes
 
     if choices.keys() != {k for k, g in groups.items() if g["spinhold"]["bend"]}:
@@ -36,7 +36,7 @@ def assign(groups, choices):
         r = choices.get(key)
         if r and (r["bend"] != float(ref["bend"]) or r["goal"] != int(ref["goal"])):
             raise ValueError("changed baseline proposal")
-        for method in rank_fit.METHODS:
+        for method in methods:
             arm = r[method] if r else "spinhold"
             if arm not in rank_routes.MENU:
                 raise ValueError("unavailable path")

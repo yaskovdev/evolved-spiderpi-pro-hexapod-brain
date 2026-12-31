@@ -29,6 +29,10 @@ def draw(seed, layout):
     room, stream = layout.split("-")
     if room not in ROOMS or stream not in STREAMS or seed not in SEEDS and seed not in PILOT:
         raise ValueError((seed, layout))
+    return gate(seed, room)
+
+
+def gate(seed, room):
     rng = np.random.default_rng([seed, 360])
     distance, heading, half = rng.uniform([1.05, -20., 1.8], [1.50, 20., 3.])
     if seed % 2:
@@ -44,18 +48,20 @@ def draw(seed, layout):
     return start, posts, mask[:len(posts)], ghost
 
 
-def scene(key, *, directory):
+def scene(key, *, directory, sample=draw):
     condition, layout, seed = key
     if condition not in {f"view-mid-{m}" for m in MODES}:
         raise ValueError(condition)
-    room = rank_trial.scene(key, sample=draw)
+    room = rank_trial.scene(key, sample=sample)
     sector_blocks.inject(room, layout.split("-")[1], sector_blocks.sequences(directory, seed, SECONDS))
     return room
 
 
-def manifest(directory, pilot):
+def manifest(directory, pilot, *, seeds=None):
     bank = sector_blocks.library(directory)
-    for seed in PILOT if pilot else SEEDS:
+    if seeds is None:
+        seeds = PILOT if pilot else SEEDS
+    for seed in seeds:
         for i, (name, first, _) in enumerate(sector_blocks.blocks(seed, bank, SECONDS)):
             yield dict(seed=seed, block=i + 1, walk=name, first=first + 1)
 
@@ -68,25 +74,25 @@ def policies(root):
     return dict(rank=models["rank"], point=models["point"], pool=lambda x: bank.lookup(x)[0]["pool"])
 
 
-def run(job):
+def run(job, *, sample=draw, methods=METHODS, models=policies):
     directory, out, key = job
     make = leg_trial.controller(directory)
     from robot import early_routes, rank_routes, return_walk
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=SECONDS)
     motion = partial(early_trial.prior.motion, make, key, delays, model=None, seconds=SECONDS,
-                     make_scene=partial(scene, directory=directory))
-    rows, traces, chosen = {}, {}, dict.fromkeys(METHODS)
-    for arm in ARMS:
+                     make_scene=partial(scene, directory=directory, sample=sample))
+    rows, traces, chosen = {}, {}, dict.fromkeys(methods)
+    for arm in (*early_trial.prior.CONTROLS, *WIDE, *methods):
         parent, scan = arm, None
-        if arm in (*WIDE, *METHODS):
+        if arm in (*WIDE, *methods):
             if rows["spinhold"]["bend"] is None:
                 break
             parent = "spinhold"
             scan = (early_routes.Fixed(return_walk.SPEEDS, arm) if arm in WIDE else
-                    rank_routes.Scan(return_walk.SPEEDS, policies(directory.parent)[arm]))
+                    rank_routes.Scan(return_walk.SPEEDS, models(directory.parent)[arm]))
         row, trace = motion(parent, scan=scan)
-        if arm in METHODS:
+        if arm in methods:
             chosen[arm] = scan.choice
             arm = scan.choice
             if arm not in rank_routes.MENU:
@@ -102,24 +108,24 @@ def run(job):
             rows[arm], traces[arm] = row, trace
     np.savez_compressed(out / mirror_trial.filename(key),
                         **{f"{a}_{k}": v for a, track in traces.items() for k, v in track.items()})
-    return [dict(r, **(chosen if a == "spinhold" else dict.fromkeys(METHODS))) for a, r in rows.items()]
+    return [dict(r, **(chosen if a == "spinhold" else dict.fromkeys(methods))) for a, r in rows.items()]
 
 
-def routes(row):
-    return dict.fromkeys((*WIDE, *(row[m] for m in METHODS if row[m] != "spinhold")))
+def routes(row, *, methods=METHODS):
+    return dict.fromkeys((*WIDE, *(row[m] for m in methods if row[m] != "spinhold")))
 
 
 def index(out, pilot):
     return early_report.index(out, schedule=partial(keys, pilot), draw=draw, routes=routes)
 
 
-def selected(group, arm):
+def selected(group, arm, *, methods=METHODS):
     ref = group["spinhold"]
-    if arm not in (*WIDE, *METHODS):
+    if arm not in (*WIDE, *methods):
         return group[arm]
     if not ref["bend"]:
         return ref
-    return group[ref[arm] if arm in METHODS else arm]
+    return group[ref[arm] if arm in methods else arm]
 
 
 def main(directory, out, workers, pilot, audit):
