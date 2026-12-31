@@ -1,4 +1,4 @@
-"""Exp414-418. Compare four route choices after an identical search."""
+"""Exp414-419. Compare four route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -48,16 +48,25 @@ def footer(draw, left, top, row, tick):
             cue, expert = row["shadow"]
             draw.text((left + 6, top + 22), f"Facing mat: {cue['missed']}/{cue['facing']} missed", fill=INK, font=FONT)
             draw.text((left + 6, top + 44), f"Log ratio {cue['grouped']:+.2f} | {expert}", fill=BLUE, font=FONT)
+        if "mixture" in row:
+            weight, count = row["mixture"]
+            draw.text((left + 6, top + 22), f"Blend weight on LoosePair: {weight:.1%}", fill=INK, font=FONT)
+            draw.text((left + 6, top + 44), f"At any weight: {count} of 22 routes", fill=BLUE, font=FONT)
 
 
-def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None):
+def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None,
+         mixture=None, reference=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if shadow is not None:
+    if mixture is not None:
+        from robot import mat_shadow
+
+        study, methods, height = "419", (*mat_shadow.EXPERTS, "short", "blend"), 66
+    elif shadow is not None:
         from robot import mat_shadow
 
         study, methods, height = "418", (*mat_shadow.EXPERTS, "aperture", "distinct"), 66
@@ -70,6 +79,8 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
     else:
         study, methods, height = "414", (baseline, *fit.FITS), 22
     rows = [case["reveal-" + m if step and m != baseline else m] for m in methods]
+    if reference is not None:
+        rows[2] = reference
     data = recover(directory, room, key, case, job, rows)
     model = rank_trial.scene(key, sample=post_visibility.ROOMS[room]).physics()
     parts = []
@@ -87,6 +98,14 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
         if priorities is not None:
             row["label"] = {"bands": "Clean", "open-risk5": "Open Risk5"}.get(method, method.title())
             row["priority"] = priorities[method]
+        if mixture is not None:
+            hard = mat_shadow.switches(mixture)["distinct"]
+            row["label"] = {"lanepair": "LanePair", "loosepair": "LoosePair"}.get(method, name)
+            if method == hard:
+                row["label"] += " (Distinct)"
+            if method == "short" and reference is not None:
+                row["label"] = "Hindsight example only"
+            row["mixture"] = mixture["weight"], mixture["checked"].bit_count()
         if shadow is not None:
             names = dict(lanepair="LanePair", loosepair="LoosePair")
             row["label"] = names.get(method, name)
@@ -103,10 +122,16 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
     print(target, flush=True)
 
 
-def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False):
+def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False, mixture=False,
+         reference=None):
     leg_trial.controller(directory)
     root = directory.parent
-    if shadow:
+    if mixture:
+        from robot import mixture_choices, mixture_report
+
+        runs = mixture_choices.replay(root, out, verify=True)
+        rooms, originals, *_ = mixture_report.collect(directory, runs)
+    elif shadow:
         from robot import shadow_choices, shadow_report
 
         runs = shadow_choices.replay(root, out, verify=True)
@@ -135,6 +160,15 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
         key = "view-mid-" + mode, layout, int(seed)
         job = jobs.get((room, key))
         clearances = forecasts = priorities = None
+        example = None
+        if reference is not None:
+            from robot import early_routes
+
+            if not mixture or reference not in early_routes.PATHS:
+                raise ValueError("expected an exp419 fixed route as a reference")
+            example = (rooms if job else originals)[room][key][reference]
+            if example["arm"] != reference:
+                raise ValueError("missing example path")
         name = room + "-step" if job else room
         if priority:
             scores = runs[name][2][key]
@@ -150,7 +184,8 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False, sha
             values = zip(runs[name][2][key][i], survey[name][key][i], strict=True)
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
         film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
-             priorities=priorities, shadow=runs[name][1][key] if shadow else None)
+             priorities=priorities, shadow=runs[name][1][key] if shadow else None,
+             mixture=runs[name][1][key] if mixture else None, reference=example)
 
 
 if __name__ == "__main__":
@@ -162,7 +197,9 @@ if __name__ == "__main__":
     group.add_argument("--bands", action="store_true", help="show exp416 choices and the Bands forecast for each")
     group.add_argument("--priority", action="store_true", help="show exp417 choices and surviving menu sizes")
     group.add_argument("--shadow", action="store_true", help="show exp418 missing observations and expert switches")
+    group.add_argument("--mixture", action="store_true", help="show exp419 hard, restricted and full-menu choices")
+    parser.add_argument("--reference", help="replace Short with a labelled hindsight example in an exp419 film")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
     main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority,
-         shadow=args.shadow)
+         shadow=args.shadow, mixture=args.mixture, reference=args.reference)

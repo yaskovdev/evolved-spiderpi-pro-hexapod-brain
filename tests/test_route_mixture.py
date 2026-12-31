@@ -32,3 +32,17 @@ def test_a_third_path_wins_only_in_an_interval_the_grid_misses():
         scores[2, 2] += .005
     assert mixture.reachable(a, b) == (14, 14)
     mixture.grid_check(a, b, 6, 6)
+
+
+def test_pooled_bounds_keep_stops_and_exclude_the_old_test():
+    from robot.mixture_sets import bounds
+
+    actions = dict.fromkeys(mixture.METHODS, 0)
+    stop = dict(condition="both", search="spinhold", room="gate", departure=0, expert_contacts=0,
+                touch=0, clean=0, two=1, full=1, checked=1, unchecked=1, **actions)
+    strike = dict(stop, room="centre", departure=1, expert_contacts=2, touch=1, clean=2,
+                  full=3, checked=3, blend=1)
+    pooled, = (r for r in bounds([stop, strike, dict(stop, room="old")])
+               if r["room"] == "pooled" and r["contacts"] == "all")
+    assert (pooled["n"], pooled["departures"], pooled["third"]) == (2, 1, 1)
+    assert (pooled["two_floor"], pooled["checked_floor"], pooled["checked_ceiling"]) == (1, 0, 1)
