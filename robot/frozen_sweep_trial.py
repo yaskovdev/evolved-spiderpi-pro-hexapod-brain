@@ -50,13 +50,13 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None, first=None, raw=None):
+           buffer=None, dispatch=None, first=None, raw=None, camera="view"):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
     room = make_scene(key)
     room.camera_delay = delays
-    room.mat_camera = view_persistence.Detector(seed, "view")
+    room.mat_camera = view_persistence.Detector(seed, camera)
     if first is None:
         room.mat_report = centre_error.Report(room, None, model="nearby")
     else:

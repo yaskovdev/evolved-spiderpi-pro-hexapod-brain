@@ -9,16 +9,16 @@ import numpy as np
 from robot import delivery_audit, direction_trial as trial, late_audit, leg_trial, mirror_trial, transport_trial
 
 
-def groups(out, pilot):
+def groups(out, pilot, *, study=trial):
     from robot import leg_report, speed_loop_report
 
-    batches = {key: {} for key in trial.keys(pilot)}
-    for seconds in trial.DEADLINES:
+    batches = {key: {} for key in study.keys(pilot)}
+    for seconds in study.DEADLINES:
         index = speed_loop_report.indexed(out / str(seconds) / "returns.tsv")
         for key, batch in batches.items():
-            start, _, mask, ghost = trial.draw(key[2], key[1])
+            start, _, mask, ghost = study.draw(key[2], key[1])
             heading = math.remainder(math.radians(start["heading"]), math.tau)
-            group = batch[seconds] = {a: index.pop((*key, a)) for a in trial.ARMS}
+            group = batch[seconds] = {a: index.pop((*key, a)) for a in study.ARMS}
             for a, r in group.items():
                 if (r["walk"] != str(key[2]) or r["masked"] != "".join(map(str, mask.astype(int)))
                         or int(r["ghost"]) != ghost or int(r["hidden"]) != mask.all()
@@ -76,10 +76,10 @@ def velocities(signal, method, stats, commands, due, starts):
     return np.column_stack((commands[:, 0], forward / scale, left / scale))
 
 
-def replay(directory, folder, key, rows, seconds):
+def replay(directory, folder, key, rows, seconds, *, study=trial):
     from robot import centre_audit, leg_report, passage_audit, speed_loop_trial, staged_audit, weak_audit
 
-    start, posts, _, _ = trial.draw(key[2], key[1])
+    start, posts, _, _ = study.draw(key[2], key[1])
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid")
     path = folder / mirror_trial.filename(key)
     with np.load(path) as z:
@@ -100,14 +100,15 @@ def replay(directory, folder, key, rows, seconds):
         requested = late_audit.queue("usual", row, tr, seconds=seconds, transform=transform)
         if arm != "still":
             late_audit.odometry(tr)
-        passage_audit.readings(row, tr, draw=trial.draw, delays=delays, seconds=seconds)
+        passage_audit.readings(row, tr, draw=study.draw, delays=delays, seconds=seconds)
         weak_audit.sources(row, tr, start, posts, key[0].split("-")[-1])
         errors = centre_audit.reconstruct(row, tr, model="nearby")
         np.testing.assert_allclose(errors, data[arm + "_error"], rtol=0., atol=1e-12)
         chooser = delivery_audit.chooser(dict(tr, action=requested), data.get(arm + "_delivered"))
-        parent = trial.parent(arm)
+        parent = study.parent(arm)
         if parent in trial.late_trial.omit_trial.SEARCHES:
             data[arm + "_action"] = requested
+            tr.update({k: data[f"{arm}_{k}"] for k in ("views", "probe")})
             if tr["action"][:int(row["mark_tick"]) if row["mark_tick"] else None, 1:3].any():
                 raise ValueError("translation before a mark")
         staged_audit.motion(row, data, chooser, parent=parent, errors=errors, check_route=delivery_audit.route)

@@ -61,14 +61,14 @@ def walk(make, key, delays, seconds, arm):
     return row, tr
 
 
-def run(job):
+def run(job, *, arms=ARMS, walk=walk):
     directory, out, key = job
     make = leg_trial.controller(directory)
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid")
     rows = {}
     for seconds in DEADLINES:
         rows[seconds], data = [], {}
-        for arm in ARMS:
+        for arm in arms:
             row, track = walk(make, key, delays, seconds, arm)
             rows[seconds].append(row)
             data.update({f"{arm}_{k}": v for k, v in track.items() if k != "height_mm"})
@@ -76,7 +76,7 @@ def run(job):
     return rows
 
 
-def main(directory, out, workers, pilot):
+def main(directory, out, workers, pilot, *, schedule=keys, execute=run):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
@@ -84,9 +84,9 @@ def main(directory, out, workers, pilot):
     rows = {s: [] for s in DEADLINES}
     for s in rows:
         (out / str(s)).mkdir()
-    jobs = ((directory, out, k) for k in keys(pilot))
+    jobs = ((directory, out, k) for k in schedule(pilot))
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for i, batch in enumerate(pool.map(run, jobs), 1):
+        for i, batch in enumerate(pool.map(execute, jobs), 1):
             for s in rows:
                 rows[s].extend(batch[s])
             if i % 32 == 0:
