@@ -29,20 +29,25 @@ def prefix(old, new, a, b):
     k = end // echo_clock.EVERY + 1
     s, t = a["signal"][:k], b["signal"][:k]
     np.testing.assert_array_equal(s[:, [0, 1, 2, 5]], t[:, [0, 1, 2, 5]])
-    sonar = np.flatnonzero(s[:, 3] != t[:, 3]) * echo_clock.EVERY
+    # A rejected post can block a ray and make the original report longer, not shorter.
+    shorter = np.flatnonzero(s[:, 3] < t[:, 3]) * echo_clock.EVERY
+    longer = np.flatnonzero(s[:, 3] > t[:, 3]) * echo_clock.EVERY
+    sonar = min((int(d[0]) for d in (shorter, longer) if len(d)), default=None)
     u, v = [track["decision"][track["decision"][:, 0] <= end] for track in (a, b)]
     if len(u) != len(v):
-        longer = u if len(u) > len(v) else v
-        if abs(len(u) - len(v)) != 1 or longer[-1, 0] != end or "near" not in (old["stop"], new["stop"]):
+        extra = u if len(u) > len(v) else v
+        if abs(len(u) - len(v)) != 1 or extra[-1, 0] != end or "near" not in (old["stop"], new["stop"]):
             raise ValueError("unexpected loss of a decision")
     m = min(len(u), len(v))
     np.testing.assert_array_equal(u[:m, :4], v[:m, :4])
     walls = u[:m, 0][(u[:m, 4:11] != v[:m, 4:11]).any(axis=1)]
-    read = min((int(d[0]) for d in (sonar, walls) if len(d)), default=None)
+    wall = int(walls[0]) if len(walls) else None
+    read = min((d for d in (sonar, wall) if d is not None), default=None)
     if action is not None and (read is None or read > action):
         raise ValueError("changed action before changed report")
-    return dict(first_sonar=int(sonar[0]) if len(sonar) else None, first_wall=int(walls[0]) if len(walls) else None,
-                first_read=read, first_action=action)
+    return dict(first_sonar=sonar, first_wall=wall, first_read=read, first_action=action,
+                first_shorter=int(shorter[0]) if len(shorter) else None,
+                first_longer=int(longer[0]) if len(longer) else None)
 
 
 def check(job):

@@ -7,6 +7,7 @@ import numpy as np
 from robot import leg_trial, omit_audit, omit_trial as trial
 
 CONTROLS = ("still", "stock", "slow", "region", "wait", *trial.SEARCHES)
+EVENTS = ("sonar", "wall", "read", "action", "shorter", "longer")
 
 
 def inputs(prior, weak, out):
@@ -56,7 +57,7 @@ def response(g, arm):
     event = dict(condition=r["condition"], layout=r["layout"], seed=r["seed"], arm=arm,
                  post=alt["omit"], part=r["part"], first_s=r["first_s"], hit=r["hit"],
                  other_touch=alt["touch"], other_hit=alt["hit"], other_clean=alt["clean"])
-    for source in ("sonar", "wall", "read", "action"):
+    for source in EVENTS:
         t = alt["audit"]["first_" + source]
         event[source + "_ms"] = (onset - 20 * int(t)) * 2 if t else None
     return event
@@ -67,7 +68,7 @@ def coverage(sets):
         for arm in trial.SEARCHES:
             events = [e for g in batch if (e := response(g, arm))]
             counts = {}
-            for k in ("sonar", "wall", "read", "action"):
+            for k in EVENTS:
                 leads = [e[k + "_ms"] for e in events if e[k + "_ms"] is not None]
                 counts[k] = sum(t > 0 for t in leads)
                 counts[k + "_early"] = sum(t >= 1000 for t in leads)

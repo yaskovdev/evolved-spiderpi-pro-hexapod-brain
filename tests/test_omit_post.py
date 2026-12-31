@@ -28,4 +28,9 @@ def test_range_difference_at_a_stop_can_preempt_the_camera_decision():
     with pytest.raises(ValueError, match="before changed report"):
         omit_audit.prefix(old, new, a, b)
     b["signal"][5, 3] = 3.
-    assert omit_audit.prefix(old, new, a, b) == dict(first_sonar=25, first_wall=None, first_read=25, first_action=25)
+    assert omit_audit.prefix(old, new, a, b) == dict(first_sonar=25, first_wall=None, first_read=25, first_action=25,
+                                                    first_shorter=25, first_longer=None)
+    a["signal"][0, 3] = 2.
+    changes = omit_audit.prefix(old, new, a, b)
+    assert changes["first_longer"] == changes["first_read"] == 0
+    assert changes["first_shorter"] == 25
