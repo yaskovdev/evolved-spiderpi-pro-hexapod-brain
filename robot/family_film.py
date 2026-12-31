@@ -1,0 +1,16 @@
+"""Exp402. Show the selected motions, not the best choices in hindsight."""
+import argparse
+from pathlib import Path
+
+from robot import family_fit, flank_trial, twin_film
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("seed", type=int)
+    parser.add_argument("mode", choices=flank_trial.MODES)
+    parser.add_argument("panels", nargs="+", help="layout:arm, e.g. left-block:all")
+    args = parser.parse_args()
+    twin_film.film(args.directory, args.out, args.seed, args.mode, args.panels, study="402", methods=family_fit.METHODS)

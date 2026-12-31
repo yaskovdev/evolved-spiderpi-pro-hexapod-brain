@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from robot import clutter_film, leg_trial, shared_trial, twin_fit
 
 
-def film(directory, out, seed, mode, panels):
+def film(directory, out, seed, mode, panels, *, study="399", methods=twin_fit.METHODS):
     leg_trial.controller(directory)
     from robot import flank_film, guard_report, region_report
 
@@ -22,12 +22,12 @@ def film(directory, out, seed, mode, panels):
         ref = group["spinhold"]
         if arm in shared_trial.gate.WIDE and not ref["bend"]:
             return ref
-        if arm not in twin_fit.METHODS:
+        if arm not in methods:
             return group[arm]
         return group[choices[region_report.key(ref)][arm]] if ref["bend"] else ref
 
     experiment = SimpleNamespace(draw=shared_trial.gate.draw, selected=selected)
-    flank_film.film(out, seed, mode, panels, study="399", experiment=experiment, ledger=source)
+    flank_film.film(out, seed, mode, panels, study=study, experiment=experiment, ledger=source)
 
 
 if __name__ == "__main__":
