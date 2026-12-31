@@ -18,6 +18,8 @@ from robot.sim_robot import B, K, SERVOS
 from spider import model
 
 DT = .002
+STAMP_HZ = 10000
+PER_STEP = round(DT * STAMP_HZ)
 BASE = (round(model.SERVO_DELAY / DT), model.SERVO_SPEED, model.SERVO_TAU)
 CAPTURES = Path("robot/captures")
 
@@ -26,9 +28,9 @@ CAPTURES = Path("robot/captures")
 class Segment:
     first: int
     leg: int
-    sent: np.ndarray
+    sent_tick: np.ndarray
     target: np.ndarray
-    time: np.ndarray
+    read_tick: np.ndarray
     joint: np.ndarray
     angle: np.ndarray
 
@@ -36,23 +38,27 @@ class Segment:
 def segments(log):
     t, move, angles = map(np.asarray, zip(*log["commands"]))
     r, joints, measured = np.asarray(log["reads"]).T
+    # The log stamps wall time to 0.1 ms. Float subtraction can defer an exact tick.
+    t, r = (np.rint(v * STAMP_HZ).astype(np.int64) for v in (t, r))
     if log["servos"] != SERVOS or np.any(np.diff(t) <= 0) or np.any(np.diff(r) <= 0):
         raise ValueError("unexpected servo order or clocks")
     targets = (pulses(angles) - B) / K
     ids = np.flatnonzero(move == .04)
-    for group in np.split(ids, np.flatnonzero((np.diff(ids) > 1) | (np.diff(t[ids]) > .080)) + 1):
-        if len(group) < 2 or np.ptp(t[group]) < 3.:
+    for group in np.split(ids, np.flatnonzero((np.diff(ids) > 1) | (np.diff(t[ids]) > .080 * STAMP_HZ)) + 1):
+        if len(group) < 2 or np.ptp(t[group]) < 3 * STAMP_HZ:
             continue
         moving = np.flatnonzero(np.ptp(angles[group], axis=0) > .01)
         if len(moving) != 3 or not np.array_equal(moving, 3 * (moving[0] // 3) + np.arange(3)):
             continue
         start = t[group[0]]
         end = t[group[-1] + 1]
-        keep = (r >= start + .5) & (r < end)
+        keep = (r >= start + STAMP_HZ // 2) & (r < end)
         if not np.array_equal(np.unique(joints[keep]), moving):
             raise ValueError("read a different leg")
-        yield Segment(group[0], moving[0] // 3, t[group] - start, targets[group][:, moving],
-                      r[keep] - start, joints[keep].astype(int) % 3, measured[keep])
+        sent = (t[group] - start + PER_STEP - 1) // PER_STEP
+        read = np.rint((r[keep] - start) / PER_STEP).astype(int)
+        yield Segment(group[0], moving[0] // 3, sent, targets[group][:, moving],
+                      read, joints[keep].astype(int) % 3, measured[keep])
 
 
 def recording(seed):
@@ -86,7 +92,7 @@ def controls(sent, targets, steps, delay, speed, tau):
     out = np.empty((steps, 3))
     k = 0
     for j in range(steps):
-        while k + 1 < len(sent) and sent[k + 1] <= (j - delay) * DT:
+        while k + 1 < len(sent) and sent[k + 1] <= j - delay:
             k += 1
         for i in range(3):
             change = (targets[k, i] - angle[i]) * min(1., DT / tau)
@@ -100,11 +106,11 @@ class Bench:
         self.samples = samples
         self.m = isolated()
         self.d = mujoco.MjData(self.m)
-        self.steps = max(round(s.time[-1] / DT) for s in samples) + 1
+        self.steps = max(s.read_tick[-1] for s in samples) + 1
         self.initial = np.array([np.r_[0., s.target[0], 0., 0., 0.] for s in samples])
 
     def replay(self, params):
-        targets = np.stack([controls(s.sent, s.target, self.steps, *params) for s in self.samples])
+        targets = np.stack([controls(s.sent_tick, s.target, self.steps, *params) for s in self.samples])
         states, _ = rollout.rollout(self.m, self.d, self.initial, targets)
         if not np.allclose(states[:, -1, 0], self.steps * DT, atol=1.e-10, rtol=0.):
             raise ValueError("incomplete rollouts")
@@ -116,7 +122,7 @@ class Bench:
 
 def mse(s, angles, shift):
     # Rollout row zero contains the state after the first 2 ms step.
-    rows = np.rint(s.time / DT).astype(int) + shift - 1
+    rows = s.read_tick + shift - 1
     return np.mean((s.angle - angles[rows, s.joint]) ** 2)
 
 
