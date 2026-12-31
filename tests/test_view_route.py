@@ -50,3 +50,16 @@ def test_include_the_hold_control_only_if_there_was_a_veto_before_the_opening():
     assert view_route.schedules(checks) == dict(turn=None, left1=450, pause1=450, left2=475, right2=475)
     checks[0].update(right=.14, reveal=-1)
     assert view_route.schedules(checks) == dict(turn=None, right0=425, left1=450, left2=475, right2=475)
+
+
+def test_fixed_search_and_route_are_ranked_as_a_pair_not_as_two_independent_decisions():
+    from robot import search_menu_fixed, view_route_fixed
+
+    hit = dict(clean=1, touch=0, contact_s=0.)
+    miss = dict(clean=0, touch=0, contact_s=0.)
+    base = dict(miss, bend=".1", gain="spinhold")
+    menus = dict(turn=dict(spinhold=base, straight=miss), left0=dict(spinhold=base, straight=hit))
+    g = dict(offers=[{}], menus=menus, turn=base)
+    actions = tuple((s, r) for s in ("turn", "left0") for r in ("gain", "straight"))
+    case = view_route_fixed.alternatives(g, actions)
+    assert search_menu_fixed.fit({1: [(case, case)], 2: None}, [1], actions) == ("left0", "straight")

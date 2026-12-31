@@ -1,0 +1,140 @@
+"""Exp429. Lock a constant search and approach outside each held-out group of draws."""
+import argparse
+from collections import defaultdict
+from itertools import product
+from pathlib import Path
+
+import numpy as np
+
+from robot import blank_turn_report as prior, blank_turn_trial, leg_trial, search_menu_fixed as previous
+from robot import view_route_trial as trial, view_route_walk as walk
+
+
+def group(rows, checks, base, schedules):
+    from robot import rank_routes, search_menu, view_route
+
+    menus = {}
+    ref = base["spinhold"]
+    for schedule, tick in schedules.items():
+        menu = menus[schedule] = rows.pop(schedule)
+        original = menu["spinhold"]
+        if schedule == "turn" and original["digest"] != ref["digest"]:
+            raise ValueError("changed Turn control")
+        gain = original["gain"]
+        if not original["bend"]:
+            expected = {"spinhold"}
+        elif search_menu.SCHEDULES[schedule][1] == 0:
+            expected = {"spinhold", gain}
+        else:
+            expected = set(rank_routes.MENU)
+        if (menu.keys() != expected or bool(original["bend"]) != bool(gain)
+                or gain and gain not in rank_routes.MENU):
+            raise ValueError("missing approach or extra walk")
+        for r in menu.values():
+            if (r["tick"] != str(tick or "") or bool(int(r["override"])) != bool(tick)
+                    or bool(r["bend"]) != bool(r["inputs"]) or bool(r["inputs"]) != bool(r["departure"])
+                    or any(r[k] != ref[k] for k in ("walk", "heading", "distance", "masked", "ghost", "offset"))
+                    or any(r[k] != original[k] for k in ("mark_tick", "goal", "inputs", "gain", "departure",
+                                                         "override", "during"))):
+                raise ValueError("changed start, search or departure")
+    if rows:
+        raise ValueError("unoffered search")
+    case = {arm: prior.score(row, row) for arm, row in base.items()}
+    for name, schedule in previous.controls(checks).items():
+        case[name] = view_route.execution(menus, bool(checks), schedule, "gain")
+    return dict(case, menus=menus, offers=checks)
+
+
+def collect(out, seeds=trial.SEEDS, *, replay=False, directory=None):
+    from robot import gain_choices, guard_report, post_pair_report, rank_routes, recheck_trial, region_report
+
+    saved = defaultdict(lambda: defaultdict(dict))
+    for row in guard_report.read(out / "returns.tsv"):
+        menu = saved[row["room"], region_report.key(row)][row["schedule"]]
+        if row["arm"] in menu:
+            raise ValueError("duplicate motion")
+        menu[row["arm"]] = prior.score(row, row)
+    if replay:
+        predict = recheck_trial.models(directory.parent)
+        histories = {room: post_pair_report.load(out / f"{room}.npz") for room in trial.ROOMS}
+    starts = {}
+    for room, key, base, checks, schedules in walk.survey(out, seeds):
+        g = group(saved.pop((room, key)), checks, base, schedules)
+        starts[room, key[1], key[2]] = g
+        if replay:
+            for name, menu in g["menus"].items():
+                ref = menu["spinhold"]
+                if ref["inputs"]:
+                    h = histories[room].pop((name, key[1], key[2]))
+                    scan = rank_routes.replay(h)
+                    if (trial.fingerprint(h) != ref["inputs"] or len(h[2]) != int(ref["departure"])
+                            or scan.goal != int(ref["goal"]) or scan.original != float(ref["bend"])
+                            or gain_choices.compare(*predict(scan.inputs))["gain"] != ref["gain"]):
+                        raise ValueError("could not reproduce the Gain choice")
+    if saved or replay and any(histories.values()):
+        raise ValueError("unmatched start or departure")
+    return starts
+
+
+def pairs(starts, seeds=trial.SEEDS):
+    for seed, room, stream in product(seeds, trial.ROOMS, trial.gate.STREAMS):
+        yield seed, room, stream, tuple(starts[room, f"{side}-{stream}", seed] for side in trial.FLANKS)
+
+
+def folds():
+    shuffled = np.random.default_rng(429).permutation(list(trial.SEEDS))
+    for fold, held in enumerate(np.split(shuffled, 8)):
+        yield fold, list(map(int, held)), sorted(set(trial.SEEDS) - set(held))
+
+
+def candidates():
+    from robot import search_menu, view_route
+
+    return tuple(product(search_menu.FIXED, view_route.ROUTES))
+
+
+def alternatives(g, actions):
+    from robot import view_route
+
+    motions = {"turn": g["turn"]}
+    for action in actions:
+        motions[action] = view_route.execution(g["menus"], bool(g["offers"]), *action)
+    return dict(motions=motions)
+
+
+def choices(starts):
+    actions = candidates()
+    draws = defaultdict(list)
+    for seed, _, _, pair in pairs(starts):
+        draws[seed].append([alternatives(g, actions) for g in pair])
+    for fold, held, training in folds():
+        schedule, route = previous.fit(draws, training, actions)
+        yield dict(fold=fold, held=",".join(map(str, held)), schedule=schedule, route=route)
+
+
+def freeze(starts, out, *, verify):
+    from robot import guard_report
+    from robot.mat_replay import write
+
+    path = out / "fixed.tsv"
+    records = list(choices(starts))
+    if verify:
+        if [blank_turn_trial.strings(r) for r in records] != guard_report.read(path):
+            raise ValueError("changed Constant choice")
+    else:
+        if path.exists():
+            raise FileExistsError(path)
+        write(path, records)
+    return {int(s): (r["fold"], r["schedule"], r["route"]) for r in records for s in r["held"].split(",")}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--verify", action="store_true")
+    args = parser.parse_args()
+    leg_trial.controller(args.directory)
+    cases = collect(args.out, replay=True, directory=args.directory)
+    frozen = freeze(cases, args.out, verify=args.verify)
+    print(len(frozen), "draws,", len(cases), "starts, held-out choices checked")
