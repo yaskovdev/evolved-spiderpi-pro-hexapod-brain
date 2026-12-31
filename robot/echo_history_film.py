@@ -67,7 +67,7 @@ def film(out):
             panel(draw, y, walk, start, i / HZ, full, latest)
             stamp = next(p for p in full if p["tick"] == r["tick"])
             if float(stamp["request"]) <= start + i / HZ:
-                draw.text((697, y + 25), f"Missed by Last: {r['length']} polls", fill=RED, font=FONT)
+                draw.text((697, y + 25), f"Missed run at {int(r['first']) / HZ:.1f} s", fill=RED, font=FONT)
                 draw.text((697, y + 53), "Most recent short read", fill=INK, font=FONT)
                 low, high = math.floor(float(r["min_ms"])), math.ceil(float(r["max_ms"]))
                 draw.text((697, y + 75), f"{low}-{high} ms old on receipt", fill=GREEN, font=FONT)
