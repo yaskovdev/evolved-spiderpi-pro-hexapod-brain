@@ -84,14 +84,14 @@ class Scan(route_support.Scan):
     def __init__(self, speeds, move, experts):
         super().__init__(speeds, move, None, "paired")
         self.experts = experts
-        self.seen = []
+        self.sightings = []
         self.evidence = None
 
     def decide(self, o, teacher, previous, proposed):
-        self.seen.append(bool(o["seen"][0]))
+        self.sightings.append(bool(o["seen"][0]))
         return super().decide(o, teacher, previous, proposed)
 
     def choose(self, i, points):
-        self.evidence = evidence(np.asarray(self.polls), self.seen, self.axis[i], self.distance[i])
+        self.evidence = evidence(np.asarray(self.polls), self.sightings, self.axis[i], self.distance[i])
         self.predictor = self.experts[switches(self.evidence)["distinct"]]
         return super().choose(i, points)

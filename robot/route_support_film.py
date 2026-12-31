@@ -1,4 +1,4 @@
-"""Exp414-417. Compare four route choices after an identical search."""
+"""Exp414-418. Compare four route choices after an identical search."""
 import argparse
 from functools import partial
 from pathlib import Path
@@ -44,16 +44,24 @@ def footer(draw, left, top, row, tick):
             passed, kept, touch, clean = row["priority"]
             draw.text((left + 6, top + 22), f"Admitted {passed} of 22, kept {kept}", fill=INK, font=FONT)
             draw.text((left + 6, top + 44), f"Bands: contact {touch:.1%}, clean {clean:.1%}", fill=BLUE, font=FONT)
+        if "shadow" in row:
+            cue, expert = row["shadow"]
+            draw.text((left + 6, top + 22), f"Facing mat: {cue['missed']}/{cue['facing']} missed", fill=INK, font=FONT)
+            draw.text((left + 6, top + 44), f"Log ratio {cue['grouped']:+.2f} | {expert}", fill=BLUE, font=FONT)
 
 
-def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None):
+def film(directory, out, room, key, case, job, *, clearances=None, forecasts=None, priorities=None, shadow=None):
     from robot import early_routes, leg_film, staged_film
 
     step = bool(case["choice"]["reveal"])
     baseline = "reveal" if step else "spinhold"
     if step != (job is not None) or not case[baseline]["bend"]:
         raise ValueError("expected a scored departure")
-    if priorities is not None:
+    if shadow is not None:
+        from robot import mat_shadow
+
+        study, methods, height = "418", (*mat_shadow.EXPERTS, "aperture", "distinct"), 66
+    elif priorities is not None:
         study, methods, height = "417", ("bands", "risk5", "near5", "open-risk5"), 66
     elif forecasts is not None:
         study, methods, height = "416", ("history", "outcome", "shuffle", "bands"), 66
@@ -79,6 +87,10 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
         if priorities is not None:
             row["label"] = {"bands": "Clean", "open-risk5": "Open Risk5"}.get(method, method.title())
             row["priority"] = priorities[method]
+        if shadow is not None:
+            names = dict(lanepair="LanePair", loosepair="LoosePair")
+            row["label"] = names.get(method, name)
+            row["shadow"] = shadow, names[mat_shadow.switches(shadow).get(method, method)]
         if step:
             tick = int(case["choice"]["tick"])
             side = "left" if int(case["choice"]["reveal"]) > 0 else "right"
@@ -91,10 +103,15 @@ def film(directory, out, room, key, case, job, *, clearances=None, forecasts=Non
     print(target, flush=True)
 
 
-def main(directory, out, walks, *, swept=False, bands=False, priority=False):
+def main(directory, out, walks, *, swept=False, bands=False, priority=False, shadow=False):
     leg_trial.controller(directory)
     root = directory.parent
-    if priority:
+    if shadow:
+        from robot import shadow_choices, shadow_report
+
+        runs = shadow_choices.replay(root, out, verify=True)
+        rooms, *_ = shadow_report.collect(directory, runs)
+    elif priority:
         from robot import clearance_fit, priority_choices, priority_report
 
         runs = priority_choices.replay(root, out, verify=True)
@@ -133,7 +150,7 @@ def main(directory, out, walks, *, swept=False, bands=False, priority=False):
             values = zip(runs[name][2][key][i], survey[name][key][i], strict=True)
             clearances = dict(zip(early_routes.PATHS, values, strict=True))
         film(directory, out, room, key, rooms[room][key], job, clearances=clearances, forecasts=forecasts,
-             priorities=priorities)
+             priorities=priorities, shadow=runs[name][1][key] if shadow else None)
 
 
 if __name__ == "__main__":
@@ -144,6 +161,8 @@ if __name__ == "__main__":
     group.add_argument("--swept", action="store_true", help="show exp415 choices and both Parts estimates")
     group.add_argument("--bands", action="store_true", help="show exp416 choices and the Bands forecast for each")
     group.add_argument("--priority", action="store_true", help="show exp417 choices and surviving menu sizes")
+    group.add_argument("--shadow", action="store_true", help="show exp418 missing observations and expert switches")
     parser.add_argument("--walk", required=True, action="append", nargs=4, metavar=("ROOM", "ECHO", "LAYOUT", "SEED"))
     args = parser.parse_args()
-    main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority)
+    main(args.directory, args.out, args.walk, swept=args.swept, bands=args.bands, priority=args.priority,
+         shadow=args.shadow)

@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from robot import mat_shadow as shadow, return_scan
+from robot import mat_shadow as shadow, return_scan, shadow_pairs
 
 
 def test_nearby_revisits_get_one_vote_without_chaining_or_splitting_at_pi():
@@ -43,3 +43,24 @@ def test_reprojection_uses_the_poll_before_the_command_not_the_later_heading():
     assert shadow.evidence(samples, [0], 0., 1.2)["facing"] == 0
     with pytest.raises(ValueError):
         shadow.evidence(samples[:-1], [0], 0., 1.2)
+
+
+def test_a_first_sighting_still_cancels_the_blank_turn_after_later_misses(monkeypatch):
+    from robot import target_search
+
+    monkeypatch.setattr(target_search.BeforeMark, "decide", lambda *args: (np.zeros((1, 3)), None))
+    scan = shadow.Scan(None, True, {})
+    for seen in (False, True, False):
+        scan.decide({"seen": [seen], "walls": np.ones((1, 7))}, None, None, np.zeros((1, 4)))
+    assert scan.seen and scan.sightings == [False, True, False]
+    assert len(scan.sectors) == 1
+
+
+def test_a_missing_departure_is_not_an_equal_score_or_a_loss():
+    pair = dict(condition="both-native", search="reveal", layout="left-native", rule="distinct")
+    rows = [dict(pair, seed=seed, room=room, score=v) for seed, scores in enumerate(
+        ((0., .5), (.25, .25), (0., None), (None, -.5), (None, None)))
+            for room, v in zip(("gate", "centre"), scores, strict=True)]
+    result = list(shadow_pairs.paired(rows))
+    assert [r["win"] for r in result] == [1., .5, None, None, None]
+    assert [sum(r[k] for r in result) for k in ("gate_only", "centre_only", "neither")] == [1, 1, 1]
