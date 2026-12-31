@@ -92,12 +92,15 @@ class Scan(sonar_route.Policy):
         if not self.count or self.intrusion <= .02:
             return super().choose(i, points)
         self.goal, bend, self.distance[i], angle = endpoint(self.distance[i], points, self.count)
+        self.shift_goal(i, angle)
+        return bend
+
+    def shift_goal(self, i, angle):
         if self.goal:
             c, s = math.cos(self.axis[i]), math.sin(self.axis[i])
             x, y = GOALS[self.goal - 1]
             self.shift[:] = c * x - s * y, s * x + c * y
             self.axis[i] += angle
-        return bend
 
     def destination(self, i, target, heading):
         if not self.goal:

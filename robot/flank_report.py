@@ -103,9 +103,9 @@ def effects(out, cases):
     return sets
 
 
-def totals(sets, metrics):
+def totals(sets, metrics, arms=trial.ARMS):
     for (condition, layout), batch in sets.items():
-        for arm in trial.ARMS:
+        for arm in arms:
             scores = {k: sum(float(g[arm][k]) for g in batch) for k in metrics}
             yield dict(condition=condition, layout=layout, n=len(batch), arm=arm, **scores)
 
