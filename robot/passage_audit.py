@@ -34,10 +34,10 @@ class Sectors:
 
 
 def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=region_trial.SECONDS, sectors=None):
-    from robot import echo_clock, return_body, settle_trial, view_persistence
-    from spider import forage2d, landing, world2d
+    from robot import echo_clock, return_body
+    from spider import world2d
 
-    seed, layout = int(row["seed"]), row["layout"]
+    seed = int(row["seed"])
     _, clock, _ = row["condition"].split("-")
     decisions, signals = track["decision"], track["signal"]
     n, count = len(decisions), len(signals)
@@ -62,6 +62,18 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=reg
         ticks -= delays[:n]
     elif clock == "lag":
         ticks[1:] -= round(.48 * return_body.HZ)
+    walls = camera(row, track, ticks, wall_noise, draw, omit)
+    if sectors is not None:
+        walls = sectors(walls)
+    np.testing.assert_allclose(decisions[:, 4:11], walls, atol=1e-12, rtol=0.)
+
+
+def camera(row, track, ticks, wall_noise, draw, omit=None):
+    from robot import settle_trial, view_persistence
+    from spider import forage2d, landing
+
+    n = len(ticks)
+    seed, layout = int(row["seed"]), row["layout"]
     q = track["q"][ticks]
     start, posts, mask, ghost = draw(seed, layout)
     original = start["dx"] + .5
@@ -81,14 +93,12 @@ def readings(row, track, *, delays=None, omit=None, draw=trial.draw, seconds=reg
         body.centres = np.concatenate((np.tile(posts, (n, 1, 1)), mat[:, None]), axis=1)
         body.radii = np.tile([.025] * len(posts) + [0.], (n, 1))
     if omit is not None:
+        mask = mask.copy()
         mask[omit] = True
     body.radii[:, :-1] *= ~mask
     body.radii[:, -1] = landing.DISC * ghost
     field = forage2d.CameraErrors([seed], np.array([start.get("canvas", half)]))
-    walls = forage2d.wall_ranges(body, Sectors(wall_noise), True, field, sector=9)
-    if sectors is not None:
-        walls = sectors(walls)
-    np.testing.assert_allclose(decisions[:, 4:11], walls, atol=1e-12, rtol=0.)
+    return forage2d.wall_ranges(body, Sectors(wall_noise), True, field, sector=9)
 
 
 def prefix(a, b):
