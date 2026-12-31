@@ -1,0 +1,84 @@
+"""Exp368. Same first observation and six-legged return under two independent exit watches."""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from itertools import product
+from pathlib import Path
+
+import numpy as np
+
+from robot import apartment_trial, delivery_trial, frozen_sweep_trial, late_command, leg_trial, mirror_trial
+from robot import transport_trial
+
+SECONDS = 23
+ARMS = ("still", "stock", "slow", "region", "wait", "joint", "spinhold")
+CLOCKS = {"earlier": "now", "current": "usual"}
+WATCHES = apartment_trial.LAYOUTS
+SEEDS = range(apartment_trial.FIRST, apartment_trial.FIRST + 12 * apartment_trial.REPEATS)
+PILOT = (314000, 314005, 314007, 314019, 314040)
+
+
+def inputs(directory, seed):
+    from robot import apartment, paired_report
+
+    start = leg_trial.starts(directory)[(seed - apartment_trial.FIRST) % 12]
+    folder = directory / start["walk"]
+    first = apartment.first_view(folder)
+    raw = paired_report.events(folder / "ranges.jsonl")[0]["found"] is not None
+    _, disc, scale = paired_report.track(folder)
+    return start, disc, scale, first, raw
+
+
+def run(job):
+    directory, out, seed = job
+    make = leg_trial.controller(directory)
+    from robot import apartment, slide_body
+
+    start, disc, scale, first, raw = inputs(directory, seed)
+    ages, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=SECONDS + 1)
+
+    def scene(key):
+        return apartment.Apartment(start, disc, scale, seed, key[1], "ordinary")
+
+    rows = []
+    for clock, watch in product(CLOCKS, WATCHES):
+        key = f"view-{clock}-ordinary", watch, seed
+        data = {}
+        for arm in ARMS:
+            dispatch = late_command.Dispatch(CLOCKS[clock])
+            buffer = delivery_trial.Last() if clock == "current" and arm in ARMS[3:] else None
+            row, tr = frozen_sweep_trial.motion(
+                make, key, ages if clock == "current" else 0, arm, None, make_scene=scene,
+                body_type=slide_body.Body, seconds=SECONDS, buffer=buffer, dispatch=dispatch, first=first, raw=raw)
+            row.update(walk=start["walk"], event=None, pending=int(dispatch.rest and row["stop"] != "rest"))
+            tr.update(queue=np.asarray(dispatch.log).reshape(-1, 6), yaw=np.asarray(dispatch.yaw))
+            if buffer is not None:
+                tr["delivered"] = np.asarray(buffer.delivered).reshape(-1, 4)
+            data.update({f"{arm}_{k}": v for k, v in tr.items()})
+            rows.append(row)
+        np.savez_compressed(out / mirror_trial.filename(key), **data)
+    return rows
+
+
+def main(directory, out, workers, pilot):
+    leg_trial.controller(directory)
+    from robot.mat_replay import write
+
+    out.mkdir(parents=True, exist_ok=False)
+    jobs = ((directory, out, seed) for seed in (PILOT if pilot else SEEDS))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        rows = []
+        for i, group in enumerate(pool.map(run, jobs), 1):
+            rows.extend(group)
+            if i % 12 == 0:
+                print(i, "starts,", len(rows), "motions", flush=True)
+    write(out / "returns.tsv", rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="exp297, alongside exp344 and exp347")
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--pilot", action="store_true")
+    args = parser.parse_args()
+    main(args.directory, args.out, args.workers, args.pilot)

@@ -19,7 +19,7 @@ class Dispatch:
         self.old = self.pending = self.zero
 
     def post(self, tick, demand, rest):
-        if tick <= self.due:
+        if tick < 0 or self.log and tick <= self.due:
             raise ValueError("overlapping decisions")
         self.old = self.pending
         late = self.clock in ("hold", "tread") and self.event is None and self.old[1:].any()

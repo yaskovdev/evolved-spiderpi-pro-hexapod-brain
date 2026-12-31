@@ -45,8 +45,8 @@ def replay(folder, start, seed):
 
 def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None,
           transport=None, observe=None, dispatch=None):
-    if dispatch is not None and (first is not None or regulate is not None or correction is not None):
-        raise ValueError("delayed dispatch requires the simulated decision clock and unmodified demands")
+    if dispatch is not None and (regulate is not None or correction is not None):
+        raise ValueError("delayed dispatch requires unmodified demands")
     teacher = make(1)
     route = "region" if check is not None or correction is not None else arm
     if scan is None and route in LOOKERS:

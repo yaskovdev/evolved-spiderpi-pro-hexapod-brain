@@ -50,14 +50,19 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None):
+           buffer=None, dispatch=None, first=None, raw=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
     room = make_scene(key)
     room.camera_delay = delays
     room.mat_camera = view_persistence.Detector(seed, "view")
-    room.mat_report = centre_error.Report(room, None, model="nearby")
+    if first is None:
+        room.mat_report = centre_error.Report(room, None, model="nearby")
+    else:
+        from robot import linked_trial
+
+        room.mat_report = linked_trial.linked(room, first, raw=raw, model="nearby")
     body = (body_type or weak_post.Body)(room, seconds)
     parent = "spinhold" if arm in EXTRA else arm
     observe = None
@@ -70,7 +75,7 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
         scan = staged_trial.policy(arm, return_walk.SPEEDS)
     if buffer is not None:
         scan.buffer = buffer
-    row, track = return_walk.run(make, room, str(seed), parent, seconds,
+    row, track = return_walk.run(make, room, str(seed), parent, seconds, first=first,
                                  scan=scan, body=body, observe=observe, dispatch=dispatch)
     if "goal" not in row:
         row["goal"] = scan.goal if row["bend"] is not None else None
@@ -81,7 +86,8 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
                         if r["leg"][0] > 0), None)
     trigger = scan.trigger if parent in staged_trial.SEARCH else None
     row.update(arm=arm, condition=condition, heading=room.initial[0], distance=np.linalg.norm(room.initial_disc),
-               masked="".join(map(str, room.missed_posts[0].astype(int))), handoff=handoff,
+               masked="" if room.missed_posts is None else "".join(map(str, room.missed_posts[0].astype(int))),
+               handoff=handoff,
                departure=None, interrupt=None, new_goal=None, new_bend=None, accepted=None,
                **search_trial.events(track, trigger))
     track.update(detection=np.asarray(room.mat_camera.log).reshape(-1, 9),
