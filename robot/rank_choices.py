@@ -21,12 +21,12 @@ def choose(histories, predictors, *, methods=rank_fit.METHODS):
     return rows, np.stack(inputs), np.stack(scores)
 
 
-def online(directory, out, key, predict, choice, inputs, *, make_scene=rank_trial.scene):
+def online(directory, out, key, predict, choice, inputs, *, make_scene=rank_trial.scene, checked=True):
     make = leg_trial.controller(directory)
     from robot import rank_routes, return_walk
 
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[-1], "mid", seconds=early_trial.SECONDS)
-    scan = rank_routes.Scan(return_walk.SPEEDS, predict)
+    scan = rank_routes.Scan(return_walk.SPEEDS, predict, checked=checked)
     _, trace = early_trial.prior.motion(make, key, delays, "spinhold", None, make_scene=make_scene,
                                         seconds=early_trial.SECONDS, scan=scan)
     if scan.choice != choice:

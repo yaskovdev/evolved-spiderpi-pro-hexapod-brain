@@ -41,20 +41,28 @@ def features(seconds, centre, aim, goal, bend, points, samples, walls):
     return np.column_stack((plan, np.tile(observation, (len(shifts), 1)), *gaps))
 
 
-def select(scores):
-    """A relative order on each outcome, not a sum of incomparable logits."""
+def checks(scores):
     if scores.shape != (len(MENU), len(TARGETS)) or not np.isfinite(scores).all():
         raise ValueError("invalid route scores")
     clear, hit, clean, load = (scores - scores[0]).T
-    eligible = (clear > 0.) & (hit >= 0.) & (clean > 0.) & (load >= 0.)
-    return MENU[np.where(eligible, clean, 0.).argmax()]
+    return np.column_stack((clear > 0., hit >= 0., clean > 0., load >= 0.))
+
+
+def select(scores, *, checked=True):
+    """A relative order on each outcome, not a sum of incomparable logits."""
+    eligible = checks(scores).all(axis=1)
+    clean = scores[:, TARGETS.index("clean")]
+    if not checked:
+        return MENU[clean.argmax()]
+    return MENU[np.where(eligible, clean - clean[0], 0.).argmax()]
 
 
 class Scan(target_search.BeforeMark, route_menu.Scan):
-    def __init__(self, speeds, predict=None, *, elapsed=None):
+    def __init__(self, speeds, predict=None, *, elapsed=None, checked=True):
         super().__init__("spin", "residual", speeds, hold=True)
         self.second_fraction = .5
         self.elapsed, self.predict = elapsed, predict
+        self.checked = checked
         self.inputs = self.choice = self.original = None
 
     def choose(self, i, points):
@@ -64,7 +72,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         seconds = len(self.records) + 1 if self.elapsed is None else self.elapsed
         self.inputs = features(seconds, centre, aim, self.goal, self.original, points,
                                np.asarray(self.buffer), np.asarray(self.walls))
-        self.choice = "spinhold" if self.predict is None else select(self.predict(self.inputs))
+        self.choice = "spinhold" if self.predict is None else select(self.predict(self.inputs), checked=self.checked)
         if self.choice == "spinhold":
             return self.original
         first, second = early_routes.PATHS[self.choice]

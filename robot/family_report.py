@@ -31,13 +31,13 @@ def fours(groups, arms):
     return sets, rows
 
 
-def repeat_keys(decisions, primary="all"):
+def repeat_keys(decisions, primary="all", *, base=None):
     """One distinct draw per side, stream and echo, selected without outcomes."""
     seen = set()
     for mode, side, stream in product(flank_trial.MODES, ("left", "right"), flank_trial.STREAMS):
         cell = "view-mid-" + mode, side + "-" + stream
         eligible = [k for k in decisions if k[:2] == cell and k[2] not in seen]
-        key = min(eligible, key=lambda k: (decisions[k][primary] == "spinhold", k[2]))
+        key = min(eligible, key=lambda k: (decisions[k][primary] == decisions[k].get(base, "spinhold"), k[2]))
         seen.add(key[2])
         yield key
 
