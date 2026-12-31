@@ -7,8 +7,8 @@ from robot import recheck_prefix, recheck_search, return_body, return_scan
 from spider import forage2d, mat_slam, world2d
 
 
-def spin(search, tail, *, beam=120, sight=None, near=None, rest=None):
-    rule = recheck_search.Scan((.188, .16, .088), search)
+def spin(search, tail, *, beam=120, sight=None, near=None, rest=None, controller=recheck_search.Scan):
+    rule = controller((.188, .16, .088), search)
     memory = SimpleNamespace(pos=np.zeros((1, 2)), heading=np.zeros(1), now=0., mat_slam=mat_slam.MatSlam(1, 1))
     teacher = SimpleNamespace(memory=memory)
     rule.polls.append((0., 0., 0., world2d.SONAR_MAX))
@@ -102,3 +102,43 @@ def test_unchanged_starts_keep_the_matching_route_and_new_departures_are_not_cle
     result = report.recovery([unchanged, changed], "retry")
     assert result["no_route"] == 2 and result["recovered"] == result["recovered_hit"] == 1
     assert result["during"] == result["recovered_clean"] == 0 and result["recovered_touch"] == 1
+
+
+def test_scheduled_step_skips_an_earlier_opening_and_never_substitutes_the_other_side():
+    from robot import search_menu, search_menu_prefix
+
+    def schedule(name, **options):
+        return spin(name, [370, 390, 425, 451, 455], beam=90, controller=search_menu.Scan, **options)
+
+    rule, original, history = schedule("turn")
+    offers = list(search_menu_prefix.opportunities(search_menu_prefix.prefix(history, len(original) * return_body.HZ)))
+    search_menu_prefix.compare(rule, offers)
+    assert [r["delay"] for r in offers if r["left"] is not None] == [0, 1]
+    assert search_menu.available(offers) == dict(turn=None, left0=200, pause0=200, left1=225, pause1=225)
+    for name in ("left2", "right0", "pause2", "right1"):
+        rule, actions, _ = schedule(name)
+        assert not rule.lateral
+        np.testing.assert_array_equal(actions, original)
+    for name, side in (("left1", 1), ("pause1", 0)):
+        rule, actions, _ = schedule(name)
+        assert rule.side == side
+        np.testing.assert_array_equal(actions[:8], original[:8])
+        np.testing.assert_array_equal(actions[8:10], [[0., 0., .5 * side]] * 2)
+        assert schedule(name, sight=8)[0].side is None
+        assert schedule(name, near=8)[0].side is None
+
+
+def test_unstepped_history_ends_at_the_sighting_or_last_check_not_an_earlier_opening():
+    from robot import search_menu, search_menu_prefix as menu
+
+    for sight, last in ((None, 11), (9, 10)):
+        rule, _, history = spin("turn", [375, 420, 451, 460], beam=90, sight=sight, controller=search_menu.Scan)
+        saved = menu.prefix(history, last * return_body.HZ)
+        offers = list(menu.opportunities(saved))
+        menu.compare(rule, offers)
+        menu.check_window(saved, offers)
+        shortened = menu.prefix(saved, (last - 1) * return_body.HZ)
+        with pytest.raises(ValueError, match="unfinished"):
+            menu.check_window(shortened, list(menu.opportunities(shortened)))
+        with pytest.raises(ValueError, match="extra"):
+            menu.check_window(menu.prefix(history, (last + 1) * return_body.HZ), offers)

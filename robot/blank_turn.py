@@ -103,6 +103,16 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
     def check_step(self, i, heading):
         return self.tried is None and abs(heading - self.polls[return_scan.RATE][2]) >= math.tau
 
+    def select_step(self, samples, camera, arcs):
+        if not self.gaps:
+            return None
+        if self.mode == "reveal":
+            self.scores = gains(samples, camera, arcs, self.gaps)
+            return choose(self.gaps, self.scores)
+        if self.mode == "space":
+            return max(self.gaps, key=self.gaps.get)
+        return 0
+
     def decide(self, o, teacher, previous, proposed):
         i = len(self.records)
         action, reason = super().decide(o, teacher, previous, proposed)
@@ -117,14 +127,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
             samples = np.asarray(self.polls)
             camera = views(samples, np.asarray(self.sectors))
             self.gaps, arcs = allowed(samples, camera, previous[0])
-            if self.gaps:
-                if self.mode == "reveal":
-                    self.scores = gains(samples, camera, arcs, self.gaps)
-                    self.side = choose(self.gaps, self.scores)
-                elif self.mode == "space":
-                    self.side = max(self.gaps, key=self.gaps.get)
-                else:
-                    self.side = 0
+            self.side = self.select_step(samples, camera, arcs)
         if self.side is None or i > self.tried + 1:
             return action, reason
         if self.side and i > self.tried:
