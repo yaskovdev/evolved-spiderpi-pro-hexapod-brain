@@ -71,13 +71,14 @@ def repeat_keys(decisions, count=8):
 
 
 def exercise(directory, out, histories, decisions, groups, model, *, method="twin", keys=None, checked=True,
-             sides=False):
+             sides=False, draw=shared_trial.gate.draw):
     from robot import rank_routes
 
-    scene = partial(shared_trial.gate.scene, directory=directory)
+    scene = partial(shared_trial.gate.scene, directory=directory, sample=draw)
+    walk = partial(shared_trial.walk, draw=draw)
     for key in repeat_keys(decisions) if keys is None else keys:
         digest = groups[key]["spinhold"]["audit"]["motion_sha256"]
-        clutter_film.restore(directory, out, key, digest, walk=shared_trial.walk)
+        clutter_film.restore(directory, out, key, digest, walk=walk)
         inputs = rank_routes.replay(histories[key], sides=sides).inputs
         choice = decisions[key][method]
         changed = rank_choices.online(directory, out, key, model, choice, inputs, make_scene=scene,

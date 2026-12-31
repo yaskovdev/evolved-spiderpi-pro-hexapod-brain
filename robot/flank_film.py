@@ -8,6 +8,19 @@ import numpy as np
 from robot import early_routes, flank_trial as trial, guard_report, leg_film, mirror_trial, rank_trial, staged_film
 
 
+def motion_panel(model, z, row, label):
+    part = staged_film.panel(model, z, row)
+    info = part[0]
+    info.pop("mark_tick")
+    info["label"] = label
+    info["sectors"] = {int(d[0]): d[4:11] for d in z[row["arm"] + "_decision"]}
+    if row["bend"]:
+        first = float(row["bend"])
+        second = early_routes.PATHS.get(row["arm"], (first, first if row["arm"] == "region" else first / 2))[1]
+        info.update(goal=row["goal"], rules=f"{100 * first:+.0f}/{100 * second:+.0f}")
+    return part
+
+
 def film(out, seed, mode, panels, *, study="383", experiment=trial, ledger=None):
     condition = "view-mid-" + mode
     groups = {}
@@ -23,17 +36,8 @@ def film(out, seed, mode, panels, *, study="383", experiment=trial, ledger=None)
             bounds.extend(experiment.draw(seed, layout)[1])
         row = experiment.selected(groups[layout], arm)
         with np.load(out / mirror_trial.filename(key)) as z:
-            part = staged_film.panel(layouts[layout], z, row)
-            info = part[0]
-            info.pop("mark_tick")
             name = "SpinHold" if arm == "spinhold" else arm.title()
-            info["label"] = f"{layout.title()} / {name}"
-            info["sectors"] = {int(d[0]): d[4:11] for d in z[row["arm"] + "_decision"]}
-            if row["bend"]:
-                first = float(row["bend"])
-                second = early_routes.PATHS.get(row["arm"], (first, first if arm == "region" else first / 2))[1]
-                info.update(goal=row["goal"], rules=f"{100 * first:+.0f}/{100 * second:+.0f}")
-            parts.append(part)
+            parts.append(motion_panel(layouts[layout], z, row, f"{layout.title()} / {name}"))
     target = out / f"exp{study}-{mode}-{seed}.gif"
     leg_film.render(next(iter(layouts.values())), parts, target, study, mode.title(), str(seed),
                     layouts=layouts, bounds=bounds)
