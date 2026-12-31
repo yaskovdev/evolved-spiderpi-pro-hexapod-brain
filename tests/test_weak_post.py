@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from robot import return_body, weak_post
+from robot import return_body, weak_audit, weak_post
 
 
 def sensor(mode, posts, distance=1.):
@@ -35,3 +35,23 @@ def test_burst_preserves_closer_range_and_advances_even_while_masked():
     np.testing.assert_allclose([b.echo() for _ in range(4)], [.520, .500, .453, .435])
     b.d.qpos[1] = .15
     assert b.echo() > .60
+
+
+def test_echo_coverage_excludes_a_drop_and_a_report_at_the_first_contact():
+    b = sensor("both", [(.5, 0.)])
+    signal = np.zeros((3, 6))
+    signal[:, 4] = b.echo()
+    signal[:, 3] = [4., b.echo(), b.echo()]
+    track = dict(q=np.tile(b.d.qpos, (11, 1)), signal=signal, touch=np.arange(201) == 200)
+    counts = weak_audit.sources({"bend": ""}, track, {"dx": 1.}, [(.5, 0.)], "both")
+    assert counts["raw_post"] == 3 and counts["post"] == 2
+    assert counts["first_post"] == 5 and counts["before_touch"] == 1
+    assert counts["before_departure"] is None
+
+
+def test_terminal_stop_is_a_changed_command_even_with_identical_steps():
+    a = dict(action=np.zeros((5, 4)), q=np.zeros((6, 3)), signal=np.zeros((2, 6)),
+             decision=np.empty((0, 18)), touch=np.zeros(100), belly=np.zeros(100))
+    b = dict(a, signal=a["signal"].copy())
+    b["signal"][1, 3] = .21
+    assert weak_audit.compare(a, b, {"stop": "timeout"}, {"stop": "near"}) == dict(first_read=5, first_action=5)
