@@ -195,8 +195,9 @@ assumptions, not blockers; tightening one is a change of the judge by the owner'
 - Furniture, overhangs (table tops, seats), the arm's collision size and the mat's visibility as today; the home's
   bathroom threshold passable as by default.
 - The battery's voltage: the true charge plus noise (no sag under load).
-- The battery's scale: empty when walking forward at full speed reads 11.1 V under load (840 treading-seconds of
-  runs/battery1), not the 40 min the robot walked down to 10.4 V at rest; the owner's to confirm.
+- The battery's scale: the measured 40 min of treading in place (2388 treading-seconds of runs/battery1, down to
+  10.4 V at rest), not the client's 11.1 V stop, which under load trips with about a third of the battery left (the
+  owner, 2.01). Where the robot stops (the client's threshold) is for later.
 - The simulation-to-robot interface audit (item 58) is put off; this list stands for it.
 
 ### The judge
@@ -207,8 +208,8 @@ Pinned on 1.01.2027; a change here is a new baseline.
   the flat world's rules from MuJoCo's pose.
 - World: the honest world, `TAGS=mdg0.02f4h0.01w0.00001b0.02ln4_0.08k4u9i0.45p1_10t2.2_0_0.3S`, nominal and robust,
   score's settings (`SCORE` and `JUDGE` in `pc/teacher_flags.sh`) with the prices above: the measured battery
-  (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 840`: walking forward at full speed empties it to 11.1 V under
-  load, runs/battery1; a touching second 0.0032), `--charge 10800 --net-charge` (the charge net of lying's drain),
+  (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 2388`: 40 min of treading in place from full,
+  runs/battery1; a touching second 0.0011), `--charge 10800 --net-charge` (the charge net of lying's drain),
   `--start-charge 0.1 0.3`, scripted lying `SPIDER_LYING=1.7,1.5,0.63` (down 1.7 s, up 1.5 s, at standing's drain),
   a fall ends the life (`stats["end_cause"]`), one mat tolerance for charge and contact; touches priced and blows
   counted by `forage2d.Contacts` on every physics step, each part of the body and obstacle (geom) apart, the speed
