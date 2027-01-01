@@ -101,10 +101,15 @@ def rates(menus, *, fields=None, primary="field", seed=445):
 
     choices = query.METHODS if fields is None else fields
     fields = query.FIELDS if fields is None else fields
+    measures = (("brier", fields), ("rank", fields), ("first", (*APPROACHES, *choices)))
+    yield from menu_rates(menus, measures, primary, seed)
+
+
+def menu_rates(menus, measures, primary, seed):
     n = len(trial.SEEDS)
     weights = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
     for (stream, room), rows in menus.items():
-        for metric, methods in (("brier", fields), ("rank", fields), ("first", (*APPROACHES, *choices))):
+        for metric, methods in measures:
             values = np.zeros((n, len(methods)))
             counts = np.zeros(n)
             for r in rows:

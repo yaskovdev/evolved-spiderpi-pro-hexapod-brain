@@ -1,0 +1,142 @@
+"""Exp448. Measure swept counts and six-leg returns only after freezing the forecasts."""
+import argparse
+from collections import defaultdict
+from io import BytesIO
+from pathlib import Path
+from zipfile import Path as ZipPath
+
+import numpy as np
+
+from robot import approach_deadline_report as clocks, body_query_report as query, flank_report, leg_trial
+from robot import query_deadline_report as prior
+
+REFERENCE = "fe461d328182ee4d1d0b635553d4c1db659908f803892a1a1576f3341c1536bb"
+DEADLINES = ("short", "finish")
+
+
+def locked(path, expected):
+    from robot import body_query, swept_count as count
+
+    with prior.archive(path, expected) as z:
+        rows = clocks.read([ZipPath(z, "exp448/fixed.tsv")])
+        scores = {}
+        with np.load(BytesIO(z.read("exp448/forecasts.npz"))) as a:
+            np.testing.assert_array_equal(a["routes"], body_query.ROUTES)
+            np.testing.assert_array_equal(a["methods"], count.METHODS)
+            for (room, layout, seed), values, lengths in zip(a["keys"], a["scores"], a["lengths"], strict=True):
+                key = room, layout, int(seed)
+                if key in scores or any(rows[key][m] != v for m, v in count.choose(values, lengths).items()):
+                    raise ValueError("duplicate menu or changed choice")
+                scores[key] = values, lengths
+    if len(rows) != 1024 or len(scores) != 882 or scores.keys() != {k for k, r in rows.items() if r["inputs"]}:
+        raise ValueError("unmatched menus or departures")
+    return rows, scores
+
+
+def diagnose(key, row, scores, sites, reach):
+    from robot import body_query, swept_count as count
+
+    predicted, lengths = scores
+    points, expected = body_query.queries(reach)
+    np.testing.assert_allclose(lengths, expected, rtol=0., atol=1e-12)
+    if sites.shape != (4, 2) or not np.isfinite(sites).all():
+        raise ValueError("missing survey")
+    truth = count.actual(points, sites)
+    room, layout, seed = key
+    info = dict(room=room, layout=layout, seed=seed, mean=truth.mean(), minimum=truth.min(),
+                agree=int(row["tube"] == row["coarse"]))
+    for method, values in zip(count.METHODS, predicted, strict=True):
+        i = body_query.ROUTES.index(row[method])
+        info["mse_" + method] = np.square(values - truth).mean()
+        info["forecast_" + method] = values[i]
+        info["observed_" + method] = truth[i]
+        info["clear_" + method] = int(not truth[i])
+    return info
+
+
+def measure(data, rows, scores):
+    from robot import body_query
+
+    groups = defaultdict(list)
+    with prior.archive(data / "exp443.zip", clocks.REFERENCE) as z:
+        poses = clocks.read([ZipPath(z, "exp443/main/poses.tsv")])
+        if poses.keys() != rows.keys() or any(poses[k][f] != r[f] for k, r in rows.items()
+                                              for f in ("schedule", "inputs", "departure")):
+            raise ValueError("different surveyed departure")
+        with np.load(BytesIO(z.read("exp443/main/survey.npz"))) as a:
+            np.testing.assert_array_equal(a["routes"], body_query.ROUTES)
+            keys = [(r, l, int(s)) for r, l, s in a["keys"]]
+            if len(keys) != len(scores) or set(keys) != scores.keys():
+                raise ValueError("different survey population")
+            for key, sites, reach in zip(keys, a["sites"], a["reaches"], strict=True):
+                info = diagnose(key, rows[key], scores[key], sites, reach)
+                room, layout, _ = key
+                stream = layout.split("-")[1]
+                motion = "turn" if rows[key]["schedule"] == "turn" else "step"
+                for scope in ((stream, room), (stream, "all"), ("all", "all"), (motion, "all")):
+                    groups[scope].append(info)
+    return groups
+
+
+def outcomes(data, rows):
+    from robot import midpost_report, swept_count as count
+
+    with prior.archive(data / "exp447.zip", REFERENCE) as z:
+        original = clocks.read([ZipPath(z, "exp447/main/routes.tsv")])
+        if original.keys() != rows.keys():
+            raise ValueError("changed starts")
+        common = ("room", "layout", "seed", "schedule", "departure", "inputs")
+        controls = tuple(k for k in next(iter(original.values())) if k not in common)
+        for key, old in original.items():
+            if any(rows[key][k] != old[k] for k in common):
+                raise ValueError("different sensor history")
+            rows[key].update(old)
+        groups, pairs = prior.collect(data, rows, (*controls, *count.METHODS))
+        bases = (*clocks.study.BASES, *controls)
+        labels = [clocks.label(c, a) for c in clocks.CLOCKS for a in bases]
+        midpost_report.check_prior(ZipPath(z, "exp447/main/summary.tsv"), groups, clocks.METRICS, labels)
+    return groups, [r for r in pairs if r["clock"] in DEADLINES], (*bases, *count.METHODS)
+
+
+def walks(batch, methods):
+    for g in batch:
+        for clock in DEADLINES:
+            for method in methods:
+                r = g[clocks.label(clock, method)]
+                yield dict(room=r["room"], layout=r["layout"], seed=r["seed"], clock=clock, arm=method,
+                           route=r["arm"], **{k: r[k] for k in ("digest", "stop", "part", "obstacle", "first_s",
+                                                              *clocks.METRICS)})
+
+
+def report(data, lock, expected, out):
+    from robot import swept_count as count
+    from robot.mat_replay import write
+
+    rows, scores = locked(lock, expected)
+    menus = measure(data, rows, scores)
+    groups, pairs, arms = outcomes(data, rows)
+    labels = [clocks.label(c, a) for c in DEADLINES for a in arms]
+    comparisons = [(clocks.label(c, "tube"), clocks.label(c, b)) for c in DEADLINES for b in arms if b != "tube"]
+    measures = [(k, count.METHODS) for k in ("mse", "forecast", "observed", "clear")]
+    out.mkdir(parents=True, exist_ok=True)
+    write(out / "routes.tsv", list(rows.values()))
+    write(out / "menus.tsv", menus["all", "all"])
+    write(out / "rates.tsv", list(query.menu_rates(menus, measures, "tube", 448)))
+    write(out / "summary.tsv", list(flank_report.totals(groups, clocks.METRICS, arms=labels)))
+    write(out / "walks.tsv", list(walks(groups["all", "all"], ("retry", "field", "min", *count.METHODS))))
+    write(out / "pairs.tsv", pairs)
+    write(out / "changes.tsv", list(query.maps.changes(groups, comparisons)))
+    write(out / "intervals.tsv", list(query.intervals(groups, comparisons, seed=448)))
+    print(len(rows), "starts,", len(scores), "menus,", len(pairs), "paired decisions at two clocks")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("data", type=Path)
+    parser.add_argument("lock", type=Path)
+    parser.add_argument("expected", help="published SHA-256 of the pre-outcome lock")
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    leg_trial.controller(args.directory)
+    report(args.data, args.lock, args.expected, args.out)
