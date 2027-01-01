@@ -66,12 +66,12 @@ def turn(angle):
     return max(-1., min(1., angle / (step_guard.TURN * world2d.DECIDE)))
 
 
-def follow(target, axis, distance, offset, leg, speeds, *, second_fraction=1.):
+def follow(target, axis, distance, offset, leg, speeds, *, second_fraction=1., first_remaining=.75):
     """The bends move with the filtered mark. The gyro keeps the axes chosen at departure."""
     c, s = math.cos(axis), math.sin(axis)
     x, y = target
     while leg < 2:
-        dx = -(.75 if leg == 0 else .25) * distance
+        dx = -(first_remaining if leg == 0 else .25) * distance
         dy = offset if leg == 0 else second_fraction * offset
         x = target[0] + c * dx - s * dy
         y = target[1] + s * dx + c * dy
@@ -109,6 +109,7 @@ class Policy:
         self.distance = np.zeros(n)
         self.axis = np.zeros(n)
         self.offset = np.full(n, np.nan)
+        self.first_remaining = .75
         self.second_fraction = 1.
         self.leg = np.zeros(n, int)
         self.records = []
@@ -171,7 +172,8 @@ class Policy:
                     self.leg[i] = 2
             goal = self.destination(i, target[i], heading)
             out[i], self.leg[i] = follow(goal, self.axis[i] - heading, self.distance[i], self.offset[i],
-                                         self.leg[i], self.speeds, second_fraction=self.second_fraction)
+                                         self.leg[i], self.speeds, second_fraction=self.second_fraction,
+                                         first_remaining=self.first_remaining)
             brake(out[i], previous[i], echo)
             reason[i] = belief_step.AVOID
         self.records.append(dict(scan=scan, used=used, bearing=bearings, bend=self.offset.copy(), leg=self.leg.copy()))

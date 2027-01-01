@@ -156,11 +156,11 @@ def summarize(tables, groups, seeds, weights, stream, delay, budget, facing, *,
                                                  joint[b] - joint[a], weights))
 
 
-def export(out, groups, seeds, weights, **options):
+def export(out, groups, seeds, weights, *, delays=trial.command_feedback.DELAYS, **options):
     from robot.mat_replay import write
 
     tables = defaultdict(list)
-    for stream, delay, budget in product(trial.STREAMS, trial.command_feedback.DELAYS, trial.BUDGETS):
+    for stream, delay, budget in product(trial.STREAMS, delays, trial.BUDGETS):
         for facing, subset in (("all", seeds), ("ahead", seeds[::2]), ("away", seeds[1::2])):
             summarize(tables, groups, subset, weights if facing == "all" else None, stream, delay, budget, facing,
                       **options)

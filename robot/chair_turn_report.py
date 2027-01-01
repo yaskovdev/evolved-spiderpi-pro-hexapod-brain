@@ -33,12 +33,12 @@ def comparisons():
         yield ("copy", arm), ("copy", "both")
 
 
-def controls(groups, source):
+def controls(groups, source, *, delays=old.command_feedback.DELAYS):
     from robot import guard_report
 
     saved = {}
     for row in guard_report.read(source / "motions.tsv"):
-        if row["estimate"] != "copy":
+        if row["estimate"] != "copy" or row["delays"] not in delays:
             continue
         key = int(row["seed"]), row["layout"], row["stream"], row["delays"], row["arm"], row["budget"]
         if key in saved:

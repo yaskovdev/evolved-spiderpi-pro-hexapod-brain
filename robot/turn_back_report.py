@@ -15,7 +15,7 @@ OPTIONS = (*old.PATHS, *NEW)
 ARMS = ("still", "stock", "slow", "region", "spread", "residual", *trial.RULES)
 
 
-def handoff(trace, first, goal=0):
+def handoff(trace, first, goal=0, *, first_remaining=.75):
     """Independently find the first waypoint crossing in reported odometry, not MuJoCo coordinates."""
     reports, views, _ = paired.history(trace)
     target = views[-1, 11:13]
@@ -29,7 +29,7 @@ def handoff(trace, first, goal=0):
     rotation = trace["signal"][ticks // echo_clock.EVERY, 2] - axis
     remaining = (active[:, 11] + 1j * active[:, 12]) * np.exp(1j * rotation)
     remaining += shift * np.exp(1j * (centre - axis))
-    waypoint = .75 * abs(aim) - 1j * first
+    waypoint = first_remaining * abs(aim) - 1j * first
     reached = ticks[np.abs(remaining - waypoint) <= .05]
     return int(reached[0]) if len(reached) else None
 

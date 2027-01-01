@@ -8,7 +8,7 @@ from robot import turn_back_report
 from spider import sonar_route
 
 
-def route(row, trace, *, arm, info):
+def route(row, trace, *, arm, info, entry=None):
     if not row["bend"]:
         staged_audit.route(row, trace)
         info.update(sonar=None, depart=None, second=None)
@@ -24,12 +24,17 @@ def route(row, trace, *, arm, info):
     sonar = region.choose(0, region.route_points(0, x, y))
     scan, joint = cause_report.replay(samples, views[-len(return_scan.LOOKS):, 4:11], target,
                                       route_menu.Scan("residual", None))
-    first = sonar if sonar and arm in ("wide", "both") else joint
-    fraction = 1. if arm in ("level", "both") else .5
+    if entry is None:
+        first = sonar if sonar and arm in ("wide", "both") else joint
+        fraction = 1. if arm in ("level", "both") else .5
+        remaining = .75
+    else:
+        first, remaining = entry(arm, joint)
+        fraction = 1.
     if (region.goal != scan.goal or scan.goal != int(row["goal"]) or region.used != int(row["used"])
             or first != float(row["bend"]) or scan.reduced != (abs(sonar) >= .24)):
         raise ValueError("changed endpoint, evidence or first offset")
-    handoff = turn_back_report.handoff(trace, first, scan.goal) if first else None
+    handoff = turn_back_report.handoff(trace, first, scan.goal, first_remaining=remaining) if first else None
     if (int(row["handoff"]) if row["handoff"] else None) != handoff:
         raise ValueError("wrong first waypoint")
     info.update(sonar=sonar, depart=int(views[-1, 0]), second=fraction * first)
@@ -42,7 +47,7 @@ def route(row, trace, *, arm, info):
         yaw, echo = trace["signal"][tick // echo_clock.EVERY, 2:4]
         goal = scan.destination(0, d[11:13], yaw)
         expected, leg = sonar_route.follow(goal, scan.axis[0] - yaw, scan.distance[0], first, leg,
-                                          return_walk.SPEEDS, second_fraction=fraction)
+                                          return_walk.SPEEDS, second_fraction=fraction, first_remaining=remaining)
         command = np.array(expected)
         sonar_route.brake(command, queue[j - 1, 2:5], echo)
         if not queue[j, 5] and not np.array_equal(queue[j, 2:5], command):

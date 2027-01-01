@@ -20,13 +20,14 @@ def turn_footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 42), label, font=FONT, fill=BLUE)
 
 
-def film(directory, out, seed, stream, delay, budget, choices, capture, *, turn=False):
+def film(directory, out, seed, stream, delay, budget, choices, capture, *, turn=False, entry=False):
     trial.base.calibrated(directory)
-    from robot import chair_room, chair_turn_trial, guard_report
+    from robot import chair_entry_trial, chair_room, chair_turn_trial, guard_report
 
     path = out / f"part-{seed}.tsv"
     rows = [r for r in guard_report.read(path if path.exists() else out / "motions.tsv") if int(r["seed"]) == seed]
-    groups = (chair_turn_trial if turn else trial).check(rows, seed)
+    runner = chair_entry_trial if entry else chair_turn_trial if turn else trial
+    groups = runner.check(rows, seed)
     tape = trial.clocks(directory, seed)
     tag = f"{stream}-{delay}-{budget}-{seed}"
     folder = out / "footage"
@@ -46,9 +47,9 @@ def film(directory, out, seed, stream, delay, budget, choices, capture, *, turn=
         if capture:
             seconds = trial.deadline.FINISH if row["original"] else trial.deadline.SHORT
             with TemporaryDirectory() as tmp:
-                if turn and arm in ("joint", *chair_turn_trial.EXTRA):
-                    result, trace = chair_turn_trial.motion(directory, Path(tmp), seed, layout, stream, delay, arm,
-                                                           seconds, furniture, tape)
+                if (turn or entry) and (arm == "joint" or arm not in trial.grid.ARMS):
+                    result, trace = runner.motion(directory, Path(tmp), seed, layout, stream, delay, arm,
+                                                  seconds, furniture, tape)
                 else:
                     actual, tracks = trial.simulate(directory, Path(tmp), seed, layout, stream, delay, estimate,
                                                     (arm,), seconds, furniture, tape)
@@ -66,7 +67,7 @@ def film(directory, out, seed, stream, delay, budget, choices, capture, *, turn=
         else:
             if layout not in models:
                 models[layout] = chair_room.Room(furniture, seed, layout).physics()
-            prefix = f"{layout.title()} / " if turn else f"{layout.title()} / {estimate.title()} / "
+            prefix = f"{layout.title()} / " if turn or entry else f"{layout.title()} / {estimate.title()} / "
             panel = staged_film.panel(models[layout], {f"{arm}_{k}": v for k, v in trace.items()}, row, prefix)
             ticks = np.arange(len(trace["signal"])) * echo_clock.EVERY
             q = trace["q"]
@@ -76,11 +77,11 @@ def film(directory, out, seed, stream, delay, budget, choices, capture, *, turn=
                             orders=feedback_audit.orders(trace, estimate), error_cm=errors)
             panels.append(panel)
     if not capture:
-        study = "460" if turn else "459"
+        study = "461" if entry else "460" if turn else "459"
         output = out / f"exp{study}-{tag}.gif"
+        footer = turn_footer if turn or entry else feedback_film.copy_footer
         leg_film.render(models[choices[0].split("-")[0]], panels, output, study, tag, row["walk"], layouts=models,
-                        bounds=((0., -.87), (0., .87)), footer=turn_footer if turn else feedback_film.copy_footer,
-                        extra_height=66 if turn else 44)
+                        bounds=((0., -.87), (0., .87)), footer=footer, extra_height=66 if turn or entry else 44)
         print(output, flush=True)
 
 
@@ -94,7 +95,9 @@ if __name__ == "__main__":
     parser.add_argument("--delay", choices=trial.command_feedback.DELAYS, default="ordinary")
     parser.add_argument("--budget", choices=trial.BUDGETS, default="finish")
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--turn", action="store_true", help="exp460 two-waypoint comparison")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--turn", action="store_true", help="exp460 two-waypoint comparison")
+    mode.add_argument("--entry", action="store_true", help="exp461 side-first comparison")
     args = parser.parse_args()
     film(args.directory, args.out, args.seed, args.stream, args.delay, args.budget, args.choices, args.capture,
-         turn=args.turn)
+         turn=args.turn, entry=args.entry)

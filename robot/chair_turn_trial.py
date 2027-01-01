@@ -64,7 +64,7 @@ def fork(before, after, first):
         raise ValueError("request changed before the relevant waypoint")
 
 
-def records(group, expected):
+def records(group, expected, *, check_fork=fork):
     from robot import chair_turn_audit
 
     for arm, pair in group.items():
@@ -72,7 +72,7 @@ def records(group, expected):
         for budget, (row, trace) in pair.items():
             reference = group["joint"][budget][1]
             record = old.describe(row, trace, reference, prefix=chair_turn_audit.prefix)
-            fork(group["joint"][budget][0], row, record["first_request"])
+            check_fork(group["joint"][budget][0], row, record["first_request"])
             if arm == "both":
                 for other in ("wide", "level"):
                     before, track = group[other][budget]

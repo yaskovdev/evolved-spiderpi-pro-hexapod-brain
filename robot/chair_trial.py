@@ -120,11 +120,11 @@ def run(job):
     return results
 
 
-def check(rows, seed, variants=VARIANTS):
+def check(rows, seed, variants=VARIANTS, *, delays=command_feedback.DELAYS):
     from robot import chair_room
 
     expected = {(layout, stream, delay, e, arm)
-                for layout, stream, delay in product(chair_room.LAYOUTS, STREAMS, command_feedback.DELAYS)
+                for layout, stream, delay in product(chair_room.LAYOUTS, STREAMS, delays)
                 for e, arms in variants.items() for arm in arms}
     groups = {}
     for r in rows:
