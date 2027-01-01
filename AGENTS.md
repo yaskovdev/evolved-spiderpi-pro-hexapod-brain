@@ -74,9 +74,10 @@ Pinned on 1.01.2027; a change here is a new baseline.
 - Flats and arenas: training flats with seeds 2000100 on; test flats `worlds/test` (until they exist, the training
   flats with seeds 3000000 on, provisional).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
-- Not in the code yet (3b9aad5 prices a blow at 0.1 × (speed / 0.235)², a second touching at 0.001, and chairs'
-  legs by the flat world's margin; `spider.legs_report` says "solved" on any length): bring the code to the above
-  first, pin the commit here, and measure exp465's teacher again as the baseline.
+- Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts
+  less than 1 s apart one blow, at most one a chain, the first hard start; `forage2d.TOUCH` times
+  `forage2d.walking_drain` a second touching awake; every post of the flat outside its boxes solid in MuJoCo, no
+  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals).
 
 ## Priorities
 
