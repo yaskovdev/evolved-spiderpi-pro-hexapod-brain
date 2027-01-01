@@ -66,10 +66,11 @@ def compare(rows, tracks):
     return events
 
 
-def motion(row, data, trace, *, errors=None, initial=None, parent=None, original=None, check_route=route):
+def motion(row, data, trace, *, errors=None, initial=None, parent=None, original=None, check_route=route,
+           search_yaw=None):
     arm = parent or row["arm"]
     model = row["condition"].split("-", 1)[0]
-    views = list(search_report.views(row, data, search=trial.SEARCH.get(arm),
+    views = list(search_report.views(row, data, search=trial.SEARCH.get(arm), search_yaw=search_yaw,
                                      hold_parent="spin" if arm == "spinhold" else None))
     if arm in trial.SEARCH and (int(row["moved_before"]) or len(views) != len(trace["decision"][
             ~np.isfinite(trace["decision"][:, 11]) & (trace["decision"][:, -2] <= 0.)])):

@@ -36,7 +36,7 @@ def batches(groups):
     return sets
 
 
-def views(row, z, *, hold_parent=None, search=None):
+def views(row, z, *, hold_parent=None, search=None, search_yaw=None):
     arm = row["arm"]
     policy = hold_parent or search or arm
     decisions = z[arm + "_decision"]
@@ -82,6 +82,8 @@ def views(row, z, *, hold_parent=None, search=None):
             angle = 0.
         if tick < len(actions):
             command = [sonar_route.turn(angle), 0., 0.] if active else entry[:3]
+            if active and search_yaw is not None:
+                command[0] = search_yaw[i]
             np.testing.assert_array_equal(actions[tick, :3], command)
         yield dict(condition=row["condition"], layout=row["layout"], seed=row["seed"], arm=arm,
                    tick=tick, x=x, y=y, yaw=yaw, seen=int(seen), bearing=bearing, distance=distance,

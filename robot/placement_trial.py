@@ -37,8 +37,8 @@ def reference(directory, walk):
     return disc, scale
 
 
-def inputs(directory, seed):
-    walk, x, y, yaw = CELLS[cell(seed)]
+def inputs(directory, seed, *, index=None):
+    walk, x, y, yaw = CELLS[cell(seed) if index is None else index]
     disc, scale = reference(directory, walk)
     u, v, angle = np.random.default_rng([seed, 391]).uniform([-10., -10., -3.], [10., 10., 3.])
     dx, dy = disc - np.array([x + u, y + v]) * [scale, -scale]

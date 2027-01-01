@@ -62,9 +62,10 @@ def groups(out, pilot):
     return result
 
 
-def start_pose(seed, inputs):
+def start_pose(seed, inputs, *, index=None):
     start, disc, scale, first, raw = inputs
-    index = trial.cell(seed)
+    if index is None:
+        index = trial.cell(seed)
     walk, x, y, angle = trial.CELLS[index]
     delta = np.array([start["dx"], start["dy"]])
     position = (disc - delta) / [scale, -scale]
