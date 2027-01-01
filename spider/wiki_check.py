@@ -9,7 +9,8 @@ item, a quote or a heading (a paragraph's line starting with "- " or "1. ", or a
 The Plan page's tables are checked against its rules (plan): every row five cells, numbers unique and none skipped,
 a known status (open ones under Now, closed ones under Log), a running item says where, a replaced one which item
 replaced it, and every expN named is an experiment's heading (on the Experiments pages); with --issues, every #N an
-issue or a pull request.
+issue or a pull request. Every experiment from FIELDS_FROM on has the fields **Cause.** and **Measure.**
+(AGENTS.md, task-and-progress.md).
 `python -m spider.wiki_check WIKI [--issues] [--since COMMIT]` exits 1 on a problem.
 """
 import argparse
@@ -32,6 +33,8 @@ INTERRUPT = re.compile(r" {0,3}(?:\+ |>|#{1,6}(?: |$))")
 EXPERIMENT = re.compile(r"^## (?:Experiment )?([0-9]+)[.:] ")
 OPEN = ("waiting", "running")
 CLOSED = ("applied", "dropped", "replaced")
+FIELDS_FROM = 465
+FIELDS = ("**Cause.**", "**Measure.**")
 
 
 def plain(text):
@@ -150,6 +153,21 @@ def experiments(texts):
             for _, line in outside_fences(md) for m in [EXPERIMENT.match(line)] if m}
 
 
+def fields(md):
+    """(line number, problem) of the experiments from FIELDS_FROM on that lack one of FIELDS."""
+    heads = [(n, int(m[1])) for n, line in outside_fences(md) for m in [EXPERIMENT.match(line)] if m]
+    lines = md.splitlines()
+    ends = [n for n, line in outside_fences(md) if line.startswith("## ")] + [len(lines) + 1]
+    for n, number in heads:
+        if number < FIELDS_FROM:
+            continue
+        end = min(e for e in ends if e > n)
+        body = "\n".join(lines[n:end - 1])
+        for field in FIELDS:
+            if field not in body:
+                yield n, f"experiment {number} has no {field}"
+
+
 def plan(md, known, issues=None):
     """(line number, problem) of the Plan page's tables (see the module's doc): known, the experiments' numbers;
     issues, the issues' and pull requests' numbers (None: not checked)."""
@@ -230,6 +248,11 @@ def main(argv=None):
     for where, page, anchor in broken(links, known):
         print(f"{where}: no {page}#{anchor}" if anchor else f"{where}: no page {page}")
         problems += 1
+    for name, md in texts.items():
+        if name.startswith("Experiments"):
+            for n, problem in fields(md):
+                print(f"{name}:{n}: {problem}")
+                problems += 1
     if "Plan" in texts:
         for n, problem in plan(texts["Plan"], experiments(texts), issue_numbers() if args.issues else None):
             print(f"Plan:{n}: {problem}")

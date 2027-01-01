@@ -70,3 +70,10 @@ def test_checks_the_plan_against_its_rules():
         (16, "status 'running' under Log: applied/dropped/replaced"),
         (18, "3 cells, not 5"),
         (0, "items 3 missing: closed ones stay in the Log")]
+
+
+def test_experiments_from_465_need_a_cause_and_a_measure():
+    md = ("## Experiment 464: old (planned)\nno fields\n"
+          "## Experiment 465: new (planned)\n**Cause.** x\n```\n## not a heading\n```\n"
+          "## Experiment 466: done\n**Cause.** x\n**Measure.** y\n### Actual\n")
+    assert list(wiki_check.fields(md)) == [(3, "experiment 465 has no **Measure.**")]

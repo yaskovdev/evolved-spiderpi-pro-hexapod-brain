@@ -11,6 +11,29 @@ habits), adapts when the room changes, and reacts to the living. It is measured 
 help, by the tests of change (the wiki's Experiments) and by whether an observer reads it as an animal. We use the
 best brains that current research and the available computing power allow.
 
+## The task now and how to tell progress
+
+A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapod-brain-architecture/blob/master/task-and-progress.md)
+(Russian; the owner's, it wins where they differ; change both together). It governs what to run next.
+
+- Task: the robot lives on its own in a flat in MuJoCo: finds the mats (not all seen at first), rests on them (a belly
+  touch counts), avoids walls, furniture and chair legs, with a limited battery, mats with a limited stock that
+  refills, noisy sensors and small mats. Mats do not move, appear or vanish. Energy over the battery's capacity is
+  offspring.
+- Fixed: physics, gait, sensors and their measured noise. Only the brain changes. Learn anywhere; only MuJoCo judges.
+- Measure: one number, net energy over a life (offspring included) minus a contact price fixed in advance, on held-out
+  test flats never trained or tuned on, against `still` and `lie`, with seeds and confidence intervals. Episodes of
+  2 h to iterate, a week for the verdict. Solved: net energy > 0 in every test flat over a week.
+- Each cycle: build the whole system first, then break down the best system's failures by cause and work only on the
+  largest; before improving a component, swap in a perfect one (ceiling analysis). Write down how far a run will move
+  the measure before running it; no run without that. Ratchet: only what beats the noise goes in. Standard parts get
+  a standard method from the literature; search inside a component is an optimizer's job (RL, evolution), not hand
+  rules.
+- Stuck: 5 experiments in a row without moving the measure: change the approach (the literature or an optimizer
+  instead of another patch), redo the failure breakdown and tell the owner.
+- From experiment 465 on each entry has **Cause.** (the failure cause it attacks and its share) and **Measure.**
+  (the measure before, expected and, when done, after), checked by `spider.wiki_check`.
+
 ## Priorities
 
 Prefer a walking skeleton over polishing one layer: get every layer working together in its simplest form (the wiki's
