@@ -439,6 +439,7 @@ def teacher(argv):
     own.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
     own.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the flat (degrees)")
     own.add_argument("--follow", action="store_true", help="the camera follows the robot (film's follow)")
+    own.add_argument("--each", help="append the arena's numbers to this TSV (for many arenas, one process each)")
     mine, rest = own.parse_known_args(argv)
 
     def six_legs(args):
@@ -459,6 +460,17 @@ def teacher(argv):
         print(f"six legs{' (fell)' if bodies[0].fell else ''}: score {score:.6g}, lived "
               f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
               f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
+        if mine.each:
+            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), world="nominal" if args.nominal else
+                       "robust", score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
+                       died=int((track["battery"] <= 0).any()), dockings=int(track["ate"].sum()),
+                       touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
+                       blows=float(np.ravel(stats.get("blows", [np.nan]))[0]), fell=int(bodies[0].fell))
+            new = not Path(mine.each).exists()
+            with open(mine.each, "a") as f:
+                if new:
+                    f.write("\t".join(row) + "\n")
+                f.write("\t".join(str(v) for v in row.values()) + "\n")
         if args.gif != "-":
             title = args.title or f"{Path(args.brain).parent.name} on six legs in MuJoCo, arena {args.seed}"
             film(bodies[0], track, args, args.gif, title, mine.speed, tuple(mine.size), view_distance=mine.distance,

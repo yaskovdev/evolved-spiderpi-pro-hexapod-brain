@@ -45,10 +45,15 @@
 #           cells) to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<k>-s<LEN>.
 #   maps:   spider.map_eval of each ARM:FLAT over LEN s (the memory map against the truth; Plan 27), TAGS and KNOW as
 #           in deaths, to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-maps.tsv.
+#   legs:   body3d teacher (six legs in MuJoCo, task-and-progress.md's measure) of each ARM:FLAT on ARENAS of score's
+#           arenas from its --first (default 64), in WORLDS (default "nominal robust"), over LEN s, one run an
+#           arena, each a row to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<seed>[-robust].tsv. TAGS and
+#           KNOW as in deaths.
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
 #            ARM:FLAT:ARENA...
+#        OUT=.. [LEN=..] [TAGS=..] [ARENAS=..] [WORLDS=..] pc/teacher.sh legs HOST GROUP ARM:FLAT...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 #        OUT=.. [LEN=..] [TAGS=..] pc/teacher.sh maps HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
@@ -85,9 +90,15 @@ for x in "${xs[@]}"; do
       { echo "no arena of score's $episodes from $first (as 133 or as its seed 2000133): $x" >&2; exit 1; }
   fi
 done
+if [[ $mode == legs ]]; then
+  ys=()
+  for x in "${xs[@]}"; do for ((i = 0; i < ${ARENAS:-64}; i++)); do for w in ${WORLDS:-nominal robust}; do
+    ys+=("$x:$((first + i)):$w"); done; done; done
+  xs=("${ys[@]}")
+fi
 [[ $mode == cells ]] && { ys=(); for x in "${xs[@]}"; do for k in ${KS:-0 05}; do ys+=("$x:$k"); done; done; xs=("${ys[@]}"); }
 for x in "${xs[@]}"; do
-  IFS=: read -r arm f a <<< "$x"
+  IFS=: read -r arm f a w <<< "$x"
   [[ $mode != cells && -n $a ]] && a=$((10#$a % BASE))
   flat=worlds/train/$f.json
   [[ $f == home ]] && flat=worlds/flat.json
@@ -109,6 +120,15 @@ for x in "${xs[@]}"; do
            --teach $(teacher $arm) $F --seconds ${FLEN:-1800} --know-chargers $KNOW
            $world)
       [[ -n $MAP_AT ]] && cmd+=(--maps runs/$OUT/$n.npz --map-at $MAP_AT)
+      t=1 ;;
+    legs)
+      seed=$((BASE + a))
+      n=$OUT-X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
+      F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
+      nom=; [[ $w == nominal ]] && nom=--nominal
+      cmd=(SPIDER_FLAT=$flat "${tags[@]}" OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
+           OPENBLAS_NUM_THREADS=1 spider.body3d teacher --each runs/$OUT/$n.tsv runs/exp93-memory/champion.npz $seed -
+           --teach $(teacher $arm) $F --seconds $LEN --know-chargers $KNOW $nom)
       t=1 ;;
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
