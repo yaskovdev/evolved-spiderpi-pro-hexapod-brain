@@ -122,8 +122,9 @@ def split(groups):
     for (kind, world, flat), rs in sorted(groups.items()):
         d = np.mean([float(r["score"]) - float(r["flat_score"]) for r in rs])
         t = -np.mean([float(r.get("touch_price") or OLD_TOUCH) * (touching(r) - touching(r, "flat_")) for r in rs])
-        b = -np.mean([float(r.get("blow_price") or OLD_BLOW) * (float(r["blows"]) - float(r["flat_blows"]))
-                      for r in rs])
+        # The starts' price (paid) where the row has it (forage2d.Contacts), else a blow's price a blow.
+        b = -np.mean([float(r.get("blow_price") or OLD_BLOW) * (float(r.get("paid") or r["blows"]) - float(
+            r.get("flat_paid") or r["flat_blows"])) for r in rs])
         print(f"{kind:10} {world:8} {flat:6} {d:+8.3f} {t:+9.3f} {b:+8.3f} {d - t - b:+8.3f}")
 
 

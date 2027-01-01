@@ -75,7 +75,7 @@ def breakdown(run, args, path):
            "spent_standing": float((alive & ~released).sum() * dt),
            "spent_walking": float(((alive & ~released) * (drain - 1)).sum() * dt),
            "touching_cost": touch * one("contact_awake" if getattr(args, "touch_awake", False) else "contact"),
-           "blows_cost": hit * one("blows"),
+           "blows_cost": hit * (one("paid") if "paid" in stats else one("blows")),
            "below_zero": min(float(battery[-1]), 0.0), "contact": one("contact"), "contact_awake": one("contact_awake"),
            "hits": one("hits"), "blows": one("blows"), "lying": float((alive & asleep).sum() * forage2d.DT),
            "lying_lit": float((alive & asleep & on_lit.any(axis=1)).sum() * forage2d.DT),

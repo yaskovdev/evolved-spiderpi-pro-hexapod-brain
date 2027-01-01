@@ -208,7 +208,7 @@ class Walker:
         return min(self.substeps - 1, round(seconds / self.model.opt.timestep))
 
     def episode(self, params, hidden, seed, seconds=10.0, randomise=True, on_step=None, strictness=1.0, kind="flat",
-                assist=0.0, terrain=0.0, task="walk", smooth=0.0, steer=None):
+                assist=0.0, terrain=0.0, task="walk", smooth=0.0, steer=None, on_substep=None):
         """
         Fitness of a brain in one episode: metres forward (up to TARGET_SPEED), minus drift sideways, energy, a fall,
         and what a real robot could not get away with: metres the stance feet slide, seconds anything but the feet
@@ -293,7 +293,11 @@ class Walker:
                 d.ctrl[:] = target
                 if assist:
                     self.hold(height, assist)
+                if on_substep is not None:
+                    qvel = d.qvel.copy()
                 mujoco.mj_step(m, d)
+                if on_substep is not None:
+                    on_substep(d, qvel)
                 energy += np.abs(d.actuator_force * d.qvel[6:]).sum() * m.opt.timestep
             step = d.qpos[:2] - before
             forward[part[k]] += step[0] * math.cos(facing) + step[1] * math.sin(facing)

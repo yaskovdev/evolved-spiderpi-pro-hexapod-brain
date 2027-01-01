@@ -79,7 +79,9 @@ class Body(world2d.Discs):
     gait walking it; pos and heading are its body's, in the flat world's frame. Every post of the flat world (any
     radius: the outline's, barriers, doors, chairs' legs, furniture) is a cylinder in MuJoCo, unless a box of the flat
     (flat.boxes) holds its centre, rising when run gives it a radius. Touching is MuJoCo's contact with them only (no
-    margin), its impact the body's speed into them along the contact's normal (world2d.Discs.impact's). Keeps the pose
+    margin), its impact the body's speed into them along the contact's normal (world2d.Discs.impact's); the judge's
+    price, blows and touching (ledger, each DT) from forage2d.Contacts on every physics step, each part of the body
+    apart at its speed into the obstacle. Keeps the pose
     of every control step (poses) for a film."""
 
     def __init__(self, seeds, b, robust=False, arena=None, margin=0.0, real=False, walking=None, seconds=None):
@@ -111,12 +113,17 @@ class Body(world2d.Discs):
         m = self.walker.model
         self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(self.posts))]
         self.solid = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
+        self.contacts = forage2d.Contacts()
+        self.paused = 0.0  # the seconds the physics stood still (lying), for Contacts' clock
+        self.tally = np.zeros(3)  # this DT's starts' price, blows and seconds touching awake (forage2d.run's ledger)
+        self._jacobian = np.zeros((3, m.nv))
         self.raised = None
         self.gait = np.load(walking)
         self.seconds = seconds
         self.command = np.zeros(3)
         self.poses = []
         self.fell = self.toppled = False
+        self.error = None
         self.contact, self.speed = False, 0.0
         self.time, self.until, self.clock = 0.0, 0.0, 0.0
         self.still = np.zeros(1, bool)
@@ -152,12 +159,35 @@ class Body(world2d.Discs):
 
     def _walk(self):
         g = self.gait
-        self.walker.episode(g["params"], int(g["hidden"]), self.seed, self.seconds + 1.0, randomise=False,
-                            on_step=self._step, kind=str(g["brain"]), task="omni", steer=lambda d, k: self.command)
+        try:
+            self.walker.episode(g["params"], int(g["hidden"]), self.seed, self.seconds + 1.0, randomise=False,
+                                on_step=self._step, kind=str(g["brain"]), task="omni", steer=lambda d, k: self.command,
+                                on_substep=self._substep)
+        except BaseException as e:
+            self.error = e  # raised again in move, not left waiting for this thread
+            self.done.put(None)
+            return
         # The walker stops as the body falls (walker.py) or its time (a second past the life's) is up.
         self.fell = True
         self.toppled = self.time < self.seconds
         self.done.put(None)
+
+    def _substep(self, d, before):
+        """The judge's touches on a physics step: each part of the body touching an obstacle, its speed into it the
+        normal part of their relative velocity (the obstacles stand still) just before the step (before: qvel then),
+        at the contact's point."""
+        m = self.walker.model
+        touching = {}
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if (c.geom1 in self.solid) == (c.geom2 in self.solid):
+                continue
+            # The normal points from geom1 to geom2: from the part into the obstacle if the part is geom1.
+            part, obstacle, sign = (c.geom1, c.geom2, 1.0) if c.geom2 in self.solid else (c.geom2, c.geom1, -1.0)
+            mujoco.mj_jac(m, d, self._jacobian, None, c.pos, m.geom_bodyid[part])
+            speed = sign * float(self._jacobian @ before @ c.frame[:3])
+            touching[part, obstacle] = max(touching.get((part, obstacle), -math.inf), speed)
+        self.tally += self.contacts.step(touching, d.time + self.paused, m.opt.timestep)
 
     def _step(self, d):
         self.poses.append(d.qpos.copy())
@@ -184,10 +214,12 @@ class Body(world2d.Discs):
                 m.geom_pos[g, 2] = HEIGHT / 2 if r else -2 * HEIGHT
             self.raised = up
         self.contact, self.speed = False, 0.0
+        self.tally = np.zeros(3)
         steps = round((self.clock + forage2d.DT) * CONTROL_HZ) - round(self.clock * CONTROL_HZ)
         self.clock += forage2d.DT
         if self.still[0] and self.thread is not None:
             self.poses += [self.poses[-1]] * steps
+            self.paused += steps / CONTROL_HZ
         elif not self.fell:
             self.command = self.gait_command(np.asarray(command, float)[0, :3])
             self.until += forage2d.DT
@@ -197,7 +229,10 @@ class Body(world2d.Discs):
             else:
                 self.go.put(None)
             self.done.get()
+            if self.error is not None:
+                raise self.error
         self.impact = np.array([self.speed if self.contact else -1.0])
+        self.ledger = self.tally[:, None]
         self.still = np.zeros(1, bool)
         return np.array([self.contact])
 
@@ -522,6 +557,7 @@ def teacher(argv):
                             dockings=int(track["ate"].sum()),
                             touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
                             blows=float(np.ravel(stats.get("blows", [np.nan]))[0]),
+                            paid=float(np.ravel(stats.get("paid", [np.nan]))[0]),
                             touching_awake=float(np.ravel(stats.get("contact_awake", [np.nan]))[0]), **prices)
 
             flat_stats = {}

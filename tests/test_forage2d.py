@@ -606,3 +606,35 @@ def test_lying_down_and_getting_up_drain_standing_s_share_for_their_scripted_tim
         spent[script] = float(stats["spent"].ravel()[0])
         assert stats["sleeps"].ravel()[0] == 1
     assert spent[0.63] - spent[None] == pytest.approx(1.7 * (0.63 - forage2d.LYING_DRAIN) / 600.0, rel=1e-6)
+
+
+def _ledger(events, seconds=4.0, dt=0.001):
+    # events: (start, end, part, obstacle, speed): the pair touches from start to end at speed (its start's).
+    ledger, total = forage2d.Contacts(), np.zeros(3)
+    for k in range(round(seconds / dt)):
+        t = k * dt
+        touching = {(p, o): v for s, e, p, o, v in events if s - 1e-9 <= t < e - 1e-9}
+        total += ledger.step(touching, t, dt)
+    return total
+
+
+def test_contacts_price_starts_and_count_blows_per_obstacle():
+    hard = forage2d.HIT_SPEED
+    # Two obstacles struck at once: two blows, two batteries.
+    assert _ledger([(0, 0.1, "foot", 1, hard), (0, 0.1, "body", 2, hard)])[:2] == pytest.approx([2, 2])
+    # Blows on one obstacle 0.999 s apart are one, 1.001 s apart two; the second's price what it adds over the first's
+    # fading memory.
+    paid, blows, _ = _ledger([(0, 0.1, "foot", 1, hard), (0.999, 1.1, "body", 1, hard)])
+    assert blows == 1 and paid == pytest.approx(1 + 0.999)
+    assert _ledger([(0, 0.1, "foot", 1, hard), (1.001, 1.1, "body", 1, hard)])[:2] == pytest.approx([2, 2])
+    # A blow, 3 s rubbing, a blow: two; the rubbing seconds are touching.
+    paid, blows, touching = _ledger([(0, 3.5, "foot", 1, hard), (3.0, 3.1, "body", 1, hard)])
+    assert (paid, blows) == pytest.approx((2, 2)) and touching == pytest.approx(3.5)
+    # A weak touch does not extend the window: blow, touch 0.6 s later, blow 1.2 s after the first = two blows.
+    paid, blows, _ = _ledger([(0, 0.1, "a", 1, hard), (0.6, 0.7, "b", 1, hard / 2), (1.2, 1.3, "c", 1, hard)])
+    assert blows == 2 and paid == pytest.approx(1 + (0.5 - 0.4) + (1 - 0.5 * 0.4))
+    # A foot pressed on the wall, the body striking it 2 s later: full price.
+    paid, blows, _ = _ledger([(0, 3, "foot", 1, 0.0), (2, 2.1, "body", 1, hard)])
+    assert (paid, blows) == pytest.approx((1, 1))
+    # A slow touch costs its share: 0.025 m/s half a battery, no blow.
+    assert _ledger([(0, 0.1, "foot", 1, hard / 2)])[:2] == pytest.approx([0.5, 0])

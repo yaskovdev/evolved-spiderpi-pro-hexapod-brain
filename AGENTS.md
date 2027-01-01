@@ -210,7 +210,9 @@ Pinned on 1.01.2027; a change here is a new baseline.
   (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 840`: walking forward at full speed empties it to 11.1 V under
   load, runs/battery1; a touching second 0.0032), `--charge 10800 --net-charge` (the charge net of lying's drain),
   `--start-charge 0.1 0.3`, scripted lying `SPIDER_LYING=1.7,1.5,0.63` (down 1.7 s, up 1.5 s, at standing's drain),
-  a fall ends the life (`stats["end_cause"]`), one mat tolerance for charge and contact;
+  a fall ends the life (`stats["end_cause"]`), one mat tolerance for charge and contact; touches priced and blows
+  counted by `forage2d.Contacts` on every physics step, each part of the body and obstacle (geom) apart, the speed
+  the part's at the contact's point into it just before the step (`body3d.Body._substep`, `stats["paid"]`);
   mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
   anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, no floor farther than 8 m of way), each holding
   `--reserve 0.218` and refilling from empty in `--refill 6790 6790` s.

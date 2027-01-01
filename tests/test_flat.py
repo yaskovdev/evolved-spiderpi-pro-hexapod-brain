@@ -259,6 +259,42 @@ def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
         assert body.speed == pytest.approx(max(speed, 0.0), abs=0.03)
 
 
+def test_a_foot_striking_a_chairs_leg_while_turning_in_place_is_a_blow(monkeypatch):
+    # task-and-progress.md 55b4fac: a touch's speed is the normal part of the relative velocity of the parts that
+    # touch, not the body centre's, which turning in place leaves still.
+    import mujoco
+
+    from spider import body3d, flat
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/flat.json")
+    monkeypatch.setenv("SPIDER_CHAIRS", "1")
+    seed = 2000100
+    body = body3d.Body([seed], 1, arena=flat.worlds("worlds/flat.json", [seed], 4)[0], walking="gaits/omni5.npz",
+                       seconds=10.0)
+    m, d, w = body.walker.model, body.walker.data, body.walker
+    body.until = np.inf
+    leg = np.flatnonzero(np.isclose(body.radii[0], flat.CHAIR_LEG))[0]
+    geom = body.obstacles[list(body.posts).index(leg)]
+    d.qpos[:] = 0.0
+    d.qpos[2], d.qpos[3], d.qpos[7:] = 0.12, 1.0, w.stand
+    mujoco.mj_forward(m, d)
+    foot = m.geom("lf_foot").id
+    r = d.geom_xpos[foot, :2] - d.qpos[:2]
+    along = np.array([-r[1], r[0]]) / np.linalg.norm(r)  # where the foot goes turning left
+    # The robot moved so that its foot just touches the leg ahead of it (the flat's geoms are static: they stay).
+    d.qpos[:2] = m.geom_pos[geom, :2] - along * (m.geom_size[geom, 0] + m.geom_size[foot, 0] - 0.002) - r
+    d.qvel[:] = 0.0
+    d.qvel[5] = 1.0
+    mujoco.mj_forward(m, d)
+    assert any(geom in (d.contact[i].geom1, d.contact[i].geom2) for i in range(d.ncon))
+    body.contact, body.speed = False, 0.0
+    body._step(d)
+    assert body.speed < forage2d.HIT_SPEED  # the body's centre does not move into the leg
+    body.tally = np.zeros(3)
+    body._substep(d, d.qvel.copy())
+    assert geom in body.contacts.blown and body.tally[1] >= 1
+    assert (foot, geom) in body.contacts.active
+
+
 def test_furniture_the_robot_fits_under_is_its_legs_and_the_rest_boxes():
     # A table's legs are posts outside every box (cylinders in MuJoCo, legs_deaths's furniture, not chairs); a bed or
     # a wardrobe is a box, solid in both worlds.

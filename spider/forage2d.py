@@ -814,7 +814,7 @@ def fitness_of(lived, contact, blows, meals, close, visited, collision, hit, mea
 def energy_of(offspring, battery, start, contact, blows, collision, hit, life):
     """run's fitness with energy, from its totals so far: the batteries' worth of energy gained (what went to the
     offspring, plus the battery's gain) less the touching, collision times walking_drain a second, and the blows, hit
-    batteries each (the judge's: TOUCH and BLOW)."""
+    batteries each (the judge's: TOUCH and BLOW; in MuJoCo blows is the starts' price, Contacts)."""
     return offspring + np.maximum(battery, 0.0) - start - collision * walking_drain(life) * contact - hit * blows
 
 
@@ -835,6 +835,42 @@ class Blows:
         self.blown |= blow
         self.free = np.where(contact, 0, self.free + 1)
         return blow
+
+
+class Contacts:
+    """The judge's touches of one robot, physics step by physics step (task-and-progress.md, 55b4fac). step takes the
+    pairs touching this step, {(part, obstacle): speed}, the speed the normal part of their relative velocity into
+    the obstacle just before the step (m/s), the step's time in the life and its length (s) and whether the robot is
+    awake; it returns what the
+    step costs: the starts' price (batteries), the blows and the seconds touching awake.
+
+    A pair not touching the step before starts touching: that costs min(v / HIT_SPEED, 1), less the largest earlier
+    start on the same obstacle, each fading linearly to 0 over BLOW_APART from its own start (so a blow costs 1
+    whatever its speed). A start at HIT_SPEED or faster is a blow if BLOW_APART has passed since the last blow on that
+    obstacle (weak touches do not extend the window). Different obstacles count apart; starts in one step go in the
+    order of their pairs."""
+
+    def __init__(self):
+        self.active = set()
+        self.starts = {}
+        self.blown = {}
+
+    def step(self, touching, t, dt, awake=True):
+        paid, blows = 0.0, 0
+        for pair in sorted(set(touching) - self.active):
+            obstacle, v = pair[1], max(float(touching[pair]), 0.0)
+            if not awake:
+                continue
+            price = min(v / HIT_SPEED, 1.0)
+            kept = [(s, p) for s, p in self.starts.get(obstacle, []) if t - s < BLOW_APART - 1e-9]
+            memory = max((p * (1 - (t - s) / BLOW_APART) for s, p in kept), default=0.0)
+            paid += max(0.0, price - memory)
+            self.starts[obstacle] = kept + [(t, price)]
+            if v >= HIT_SPEED and t - self.blown.get(obstacle, -math.inf) >= BLOW_APART - 1e-9:
+                self.blown[obstacle] = t
+                blows += 1
+        self.active = set(touching)
+        return paid, blows, dt if touching and awake else 0.0
 
 
 def blow_steps(impact, awake):
@@ -1098,6 +1134,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     contact = np.zeros(n)
     contact_awake = np.zeros(n)
     blows = np.zeros(n)
+    paid = np.zeros(n)  # the starts' price: the blows in the flat world, Contacts' in MuJoCo
     blowing = Blows(n)
     stopped = np.zeros(n, bool)
     asleep = np.zeros(n, bool)
@@ -1240,7 +1277,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                            noise_rng))) if MATS_DARK else {}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
-                    score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, blows,
+                    score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, paid,
                                     collision, hit, life) if energy else
                     fitness_of(awake if sleep else lived, contact_awake if touch_awake else contact, blows, meals, close,
                                visited, collision, hit, meal, near, explore),
@@ -1327,8 +1364,16 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 odo_heading = odo_heading + walking * DT * ~dead
         bumped |= touched
         contact += touched * DT
-        contact_awake += (touched & ~dead) * DT
-        blows += blowing.step(discs.impact, ~dead)
+        if (ledger := getattr(discs, "ledger", None)) is not None:
+            # On six legs in MuJoCo: the starts, blows and touching of each physics step (Contacts).
+            contact_awake += ledger[2] * alive
+            blows += ledger[1] * alive
+            paid += ledger[0] * alive
+        else:
+            contact_awake += (touched & ~dead) * DT
+            struck = blowing.step(discs.impact, ~dead)
+            blows += struck
+            paid += struck
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         if reserve is not None:
@@ -1378,7 +1423,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                         track[key] = track[key].astype(np.result_type(track[key], value))
                     track[key][:, step - skip] = value
     priced = contact_awake if touch_awake else contact
-    fitness = (energy_of(offspring, battery, start, priced, blows, collision, hit, life) if energy else
+    fitness = (energy_of(offspring, battery, start, priced, paid, collision, hit, life) if energy else
                fitness_of(awake if sleep else lived, priced, blows, meals, close, visited, collision, hit, meal, near,
                           explore)).reshape(b, s)
     if stats is not None:
@@ -1386,6 +1431,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         stats["contact_awake"] = contact_awake.reshape(b, s)
         stats["hits"] = blows.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
+        stats["paid"] = paid.reshape(b, s)
         stats["lived"] = lived.reshape(b, s)
         # How the life ended: 0 lived to its end, 1 the battery ran flat, 2 it fell.
         stats["end_cause"] = np.where(fell, 2, np.where(alive, 0, 1)).reshape(b, s)
