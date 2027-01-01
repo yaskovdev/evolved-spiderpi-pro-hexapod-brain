@@ -530,8 +530,10 @@ def worlds(paths, seeds, foods, apart=None, area=None, doors=False):
 
 
 def boxes(flat, closed=None, wall=0.1):
-    """The flat's solid parts as boxes [x0, y0, x1, y1] for MuJoCo, and which are fixtures: the outline's edges (wall
-    thick, outside the floor), the walls, the closed doors and the fixtures' boxes (legs are posts, cylinders there)."""
+    """The flat's solid parts as rectangles [cx, cy, hx, hy, angle] for MuJoCo (the centre, half sides, the turn of
+    the first side from x in radians), and which are fixtures: the outline's edges (wall thick, outside the floor,
+    turned with a slanted edge, the strip the sensors' posts stand in), the walls, the closed doors and the fixtures'
+    boxes (legs are posts, cylinders there)."""
     closed = closed_doors() if closed is None else closed
     o = np.array(flat["outline"], float)
     ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
@@ -539,11 +541,12 @@ def boxes(flat, closed=None, wall=0.1):
     for a, b in zip(o, np.roll(o, -1, 0)):
         d = (b - a) / np.linalg.norm(b - a)
         out = np.array([d[1], -d[0]]) * (1 if ccw else -1) * wall
-        corners = np.array([a, b, a + out, b + out])
-        solid.append([*corners.min(axis=0), *corners.max(axis=0)])
-    solid += flat["walls"] + [d["box"] for d in flat["doors"] if d["name"] in closed]
+        centre = (a + b + out) / 2
+        solid.append([*centre, np.linalg.norm(b - a) / 2, wall / 2, math.atan2(d[1], d[0])])
+    axis = flat["walls"] + [d["box"] for d in flat["doors"] if d["name"] in closed]
     fixtures = fixture_boxes(flat)
-    return solid + fixtures, [False] * len(solid) + [True] * len(fixtures)
+    solid += [[(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0.0] for x0, y0, x1, y1 in axis + fixtures]
+    return solid, [False] * (len(o) + len(axis)) + [True] * len(fixtures)
 
 
 def draw(flat, png, scale=100, closed=()):

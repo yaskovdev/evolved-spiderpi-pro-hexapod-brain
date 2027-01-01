@@ -237,7 +237,7 @@ def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
     # the posts jutting out of the boxes onto the floor (the outline's at a corner that juts into a room), solid too.
     home = flat.load("worlds/flat.json")
     tables = sum(len(x.get("posts", [])) for x in home["fixtures"] if x.get("furniture"))
-    boxes = np.array(flat.boxes(home)[0], float).reshape(-1, 4)
+    boxes = np.array(flat.boxes(home)[0], float).reshape(-1, 5)
     centres, radii = flat.posts(home, flat.closed_doors())
     jut = np.flatnonzero(body3d.in_boxes(centres, boxes) & ~body3d.held(centres, radii, boxes, np.array(home["outline"])))
     assert tables > 0 and len(jut) > 0 and len(body.posts) == 4 + tables + len(jut)
@@ -328,3 +328,30 @@ def test_the_test_flats_load_and_place_their_arenas_as_the_judge_does():
     f = flat.load(test[0])
     assert any(x.get("furniture") for x in f["fixtures"]) and "held out" in f["about"]
     flat.check(test[0], arenas=2)
+
+
+def test_a_slanted_outline_edge_is_a_turned_wall_in_mujoco_not_its_bounding_box():
+    # MuJoCo's walls stand where the sensors' posts do: a slanted edge's wall a turned strip outside the floor, which
+    # leaves the floor free, where its bounding box would cover a room's corner.
+    from matplotlib.path import Path as Polygon
+    from spider import body3d, flat
+    home = flat.load("worlds/test/8.json")
+    o = np.array(home["outline"], float)
+    solid, _ = flat.boxes(home)
+    edges = np.array(solid[:len(o)], float)
+    slanted = edges[~np.isclose(np.sin(2 * edges[:, 4]), 0.0)]
+    assert len(slanted) >= 2
+    x, y = np.meshgrid(np.arange(o[:, 0].min(), o[:, 0].max(), 0.02), np.arange(o[:, 1].min(), o[:, 1].max(), 0.02))
+    floor = np.column_stack([x.ravel(), y.ravel()])
+
+    def off(a, b):
+        u = (b - a) / np.linalg.norm(b - a)
+        return np.abs(u[0] * (floor[:, 1] - a[1]) - u[1] * (floor[:, 0] - a[0]))
+
+    floor = floor[Polygon(o).contains_points(floor) & (np.min([off(a, b) for a, b in zip(o, np.roll(o, -1, 0))], 0) > 0.01)]
+    assert not body3d.in_boxes(floor, edges).any()
+    reach = np.abs(slanted[:, 2:3]) + 0.05
+    assert body3d.in_boxes(floor, np.concatenate([slanted[:, :2] - reach, slanted[:, :2] + reach], 1)).any()
+    centres, _ = flat.posts(home)
+    owner = flat.owners(home)
+    assert body3d.in_boxes(centres[(owner >= 0) & (owner < len(o))], edges, 0.03).all()

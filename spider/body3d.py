@@ -103,9 +103,10 @@ class Body(world2d.Discs):
             self.home = flat.load(home)
             self.start = flat.start(self.home, self.seed)
             walls = home_xml(self.home, self.start, self.turn)
-            self.posts = np.flatnonzero(~held(self.centres[0], self.radii[0], np.array(
-                flat.boxes(self.home)[0], float).reshape(-1, 4) - np.tile(self.start, 2),
-                np.array(self.home["outline"], float) - self.start))
+            solid = np.array(flat.boxes(self.home)[0], float).reshape(-1, 5)
+            solid[:, :2] -= self.start
+            self.posts = np.flatnonzero(~held(self.centres[0], self.radii[0], solid,
+                                              np.array(self.home["outline"], float) - self.start))
         radii = self.radii[0, self.posts]
         xml = arena_xml(self.seed, self.turn, (self.half, self.centres[:, self.posts],
                                                np.where(radii > 0, radii, forage2d.BARRIER_POST)[None])) + walls
@@ -262,10 +263,15 @@ class Body(world2d.Discs):
 
 
 def in_boxes(points, boxes, tolerance=1e-6):
-    """Which points (n x 2) lie in any of the boxes ([x0, y0, x1, y1] each), edges included."""
-    p, b = points[:, None, :], boxes[None]
-    return ((p[..., 0] >= b[..., 0] - tolerance) & (p[..., 0] <= b[..., 2] + tolerance) &
-            (p[..., 1] >= b[..., 1] - tolerance) & (p[..., 1] <= b[..., 3] + tolerance)).any(axis=1)
+    """Which points (n x 2) lie in any of the boxes, edges included: [x0, y0, x1, y1] each, or turned rectangles
+    [cx, cy, hx, hy, angle] (flat.boxes)."""
+    b = np.asarray(boxes, float).reshape(-1, np.shape(boxes)[-1] if np.size(boxes) else 4)
+    if b.shape[1] == 4:
+        b = np.column_stack([(b[:, :2] + b[:, 2:]) / 2, (b[:, 2:] - b[:, :2]) / 2, np.zeros(len(b))])
+    rel = points[:, None, :] - b[None, :, :2]
+    c, s = np.cos(b[:, 4]), np.sin(b[:, 4])
+    along, across = rel[..., 0] * c + rel[..., 1] * s, -rel[..., 0] * s + rel[..., 1] * c
+    return ((np.abs(along) <= b[:, 2] + tolerance) & (np.abs(across) <= b[:, 3] + tolerance)).any(axis=1)
 
 
 def held(centres, radii, boxes, outline=None, tolerance=1e-3):
@@ -291,11 +297,11 @@ def home_xml(home, start, turn):
     style = 'contype="1" conaffinity="2" group="1" friction="0.5 0.02 0.001"'
     geoms = []
     for i, (box, fixture) in enumerate(zip(*flat.boxes(home))):
-        x0, y0, x1, y1 = box
-        x, y = (x0 + x1) / 2 - start[0], (y0 + y1) / 2 - start[1]
+        cx, cy, hx, hy, angle = box
+        x, y = cx - start[0], cy - start[1]
         rgba = "0.75 0.68 0.55 1" if fixture else "0.55 0.45 0.35 1"
         geoms.append(f'<geom name="arena_home{i}" type="box" pos="{c * x - s * y} {s * x + c * y} {HEIGHT / 2}" '
-                     f'size="{(x1 - x0) / 2} {(y1 - y0) / 2} {HEIGHT / 2}" euler="0 0 {math.degrees(turn)}" '
+                     f'size="{hx} {hy} {HEIGHT / 2}" euler="0 0 {math.degrees(turn + angle)}" '
                      f'rgba="{rgba}" {style}/>')
     return "\n    " + "\n    ".join(geoms)
 
