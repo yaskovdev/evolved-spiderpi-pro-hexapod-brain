@@ -89,19 +89,19 @@ def main():
         planner2d.run(model, params, seeds[:1], args, agent=First())
         result = first[0]
     elif job["what"] == "blows":
-        # Each episode's blows and their weight as the film counts them (film2d.blows) and as score does (stats), and
-        # its touches slower than forage2d.HIT_SPEED, which score does not count as blows.
+        # Each episode's blows as the film counts them (film2d.blows) and as score does (stats), its contacts' starts
+        # slower than forage2d.HIT_SPEED, which are no blows, and those at it or faster (some merged into one blow).
         from spider import film2d, forage2d
         stats = {}
         _, track = planner2d.run(model, params, seeds, args, record=True, robust=job.get("robust", False), stats=stats)
         result = []
         for k in range(len(seeds)):
             one = {key: value[k] for key, value in track.items()}
-            steps, _, weighing = film2d.blows(one)
             impact = np.asarray(one["impact"])
             first = (impact >= 0) & (np.concatenate([[-1.0], impact[:-1]]) < 0)
-            result.append([int(len(steps)), int(np.ravel(stats["blows"])[k]), float(weighing[-1]),
-                           float(np.ravel(stats["hits"])[k]), int((first & (impact < forage2d.HIT_SPEED)).sum())])
+            result.append([int(len(film2d.blows(one))), int(np.ravel(stats["blows"])[k]),
+                           int((first & (impact < forage2d.HIT_SPEED)).sum()),
+                           int((first & (impact >= forage2d.HIT_SPEED)).sum())])
     else:
         # How far (m) the cells the reflex's map holds free lie from its path: the median.
         agent = planner2d.make_reflex(model, np.atleast_2d(params), 1, args.life, "cpu", getattr(args, "hidden", None))

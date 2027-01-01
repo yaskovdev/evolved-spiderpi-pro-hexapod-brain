@@ -3,6 +3,7 @@ import math
 import tracemalloc
 
 import numpy as np
+import pytest
 
 from spider import forage2d
 
@@ -51,7 +52,7 @@ def test_touching_while_up_and_awake_is_counted_apart():
 
 def test_touch_awake_charges_only_the_touching_up_and_awake():
     # Lying at a wall costs nothing with touch_awake (experiment 129): the fitness gains just the price of the touching
-    # while lying or getting up, at energy's rate (60 / life of a battery a minute).
+    # while lying or getting up (collision times the drain of walking forward at full speed, a second).
     fitness, stats = {}, {}
     for touch_awake in (False, True):
         stats[touch_awake] = {}
@@ -61,7 +62,73 @@ def test_touch_awake_charges_only_the_touching_up_and_awake():
             stats=stats[touch_awake]).ravel()
     contact, awake = stats[False]["contact"].ravel(), stats[False]["contact_awake"].ravel()
     assert (contact - awake > 60).all()
-    assert np.allclose(fitness[True] - fitness[False], 60.0 / 600.0 * 0.01 * (contact - awake))
+    assert np.allclose(fitness[True] - fitness[False], 0.01 * forage2d.walking_drain(600.0) * (contact - awake))
+
+
+def test_contacts_less_than_a_second_apart_are_one_blow():
+    # The judge: a blow is the start of a contact at HIT_SPEED or more; contacts less than BLOW_APART apart are one
+    # contact and one blow, its first start fast enough (a soft touch then a ram is still a blow); asleep, none.
+    steps = round(forage2d.BLOW_APART / forage2d.DT)
+    impact = np.full(80, -1.0)
+    impact[[0, 1, 2]] = 0.2            # a blow, pressing on
+    impact[2 + steps] = 0.3            # back less than a second after: the same contact
+    impact[3 + 2 * steps] = 0.01       # a second apart, soft: a new contact, no blow yet
+    impact[5 + 2 * steps] = 0.06       # then a ram in the same contact: its blow
+    impact[6 + 3 * steps] = 0.5        # a new contact, asleep: none
+    impact[7 + 4 * steps] = 0.04       # a new one, too slow
+    awake = np.ones(80, bool)
+    awake[6 + 3 * steps] = False
+    assert forage2d.blow_steps(impact, awake).tolist() == [0, 5 + 2 * steps]
+    blows = forage2d.Blows(2)
+    online = [blows.step(np.stack([impact[k], impact[k]]), np.stack([awake[k], True])) for k in range(80)]
+    assert np.flatnonzero([o[0] for o in online]).tolist() == [0, 5 + 2 * steps]
+    assert np.flatnonzero([o[1] for o in online]).tolist() == [0, 5 + 2 * steps, 6 + 3 * steps]
+
+
+class Ram(WalkThenStop):
+    """Walks straight on at speed (of full) till it touches something, then backs off for 2 s and rams again."""
+
+    def __init__(self, speed):
+        super().__init__(False)
+        self.speed, self.since = speed, None
+
+    def __call__(self, o):
+        n = len(o["pos"])
+        self.since = np.where(o["bumped"], 0, (self.since if self.since is not None else np.full(n, 99)) + 1)
+        back = self.since < 2 / forage2d.world2d.DECIDE
+        return np.stack([np.zeros(n), np.where(back, -1.0, self.speed), np.zeros(n), np.full(n, -1.0)], axis=1)
+
+
+def test_a_blow_costs_one_battery_whatever_its_speed():
+    # Rams at 0.3 of full speed (0.07 m/s) and at full speed: each blow costs forage2d.BLOW, a battery.
+    fitness, blows = {}, {}
+    for speed in (0.3, 1.0):
+        for hit in (None, 0.0):
+            stats = {}
+            fitness[speed, hit] = forage2d.run(
+                None, 0, [2000003, 2000004], agent=Ram(speed), sleep=True, pad=0.15, seconds=60.0, life=600.0,
+                reserve=0.5, energy=True, touch_awake=True, hit=hit, stats=stats).ravel()
+            blows[speed, hit] = stats["blows"].ravel()
+        assert (blows[speed, None] >= 2).all()
+        assert np.allclose(fitness[speed, 0.0] - fitness[speed, None], forage2d.BLOW * blows[speed, None])
+
+
+def test_the_touching_price_is_twice_walking_forward_in_the_world(monkeypatch):
+    # A second touching awake costs TOUCH (2) times the drain of walking forward at full speed, from the world's DRAIN
+    # (SPIDER_BATTERY's) and the battery's life: about 0.006 a battery with the default DRAIN and a 600 s life.
+    assert forage2d.TOUCH == 2.0
+    assert 2 * forage2d.walking_drain(600.0) == pytest.approx(2 * 1.87 / 600)
+    monkeypatch.setattr(forage2d, "DRAIN", np.array([0.07, 0.35, 0.20]))
+    assert forage2d.walking_drain(300.0) == pytest.approx(1.35 / 300)
+    fitness, stats = {}, {}
+    for collision in (None, 0.0):
+        stats[collision] = {}
+        fitness[collision] = forage2d.run(
+            None, 0, [2000001, 2000002], agent=WalkThenStop(False), sleep=True, pad=0.15, seconds=60.0, life=300.0,
+            reserve=0.5, energy=True, touch_awake=True, collision=collision, hit=0.0, stats=stats[collision]).ravel()
+    awake = stats[None]["contact_awake"].ravel()
+    assert (awake > 20).all()
+    assert np.allclose(fitness[0.0] - fitness[None], 2 * 1.35 / 300 * awake)
 
 
 class Knowing(WalkThenStop):

@@ -48,7 +48,7 @@ CLASSES = ("asleep", "out of reach", "stuck", "astray")
 # What score's stats (forage2d.run's, as in its --each tables) tell of each arena's whole life, in every row: the
 # energy taken from the chargers and spent (batteries; the energy is taken - spent less the touching and blows'
 # price), what was left in the chargers' store at the end (issue 54), the time asleep, the share of the floor looked
-# at, and the touching awake and the blows' weight that are priced.
+# at, and the touching awake and the blows (hits) that are priced.
 LIFE_STATS = ("taken", "spent", "left", "asleep", "seen", "contact_awake", "hits")
 # With the doors opening and shutting (forage2d.DOORS), also how many times they did.
 LIFE_STATS += ("doors",) if forage2d.DOORS is not None else ()
@@ -148,12 +148,11 @@ def way_lengths(half, centres, radii, start, targets, within):
 
 
 def blows_of(t):
-    """Its blows as forage2d counts them: the steps where it stops against something at HIT_SPEED or faster, awake,
-    not stopped the step before."""
-    impact = t["impact"]
-    before = np.concatenate([[-1.0], impact[:-1]])
+    """Its blows as forage2d counts them (forage2d.Blows): whether each step struck one."""
     alive = np.concatenate([[True], t["battery"][:-1] > 0])
-    return (impact >= forage2d.HIT_SPEED) & (before < 0) & alive & ~t["asleep"]
+    blow = np.zeros(len(t["impact"]), bool)
+    blow[forage2d.blow_steps(t["impact"], alive & ~t["asleep"])] = True
+    return blow
 
 
 def classify(died_asleep, lit, ways, reach, stuck_share):

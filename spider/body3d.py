@@ -2,8 +2,9 @@
 A planner2d brain on the six-legged robot in MuJoCo, in its own world: forage2d.run's world as it is (the chargers,
 sleep, depleting reserves, the heat, the real camera's blinks, roaming tags, barriers), with the flat world's disc
 (world2d.Discs) replaced by the robot walked by a gait in MuJoCo (Body). The sonar and the camera read the robot's
-pose there by the flat world's rules (the arena's shapes are the same); touching is MuJoCo's contact with a wall or an
-obstacle, or the flat world's margin. Then a film of it in 3D, and the episode compared with the flat world's:
+pose there by the flat world's rules (the arena's shapes are the same: every post and box of the flat world is solid in
+MuJoCo); touching is MuJoCo's contact with a wall or an obstacle only, never the flat world's margin (the judge's,
+task-and-progress.md), a blow's speed the body's into it along the contact's normal. Then a film of it in 3D, and the episode compared with the flat world's:
 
     python -m spider.body3d runs/exp68-reserve-0.5-seed1/champion.npz gaits/omni5.npz 2000002 film.mp4
 
@@ -75,8 +76,11 @@ def speeds(walking, seconds=12.0):
 
 class Body(world2d.Discs):
     """One episode's robot in MuJoCo, as world2d.Discs is to forage2d.run: move steps it DT on with the command, the
-    gait walking it; pos and heading are its body's, in the flat world's frame. Barrier posts rise when run gives them a
-    radius. Keeps the pose of every control step (poses) for a film."""
+    gait walking it; pos and heading are its body's, in the flat world's frame. Every post of the flat world (any
+    radius: the outline's, barriers, doors, chairs' legs, furniture) is a cylinder in MuJoCo, unless a box of the flat
+    (flat.boxes) holds its centre, rising when run gives it a radius. Touching is MuJoCo's contact with them only (no
+    margin), its impact the body's speed into them along the contact's normal (world2d.Discs.impact's). Keeps the pose
+    of every control step (poses) for a film."""
 
     def __init__(self, seeds, b, robust=False, arena=None, margin=0.0, real=False, walking=None, seconds=None):
         assert b * len(seeds) == 1, "one episode at a time"
@@ -88,20 +92,23 @@ class Body(world2d.Discs):
         c, s = math.cos(self.turn), math.sin(self.turn)
         self.rotation = np.array([[c, -s], [s, c]])
         home = os.environ.get("SPIDER_FLAT")
+        walls = ""
+        self.posts = np.arange(self.radii.shape[1])
         if home:
-            # A flat (spider/flat.py): its walls and fixtures as boxes in MuJoCo; its posts are only the flat world's.
+            # A flat (spider/flat.py): its walls and fixtures as boxes in MuJoCo, and the posts no box holds (chairs'
+            # legs, doors that swing, furniture) as cylinders.
             from spider import flat
             self.home = flat.load(home)
             self.start = flat.arena(self.home, self.seed, 1)[3]
-            xml = arena_xml(self.seed, self.turn, (self.half, np.zeros((1, 0, 2)), np.zeros((1, 0)))) + home_xml(
-                self.home, self.start, self.turn)
-            radii = np.zeros(0)
-        else:
-            radii = np.where(self.radii[0] > 0, self.radii[0], forage2d.BARRIER_POST)
-            xml = arena_xml(self.seed, self.turn, (self.half, self.centres, radii[None]))
+            walls = home_xml(self.home, self.start, self.turn)
+            self.posts = np.flatnonzero(~in_boxes(self.centres[0], np.array(flat.boxes(self.home)[0], float).reshape(
+                -1, 4) - np.tile(self.start, 2)))
+        radii = self.radii[0, self.posts]
+        xml = arena_xml(self.seed, self.turn, (self.half, self.centres[:, self.posts],
+                                               np.where(radii > 0, radii, forage2d.BARRIER_POST)[None])) + walls
         self.walker = Walker(world=xml)
         m = self.walker.model
-        self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(radii))]
+        self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(self.posts))]
         self.solid = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
         self.raised = None
         self.gait = np.load(walking)
@@ -146,9 +153,15 @@ class Body(world2d.Discs):
 
     def _step(self, d):
         self.poses.append(d.qpos.copy())
-        if any(d.contact[i].geom1 in self.solid or d.contact[i].geom2 in self.solid for i in range(d.ncon)):
-            self.contact = True
-            self.speed = max(self.speed, math.hypot(*d.qvel[:2]))
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if c.geom1 in self.solid or c.geom2 in self.solid:
+                # The normal points from geom1 to geom2: into the obstacle if that is geom2. Only across the floor.
+                normal = c.frame[:2] * (-1.0 if c.geom1 in self.solid else 1.0)
+                length = math.hypot(*normal)
+                self.contact = True
+                if length > 1e-9:
+                    self.speed = max(self.speed, float(d.qvel[:2] @ normal) / length)
         self.time += 1 / CONTROL_HZ
         if self.time >= self.until - 1e-9:
             self.done.put(None)
@@ -156,8 +169,7 @@ class Body(world2d.Discs):
 
     def move(self, command):
         """One step of DT with the command; returns whether the robot touched something, as Discs.move does."""
-        radii = self.radii[0]
-        up = radii > 0
+        up = self.radii[0, self.posts] > 0
         if self.raised is None or (up != self.raised).any():
             m = self.walker.model
             for g, r in zip(self.obstacles, up):
@@ -179,13 +191,7 @@ class Body(world2d.Discs):
             self.done.get()
         self.impact = np.array([self.speed if self.contact else -1.0])
         self.still = np.zeros(1, bool)
-        touched = np.array([self.contact])
-        if self.margin > 0:
-            gap = np.where(self.radii > 0, np.linalg.norm(self.pos[:, None, :] - self.centres, axis=2) - self.radii,
-                           np.inf)
-            touched |= (gap.min(axis=1) < world2d.RADIUS + self.margin) | (np.abs(self.pos).max(axis=1) >
-                                                                           self.half - world2d.RADIUS - self.margin)
-        return touched
+        return np.array([self.contact])
 
     def gait_command(self, command):
         """The gait's command for the speed the flat world's disc would aim for at this command, drift included."""
@@ -201,6 +207,13 @@ class Body(world2d.Discs):
         gain = (turn_speed - GAIT_CREEP[0], forward_speed - GAIT_CREEP[1] if want[1] > 0 else back_speed + GAIT_CREEP[1],
                 side_speed - GAIT_CREEP[2])
         return np.clip(want / gain, -1.0, 1.0)
+
+
+def in_boxes(points, boxes, tolerance=1e-6):
+    """Which points (n x 2) lie in any of the boxes ([x0, y0, x1, y1] each), edges included."""
+    p, b = points[:, None, :], boxes[None]
+    return ((p[..., 0] >= b[..., 0] - tolerance) & (p[..., 0] <= b[..., 2] + tolerance) &
+            (p[..., 1] >= b[..., 1] - tolerance) & (p[..., 1] <= b[..., 3] + tolerance)).any(axis=1)
 
 
 def home_xml(home, start, turn):
@@ -473,11 +486,18 @@ def teacher(argv):
         if args.trace:
             planner2d.write_trace(track, args.trace)
         if mine.each:
+            # The life's length and the prices score went by (touch_price a second touching, blow_price a blow; in
+            # the score's units: batteries with --fitness energy), so a report prices the causes as score did.
+            collision, hit = planner2d.prices(args)
+            prices = dict(seconds=args.seconds, blow_price=hit, touch_price=collision * (
+                forage2d.walking_drain(args.life) if args.fitness == "energy" else 1.0))
+
             def numbers(score, track, stats):
                 return dict(score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
                             died=int((track["battery"] <= 0).any()), dockings=int(track["ate"].sum()),
                             touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
-                            blows=float(np.ravel(stats.get("blows", [np.nan]))[0]))
+                            blows=float(np.ravel(stats.get("blows", [np.nan]))[0]),
+                            touching_awake=float(np.ravel(stats.get("contact_awake", [np.nan]))[0]), **prices)
 
             flat_stats = {}
             flat, flat_track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record="light",

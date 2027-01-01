@@ -46,8 +46,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("traces", nargs="+")
     p.add_argument("--life", type=float, default=600.0, help="the films' --life (s)")
-    p.add_argument("--collision", type=float, default=0.01, help="the films' --collision")
-    p.add_argument("--hit", type=float, default=1.0, help="the films' --hit")
+    p.add_argument("--collision", type=float, default=forage2d.TOUCH, help="the films' --collision")
+    p.add_argument("--hit", type=float, default=forage2d.BLOW, help="the films' --hit")
     p.add_argument("--dark", action="store_true", help="walks to a plate held dark count too")
     args = p.parse_args()
     lying = forage2d.LYING_DRAIN / args.life
@@ -55,7 +55,7 @@ def main():
     if not len(found):
         raise SystemExit("no walk to a plate over a metre")
     metres, battery, seconds, touched, blows = found.T
-    score = battery + 60.0 / args.life * (args.collision * touched + args.hit * blows)
+    score = battery + args.collision * forage2d.walking_drain(args.life) * touched + args.hit * blows
     q = lambda v: f"{np.median(v):.1f} (quartiles {np.percentile(v, 25):.1f}-{np.percentile(v, 75):.1f})"
     print(f"{len(found)} walks, {np.median(metres):.1f} m the median")
     for low, high in ((1, 3), (3, 6), (6, np.inf)):

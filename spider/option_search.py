@@ -112,8 +112,7 @@ def report(name, fitness, stats, lived, seconds):
     e = lambda a: a.std() / np.sqrt(a.size)
     print(f"{name:8} test {fitness.mean():.3f} ± {e(fitness):.3f}: lived {lived.mean():.0f} s of {seconds:.0f} (the "
           f"whole time in {np.mean(lived >= seconds - 1) * 100:.0f} % of episodes), touched "
-          f"{stats['contact_awake'].mean():.2f} s awake ({stats['blows'].mean():.1f} blows, weighing "
-          f"{stats['hits'].mean():.2f}); awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
+          f"{stats['contact_awake'].mean():.2f} s awake ({stats['blows'].mean():.1f} blows); awake {stats['awake'].mean():.0f} s, asleep {stats['asleep'].mean():.0f} s in "
           f"{stats['sleeps'].mean():.1f} sleeps; {stats['options'].mean():.1f} options; energy: took "
           f"{stats['taken'].mean():.3f}, spent {stats['spent'].mean():.3f}, battery {stats['start'].mean():.3f} to "
           f"{stats['end'].mean():.3f}", flush=True)

@@ -4,6 +4,7 @@ import os
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from spider import forage2d
 
@@ -186,3 +187,35 @@ def test_chairs_stand_clear_of_the_posts_and_leave_every_mat_reachable(monkeypat
     low, _, seen = flat.reachable(flat.load("worlds/flat.json"), centres + start, radii, start)
     index = np.floor((mats + start - low) / flat.CHECK).astype(int)
     assert seen[index[:, 0], index[:, 1]].all()
+
+
+def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
+    # The judge: every post of the flat world is solid in MuJoCo (chairs' legs too, not only the flat world's margin);
+    # touching one gives MuJoCo's contact, its impact the body's speed into it along the contact's normal.
+    import mujoco
+
+    from spider import body3d, flat
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/flat.json")
+    monkeypatch.setenv("SPIDER_CHAIRS", "1")
+    seed = 2000100
+    body = body3d.Body([seed], 1, arena=flat.worlds("worlds/flat.json", [seed], 4)[0], walking="gaits/omni5.npz",
+                       seconds=10.0)
+    legs = np.flatnonzero(np.isclose(body.radii[0], flat.CHAIR_LEG))
+    assert len(legs) == 4 and set(legs) <= set(body.posts)
+    # Every other post stands in one of the flat's boxes, already solid.
+    assert len(body.posts) == 4
+    m, d = body.walker.model, body.walker.data
+    body.until = np.inf
+    leg = body.centres[0, legs[0]]
+    out = (leg - body.centres[0, legs].mean(axis=0)) / np.linalg.norm(leg - body.centres[0, legs].mean(axis=0))
+    geom = body.obstacles[list(body.posts).index(legs[0])]
+    for speed in (0.2, -0.2):
+        d.qpos[:2] = (leg + 0.06 * out) @ body.rotation.T  # its body against the leg, head on
+        d.qvel[:] = 0.0
+        d.qvel[:2] = -speed * out @ body.rotation.T
+        mujoco.mj_forward(m, d)
+        body.contact, body.speed = False, 0.0
+        body._step(d)
+        assert any(geom in (d.contact[i].geom1, d.contact[i].geom2) for i in range(d.ncon))
+        assert body.contact
+        assert body.speed == pytest.approx(max(speed, 0.0), abs=0.03)

@@ -5,7 +5,8 @@ keeps, of each of its two runs (six legs, then the same arena flat), what the sc
     score = taken - spent - touching - blows (+ a dead robot's battery below 0, which counts 0)
     spent = lying (asleep or overheated, LYING_DRAIN a life) + standing (awake, 1) + walking (drain above standing)
 
-the touching and the blows at their prices (--collision a second up and awake, --hit a blow's weight, times 60 / life),
+the touching and the blows at score's prices (planner2d.prices: with --fitness energy the judge's, --collision times
+the drain of walking forward at full speed a second up and awake, --hit batteries a blow),
 the seconds lying (on a lit plate or not), awake and awake standing still, the seconds touching up and awake by what is
 nearest (walls: the outline, walls and closed doors; furniture: the flat's fixtures; chairs: SPIDER_CHAIRS's legs), and
 a death's class as spider.deaths gives it (asleep, out of reach, stuck, astray). A row a run into OUT:
@@ -13,7 +14,8 @@ a death's class as spider.deaths gives it (asleep, out of reach, stuck, astray).
     SPIDER_FLAT=worlds/train/5.json ... python -m spider.legs_deaths OUT.tsv runs/exp93-memory/champion.npz 2000100 - \
         --teach ... --know-chargers 0 --nominal --arenas 64 --workers 8
 
-(body3d teacher's args after its own flags; --arenas and --workers as its).
+(body3d teacher's args after its own flags; --arenas and --workers as its). --judged PATH also keeps body3d teacher's
+own rows (the judge's, as --each writes them: spider.legs_report reads them) in PATH, so one run gives both.
 """
 import os
 import sys
@@ -50,8 +52,11 @@ def kinds(centres, radii, path):
     return kind
 
 
-def breakdown(run, life, collision, hit, path):
+def breakdown(run, args, path):
     t, stats, truth = run["track"], run["stats"], run["truth"]
+    life = args.life
+    collision, hit = planner2d.prices(args)
+    touch = collision * (forage2d.walking_drain(life) if args.fitness == "energy" else 1.0)
     one = lambda key: float(np.ravel(stats[key])[0]) if key in stats else np.nan
     battery = t["battery"]
     alive = np.concatenate([[True], battery[:-1] > 0])
@@ -69,7 +74,8 @@ def breakdown(run, life, collision, hit, path):
            "spent_lying": float((alive & released).sum() * dt * forage2d.LYING_DRAIN),
            "spent_standing": float((alive & ~released).sum() * dt),
            "spent_walking": float(((alive & ~released) * (drain - 1)).sum() * dt),
-           "touching_cost": 60.0 / life * collision * one("contact_awake"), "blows_cost": 60.0 / life * hit * one("hits"),
+           "touching_cost": touch * one("contact_awake" if getattr(args, "touch_awake", False) else "contact"),
+           "blows_cost": hit * one("blows"),
            "below_zero": min(float(battery[-1]), 0.0), "contact": one("contact"), "contact_awake": one("contact_awake"),
            "hits": one("hits"), "blows": one("blows"), "lying": float((alive & asleep).sum() * forage2d.DT),
            "lying_lit": float((alive & asleep & on_lit.any(axis=1)).sum() * forage2d.DT),
@@ -91,7 +97,7 @@ def breakdown(run, life, collision, hit, path):
     return row
 
 
-def one_arena(out, rest):
+def one_arena(out, rest, keep=None):
     runs = []
     make_reflex, make_oracle, run = planner2d.make_reflex, planner2d.make_oracle, planner2d.run
     planner2d.make_reflex, planner2d.make_oracle = map_diag.spied(make_reflex), map_diag.spied(make_oracle)
@@ -110,7 +116,10 @@ def one_arena(out, rest):
     body3d.teacher(["--each", judged] + rest)
     with open(judged) as f:
         head, values = (line.rstrip("\n").split("\t") for line in f.readlines()[:2])
-    os.remove(judged)
+    if keep:
+        os.replace(judged, keep)
+    else:
+        os.remove(judged)
     row = dict(zip(head, values))
     path = os.environ["SPIDER_FLAT"]
     with open(out, "w") as f:
@@ -119,14 +128,19 @@ def one_arena(out, rest):
             body = "six" if r["six"] else "flat"
             mine = {"body": body, "seed": row["seed"], "flat": row["flat"], "world": row["world"],
                     "judged": row["score" if r["six"] else "flat_score"],
-                    **breakdown(r, args.life, args.collision, args.hit, path)}
+                    **breakdown(r, args, path)}
             f.write("\t".join(str(mine.get(c, "")) for c in COLUMNS) + "\n")
 
 
 def main(argv):
     out = argv.pop(0)
+    keep = None
+    if "--judged" in argv:
+        i = argv.index("--judged")
+        keep = argv[i + 1]
+        del argv[i:i + 2]
     if "--arenas" not in argv:
-        one_arena(out, argv)
+        one_arena(out, argv, keep)
         return
     import subprocess
     import tempfile
@@ -143,8 +157,8 @@ def main(argv):
     with tempfile.TemporaryDirectory() as tmp:
         def arena(seed):
             mine = os.path.join(tmp, f"{seed}.tsv")
-            done = subprocess.run([sys.executable, "-m", "spider.legs_deaths", mine, argv[0], str(seed), *argv[2:]],
-                                  capture_output=True, text=True)
+            done = subprocess.run([sys.executable, "-m", "spider.legs_deaths", mine, argv[0], str(seed), *argv[2:]] +
+                                  (["--judged", mine + ".judged"] if keep else []), capture_output=True, text=True)
             print(f"{seed}: {'ok' if done.returncode == 0 else 'FAILED ' + done.stderr.strip()[-800:]}", flush=True)
             return mine if done.returncode == 0 else None
 
@@ -157,6 +171,14 @@ def main(argv):
             for mine in made:
                 if mine:
                     f.write(open(mine).read())
+        if keep:
+            new = not os.path.exists(keep)
+            with open(keep, "a") as f:
+                for mine in made:
+                    if mine:
+                        lines = open(mine + ".judged").read().splitlines(keepends=True)
+                        f.writelines(lines if new else lines[1:])
+                        new = False
     if not all(made):
         sys.exit("some arenas failed")
 

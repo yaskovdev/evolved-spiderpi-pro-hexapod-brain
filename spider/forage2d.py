@@ -164,11 +164,15 @@ if MAT is not None:
     if len(MAT) == 4:
         MISS = MAT[3]
 COLLISION = 1.0
-# A blow: the robot stopped by a wall or an obstacle, having not been stopped the step before. It weighs as its energy,
-# (speed into the obstacle / full speed forward)^2: a ram at full speed is 1, at half speed 0.25, drift (about
-# 0.01 m/s) under 0.002. Pressing on or sliding along a wall is one contact, not blows; the 6 cm margin is closeness,
-# not a blow (experiment 62). HIT_SPEED only counts the blows worth counting in stats ("blows").
+# A blow (task-and-progress.md's judge): the start of a contact (the robot stopped by a wall or an obstacle, not the
+# margin's closeness) at HIT_SPEED or faster into it, along the contact's normal (world2d.Discs.impact; body3d.Body's
+# in MuJoCo). Contacts less than BLOW_APART seconds apart are one contact and at most one blow: the first of its starts
+# at HIT_SPEED or faster, awake (Blows). Each costs BLOW batteries, whatever its speed; a second touching awake costs
+# TOUCH times the drain of walking forward at full speed (walking_drain), on top of that drain: energy_of's defaults.
 HIT_SPEED = 0.05
+BLOW_APART = 1.0
+BLOW = 1.0
+TOUCH = 2.0
 NEAR = 1.0
 # The squares (m) of the arena counted by the curiosity hint (run's explore).
 CELL = 0.5
@@ -775,18 +779,58 @@ class Doors:
             discs.swap(np.where(self.door >= 0, discs.most * shut, discs.radii))
 
 
-def fitness_of(lived, contact, hits, meals, close, visited, collision, hit, meal, near, explore):
-    """run's fitness from its totals so far: minutes lived (awake, with sleep) less the touching and the blows, plus the
-    hints."""
-    return (lived / 60 - collision * contact - hit * hits + meal * meals + near * close / 60
+def walking_drain(life):
+    """The battery's drain a second walking forward at full speed (batteries; DRAIN, so SPIDER_BATTERY's too)."""
+    return float(drain(np.array([0.0, 1.0, 0.0]))) / life
+
+
+def fitness_of(lived, contact, blows, meals, close, visited, collision, hit, meal, near, explore):
+    """run's fitness from its totals so far: minutes lived (awake, with sleep) less the touching (collision a second)
+    and the blows (hit each), plus the hints."""
+    return (lived / 60 - collision * contact - hit * blows + meal * meals + near * close / 60
             + (explore * visited.sum(axis=1) if explore else 0.0))
 
 
-def energy_of(offspring, battery, start, contact, hits, collision, hit, life):
+def energy_of(offspring, battery, start, contact, blows, collision, hit, life):
     """run's fitness with energy, from its totals so far: the batteries' worth of energy gained (what went to the
-    offspring, plus the battery's gain) less the touching and the blows at fitness_of's prices turned into batteries
-    (a minute awake was 60 / life of a battery)."""
-    return offspring + np.maximum(battery, 0.0) - start - 60.0 / life * (collision * contact + hit * hits)
+    offspring, plus the battery's gain) less the touching, collision times walking_drain a second, and the blows, hit
+    batteries each (the judge's: TOUCH and BLOW)."""
+    return offspring + np.maximum(battery, 0.0) - start - collision * walking_drain(life) * contact - hit * blows
+
+
+class Blows:
+    """The blows of n robots, step by step (see BLOW_APART): step takes each one's impact (world2d.Discs.impact: -1
+    out of contact) and whether it is awake, and returns which struck a blow this step."""
+
+    def __init__(self, n):
+        self.apart = round(BLOW_APART / DT)
+        self.free = np.full(n, self.apart)
+        self.blown = np.zeros(n, bool)
+
+    def step(self, impact, awake):
+        contact = np.asarray(impact) >= 0
+        start = contact & (self.free > 0)
+        self.blown &= ~(start & (self.free >= self.apart))
+        blow = start & awake & (np.asarray(impact) >= HIT_SPEED) & ~self.blown
+        self.blown |= blow
+        self.free = np.where(contact, 0, self.free + 1)
+        return blow
+
+
+def blow_steps(impact, awake):
+    """The steps of one robot's blows as Blows strikes them, from its impact and whether it was awake, step by step."""
+    impact, awake = np.asarray(impact, float), np.asarray(awake, bool)
+    apart = round(BLOW_APART / DT)
+    last, blown, out = -apart - 1, False, []
+    for k in np.flatnonzero(impact >= 0):
+        free = k - last - 1
+        if free >= apart:
+            blown = False
+        if free > 0 and awake[k] and impact[k] >= HIT_SPEED and not blown:
+            out.append(k)
+            blown = True
+        last = k
+    return np.array(out, int)
 
 
 def chargers_eaten(track):
@@ -803,8 +847,8 @@ def chargers_eaten(track):
 def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, explore=0.0, regrow=REGROW,
         margin=0.0, foods=FOODS, heat=False, seconds=None, life=LIFE, agent=None, remove=None,
         block=None, changing=False, restore=None, move=None, grow=1.0, gap=BARRIER_GAP,
-        collision=COLLISION, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
-        camera_lag=0.0, plate_clear=0.0, hit=0.0, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
+        collision=None, stats=None, share=0.5, standoff=0.0, pad=None, still=1.0, charge=EAT, dock_out=DOCK,
+        camera_lag=0.0, plate_clear=0.0, hit=None, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
         camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False, area=None,
         touch_awake=False):
@@ -823,7 +867,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     (spider/heldout.py), changes evolution never saw: block may have a third item, flip (see barrier); restore: (time,
     tags), tags taken away come back then; move: (time, tag, along), the tag moves along its wall to along (m from the
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
-    larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching; stats, a
+    larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching (minutes;
+    with energy, times walking_drain: batteries; default COLLISION, with energy TOUCH, the judge's); stats, a
     dict if given, gets each episode's seconds touching ("contact", brains x seeds; asleep too) and those of them up and
     awake ("contact_awake": lying, its servos released, it rubs nothing; the world audit); standoff: the food out in the
     room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
@@ -831,9 +876,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     tag, its centre dock_out m out, pad m in radius, which never runs out): the robot charges while its centre is on the
     plate and it moves less than still (of any command, 0 to 1), filling from empty in charge seconds.
     plate_clear: with pad, the barriers' posts nearer than that (m) to any plate's centre left out (a plate the robot
-    cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for a blow at full speed,
-    less for a slower one as its energy (see HIT_SPEED; stats gets their weight, "hits", and the number of those at
-    HIT_SPEED or faster, "blows").
+    cannot stand on without touching a post otherwise; experiment 50). hit: the fitness lost for a blow (see
+    HIT_SPEED, Blows), whatever its speed (minutes; with energy, batteries; default none, with energy BLOW, the
+    judge's); stats gets their number, "blows" (and "hits", the same: once their weight).
     sleep (with pad and an agent): the only way to charge is to sleep (experiment 64). The agent's fourth command above 0
     asks to sleep, at or below 0 to wake; it sits down, cannot walk while asleep and takes wake s to get up again. It
     charges asleep, from delay s after it lay down, if its centre is within pad of a plate (pad inf: anywhere) and
@@ -880,6 +925,10 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     below) and returns the commands (turn, forward, sideways, its wish to lie with sleep, and a fifth column, if any,
     the camera's turn off the body's heading for its next look: PAN_LIMIT); its copies says how many times over the
     seeds are run."""
+    if collision is None:
+        collision = TOUCH if energy else COLLISION
+    if hit is None:
+        hit = BLOW if energy else 0.0
     if energy and (not sleep or reserve is None or meal or near or explore):
         raise ValueError("energy needs sleep and reserve (else a charger never runs dry), and no hints: they are not "
                          "energy")
@@ -1021,8 +1070,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     lived = np.zeros(n)
     contact = np.zeros(n)
     contact_awake = np.zeros(n)
-    hits = np.zeros(n)
     blows = np.zeros(n)
+    blowing = Blows(n)
     stopped = np.zeros(n, bool)
     asleep = np.zeros(n, bool)
     since = np.zeros(n)
@@ -1164,9 +1213,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                            noise_rng))) if MATS_DARK else {}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
-                    score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, hits,
+                    score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, blows,
                                     collision, hit, life) if energy else
-                    fitness_of(awake if sleep else lived, contact_awake if touch_awake else contact, hits, meals, close,
+                    fitness_of(awake if sleep else lived, contact_awake if touch_awake else contact, blows, meals, close,
                                visited, collision, hit, meal, near, explore),
                     # The world as it is, for a teacher that knows it (spider/oracle.py); no robot's brain reads it,
                     # but for the plates of the tags it knows from the start (known). relit: the longest (s) a charger
@@ -1249,9 +1298,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         bumped |= touched
         contact += touched * DT
         contact_awake += (touched & ~dead) * DT
-        blow = ~dead & ~stopped & (discs.impact >= 0)
-        hits += np.where(blow, (discs.impact / world2d.FORWARD) ** 2, 0.0)
-        blows += blow & (discs.impact >= HIT_SPEED)
+        blows += blowing.step(discs.impact, ~dead)
         stopped = discs.impact >= 0
         gone = np.maximum(gone - DT, 0)
         if reserve is not None:
@@ -1298,13 +1345,13 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                         track[key] = track[key].astype(np.result_type(track[key], value))
                     track[key][:, step - skip] = value
     priced = contact_awake if touch_awake else contact
-    fitness = (energy_of(offspring, battery, start, priced, hits, collision, hit, life) if energy else
-               fitness_of(awake if sleep else lived, priced, hits, meals, close, visited, collision, hit, meal, near,
+    fitness = (energy_of(offspring, battery, start, priced, blows, collision, hit, life) if energy else
+               fitness_of(awake if sleep else lived, priced, blows, meals, close, visited, collision, hit, meal, near,
                           explore)).reshape(b, s)
     if stats is not None:
         stats["contact"] = contact.reshape(b, s)
         stats["contact_awake"] = contact_awake.reshape(b, s)
-        stats["hits"] = hits.reshape(b, s)
+        stats["hits"] = blows.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
         if energy:
             for key, value in (("taken", taken), ("spent", spent), ("offspring", offspring), ("start", start),

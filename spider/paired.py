@@ -63,8 +63,7 @@ def group(paths):
 def read(path):
     """{(world, seed): {column: value}} of one --each table. A table of the energy fitness also gets gained, the energy
     gained (offspring + end - start): fitness - gained is then the price of the touching and the blows, which go by
-    contact_awake (or contact) and hits, the blows' weight (not blows, their number), at 60 / life times collision and
-    hit (forage2d.energy_of)."""
+    contact_awake (or contact) and blows (hits, the same), at forage2d.energy_of's prices."""
     lines = Path(path).read_text().splitlines()
     header = lines[0].split("\t")
     rows = {(cells[0], int(cells[1])): dict(zip(header[2:], map(float, cells[2:])))

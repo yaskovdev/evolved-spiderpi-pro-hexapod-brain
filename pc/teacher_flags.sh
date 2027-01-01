@@ -44,7 +44,7 @@
 # i, l, m, n, o, p, r, s, t, u, v, w, y are lower case).
 
 WORLD="--charger-area 12 --touch-awake --camera-measured"
-SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 0.01 --hit 1
+SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 2 --hit 1
   --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 1200 2400 --threads 4 --episodes 64
   --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1
   --camera-walls --camera-near --frontier-reach $WORLD"

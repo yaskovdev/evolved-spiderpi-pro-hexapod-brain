@@ -170,10 +170,9 @@ def test_film_counts_the_blows_as_score_does():
     # The film counted every touch as a blow, also those slower than forage2d.HIT_SPEED (drift), which score does not:
     # exp102's film showed a blow where score had none.
     episodes = run("worlds/train/5.json", what="blows", brain=FLAT, seconds=600, robust=True, seeds=[2000000, 2000001])
-    assert sum(slow for *_, slow in episodes) > 0
-    for film, score, film_weight, score_weight, _ in episodes:
-        assert film == score
-        assert film_weight == pytest.approx(score_weight, abs=1e-12)
+    assert sum(slow for _, _, slow, _ in episodes) > 0
+    for film, score, _, fast in episodes:
+        assert film == score <= fast
 
 
 @pytest.mark.parametrize("by_hand", [None, "/tmp/numba-by-hand"])
@@ -288,7 +287,7 @@ def test_oracle_holds_its_spot_where_it_counts_as_on_the_plate():
     assert clear and np.hypot(*spot) + HOLD * pad <= ON * pad
 
 
-FLAT_PIN = [12.866666666668449, 10.07825486377665]
+FLAT_PIN = [12.866666666668449, 9.193666666667896]
 ORACLE_PIN = [9.016666666667573]
 
 

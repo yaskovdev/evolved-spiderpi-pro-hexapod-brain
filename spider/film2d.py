@@ -19,14 +19,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 from spider import experiments, forage2d, heldout
 from spider.show import save_gif
-from spider.world2d import DT, FORWARD, RADIUS
+from spider.world2d import DT, RADIUS
 
 SIZE = 420
 HUD = 44
 LEGEND = 22
 COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("overheated", "purple"), ("flat", "black"),
            ("tag", "#2e7d32"), ("meal", "orange"))
-# With docks (planner2d film): the plates, and the blows as crosses sized by their weight.
+# With docks (planner2d film): the plates, and the blows as crosses.
 DOCK_COLOURS = (("walking", "#1565c0"), ("touching", "red"), ("flat", "black"), ("plate", "#fff176"),
                 ("docking", "orange"), ("blow", "#b71c1c"))
 SLEEP_COLOUR = "#00897b"
@@ -46,22 +46,16 @@ def contact(track, k, half):
 
 
 def blows(track):
-    """The blows as forage2d.run's stats count them: the steps of those at HIT_SPEED or faster and their weights, and
-    by each step the weight of all so far (score's "hits", with the slower ones: drift weighs next to nothing)."""
-    impact = np.asarray(track["impact"], float)
-    stopped = impact >= 0
+    """The steps of the blows as forage2d.run's stats count them (forage2d.Blows)."""
     awake = np.concatenate([[True], np.asarray(track["battery"])[:-1] > 0])
     if "asleep" in track:
         awake &= ~np.asarray(track["asleep"], bool)
-    blow = stopped & ~np.concatenate([[False], stopped[:-1]]) & awake
-    weights = np.where(blow, (impact / FORWARD) ** 2, 0.0)
-    steps = np.flatnonzero(blow & (impact >= forage2d.HIT_SPEED))
-    return steps, weights[steps], np.cumsum(weights)
+    return forage2d.blow_steps(track["impact"], awake)
 
 
 def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
     """With pad, the docks' plates (pad m in radius, dock_out m out from their tags) and the blows (blows: those score
-    counts) are drawn, a blow as a cross sized by its weight ((speed / full speed)^2). A plate wider than LARGE (where a
+    counts) are drawn, a blow as a cross. A plate wider than LARGE (where a
     sleep charges, experiment 64) is drawn as its outline only, an infinite one not at all; a robot asleep (track's
     "asleep") is filled teal."""
     hud = HUD + (18 if pad is not None else 0)
@@ -79,9 +73,9 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
                        if probe.textlength(title, font=f) <= size - 16), ImageFont.load_default(9))
     step = round(every / DT)
     t0 = float(track.get("from", 0.0))
-    blows_at, weights, weighing = np.zeros(0, int), np.zeros(0), np.zeros(len(track["pos"]))
+    blows_at = np.zeros(0, int)
     if pad is not None and "impact" in track:
-        blows_at, weights, weighing = blows(track)
+        blows_at = blows(track)
     out = []
     for k in range(0, len(track["pos"]), step):
         image = Image.new("RGB", (size, size + hud + LEGEND), "white")
@@ -114,9 +108,9 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
         for e in eaten[eaten <= k]:
             ex, ey = xy(track["pos"][e])
             d.ellipse((ex - 4, ey - 4, ex + 4, ey + 4), fill="orange")
-        for b, w in zip(blows_at[blows_at <= k], weights[blows_at <= k]):
+        for b in blows_at[blows_at <= k]:
             bx, by = xy(contact(track, b, half))
-            r = 3 + 9 * min(1.0, math.sqrt(w))
+            r = 8
             d.line((bx - r, by - r, bx + r, by + r), fill="#b71c1c", width=2)
             d.line((bx - r, by + r, bx + r, by - r), fill="#b71c1c", width=2)
         (px, py), heading = xy(track["pos"][k]), track["heading"][k]
@@ -147,7 +141,7 @@ def frames(track, half, title, every, size=SIZE, pad=None, dock_out=None):
                         f"touching {touching:.0f} s", fill="black", font=font)
         if pad is not None:
             asleep = f"   asleep {np.sum(track['asleep'][:k + 1]) * DT:.0f} s" if np.any(track.get("asleep", False)) else ""
-            d.text((8, 40), f"blows {(blows_at <= k).sum()} weighing {weighing[k]:.2f}{asleep}",
+            d.text((8, 40), f"blows {(blows_at <= k).sum()}{asleep}",
                    fill="black", font=font)
         x = 8
         legend = DOCK_COLOURS + ((("asleep", SLEEP_COLOUR),) if np.any(track.get("asleep", False)) else ())

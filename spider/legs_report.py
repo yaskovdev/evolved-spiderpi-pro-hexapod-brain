@@ -1,10 +1,15 @@
 """
-Sums up body3d teacher --each tables (pc/teacher.sh legs): for each flat, world and arena set (training, seeds from
-2000000; held out, from 3000000) the mean score on six legs and on the same arenas flat, with 95 % intervals over the
-arenas, the deaths, the seconds touching, the blows and the falls, then the same over all flats and whether every flat's
-mean on six legs is above 0 (task-and-progress.md's "solved", on these lives' length). The difference six legs less
-flat is split into what the touching costs (--collision 0.01 a second, 0.001 a battery at --life 600), what the blows
-cost (--hit 1, 0.1 a battery each at most: slower ones less) and the rest, the energy:
+Sums up body3d teacher --each tables (pc/teacher.sh legs) by the judge (AGENTS.md, task-and-progress.md): for each
+arena set, world and flat, the measure (score on six legs: net energy in batteries less the contacts' price) and the
+blows a day (each life's blows over the days it lived), each with its 95 % interval over the arenas (Student's t); the
+same arenas in the flat world beside it, the deaths, the seconds touching awake and the falls; the difference six legs
+less flat split into what the touching costs, what the blows cost (at each row's touch_price and blow_price) and the
+rest, the energy. The sets: test (flats in worlds/test), held out (the training flats' arenas from seed 3000000, the
+test until worlds/test exists: provisional) and training.
+
+The verdict, only on lives of a week (604800 s) or longer: solved when, on the test (or, until it exists, held out:
+provisional), in every flat and world apart, the measure's 95 % interval lies above 0 and that of the blows a day
+reaches at most 1. On shorter lives there is none.
 
     python -m spider.legs_report runs/exp465/*.tsv
 """
@@ -15,8 +20,12 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from scipy import stats
 
-KEYS = ("score", "died", "touching", "blows", "dockings")
+WEEK = 7 * 24 * 3600.0
+DAY = 24 * 3600.0
+# The old tables (before the judge's commit) have no prices: these were score's then (batteries at --life 600).
+OLD_TOUCH, OLD_BLOW = 0.001, 0.1
 
 
 def rows(paths):
@@ -25,51 +34,103 @@ def rows(paths):
             yield from csv.DictReader(f, delimiter="\t")
 
 
-def arena_set(seed):
-    return "held out" if int(seed) >= 3_000_000 else "training"
+def arena_set(row):
+    if Path(row["flat"]).parent.name == "test":
+        return "test"
+    return "held out" if int(row["seed"]) >= 3_000_000 else "training"
+
+
+def flat_name(row):
+    return Path(row["flat"]).stem.replace("flat", "home") if row["flat"] else "square"
 
 
 def mean_ci(values):
+    """The mean and its 95 % interval's half width (Student's t)."""
     a = np.asarray(values, float)
-    return a.mean(), (1.96 * a.std(ddof=1) / math.sqrt(len(a)) if len(a) > 1 else float("nan"))
+    if len(a) < 2:
+        return a.mean(), float("nan")
+    return a.mean(), stats.t.ppf(0.975, len(a) - 1) * a.std(ddof=1) / math.sqrt(len(a))
+
+
+def blows_a_day(row, prefix=""):
+    return float(row[prefix + "blows"]) * DAY / max(float(row[prefix + "lived"]), 1.0)
+
+
+def touching(row, prefix=""):
+    return float(row.get(prefix + "touching_awake") or row[prefix + "touching"])
+
+
+def judged(groups):
+    """The measure and the blows a day, with their 95 % intervals, per group."""
+    print(f"{'set':9} {'world':8} {'flat':6} {'n':>4}  {'measure (95 %)':>24} {'blows a day (95 %)':>24} "
+          f"{'touch s':>8} {'died':>5} {'fell':>4}")
+    out = {}
+    for key, rs in sorted(groups.items()):
+        m = mean_ci([float(r["score"]) for r in rs])
+        b = mean_ci([blows_a_day(r) for r in rs])
+        out[key] = (m[0] - m[1], b[0] + b[1])
+        print(f"{key[0]:9} {key[1]:8} {key[2]:6} {len(rs):4}  {m[0]:+8.3f} [{m[0] - m[1]:+6.3f}, {m[0] + m[1]:+6.3f}] "
+              f"{b[0]:8.1f} [{b[0] - b[1]:6.1f}, {b[0] + b[1]:6.1f}] {np.mean([touching(r) for r in rs]):8.0f} "
+              f"{sum(int(r['died']) for r in rs):5} {sum(int(r['fell']) for r in rs):4}")
+    return out
 
 
 def table(groups):
     print(f"{'set':9} {'world':8} {'flat':6} {'n':>4}  {'score 6 legs':>15} {'score flat':>15} {'diff':>15}  "
-          f"{'died 6/flat':>11} {'touch s 6/flat':>15} {'blows 6/flat':>13} {'fell':>4}")
+          f"{'died 6/flat':>11} {'touch s 6/flat':>15} {'blows 6/flat':>13}")
     for (kind, world, flat), rs in sorted(groups.items()):
         six = mean_ci([float(r["score"]) for r in rs])
         flt = mean_ci([float(r["flat_score"]) for r in rs])
         diff = mean_ci([float(r["score"]) - float(r["flat_score"]) for r in rs])
         died = sum(int(r["died"]) for r in rs), sum(int(r["flat_died"]) for r in rs)
-        touch = np.mean([float(r["touching"]) for r in rs]), np.mean([float(r["flat_touching"]) for r in rs])
+        touch = np.mean([touching(r) for r in rs]), np.mean([touching(r, "flat_") for r in rs])
         blows = np.mean([float(r["blows"]) for r in rs]), np.mean([float(r["flat_blows"]) for r in rs])
-        fell = sum(int(r["fell"]) for r in rs)
         print(f"{kind:9} {world:8} {flat:6} {len(rs):4}  {six[0]:+7.3f} ± {six[1]:5.3f} {flt[0]:+7.3f} ± {flt[1]:5.3f} "
               f"{diff[0]:+7.3f} ± {diff[1]:5.3f}  {died[0]:5}/{died[1]:<5} {touch[0]:7.0f}/{touch[1]:<7.0f} "
-              f"{blows[0]:6.1f}/{blows[1]:<6.1f} {fell:4}")
+              f"{blows[0]:6.1f}/{blows[1]:<6.1f}")
 
 
 def split(groups):
-    """The difference six legs less flat: from touching, from blows (at most), the rest from the energy gained."""
+    """The difference six legs less flat: from touching, from blows, the rest from the energy gained."""
     print(f"{'set':9} {'world':8} {'flat':6} {'diff':>8} {'touching':>9} {'blows':>8} {'energy':>8}")
     for (kind, world, flat), rs in sorted(groups.items()):
         d = np.mean([float(r["score"]) - float(r["flat_score"]) for r in rs])
-        t = -0.001 * np.mean([float(r["touching"]) - float(r["flat_touching"]) for r in rs])
-        b = -0.1 * np.mean([float(r["blows"]) - float(r["flat_blows"]) for r in rs])
+        t = -np.mean([float(r.get("touch_price") or OLD_TOUCH) * (touching(r) - touching(r, "flat_")) for r in rs])
+        b = -np.mean([float(r.get("blow_price") or OLD_BLOW) * (float(r["blows"]) - float(r["flat_blows"]))
+                      for r in rs])
         print(f"{kind:9} {world:8} {flat:6} {d:+8.3f} {t:+9.3f} {b:+8.3f} {d - t - b:+8.3f}")
+
+
+def verdict(bounds, lives):
+    """The judge's verdict from judged's bounds (key: measure's lower end, blows a day's upper end)."""
+    shortest = min(lives)
+    if shortest < WEEK:
+        return f"no verdict: lives of {shortest:.0f} s, a verdict takes a week ({WEEK:.0f} s) or longer"
+    kind = "test" if any(k[0] == "test" for k in bounds) else "held out"
+    mine = {k: v for k, v in bounds.items() if k[0] == kind}
+    if not mine:
+        return "no verdict: no test arenas (worlds/test, or held out from seed 3000000)"
+    bad = [f"{w} {f}" for (_, w, f), (low, high) in sorted(mine.items()) if not (low > 0 and high <= 1)]
+    provisional = " (provisional: held out arenas, not worlds/test)" if kind == "held out" else ""
+    if bad:
+        return f"not solved{provisional}: {len(bad)} of {len(mine)} flats and worlds fail: {', '.join(bad)}"
+    return f"solved{provisional}: in all {len(mine)} flats and worlds"
 
 
 def main(argv=None):
     paths = (argv if argv is not None else sys.argv[1:])
     if not paths:
         sys.exit(__doc__)
-    by_flat, by_set = defaultdict(list), defaultdict(list)
+    by_flat, by_set, lives = defaultdict(list), defaultdict(list), []
     for r in rows(paths):
-        flat = Path(r["flat"]).stem.replace("flat", "home")
-        kind = arena_set(r["seed"])
-        by_flat[(kind, r["world"], flat)].append(r)
+        kind = arena_set(r)
+        by_flat[(kind, r["world"], flat_name(r))].append(r)
         by_set[(kind, r["world"], "all")].append(r)
+        lives.append(float(r.get("seconds") or 0.0))
+    bounds = judged(by_flat)
+    print()
+    judged(by_set)
+    print()
     table(by_flat)
     print()
     table(by_set)
@@ -78,12 +139,7 @@ def main(argv=None):
     print()
     split(by_set)
     print()
-    for (kind, world), flats in sorted({(k, w): None for k, w, _ in by_flat}.items()):
-        means = {f: np.mean([float(r["score"]) for r in rs]) for (k, w, f), rs in by_flat.items()
-                 if (k, w) == (kind, world)}
-        worst = min(means, key=means.get)
-        print(f"{kind}, {world}: {sum(m > 0 for m in means.values())} of {len(means)} flats above 0 on six legs, "
-              f"worst {worst} {means[worst]:+.3f}: {'solved' if all(m > 0 for m in means.values()) else 'not solved'}")
+    print(verdict(bounds, lives))
 
 
 if __name__ == "__main__":
