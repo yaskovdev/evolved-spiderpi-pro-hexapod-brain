@@ -1,15 +1,15 @@
 """
 Sums up body3d teacher --each tables (pc/teacher.sh legs) by the judge (AGENTS.md, task-and-progress.md): for each
-arena set, world and flat, the measure (score on six legs: net energy in batteries less the contacts' price) and the
-blows a day (pooled: all the lives' blows over all the days they lived), each with its 95 % interval over the arenas
-(Student's t; the blows' a ratio's, pooled_rate); the
-same arenas in the flat world beside it, the deaths, the seconds touching awake and the falls; the difference six legs
-less flat split into what the touching costs, what the blows cost (at each row's touch_price and blow_price) and the
-rest, the energy. The sets: test (flats in worlds/test) and training.
+arena set, world and flat, the measure (score on six legs: net energy in batteries less the contacts' price) with its
+95 % interval over the arenas (Student's t) and the blows a day (pooled: all the lives' blows over all the days they
+lived) with the exact one-sided 95 % Poisson upper bound; the same arenas in the flat world beside it, the deaths, the
+seconds touching awake and the falls; the difference six legs less flat split into what the touching costs, what the
+blows cost (at each row's touch_price and blow_price) and the rest, the energy. The sets: test (flats in
+worlds/test), validation (the training flats' arenas from seed 3000000) and training.
 
-The verdict, only on lives of a week (604800 s) or longer: solved when, on the test, in every flat and world apart,
-the measure's 95 % interval lies above 0 and that of the blows a day reaches at most 1. On shorter lives there is
-none.
+The verdict, only on the test and on lives of a week (604800 s) or longer: solved when in every flat and world apart,
+each with all its 16 arenas, none died, the measure's 95 % interval lies above 0 and the blows a day's Poisson upper
+bound is at most 1. On shorter lives, or fewer arenas, there is none.
 
     python -m spider.legs_report runs/exp465/*.tsv
 """
@@ -34,8 +34,15 @@ def rows(paths):
             yield from csv.DictReader(f, delimiter="\t")
 
 
+VALIDATION = 3_000_000
+# The arenas a flat and world a verdict takes.
+VERDICT_ARENAS = 16
+
+
 def arena_set(row):
-    return "test" if Path(row["flat"]).parent.name == "test" else "training"
+    if Path(row["flat"]).parent.name == "test":
+        return "test"
+    return "validation" if int(row["seed"]) >= VALIDATION else "training"
 
 
 def flat_name(row):
@@ -61,10 +68,17 @@ def pooled_rate(counts, times):
     return rate, stats.t.ppf(0.975, len(c) - 1) * spread
 
 
+def poisson_upper(count, time):
+    """The exact one-sided 95 % upper bound of a Poisson rate: count events in time."""
+    return stats.chi2.ppf(0.95, 2 * (round(count) + 1)) / 2 / max(time, 1e-9)
+
+
 def blows_a_day(rows, prefix=""):
-    """The rows' blows a day pooled (pooled_rate) and its 95 % interval's half width."""
-    rate, half = pooled_rate([float(r[prefix + "blows"]) for r in rows], [float(r[prefix + "lived"]) for r in rows])
-    return rate * DAY, half * DAY
+    """The rows' blows a day pooled (pooled_rate), its 95 % interval's half width and the exact one-sided 95 % Poisson
+    upper bound (the verdict's)."""
+    counts, times = [float(r[prefix + "blows"]) for r in rows], [float(r[prefix + "lived"]) for r in rows]
+    rate, half = pooled_rate(counts, times)
+    return rate * DAY, half * DAY, poisson_upper(sum(counts), sum(times) / DAY)
 
 
 def touching(row, prefix=""):
@@ -73,21 +87,22 @@ def touching(row, prefix=""):
 
 def judged(groups):
     """The measure and the blows a day, with their 95 % intervals, per group."""
-    print(f"{'set':9} {'world':8} {'flat':6} {'n':>4}  {'measure (95 %)':>24} {'blows a day (95 %)':>24} "
-          f"{'touch s':>8} {'died':>5} {'fell':>4}")
+    print(f"{'set':10} {'world':8} {'flat':6} {'n':>4}  {'measure (95 %)':>24} {'blows a day (95 %)':>24} "
+          f"{'upper':>6} {'touch s':>8} {'died':>5} {'fell':>4}")
     out = {}
     for key, rs in sorted(groups.items()):
         m = mean_ci([float(r["score"]) for r in rs])
         b = blows_a_day(rs)
-        out[key] = (m[0] - m[1], b[0] + b[1])
-        print(f"{key[0]:9} {key[1]:8} {key[2]:6} {len(rs):4}  {m[0]:+8.3f} [{m[0] - m[1]:+6.3f}, {m[0] + m[1]:+6.3f}] "
-              f"{b[0]:8.1f} [{b[0] - b[1]:6.1f}, {b[0] + b[1]:6.1f}] {np.mean([touching(r) for r in rs]):8.0f} "
-              f"{sum(int(r['died']) for r in rs):5} {sum(int(r['fell']) for r in rs):4}")
+        died = sum(int(r["died"]) for r in rs)
+        out[key] = {"low": m[0] - m[1], "upper": b[2], "died": died, "n": len(rs)}
+        print(f"{key[0]:10} {key[1]:8} {key[2]:6} {len(rs):4}  {m[0]:+8.3f} [{m[0] - m[1]:+6.3f}, {m[0] + m[1]:+6.3f}] "
+              f"{b[0]:8.2f} [{b[0] - b[1]:6.2f}, {b[0] + b[1]:6.2f}] {b[2]:6.2f} "
+              f"{np.mean([touching(r) for r in rs]):8.0f} {died:5} {sum(int(r['fell']) for r in rs):4}")
     return out
 
 
 def table(groups):
-    print(f"{'set':9} {'world':8} {'flat':6} {'n':>4}  {'score 6 legs':>15} {'score flat':>15} {'diff':>15}  "
+    print(f"{'set':10} {'world':8} {'flat':6} {'n':>4}  {'score 6 legs':>15} {'score flat':>15} {'diff':>15}  "
           f"{'died 6/flat':>11} {'touch s 6/flat':>15} {'blows 6/flat':>13}")
     for (kind, world, flat), rs in sorted(groups.items()):
         six = mean_ci([float(r["score"]) for r in rs])
@@ -96,31 +111,36 @@ def table(groups):
         died = sum(int(r["died"]) for r in rs), sum(int(r["flat_died"]) for r in rs)
         touch = np.mean([touching(r) for r in rs]), np.mean([touching(r, "flat_") for r in rs])
         blows = np.mean([float(r["blows"]) for r in rs]), np.mean([float(r["flat_blows"]) for r in rs])
-        print(f"{kind:9} {world:8} {flat:6} {len(rs):4}  {six[0]:+7.3f} ± {six[1]:5.3f} {flt[0]:+7.3f} ± {flt[1]:5.3f} "
-              f"{diff[0]:+7.3f} ± {diff[1]:5.3f}  {died[0]:5}/{died[1]:<5} {touch[0]:7.0f}/{touch[1]:<7.0f} "
+        print(f"{kind:10} {world:8} {flat:6} {len(rs):4}  {six[0]:+7.3f} ± {six[1]:5.3f} "
+              f"{flt[0]:+7.3f} ± {flt[1]:5.3f} {diff[0]:+7.3f} ± {diff[1]:5.3f}  {died[0]:5}/{died[1]:<5} {touch[0]:7.0f}/{touch[1]:<7.0f} "
               f"{blows[0]:6.1f}/{blows[1]:<6.1f}")
 
 
 def split(groups):
     """The difference six legs less flat: from touching, from blows, the rest from the energy gained."""
-    print(f"{'set':9} {'world':8} {'flat':6} {'diff':>8} {'touching':>9} {'blows':>8} {'energy':>8}")
+    print(f"{'set':10} {'world':8} {'flat':6} {'diff':>8} {'touching':>9} {'blows':>8} {'energy':>8}")
     for (kind, world, flat), rs in sorted(groups.items()):
         d = np.mean([float(r["score"]) - float(r["flat_score"]) for r in rs])
         t = -np.mean([float(r.get("touch_price") or OLD_TOUCH) * (touching(r) - touching(r, "flat_")) for r in rs])
         b = -np.mean([float(r.get("blow_price") or OLD_BLOW) * (float(r["blows"]) - float(r["flat_blows"]))
                       for r in rs])
-        print(f"{kind:9} {world:8} {flat:6} {d:+8.3f} {t:+9.3f} {b:+8.3f} {d - t - b:+8.3f}")
+        print(f"{kind:10} {world:8} {flat:6} {d:+8.3f} {t:+9.3f} {b:+8.3f} {d - t - b:+8.3f}")
 
 
 def verdict(bounds, lives):
-    """The judge's verdict from judged's bounds (key: measure's lower end, blows a day's upper end)."""
+    """The judge's verdict from judged's bounds (per flat and world: the measure's lower end, the blows a day's Poisson
+    upper bound, the deaths and the arenas)."""
     shortest = min(lives)
     if shortest < WEEK:
         return f"no verdict: lives of {shortest:.0f} s, a verdict takes a week ({WEEK:.0f} s) or longer"
     mine = {k: v for k, v in bounds.items() if k[0] == "test"}
     if not mine:
         return "no verdict: no test arenas (worlds/test)"
-    bad = [f"{w} {f}" for (_, w, f), (low, high) in sorted(mine.items()) if not (low > 0 and high <= 1)]
+    short = [f"{w} {f}" for (_, w, f), b in sorted(mine.items()) if b["n"] < VERDICT_ARENAS]
+    if short:
+        return f"no verdict: fewer than {VERDICT_ARENAS} arenas in {', '.join(short)}"
+    bad = [f"{w} {f}" for (_, w, f), b in sorted(mine.items())
+           if not (b["low"] > 0 and b["upper"] <= 1 and b["died"] == 0)]
     if bad:
         return f"not solved: {len(bad)} of {len(mine)} flats and worlds fail: {', '.join(bad)}"
     return f"solved: in all {len(mine)} flats and worlds"

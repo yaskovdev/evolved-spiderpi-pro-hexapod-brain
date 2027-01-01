@@ -38,16 +38,24 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   freely in training, never in the judge.
 - Flats: two sets, both furnished alike (wardrobes, sofas and beds, tables and chairs on legs; furniture stays put a
   life, chairs drawn anew each arena): training (`worlds/flat.json`, `worlds/train`) and test (`worlds/test`, other
-  floor plans), never trained, tuned or filmed on. Decisions only on the training flats; the test for the verdict
-  and a check of the best system after each accepted change, each use recorded. Against `still` and `lie`.
-- Noise and the ratchet: a change is compared with the best system paired, on the same arenas, and goes in only if
-  the 95 % interval of the difference is above 0; the number of arenas is set before the run so that the expected
-  effect is at least 2 SE (exp465, old prices: SD of a paired difference about 1.84 a 2 h life, so 0.3 needs about
-  150 lives, 0.1 about 1350; to redo with the new prices).
+  floor plans), never trained, tuned or filmed on, brains run there only for a verdict, each attempt recorded (after
+  three failed, the owner decides). Decisions only on the training flats. Validation: the training flats' arenas
+  from seed 3000000, only measured (no training, tuning or films), for the progress chart and control checks. Films
+  and failure analysis on the training arenas. Against `still` and `lie`.
+- Noise and the ratchet: a change is compared with the best system paired, on the same arenas (new for each
+  comparison; pairs within a flat and world), and goes in only if the 95 % interval of the difference is above 0
+  and deaths are not significantly more (significantly fewer deaths with the measure not significantly lower is
+  accepted too); the number of arenas is set before the run so that the smallest effect worth having is at least
+  2.8 SE (80 % power). The SD from a pilot on the pinned judge (exp465, old prices: SD of a paired difference about
+  1.84 a 2 h life, 0.3 needs about 300 pairs, 0.1 about 2650). If the pairs needed exceed the machine time, no run.
+  Every 5 accepted changes the best system is compared with the one 5 changes back on new arenas.
 - Episodes of 2 h to iterate (an experiment with a change: minutes to a couple of hours on pc1 and pc2), a week for
-  the verdict (16 arenas a flat and world, about a day), run rarely: once the best system meets "solved" on 2 h.
-  Solved: on the test flats over a week, in every flat and world apart, the 95 % interval of net energy above 0 and
-  that of blows at most 1 a day (pooled: all blows over all the time lived). Never declared on 2 h lives.
+  the verdict (16 arenas a flat and world, about a day), run rarely, by steps: on 2 h lives on validation, in every
+  flat and world the measure's 95 % lower bound above 0 and no death, blows a day pooled over all flats and worlds
+  (all blows over all time lived) at most 1; then a week on validation; if "solved" holds there, a verdict attempt
+  on the test. Solved: on the test flats over a week, in every flat and world apart, each with all its 16 arenas:
+  no death, the 95 % interval of net energy above 0, the exact one-sided 95 % Poisson upper bound of blows a day
+  (pooled over the cell's lives) at most 1. Never declared on 2 h lives.
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
   comparison).
 - Each cycle: build the whole system first, then break down the best system's failures by cause, each cause priced
@@ -81,16 +89,17 @@ Pinned on 1.01.2027; a change here is a new baseline.
   `--start-charge 0.1 0.3`; mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
   anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, no floor farther than 8 m of way), each holding
   `--reserve 0.218` and refilling from empty in `--refill 6790 6790` s.
-- Flats and arenas: training flats with seeds 2000100 on; test flats `worlds/test` (`FLAT=test`).
+- Flats and arenas: training flats with seeds 2000100 on, validation there from 3000000; test flats `worlds/test`
+  (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
 - Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
   chairs' traps grow that into other lives.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts
   less than 1 s apart one blow, at most one a chain, the first hard start; `forage2d.TOUCH` times
   `forage2d.walking_drain` a second touching awake; every post of the flat outside its boxes solid in MuJoCo, no
-  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals). 043c3c3
-  (the world above: battery, charge, start, mats; the posts jutting out of a box solid too; the blows a day pooled;
-  exp466).
+  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals). JUDGE_COMMIT
+  (the world above: battery, charge, start, mats; the posts jutting out of a box solid too; the blows a day pooled,
+  the verdict's by Poisson's exact bound, no death and all 16 arenas a cell; validation apart; exp466).
 
 ## Priorities
 
