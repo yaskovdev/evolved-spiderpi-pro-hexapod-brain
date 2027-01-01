@@ -439,7 +439,8 @@ def teacher(argv):
     own.add_argument("--elevation", type=float, default=-70.0, help="the camera's elevation (degrees)")
     own.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the flat (degrees)")
     own.add_argument("--follow", action="store_true", help="the camera follows the robot (film's follow)")
-    own.add_argument("--each", help="append the arena's numbers to this TSV (for many arenas, one process each)")
+    own.add_argument("--each", help="append the arena's numbers on six legs and, the same arena, flat (flat_*) to this "
+                     "TSV (for many arenas, one process each)")
     mine, rest = own.parse_known_args(argv)
 
     def six_legs(args):
@@ -461,11 +462,20 @@ def teacher(argv):
               f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
               f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
         if mine.each:
-            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), world="nominal" if args.nominal else
-                       "robust", score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
-                       died=int((track["battery"] <= 0).any()), dockings=int(track["ate"].sum()),
-                       touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
-                       blows=float(np.ravel(stats.get("blows", [np.nan]))[0]), fell=int(bodies[0].fell))
+            def numbers(score, track, stats):
+                return dict(score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
+                            died=int((track["battery"] <= 0).any()), dockings=int(track["ate"].sum()),
+                            touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
+                            blows=float(np.ravel(stats.get("blows", [np.nan]))[0]))
+
+            flat_stats = {}
+            flat, flat_track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=True,
+                                             robust=not args.nominal, device="cpu", stats=flat_stats)
+            flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
+            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""),
+                       world="nominal" if args.nominal else "robust", fell=int(bodies[0].fell),
+                       **numbers(score, track, stats),
+                       **{f"flat_{k}": v for k, v in numbers(float(np.ravel(flat)[0]), flat_track, flat_stats).items()})
             new = not Path(mine.each).exists()
             with open(mine.each, "a") as f:
                 if new:
