@@ -102,3 +102,14 @@ def test_neither_clean_is_not_the_complement_of_two_clean():
     miss = dict(hit, clean="0", touch="1")
     assert report.together(hit, miss)["neither_clean"] == 0
     assert report.together(miss, miss)["neither_clean"] == 1
+
+
+def test_the_last_translation_can_have_left_the_window_even_after_a_search_step():
+    from robot import command_preview_report as report
+
+    commands = np.zeros((12 * return_body.HZ + 1, 3))
+    commands[:, 0] = .5
+    assert report.last_move(commands) == ("turn", None)
+    commands[0, 2] = -.5
+    assert report.last_move(commands) == ("earlier", 12.)
+    assert report.last_move(commands[:-1]) == ("recent", 12. - 1. / return_body.HZ)

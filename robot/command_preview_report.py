@@ -36,6 +36,35 @@ def errors(rows, forecasts, labels):
     return groups
 
 
+def last_move(commands):
+    from robot import return_body
+
+    ticks = np.flatnonzero(np.any(commands[:, 1:] != 0., axis=1))
+    if not len(ticks):
+        return "turn", None
+    age = (len(commands) - 1 - ticks[-1]) / return_body.HZ
+    return ("recent" if age < study.SECONDS else "earlier"), age
+
+
+def history_groups(data, rows, starts):
+    from robot import early_branch_report, path_maps_lock, view_route_trial
+
+    indexed = {early_branch_report.identity(g["retry"]): g for g in starts}
+    groups, records = defaultdict(list), []
+    for key, schedule, h in path_maps_lock.approaches(data / "exp429.zip", data / "exp429-offers.zip"):
+        row = rows[key]
+        if row["schedule"] != schedule or row["inputs"] != ("" if h is None else view_route_trial.fingerprint(h)):
+            raise ValueError("different search history")
+        if h is None:
+            continue
+        group, age = last_move(h[-1])
+        if (group == "turn") != (schedule == "turn"):
+            raise ValueError("search step did not reach the gait")
+        groups[group, "all"].append(indexed[key])
+        records.append(dict(room=key[0], layout=key[1], seed=key[2], group=group, last_move_age=age))
+    return groups, records
+
+
 def report(data, lock, expected, out):
     from robot.mat_replay import write
 
@@ -54,6 +83,12 @@ def report(data, lock, expected, out):
         write(out / f"{name}.tsv", list(flank_report.totals(sets, metrics, arms=labels)))
         ci = body_query_report.intervals(sets, comparisons, seed=452, metrics=metrics)
         write(out / f"{name}_intervals.tsv", list(ci))
+    history, records = history_groups(data, rows, groups["all", "all"])
+    memory = [(clocks.label(c, a), clocks.label(c, b)) for c in prior.DEADLINES for a, b in EXTRA]
+    write(out / "history.tsv", records)
+    write(out / "memory.tsv", list(flank_report.totals(history, clocks.METRICS, arms=labels)))
+    ci = body_query_report.intervals(history, memory, seed=452, metrics=clocks.METRICS)
+    write(out / "memory_intervals.tsv", list(ci))
 
 
 if __name__ == "__main__":
