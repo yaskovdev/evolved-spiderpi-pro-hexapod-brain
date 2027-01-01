@@ -1,4 +1,4 @@
-"""Exp438. Reconstruct the four odometers from a completed queue without using the online integrator."""
+"""Exp438 and exp454. Reconstruct the odometer from the queue and logged decisions, not the online integrator."""
 import numpy as np
 
 from robot import command_feedback, echo_clock, late_audit, region_report, settle_trial
@@ -18,30 +18,47 @@ def clocks(queue, tape, delays):
     return dict(applied=applied, reply=reply, issued=start, fixed=fixed), event
 
 
-def positions(track, when):
+def orders(track, estimate):
+    queue = track["queue"]
+    commands = np.zeros((len(queue) + 1, 3))
+    if estimate == "prior":
+        commands[2:] = queue[:-1, 2:5]
+    elif estimate == "intent":
+        commands[1:] = track["decision"][:, 13:16]
+    elif estimate != "zero":
+        commands[1:] = queue[:, 2:5]
+    commands[1 + np.flatnonzero(queue[:, 5])] = 0.
+    return commands
+
+
+def positions(track, when, estimate="copy"):
     steps = np.arange(len(track["action"]))
-    commands = np.vstack((np.zeros(3), track["queue"][:, 2:5]))
+    commands = orders(track, estimate)
     return late_audit.positions(track, commands[np.searchsorted(when, steps, side="right")])
 
 
 def verify(row, track, *, tape, delays, estimate):
     times, event = clocks(track["queue"], tape, delays)
-    effective = times[estimate]
+    effective = times["reply" if estimate in command_feedback.SOURCES else estimate]
     np.testing.assert_array_equal(track["feedback"], np.column_stack((times["reply"], effective)))
     schedule = times["applied"] - times["issued"], event
     requested = late_audit.queue("usual", row, track, seconds=len(tape), schedule=schedule)
     if row["stop"] != "still":
-        np.testing.assert_allclose(positions(track, effective), track["signal"][:, :2], atol=1e-13, rtol=0.)
+        predicted = positions(track, effective, estimate)
+        np.testing.assert_allclose(predicted, track["signal"][:, :2], atol=1e-13, rtol=0.)
         if estimate == "applied":
             late_audit.odometry(track)
     return requested
 
 
-def travel(row, track, tape, delays):
-    """All four estimates follow the same Applied walk, aligned once, before any contact."""
+def travel(row, track, tape, delays, *, copy=False):
+    """All estimates follow the same reference walk. Never compare odometry on different trajectories."""
     q, queue = track["q"], track["queue"]
     moving = np.flatnonzero(queue[:, 3:5].any(axis=1))
-    errors = dict.fromkeys(command_feedback.ESTIMATES)
+    estimates = command_feedback.SOURCES if copy else command_feedback.ESTIMATES
+    errors = dict.fromkeys(estimates)
+    if copy:
+        errors["origin"] = dict.fromkeys(estimates)
     if not len(moving):
         return dict(reason="no_translation", samples=0, **errors)
     anchor = int(queue[moving[0], 0])
@@ -52,12 +69,18 @@ def travel(row, track, tape, delays):
     ticks = ticks[ticks * region_report.STEPS < contact]
     if not len(ticks):
         return dict(reason="no_sample", samples=0, **errors)
-    truth = settle_trial.rotate((q[ticks, :2] - q[anchor, :2]).T, -settle_trial.heading(q[0])).T
+
+    def rms(pos, start):
+        truth = settle_trial.rotate((q[ticks, :2] - q[start, :2]).T, -settle_trial.heading(q[0])).T
+        predicted = pos[ticks // echo_clock.EVERY] - pos[start // echo_clock.EVERY]
+        return 100 * np.sqrt(np.mean(np.sum((truth - predicted) ** 2, axis=1)))
+
     times, _ = clocks(queue, tape, delays)
-    for name in errors:
-        pos = positions(track, times[name])
-        predicted = pos[ticks // echo_clock.EVERY] - pos[anchor // echo_clock.EVERY]
-        errors[name] = 100 * np.sqrt(np.mean(np.sum((truth - predicted) ** 2, axis=1)))
+    for name in estimates:
+        pos = positions(track, times["reply" if copy else name], name)
+        errors[name] = rms(pos, anchor)
+        if copy:
+            errors["origin"][name] = rms(pos, 0)
     return dict(reason="", samples=len(ticks), **errors)
 
 

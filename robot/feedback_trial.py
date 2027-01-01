@@ -1,4 +1,4 @@
-"""Exp438. Keep physical command timing paired while changing only the odometer's action history."""
+"""Exp438 and exp454. Change only the odometer's history of orders, not how the legs receive them."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -13,13 +13,22 @@ from robot import placement_trial as grid, sector_blocks, transport_trial, watch
 
 SEEDS = range(4380000, 4380256)
 PILOT = (4389000, 4389001)
+COPY_SEEDS = range(4540000, 4540256)
+COPY_PILOT = (4549000, 4549001)
 SECONDS = 40
 
 
 def cell(seed):
-    if seed in PILOT:
-        return PILOT.index(seed) * (len(grid.CELLS) - 1)
-    return SEEDS.index(seed) // 2
+    for pilot, seeds in ((PILOT, SEEDS), (COPY_PILOT, COPY_SEEDS)):
+        if seed in pilot:
+            return pilot.index(seed) * (len(grid.CELLS) - 1)
+        if seed in seeds:
+            return seeds.index(seed) // 2
+    raise ValueError("unregistered feedback trial")
+
+
+def estimates(seed):
+    return feedback.SOURCES if seed in COPY_SEEDS or seed in COPY_PILOT else feedback.ESTIMATES
 
 
 def inputs(directory, seed):
@@ -96,26 +105,47 @@ def physical(trace):
                                         touch=trace["touch"], belly=trace["belly"]))
 
 
+def calibrated(directory):
+    leg_trial.controller(directory)
+    from spider import memory_map
+
+    if memory_map.EXTENT != 15.2 or memory_map.cell(0., 0.) != memory_map.cell.py_func(0., 0.):
+        raise ValueError("not the compiled exp297 map")
+
+
 def run(job):
     directory, seed = job
-    leg_trial.controller(directory)
+    calibrated(directory)
     from robot import feedback_audit
 
     args = setup(directory, seed)
     records = []
+    variants = estimates(seed)
+    copy = "copy" in variants
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         if seed in PILOT:
             constant(directory, folder, seed, *args[:-1])
         for delays in feedback.DELAYS:
-            for estimate in feedback.ESTIMATES:
+            for estimate in variants:
                 rows, tracks = execute(directory, folder, seed, delays, estimate, *args)
-                if estimate == "applied":
+                if estimate == variants[0]:
                     reference = tracks
-                    travel = {k: feedback_audit.travel(rows[k], t, args[-1], delays) for k, t in tracks.items()}
+                    travel = {k: feedback_audit.travel(rows[k], t, args[-1], delays, copy=copy)
+                              for k, t in tracks.items()}
+                    if seed in COPY_PILOT:
+                        old, reply = execute(directory, folder, seed, delays, "reply", *args)
+                        if old != rows or any(blank_turn_trial.digest(t) != blank_turn_trial.digest(reply[k])
+                                              for k, t in tracks.items()):
+                            raise ValueError("Copy did not reproduce Reply")
                 for key, row in rows.items():
                     trace, error = tracks[key], travel[key]
                     first = feedback_audit.prefix(reference[key], trace)
+                    if copy:
+                        row["origin_cm"] = error["origin"][estimate]
+                        if estimate == "intent" and key[1] == "stock":
+                            if blank_turn_trial.digest(reference[key]) != blank_turn_trial.digest(trace):
+                                raise ValueError("Stock did not send its own proposal")
                     records.append(dict(row, delays=delays, estimate=estimate, cell=cell(seed),
                                         digest=blank_turn_trial.digest(trace), physical=physical(trace),
                                         samples=error["samples"], excluded=error["reason"], rms_cm=error[estimate],
@@ -124,7 +154,7 @@ def run(job):
 
 
 def main(directory, out, seeds, workers):
-    leg_trial.controller(directory)
+    calibrated(directory)
     from robot import guard_report
     from robot.mat_replay import write
 
@@ -139,7 +169,7 @@ def main(directory, out, seeds, workers):
                 write(path.with_suffix(".tmp"), next(jobs))
                 path.with_suffix(".tmp").replace(path)
             batch = guard_report.read(path)
-            keys = product(feedback.DELAYS, feedback.ESTIMATES, client.WATCHES, grid.ARMS)
+            keys = product(feedback.DELAYS, estimates(seed), client.WATCHES, grid.ARMS)
             for key, r in zip(keys, batch, strict=True):
                 if int(r["seed"]) != seed or (r["delays"], r["estimate"], r["layout"], r["arm"]) != key:
                     raise ValueError("unexpected motion in checkpoint")
@@ -155,9 +185,11 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--copy", action="store_true", help="exp454: vary the order credited at each reply")
     parser.add_argument("--first", type=int, default=0)
     parser.add_argument("--count", type=int, default=len(SEEDS))
     args = parser.parse_args()
     if args.first < 0 or args.count < 1 or args.first + args.count > len(SEEDS):
         parser.error("invalid shard")
-    main(args.directory, args.out, PILOT if args.pilot else SEEDS[args.first:args.first + args.count], args.workers)
+    pilot, seeds = (COPY_PILOT, COPY_SEEDS) if args.copy else (PILOT, SEEDS)
+    main(args.directory, args.out, pilot if args.pilot else seeds[args.first:args.first + args.count], args.workers)

@@ -27,7 +27,7 @@ class Dispatch:
             return 0
         return COLD if not self.log else NORMAL
 
-    def post(self, tick, demand, rest):
+    def post(self, tick, demand, rest, *, proposal=None):
         if tick < 0 or self.log and tick <= self.due:
             raise ValueError("overlapping decisions")
         self.old = self.pending

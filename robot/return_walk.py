@@ -124,7 +124,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
             target = belief_step.confirmed(teacher.memory)[0][0]
             confirmed = confirmed or math.isfinite(target[0])
             if dispatch is not None:
-                dispatch.post(k, action[0], rest)
+                dispatch.post(k, action[0], rest, proposal=proposed[0, :3])
             accepted = rest and (dispatch is None or dispatch.due == k)
             decisions.append((k, o["seen"][0], o["bearing"][0], o["distance"][0], *o["walls"][0],
                               *target, *proposed[0, :4], accepted))

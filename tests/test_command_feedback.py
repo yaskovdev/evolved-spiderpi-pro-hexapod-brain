@@ -44,6 +44,51 @@ def test_only_position_changes_with_the_feedback_clock():
     assert issued[7, 0] > applied[7, 0] > reply[7, 0] > 0.
 
 
+def test_steering_changes_only_the_copy_credited_at_the_reply():
+    from robot import feedback_audit
+
+    step, side = np.array([0., 1., 0.]), np.array([0., 0., 1.])
+    traces = {}
+    for source in command_feedback.SOURCES:
+        d = command_feedback.Dispatch("usual", tape=[(6, 10), (1, 3)], delays="ordinary", estimate=source)
+        pose = live_brain.Pose()
+        points, actions = [], []
+        for k in range(66):
+            if not k % 5:
+                d.integrate(k, pose, 0., d.current(k))
+                points.append(pose.pos.copy())
+            if k in (25, 50):
+                d.post(k, step if k == 25 else -step, False, proposal=side)
+            d.yaw.append(0.)
+            actions.append(d.current(k))
+        decision = np.zeros((2, 18))
+        decision[:, 13:16] = side
+        t = dict(action=np.array(actions), signal=np.zeros((len(points), 6)), yaw=np.array(d.yaw),
+                 queue=np.array(d.log), decision=decision)
+        np.testing.assert_allclose(feedback_audit.positions(t, [35, 53], source), points, atol=1e-14)
+        np.testing.assert_array_equal(t["action"][31:51], np.tile(step, (20, 1)))
+        np.testing.assert_array_equal(t["action"][51:], np.tile(-step, (15, 1)))
+        traces[source] = np.array(points)
+    assert not traces["zero"].any()
+    assert not traces["prior"][:11].any() and traces["prior"][11, 0] > 0.
+    assert not traces["intent"][:, 0].any() and traces["intent"][8, 1] > 0.
+    assert not traces["copy"][:8].any() and traces["copy"][8, 0] > 0.
+
+
+def test_origin_error_keeps_a_fictitious_step_during_search():
+    from robot import feedback_audit
+
+    q, d = np.zeros((76, 7)), np.zeros((2, 18))
+    q[:, 3] = 1.
+    d[0, 14] = 1.
+    t = dict(queue=np.array([[25, 31, 1., 0., 0., 0.], [50, 51, 0., 1., 0., 0.]]),
+             signal=np.zeros((16, 6)), action=np.zeros((75, 4)), decision=d, q=q, yaw=np.zeros(75),
+             touch=np.zeros(1500))
+    r = feedback_audit.travel(dict(disc_tick=""), t, np.array([[6, 7], [1, 2]]), "ordinary", copy=True)
+    assert r["samples"] == 1 and r["origin"]["intent"] > r["intent"] > 0.
+    assert r["origin"]["copy"] == r["copy"] > r["prior"] == r["zero"] == 0.
+
+
 def test_long_delay_follows_translation_even_for_repeat_and_does_not_recur():
     d = command_feedback.Dispatch("usual", tape=[(7, 8), (1, 2), (2, 3)], delays="hold", estimate="reply")
     step = np.array([0., .4, 0.])

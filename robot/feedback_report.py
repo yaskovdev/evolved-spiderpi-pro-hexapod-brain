@@ -1,4 +1,4 @@
-"""Exp438. Compare measured travel on one fixed path separately from paired online outcomes."""
+"""Exp438 and exp454. Compare travel on a fixed path separately from paired online outcomes."""
 import argparse
 from collections import defaultdict
 from itertools import combinations, product
@@ -12,6 +12,7 @@ from robot import command_feedback as feedback, feedback_trial as trial, leg_tri
 def collect(rows, seeds):
     from robot import echo_clock, leg_report
 
+    estimates = trial.estimates(seeds[0])
     groups = {key: {} for key in product(seeds, trial.client.WATCHES, feedback.DELAYS)}
     starts = {}
     for r in rows:
@@ -34,33 +35,38 @@ def collect(rows, seeds):
                 or r["rms_cm"] and not 0 <= float(r["rms_cm"]) < np.inf
                 or len(r["physical"]) != 64 or len(r["digest"]) != 64):
             raise ValueError(f"inconsistent motion: {key} {estimate} {arm}")
+        if "copy" in estimates and (bool(r["origin_cm"]) != bool(r["rms_cm"])
+                                    or r["origin_cm"] and not 0 <= float(r["origin_cm"]) < np.inf):
+            raise ValueError("unpaired origin error")
         g[estimate, arm] = dict(r, any_load=int(load), any_clean=int(load and not int(r["touch"])))
     for g in groups.values():
-        if g.keys() != set(product(feedback.ESTIMATES, grid.ARMS)):
+        if g.keys() != set(product(estimates, grid.ARMS)):
             raise ValueError("incomplete set of clocks or controllers")
         for (estimate, arm), r in g.items():
-            ref = g["applied", arm]
+            ref = g[estimates[0], arm]
             if (any(r[k] != ref[k] for k in ("samples", "excluded"))
+                    or estimate == "intent" and arm == "stock" and r["digest"] != ref["digest"]
                     or bool(r["first_move"]) != (r["physical"] != ref["physical"])
                     or r["first_move"] and (not r["first_request"] or int(r["first_request"]) > int(r["first_move"]))):
                 raise ValueError("unpaired path or motion change")
     return groups
 
 
-def comparisons():
-    for e, arm in product(feedback.ESTIMATES, grid.ARMS[:-1]):
+def comparisons(estimates):
+    for e, arm in product(estimates, grid.ARMS[:-1]):
         yield (e, arm), (e, "spinhold")
-    for a, b in combinations(("issued", "fixed", "reply", "applied"), 2):
+    order = (*estimates[1:], estimates[0])
+    for a, b in combinations(order, 2):
         for arm in grid.ARMS:
             yield (a, arm), (b, arm)
 
 
-def travel(batch, a, b, weights):
+def travel(batch, a, b, weights, field="rms_cm"):
     # Keep all cells in the resample, including the cells with no pre-contact sample.
     cells = np.zeros((len(grid.CELLS), 3))
     for g in batch:
-        if g[a]["rms_cm"]:
-            cells[int(g[a]["cell"])] += 1, float(g[a]["rms_cm"]), float(g[b]["rms_cm"])
+        if g[a][field]:
+            cells[int(g[a]["cell"])] += 1, float(g[a][field]), float(g[b][field])
     n, x, y = cells.sum(axis=0)
     if not n:
         return None
@@ -73,23 +79,26 @@ def travel(batch, a, b, weights):
     return row
 
 
-def report(directory, out, shards, pilot):
+def report(directory, out, shards, pilot, *, copy=False):
     leg_trial.controller(directory)
     from robot import delivery_report, guard_report
     from robot.mat_replay import write
 
-    seeds = trial.PILOT if pilot else trial.SEEDS
+    pilots, main = (trial.COPY_PILOT, trial.COPY_SEEDS) if copy else (trial.PILOT, trial.SEEDS)
+    seeds = pilots if pilot else main
+    estimates = trial.estimates(seeds[0])
     rows = [r for shard in shards for r in guard_report.read(shard / "motions.tsv")]
     groups = collect(rows, seeds)
     tables = defaultdict(list)
     weights = None
     if not pilot:
         n = len(grid.CELLS)
-        weights = np.random.default_rng(438).multinomial(n, np.full(n, 1 / n), size=10000).astype(float)
+        rng = np.random.default_rng(454 if copy else 438)
+        weights = rng.multinomial(n, np.full(n, 1 / n), size=10000).astype(float)
     for w, delays, disc in product(trial.client.WATCHES, feedback.DELAYS, ("all", *grid.DISCS)):
         info = dict(layout=w, delays=delays, disc=disc)
         batch = [groups[s, w, delays] for s in seeds if disc == "all" or grid.CELLS[trial.cell(s)][0] == disc]
-        for e, arm in product(feedback.ESTIMATES, grid.ARMS):
+        for e, arm in product(estimates, grid.ARMS):
             chosen = [g[e, arm] for g in batch]
             total = phase_report.totals(chosen)
             for field in ("event", "first_request", "first_move"):
@@ -98,10 +107,13 @@ def report(directory, out, shards, pilot):
                 total[reason] = sum(r["excluded"] == reason for r in chosen)
             errors = [float(r["rms_cm"]) for r in chosen if r["rms_cm"]]
             total.update(travel_n=len(errors), mean_cm=np.mean(errors) if errors else None)
+            if copy:
+                origin = [float(r["origin_cm"]) for r in chosen if r["origin_cm"]]
+                total.update(origin_cm=np.mean(origin) if origin else None)
             tables["summary"].append(dict(**info, estimate=e, arm=arm, **total))
             if disc == "all" and arm == "spinhold":
                 print(w, delays, e, *(total[k] for k in ("touch", "hit", "clean", "any_load", "mean_cm")))
-        for a, b in comparisons():
+        for a, b in comparisons(estimates):
             pair = dict(**info, base="-".join(a), arm="-".join(b))
             moves = delivery_report.transitions(batch, b, a)
             moves.update(changed=sum(g[a]["physical"] != g[b]["physical"] for g in batch))
@@ -112,6 +124,9 @@ def report(directory, out, shards, pilot):
                 path = travel(batch, a, b, weights if disc == "all" else None)
                 if path:
                     tables["travel"].append(dict(**pair, **path))
+                    if copy:
+                        origin = travel(batch, a, b, weights if disc == "all" else None, "origin_cm")
+                        tables["origin"].append(dict(**pair, **origin))
     out.mkdir(exist_ok=True, parents=True)
     write(out / "motions.tsv", rows)
     for name, table in tables.items():
@@ -124,5 +139,6 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--shards", type=Path, nargs="+", required=True)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--copy", action="store_true", help="exp454: score command sources, not clocks")
     args = parser.parse_args()
-    report(args.directory, args.out, args.shards, args.pilot)
+    report(args.directory, args.out, args.shards, args.pilot, copy=args.copy)
