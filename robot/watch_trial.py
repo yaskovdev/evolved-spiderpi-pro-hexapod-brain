@@ -29,12 +29,14 @@ def inputs(directory, seed):
 
 
 def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=inputs, arms=ARMS, scans=None,
-        limit=SECONDS + 1, search_limit=None, dispatch_type=late_command.Dispatch):
+        limit=SECONDS + 1, search_limit=None, dispatch_type=late_command.Dispatch, observe=None):
     directory, out, seed = job
     make = leg_trial.controller(directory)
     from robot import apartment, slide_body
 
     start, disc, scale, first, raw = sample(directory, seed)
+    if observe is not None and (len(cells) != 1 or len(arms) != 1):
+        raise ValueError("a poll observer belongs to just one walk")
     if search_limit is not None and (first is not None or not 0 < search_limit < limit):
         raise ValueError("expected a search cutoff before the deadline on a simulated first view")
     seconds = limit - int(first is not None)
@@ -54,7 +56,7 @@ def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=in
                 make, key, ages if clock == "current" else 0, arm, None, make_scene=scene,
                 body_type=slide_body.Body, seconds=search_limit if arm == "still" and search_limit else seconds,
                 buffer=buffer, dispatch=dispatch, first=first, raw=raw, search_limit=search_limit,
-                scan=None if scans is None else scans[watch, arm])
+                scan=None if scans is None else scans[watch, arm], observe=observe)
             row.update(walk=start["walk"], event=dispatch.event, pending=int(dispatch.rest and row["stop"] != "rest"))
             tr.update(queue=np.asarray(dispatch.log).reshape(-1, 6), yaw=np.asarray(dispatch.yaw))
             if hasattr(dispatch, "feedback"):

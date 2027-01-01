@@ -39,7 +39,7 @@ def extract(groups, prior, path):
     np.savez_compressed(path, keys=keys, samples=samples, walls=walls, targets=targets)
 
 
-def replay(samples, walls, target, scan=None):
+def replay(samples, walls, target, scan=None, *, echoes=None):
     if scan is None:
         scan = return_causes.Scan("spread", None)
     scan.buffer = samples
@@ -47,7 +47,7 @@ def replay(samples, walls, target, scan=None):
     x, y, yaw, _ = samples[-1]
     scan.axis[0] = yaw + math.atan2(target[1], target[0])
     scan.distance[0] = math.hypot(*target)
-    points = scan.route_points(0, x, y)
+    points = scan.route_points(0, x, y) if echoes is None else scan.route_points(0, x, y, echoes=echoes)
     bend = scan.choose(0, points)
     return scan, bend
 

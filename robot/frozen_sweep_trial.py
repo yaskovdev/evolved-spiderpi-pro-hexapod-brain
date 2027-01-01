@@ -50,7 +50,7 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None, search_move=None, first=None, raw=None, search_limit=None):
+           buffer=None, dispatch=None, search_move=None, first=None, raw=None, search_limit=None, observe=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -65,7 +65,8 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
         room.mat_report = linked_trial.linked(room, first, raw=raw, model="nearby")
     body = (body_type or weak_post.Body)(room, seconds)
     parent = "spinhold" if arm in EXTRA else arm
-    observe = None
+    if observe is not None and (search_move is not None or arm in EXTRA or first is not None):
+        raise ValueError("poll observer requires an independent scan from tick zero")
     if search_move is not None:
         if arm != "spinhold" or scan is not None or dispatch is not None or first is not None:
             raise ValueError("a search move requires the original SpinHold clock")

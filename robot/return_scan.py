@@ -74,10 +74,12 @@ class Scan(sonar_route.Policy):
         self.used = 0
         self.gap = self.intrusion = None
 
-    def route_points(self, i, x, y):
+    def route_points(self, i, x, y, *, echoes=None):
         if len(self.buffer) != BLOCK:
             raise ValueError(f"expected {BLOCK} scheduled samples, got {len(self.buffer)}")
-        samples = np.array(self.buffer)
+        samples = np.asarray(self.buffer if echoes is None else echoes)
+        if samples.shape != (BLOCK, 4):
+            raise ValueError("incomplete sweep")
         bearing = (samples[:, 2] - self.axis[i] + np.pi) % (2 * np.pi) - np.pi
         usable = (samples[:, 3] > 0.) & (samples[:, 3] < world2d.SONAR_MAX)
         if self.arm == "centre":

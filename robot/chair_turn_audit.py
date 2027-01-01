@@ -8,7 +8,7 @@ from robot import turn_back_report
 from spider import sonar_route
 
 
-def route(row, trace, *, arm, info, entry=None):
+def route(row, trace, *, arm, info, entry=None, echoes=None):
     if not row["bend"]:
         staged_audit.route(row, trace)
         info.update(sonar=None, depart=None, second=None)
@@ -21,9 +21,9 @@ def route(row, trace, *, arm, info, entry=None):
     x, y, yaw, _ = samples[-1]
     region.axis[0] = yaw + math.atan2(target[1], target[0])
     region.distance[0] = math.hypot(*target)
-    sonar = region.choose(0, region.route_points(0, x, y))
+    sonar = region.choose(0, region.route_points(0, x, y, echoes=echoes))
     scan, joint = cause_report.replay(samples, views[-len(return_scan.LOOKS):, 4:11], target,
-                                      route_menu.Scan("residual", None))
+                                      route_menu.Scan("residual", None), echoes=echoes)
     if entry is None:
         first = sonar if sonar and arm in ("wide", "both") else joint
         fraction = 1. if arm in ("level", "both") else .5

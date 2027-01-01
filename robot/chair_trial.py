@@ -39,7 +39,7 @@ def inputs(furniture, seed, layout, tape):
 
 
 def simulate(directory, folder, seed, layout, stream, delay, estimate, arms, seconds, furniture, tape, *,
-             scans=None, check_route=None):
+             scans=None, check_route=None, observe=None):
     from robot import chair_room, early_trial, feedback_audit, watch_audit
 
     ages, sectors, orders = (a[:seconds] for a in tape)
@@ -58,7 +58,7 @@ def simulate(directory, folder, seed, layout, stream, delay, estimate, arms, sec
         scans = dict.fromkeys(product([layout], arms))
     batch = watch_trial.run((directory, folder, seed), cells=[("current", layout)], room_type=scene,
                             sample=lambda *_: start, arms=arms, scans=scans,
-                            limit=seconds, dispatch_type=partial(command_feedback.Dispatch, **options))
+                            limit=seconds, dispatch_type=partial(command_feedback.Dispatch, **options), observe=observe)
     rows = {r["arm"]: blank_turn_trial.strings(r) for r in batch}
     tracks, records = watch_audit.replay(
         folder, (grid.CONDITION, layout, seed), "current", rows, start, ages, None,
