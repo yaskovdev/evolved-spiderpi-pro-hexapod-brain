@@ -468,6 +468,8 @@ def teacher(argv):
         print(f"six legs{' (fell)' if bodies[0].fell else ''}: score {score:.6g}, lived "
               f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
               f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
+        if args.trace:
+            planner2d.write_trace(track, args.trace)
         if mine.each:
             def numbers(score, track, stats):
                 return dict(score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
