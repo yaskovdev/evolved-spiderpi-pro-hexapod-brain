@@ -131,12 +131,15 @@ def jobs(directory, starts, seeds):
                 yield directory, room, key, name, row["digest"], row["mark_tick"]
 
 
-def main(directory, out, seeds, workers):
+def main(directory, out, seeds, workers, *, shard=None):
     leg_trial.controller(directory)
     from robot import view_route_fixed
     from robot.mat_replay import write
 
-    starts = view_route_fixed.collect(directory.parent / "exp429/main")
+    if shard is None:
+        starts = view_route_fixed.collect(directory.parent / "exp429/main")
+    else:
+        starts = view_route_fixed.collect(shard, seeds, directory=directory, replay=True)
     work = list(jobs(directory, starts, seeds))
     rows = []
     for (_, room, key, request, digest, mark), r in trial.batches(out, work, extend, workers, "extended"):
