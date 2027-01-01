@@ -14,17 +14,22 @@ class Furniture(echo_room.Furniture):
         if layout not in LAYOUTS:
             raise ValueError(layout)
         rng = np.random.default_rng([seed, 459])
-        d = rng.uniform(1.18, 1.68)
+
+        def draw(low, high):
+            # Keep the two roundings of the scoring PCs. ARM uniform can fuse the multiply and add.
+            return low + (high - low) * rng.random()
+
+        d = draw(1.18, 1.68)
         self.start = dict(walk="away" if seed % 2 else "ahead", dx=d, dy=0.,
-                          heading=180 * (seed % 2) + rng.uniform(-45., 45.))
+                          heading=180 * (seed % 2) + draw(-45., 45.))
         self.patch = np.array([[-1., -1.6], [d + 1., 1.6]])
         legs = []
         for name, side in (("left", 1), ("right", -1)):
-            row, far, width, near = rng.uniform([.16, .69, .32, .035], [.21, .85, .44, .19])
+            row, far, width, near = draw(.16, .21), draw(.69, .85), draw(.32, .44), draw(.035, .19)
             y = near if layout == name else far
             legs.extend(product((d / 2 - row, d / 2 + row), (side * y, side * (y + width))))
         self.legs = np.array(legs)
-        front, width, offset = rng.uniform([.44, .55, -.25], [.65, 1., .25])
+        front, width, offset = draw(.44, .65), draw(.55, 1.), draw(-.25, .25)
         self.boxes = (echo_room.Box(np.array([d + front, offset + width / 2]),
                                    np.array([d + front, offset - width / 2]), .25),)
 

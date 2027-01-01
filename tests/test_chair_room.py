@@ -4,6 +4,13 @@ import pytest
 from robot import chair_room
 
 
+def test_replay_preserves_the_scoring_pcs_exact_start_and_moved_leg():
+    start = chair_room.Furniture(4599000, "open")
+    moved = chair_room.Furniture(4599001, "left")
+    assert np.radians(start.start["heading"]) == .2668291477473106
+    assert moved.legs[0, 1] == .06872565672767336
+
+
 @pytest.mark.parametrize("layout,first", [("left", 0), ("right", 4)])
 def test_moving_one_whole_chair_blocks_only_the_direct_route(layout, first):
     for seed in range(4599000, 4599004):
