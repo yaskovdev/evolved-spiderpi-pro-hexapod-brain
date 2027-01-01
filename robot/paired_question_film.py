@@ -7,10 +7,11 @@ import numpy as np
 from robot import leg_trial, paired_question_trial as trial, view_route_film as prior
 
 
-def capture(directory, out, pairs, base):
+def capture(directory, out, pairs, base, *, rules=None, sample=trial.draw):
     from robot import blank_turn_report, blank_turn_trial
 
-    rules = trial.policies(out / "rules.tsv")
+    if rules is None:
+        rules = trial.policies(out / "rules.tsv")
     saved = blank_turn_report.indexed(out / "returns.tsv")
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
@@ -23,7 +24,7 @@ def capture(directory, out, pairs, base):
                 with np.load(target) as z:
                     trace = dict(z)
             else:
-                run, _ = trial.view_route_walk.motion(directory, room, key, sample=trial.draw)
+                run, _ = trial.view_route_walk.motion(directory, room, key, sample=sample)
                 _, trace, _ = trial.motion(run, rules[arm], predict)
             if blank_turn_trial.digest(trace) != row["digest"]:
                 raise ValueError(f"changed motion: {name}")
@@ -52,26 +53,28 @@ def footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 63), row["question"], fill=BLUE, font=FONT)
 
 
-def render(directory, out, pairs, base):
+def render(directory, out, pairs, base, *, cases=None, rules=None, sample=trial.draw, study="430", note=None):
     from robot import leg_film, paired_question_report
 
-    cases = paired_question_report.collect(directory, out, trial.SEEDS)
-    rules = trial.policies(out / "rules.tsv")
+    if cases is None:
+        cases = paired_question_report.collect(directory, out, trial.SEEDS)
+    if rules is None:
+        rules = trial.policies(out / "rules.tsv")
     for room, stream, seed, choice in pairs:
         parts, models = [], {}
         for key, arm, label, name in prior.panels(room, stream, int(seed), base, choice):
             layout = key[1]
             if layout not in models:
-                models[layout] = trial.prior.scene(directory, room, sample=trial.draw)(key).physics()
+                models[layout] = trial.prior.scene(directory, room, sample=sample)(key).physics()
             case = cases[room, layout, int(seed)]
             r = case[arm]
-            row = dict(r, arm=r["path"] or "spinhold", departure=r["leave"],
-                       question=question(rules[arm], r["answer"]))
+            text = note(rules[arm], r) if note else question(rules[arm], r["answer"])
+            row = dict(r, arm=r["path"] or "spinhold", departure=r["leave"], question=text)
             panel = {arm: row, "offers": case["offers"]}
             parts.append(prior.panel(models[layout], out / "footage" / name, panel, arm, label))
         title = f"{room.title()} / Both / {stream.title()} / {base} vs {choice}"
-        target = out / f"exp430-{room}-{stream}-{seed}-{base}-{choice}.gif"
-        leg_film.render(models[layout], parts, target, "430", title, seed, layouts=models, footer=footer,
+        target = out / f"exp{study}-{room}-{stream}-{seed}-{base}-{choice}.gif"
+        leg_film.render(models[layout], parts, target, study, title, seed, layouts=models, footer=footer,
                         extra_height=87)
         print(target, flush=True)
 

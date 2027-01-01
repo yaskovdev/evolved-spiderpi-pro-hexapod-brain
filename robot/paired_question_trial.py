@@ -25,26 +25,28 @@ def motion(run, rule, predict):
     return row, track, scan
 
 
-def run(directory, room, key, *, path):
+def run(directory, room, key, *, path, sample=draw, load=policies, record=None):
     make = leg_trial.controller(directory)
     from robot import paired_question_replay as replay
 
     stamp = sha256(path.read_bytes()).hexdigest()
-    rules = policies(path)
-    base, checks = prior.controls(directory, room, key, sample=draw)
-    execute, delays = view_route_walk.motion(directory, room, key, sample=draw)
+    rules = load(path)
+    base, checks = prior.controls(directory, room, key, sample=sample)
+    execute, delays = view_route_walk.motion(directory, room, key, sample=sample)
     predict = recheck_trial.models(directory.parent)
     rows, tracks, ticks, sides = {}, {}, {}, {}
     for name, rule in rules.items():
         row, track, scan = motion(execute, rule, predict)
         row = blank_turn_trial.strings(dict(row, arm=name))
         decision = replay.decision(make, row, track, scan, checks, predict)
+        if record is not None:
+            decision.update(record(scan, checks))
         ticks[name], sides[name] = decision["tick"], decision["side"]
         rows[name], tracks[name] = dict(row, room=room, **decision), track
 
     tested = []
     audits = view_route_walk.audit(directory, room, key, rows, tracks, delays, ticks, sides, replay.commands,
-                                   sample=draw)
+                                   sample=sample)
     for audit in audits:
         name = audit["arm"]
         row = rows[name]
@@ -55,20 +57,20 @@ def run(directory, room, key, *, path):
     return stamp, base, checks, tested
 
 
-def main(directory, out, seeds, workers):
+def main(directory, out, seeds, workers, *, sample=draw, load=policies, record=None, filename="rules.tsv"):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
-    path = out / "rules.tsv"
+    path = out / filename
     stamp = sha256(path.read_bytes()).hexdigest()
-    arms = list(policies(path))
+    arms = list(load(path))
     if not (out / "blocks.tsv").exists():
         write(out / "blocks.tsv", list(prior.gate.manifest(directory, False, seeds=seeds)))
     flank_audit.donors(directory, out, False, seeds=seeds)
     jobs = [(directory, room, key) for room, key in prior.starts(seeds)]
     controls, offers, rows = [], [], []
-    for (_, room, key), (lock, base, checks, batch) in prior.batches(out, jobs, partial(run, path=path),
-                                                                     workers, "motions"):
+    execute = partial(run, path=path, sample=sample, load=load, record=record)
+    for (_, room, key), (lock, base, checks, batch) in prior.batches(out, jobs, execute, workers, "motions"):
         if lock != stamp or [r["arm"] for r in batch] != arms:
             raise ValueError("stale rules or missing walks")
         if [r["arm"] for r in base] != list(prior.early_trial.prior.CONTROLS):

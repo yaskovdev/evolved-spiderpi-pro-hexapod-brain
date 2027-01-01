@@ -76,3 +76,28 @@ def test_locked_scores_can_be_recovered_from_held_out_walks_and_detect_a_changed
     m.outcomes[:, :, 7, 2] = 20
     with pytest.raises(ValueError, match="held-out"):
         lock.audit(m, policies["forest"].forest, forest.PLAN)
+
+
+def test_audit_rejects_a_vote_invented_for_the_chosen_route_and_a_spurious_step(monkeypatch):
+    from robot import rank_routes, route_forest_report as report, route_forest_trial as trial
+
+    monkeypatch.setattr(forest, "TREES", 3)
+    m = menus(64)
+    m.outcomes[:, :, 5, 0] = 1
+    rule = forest.Rule("forest", forest.fit(m, forest.PLAN))
+    scan = policy.Scan(None, rule, None)
+    scan.inputs = np.zeros((len(rank_routes.MENU), rank_routes.PLAN + 38))
+    scan.inputs[0, 2] = np.nextafter(.6, 1.)
+    route = scan.select(None)
+    row = dict(schedule="turn", side="", tick="", override="0", inputs="history", leave="500", answer="",
+               bend=".1", request=route, path=route, **trial.record(scan, []))
+    row["votes"] = str(row["votes"])
+    assert float.fromhex(row["features"].split(",")[policy.QUESTIONS.index("bearing")]) == scan.inputs[0, 2]
+    report.check(row, rule, [], {})
+    with pytest.raises(ValueError, match="vote count"):
+        report.check(dict(row, votes="1"), rule, [], {})
+    with pytest.raises(ValueError, match="features"):
+        report.check(dict(row, features=""), rule, [], {})
+    scan.side = 1
+    with pytest.raises(ValueError, match="features"):
+        report.check(dict(row, **trial.record(scan, [])), rule, [], {})

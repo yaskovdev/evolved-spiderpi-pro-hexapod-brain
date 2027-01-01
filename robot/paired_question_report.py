@@ -7,7 +7,7 @@ from zipfile import ZipFile
 from robot import blank_turn_report, flank_report, leg_trial, paired_question_trial as trial
 
 
-def check_decision(row, rule, checks, answers):
+def check_decision(row, rule, checks, answers, *, features=None):
     from robot import paired_question as policy, rank_routes, search_menu, search_menu_fixed
 
     available = search_menu.available(checks)
@@ -25,7 +25,12 @@ def check_decision(row, rule, checks, answers):
     if row["answer"] not in (("0", "1") if departed and rule.question else ("",)):
         raise ValueError("missing or spurious answer")
     if departed:
-        request = rule.no if row["answer"] == "0" else rule.yes
+        if features is None:
+            request = rule.no if row["answer"] == "0" else rule.yes
+        else:
+            answer, request = rule.decide(features)
+            if row["answer"] != ("" if answer is None else str(int(answer))):
+                raise ValueError("wrong answer for the delivered features")
         if (row["request"] != request or row["path"] not in rank_routes.MENU
                 or request != "gain" and row["path"] != request):
             raise ValueError("wrong branch or route")
@@ -35,9 +40,9 @@ def check_decision(row, rule, checks, answers):
             raise ValueError("different decisions on identical histories")
 
 
-def collect(directory, out, seeds):
+def collect(directory, out, seeds, *, filename="rules.tsv", load=trial.policies, check=check_decision):
     trial.flank_audit.donors(directory, out, False, seeds=seeds)
-    policies = trial.policies(out / "rules.tsv")
+    policies = load(out / filename)
     saved = blank_turn_report.indexed(out / "returns.tsv")
     cases, answers = {}, {}
     for room, key, base, checks, _ in trial.view_route_walk.survey(out, seeds):
@@ -47,7 +52,7 @@ def collect(directory, out, seeds):
         histories = {}
         for name, rule in policies.items():
             row = saved.pop((room, *key, name))
-            check_decision(row, rule, checks, answers)
+            check(row, rule, checks, answers)
             action = row["schedule"], row["path"]
             if (motions.setdefault(action, row["digest"]) != row["digest"]
                     or histories.setdefault(action[0], row["inputs"]) != row["inputs"]):
@@ -62,21 +67,21 @@ def collect(directory, out, seeds):
     return cases
 
 
-def merge(directory, out, shards, seeds):
+def merge(directory, out, shards, seeds, *, filename="rules.tsv", audit=collect):
     from robot import guard_report
     from robot.mat_replay import write
 
-    lock = (out / "rules.tsv").read_bytes()
+    lock = (out / filename).read_bytes()
     tables = {k: [] for k in ("blocks", "offers", "controls", "returns")}
     claimed = set()
     for shard in shards:
-        if (shard / "rules.tsv").read_bytes() != lock:
+        if (shard / filename).read_bytes() != lock:
             raise ValueError("changed rule on shard")
         draws = sorted({int(r["seed"]) for r in guard_report.read(shard / "controls.tsv")})
         if not draws or claimed.intersection(draws) or not set(draws).issubset(seeds):
             raise ValueError("duplicate, split or unexpected draw")
         claimed.update(draws)
-        collect(directory, shard, draws)
+        audit(directory, shard, draws)
         for name, rows in tables.items():
             path = shard / f"{name}.tsv"
             if name != "offers" or path.exists():
@@ -116,16 +121,16 @@ def groups(cases, seeds, arms):
     return groups, pairs, details
 
 
-def changes(batch, pairs, base):
-    counts = blank_turn_report.transitions(batch, "pair", base)
+def changes(batch, pairs, base, arm="pair"):
+    counts = blank_turn_report.transitions(batch, arm, base)
     for g in batch:
-        a, b = g[base], g["pair"]
+        a, b = g[base], g[arm]
         counts["motion"] += a["digest"] != b["digest"]
         if "path" in a:
             counts["search"] += a["schedule"] != b["schedule"]
             counts["route"] += bool(a["path"] and b["path"] and a["path"] != b["path"])
     for g in pairs:
-        delta = g["pair"]["two_clean"] - g[base]["two_clean"]
+        delta = g[arm]["two_clean"] - g[base]["two_clean"]
         counts["gained_pairs"] += delta > 0
         counts["lost_pairs"] += delta < 0
     return dict(counts, search=counts.get("search"), route=counts.get("route"))
@@ -133,9 +138,6 @@ def changes(batch, pairs, base):
 
 def report(directory, out, lock, *, pilot=False, shards=None):
     leg_trial.controller(directory)
-    from robot import width_pair_report
-    from robot.mat_replay import write
-
     with ZipFile(lock) as archive:
         if (out / "rules.tsv").read_bytes() != archive.read("exp430/rules.tsv"):
             raise ValueError("different from published rules")
@@ -144,18 +146,25 @@ def report(directory, out, lock, *, pilot=False, shards=None):
         merge(directory, out, shards, seeds)
     cases = collect(directory, out, seeds)
     tested = trial.policies(out / "rules.tsv")
+    summarize(out, cases, seeds, tested, "pair", 430, pilot)
+
+
+def summarize(out, cases, seeds, tested, primary, seed, pilot):
+    from robot import width_pair_report
+    from robot.mat_replay import write
+
     arms = (*blank_turn_report.BASES, *tested)
     sets, pairs, details = groups(cases, seeds, arms)
-    contrasts = [("pair", a) for a in arms if a != "pair"]
+    contrasts = [(primary, a) for a in arms if a != primary]
     write(out / "summary.tsv", list(flank_report.totals(sets, blank_turn_report.METRICS, arms=arms)))
     write(out / "pairs.tsv", details)
     write(out / "paired.tsv", list(flank_report.totals(pairs, flank_report.PAIRED, arms=arms)))
-    write(out / "changes.tsv", [dict(stream=s, room=r, base=b, **changes(batch, pairs[s, r], b))
+    write(out / "changes.tsv", [dict(stream=s, room=r, base=b, **changes(batch, pairs[s, r], b, primary))
                                 for (s, r), batch in sets.items() for _, b in contrasts])
     if not pilot:
         for name, data, metrics in (("intervals", sets, blank_turn_report.METRICS),
                                     ("pair-intervals", pairs, flank_report.PAIRED)):
-            write(out / f"{name}.tsv", list(width_pair_report.intervals(data, seed=430, contrasts=contrasts,
+            write(out / f"{name}.tsv", list(width_pair_report.intervals(data, seed=seed, contrasts=contrasts,
                                                                        metrics=metrics)))
     print(len(cases), "starts per policy,", len(arms), "policies,", len(seeds), "whole draws")
 
