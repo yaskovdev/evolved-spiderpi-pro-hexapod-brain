@@ -71,3 +71,21 @@ def test_training_label_is_a_body_overlap_not_a_hit_by_its_centreline():
     hit = occupied(points, [[.6, .304], [.9, -.841]]).reshape(points.shape[:2])
     assert hit[0, 12] and not hit[0, 11]
     assert hit[query.ROUTES.index("wide-84"), 16] and not hit[query.ROUTES.index("wide+84"), 16]
+
+
+def test_low_risk_ranks_first_but_a_shorter_path_in_the_band_can_still_strike():
+    from robot import body_query_report as report
+
+    ref = dict(room="centre", layout="left-block", seed="1", schedule="left2", departure="150", inputs="same")
+    menu = {r: dict(ref, clean=0, touch=1, obstacle="leg1") for r in query.ROUTES}
+    clean = "wide+84"
+    menu[clean].update(clean=1, touch=0, obstacle="")
+    case = dict(retry=menu["straight"], many=menu[clean], points=menu[clean], menus={"left2": menu})
+    choice = dict(ref, **dict.fromkeys(query.FIELDS, "straight"), min=clean)
+    points, lengths = query.queries(1.2)
+    risks = np.full((len(query.FIELDS), *points.shape[:2]), .5)
+    risks[:, query.ROUTES.index(clean)] = .47
+    row = report.diagnose(case, choice, (risks, lengths), [[.6, .1]], 1.2)
+    assert row["rank_field"] == 1 and row["first_field"] == 0 and row["first_min"] == 1
+    with pytest.raises(ValueError, match="forecasts"):
+        report.diagnose(case, dict(choice, field=clean), (risks, lengths), [[.6, .1]], 1.2)
