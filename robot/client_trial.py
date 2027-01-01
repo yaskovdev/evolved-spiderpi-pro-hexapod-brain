@@ -30,7 +30,7 @@ def blocks(bank, walk, seed):
     return tape, sources
 
 
-def simulate(directory, folder, seed, cell, tape, watches=WATCHES):
+def simulate(directory, folder, seed, cell, tape, watches=WATCHES, *, arms=grid.ARMS, scans=None):
     clock, stream = cell
 
     def scene(*args):
@@ -42,7 +42,7 @@ def simulate(directory, folder, seed, cell, tape, watches=WATCHES):
 
     folder.mkdir(exist_ok=True)
     return watch_trial.run((directory, folder, seed), cells=[("current", w) for w in watches],
-                           room_type=scene, sample=grid.inputs, arms=grid.ARMS)
+                           room_type=scene, sample=grid.inputs, arms=arms, scans=scans)
 
 
 def prefix(a, b, left, right):
@@ -71,7 +71,7 @@ def prefix(a, b, left, right):
     return tick
 
 
-def audit(folder, seed, cell, rows, inputs, ages, tape):
+def audit(folder, seed, cell, rows, inputs, ages, tape, *, check_route=None):
     from robot import watch_audit, window_audit
 
     start, disc, scale, _, _ = inputs
@@ -81,7 +81,7 @@ def audit(folder, seed, cell, rows, inputs, ages, tape):
         key = grid.CONDITION, w, seed
         traces, records = watch_audit.replay(folder, key, "current", rows[w], inputs, ages, None,
                                              room_type=grid.scene, tape=tape if stream == "block" else None,
-                                             old_echo=clock == "old")
+                                             old_echo=clock == "old", check_route=check_route)
         digest = sha256((folder / mirror_trial.filename(key)).read_bytes()).hexdigest()
         tracks[w] = traces
         for r in records:

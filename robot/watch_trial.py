@@ -28,7 +28,7 @@ def inputs(directory, seed):
     return start, disc, scale, first, raw
 
 
-def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=inputs, arms=ARMS):
+def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=inputs, arms=ARMS, scans=None):
     directory, out, seed = job
     make = leg_trial.controller(directory)
     from robot import apartment, slide_body
@@ -49,14 +49,16 @@ def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=in
             buffer = delivery_trial.Last() if clock == "current" and arm in ARMS[3:] else None
             row, tr = frozen_sweep_trial.motion(
                 make, key, ages if clock == "current" else 0, arm, None, make_scene=scene,
-                body_type=slide_body.Body, seconds=seconds, buffer=buffer, dispatch=dispatch, first=first, raw=raw)
+                body_type=slide_body.Body, seconds=seconds, buffer=buffer, dispatch=dispatch, first=first, raw=raw,
+                scan=None if scans is None else scans[watch, arm])
             row.update(walk=start["walk"], event=None, pending=int(dispatch.rest and row["stop"] != "rest"))
             tr.update(queue=np.asarray(dispatch.log).reshape(-1, 6), yaw=np.asarray(dispatch.yaw))
             if buffer is not None:
                 tr["delivered"] = np.asarray(buffer.delivered).reshape(-1, 4)
             data.update({f"{arm}_{k}": v for k, v in tr.items()})
             rows.append(row)
-        np.savez_compressed(out / mirror_trial.filename(key), **data)
+        save = np.savez_compressed if scans is None else np.savez
+        save(out / mirror_trial.filename(key), **data)
     return rows
 
 

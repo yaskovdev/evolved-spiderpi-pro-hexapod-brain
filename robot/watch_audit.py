@@ -102,7 +102,8 @@ def views(room, track, ages, first, furniture, tape=None):
     np.testing.assert_allclose(d[start:, 4:11], walls, rtol=0., atol=1e-12)
 
 
-def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False):
+def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False,
+           check_route=None):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -160,7 +161,8 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=No
             data[a + "_action"] = requested
             if track["action"][:int(row["mark_tick"]) if row["mark_tick"] else None, 1:3].any():
                 raise ValueError("actual translation before confirmation")
-        staged_audit.motion(row, data, chooser, errors=errors, initial=initial, check_route=delivery_audit.route)
+        staged_audit.motion(row, data, chooser, errors=errors, initial=initial,
+                            check_route=check_route or delivery_audit.route)
         records.append(dict(**contact, walk=start["walk"], stop=stop, ticks=n, reports=len(track["signal"]),
                             decisions=len(track["decision"]), routes=int(bool(row["bend"])),
                             pending=row["pending"], touch=row["touch"], hit=row["hit"], clean=row["clean"]))
