@@ -42,7 +42,8 @@ the skeleton in the model first and see how far the best brains can take the rob
 shows to be interesting, or what the model needs from it to go on, and closes the gap between the two step by step.
 Running dull behaviour on the robot is as dull as it sounds.
 
-The model's worlds need not be as plain as the room: several levels, ramps and stairs, varied obstacles, other actors
+Beyond the current stage (above: one fixed kind of flat, mats that stay put), the model's worlds need not be as plain
+as the room: several levels, ramps and stairs, varied obstacles, other actors
 (prey, rivals, a "person"), an environment that changes, and worlds that grow harder as the brains get better (open-
 ended, as in POET, arXiv:1901.01753, and OMNI-EPIC, arXiv:2405.15568). Building such a world for real is worth it only
 when the model cannot go on without what the real world would tell it, or when a result in the model is so good that we
@@ -85,7 +86,9 @@ work beats one we invent.
 
 Every experiment's result gets a film (`spider.film2d`; for planner2d brains in the dock world
 `python -m spider.planner2d film BRAIN ARENA GIF`, with the plates and blows, and with score's `--episodes` (and
-`--first`) the episode score ran, as alone an arena draws other noise; in 3D, on six legs in MuJoCo,
+`--first`) the episode score ran, as alone an arena draws other noise; in 3D, on six legs in MuJoCo, a teacher in a
+flat with `python -m spider.body3d teacher [--follow] <planner2d film's arguments, its GIF an MP4>` (`pc/teacher.sh
+legs` runs it on many arenas, a TSV row each), a brain in the dock world with
 `python -m spider.forage BRAIN gaits/omni5.npz ARENA OUT.mp4 --speed 20 --size 720 480 --distance 4.9 --elevation -70`,
 made a GIF with ffmpeg's `palettegen`/`paletteuse`, which keeps the plates' yellow; a GIF in `films/` shown in the wiki
 with a caption), failures included, a good arena and the typical failures: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
@@ -105,7 +108,7 @@ try").
 
 ## Tests
 
-`PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about two minutes; `tests/test_brains.py`) pins the behaviour of a
+`PYTHONPATH=. .venv/bin/python -m pytest tests -q` (about four minutes; `tests/test_brains.py`) pins the behaviour of a
 flat reflex and the oracle to the last digit, checks every agent and flag runs, that the compiled reflex matches the
 torch one, that the reflex's map follows its path and that `--camera-near` changes what the camera puts in the maps.
 Run it before committing a change to `spider/` and on each machine before launching runs there (a stale numba cache
@@ -114,6 +117,14 @@ Mac (arm64) differs from them in the last bit of a sine, which a chaotic arena c
 wiki's exp98 and exp101). Add a test when fixing a bug that one would have caught; when a behaviour change is meant,
 pin the new numbers in the same commit. A bug found in passing is fixed at once, or, if the fix is big, becomes an
 issue (label `bug`); either way, the wiki notes which results it spoiled.
+
+## Computing
+
+Long runs go through a pueue queue on the Mac, pc1 and pc2 (the wiki's Computing-on-PCs): `pc/submit.sh HOST ...`
+queues one, `pc/status.sh` shows the queues, `pc/pull.sh HOST...` brings a PC to the Mac's HEAD (push it first), and
+`pc/gate.py` starts a run only when its threads and memory fit. Give every run the threads it really takes; MuJoCo,
+numba and torch start a thread per core unless `OMP_NUM_THREADS`, `NUMBA_NUM_THREADS` and `--threads` say otherwise
+(a full-life MuJoCo check once ran 55 threads a worker and had to be stopped, exp239).
 
 ## Documentation and GitHub
 
