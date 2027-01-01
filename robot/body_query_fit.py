@@ -19,7 +19,7 @@ def occupied(points, sites):
     return cdist(points.reshape(-1, 2), sites).min(axis=1) <= .305
 
 
-def training(root):
+def surveys(root):
     from robot import body_query, guard_report, path_correction, post_pair_report, rank_fit, rank_routes
     from robot import region_report, settle_trial, swept_clearance
 
@@ -50,6 +50,11 @@ def training(root):
         original = swept_clearance.line(scan.distance[0], scan.original, scan.original / 2, np.eye(2))
         check = [swept_clearance.line_gap(sites, line) - .025 for line in (original, *points[:, ::8])]
         np.testing.assert_allclose(check, expected, atol=1e-12, rtol=0.)
+        yield key, history, scan, points, sites
+
+
+def training(root):
+    for key, history, scan, points, sites in surveys(root):
         yield key, history, scan, occupied(points, sites)
 
 

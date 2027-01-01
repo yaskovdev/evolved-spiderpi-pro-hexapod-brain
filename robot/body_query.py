@@ -76,16 +76,19 @@ def neighbourhood(points, rays, limit):
     return result.reshape(len(points), -1)
 
 
-def features(history, scan, *, sweep=False, yaw_only=False):
+def site_features(history, scan, sites, *, sweep=False, yaw_only=False):
     samples, views, _ = history
     axis, reach = scan.axis[0], scan.distance[0]
     sound, vision = beams(samples, views[:, 4:11], axis, sweep=sweep, yaw_only=yaw_only)
-    points, lengths = queries(reach)
-    sites = points.reshape(-1, 2)
     disc = views[-1, 11:13] @ path_correction.axes(axis - samples[-1, 2])
     shared = np.broadcast_to([*disc, reach, len(views)], (len(sites), 4))
-    x = np.column_stack((sites, shared, neighbourhood(sites, sound, world2d.SONAR_MAX),
-                         neighbourhood(sites, vision, forage2d.WALL_REACH)))
+    return np.column_stack((sites, shared, neighbourhood(sites, sound, world2d.SONAR_MAX),
+                            neighbourhood(sites, vision, forage2d.WALL_REACH)))
+
+
+def features(history, scan, *, sweep=False, yaw_only=False):
+    points, lengths = queries(scan.distance[0])
+    x = site_features(history, scan, points.reshape(-1, 2), sweep=sweep, yaw_only=yaw_only)
     return x, lengths
 
 

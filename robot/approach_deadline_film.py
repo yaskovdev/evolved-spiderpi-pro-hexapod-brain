@@ -1,4 +1,4 @@
-"""Exp444 and exp447. Show complete endings, including alternative descents at the short deadline."""
+"""Exp444, exp447 and exp448. Show complete endings, including alternative descents at the short deadline."""
 import argparse
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from robot import leg_trial, view_route_film, view_route_trial as trial
 PANELS = (("retry", "short"), ("retry", "finish"), ("pass", "finish"), ("gap", "short"), ("gap", "finish"))
 QUERIES = (("retry", "finish"), ("field", "short"), ("field", "finish"),
            ("min", "finish"), ("rate", "finish"), ("plus", "finish"))
+COUNTS = tuple((arm, "finish") for arm in ("retry", "field", "tube", "peak", "repeat", "coverage"))
 
 
 def footer(draw, x, y, row, tick):
@@ -22,14 +23,16 @@ def footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 63), row["late"], fill=BLUE, font=FONT)
 
 
-def movies(directory, routes, out, walks, capture, queries=None):
+def movies(directory, routes, out, walks, capture, queries=None, counts=None):
     from robot import leg_film, post_pair_report, view_route_fixed
     from robot.mat_replay import write
 
     starts = view_route_fixed.collect(directory.parent / "exp429/main")
     choices = report.read([routes])
     experiment, panels = ("447", QUERIES) if queries else ("444", PANELS)
-    extended = report.read([queries or out / "extended.tsv"], "request")
+    if counts:
+        experiment, panels = "448", COUNTS
+    extended = report.read([counts or queries or out / "extended.tsv"], "request")
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
     ledger = []
@@ -73,7 +76,8 @@ def movies(directory, routes, out, walks, capture, queries=None):
             ledger.append(dict(room=room, layout=layout, seed=seed, arm=arm, clock=clock, request=request,
                                inputs=old["inputs"], seconds=seconds, late=int(late), digest=ref["digest"]))
         if not capture:
-            label = f"{room.title()} / {layout.title()} / short 64 s, finish up to 96 s"
+            timing = "finish up to 96 s" if counts else "short 64 s, finish up to 96 s"
+            label = f"{room.title()} / {layout.title()} / {timing}"
             leg_film.render(model, parts, out / f"exp{experiment}-{title}.gif", experiment, label, number,
                             footer=footer, extra_height=88)
         print(title, flush=True)
@@ -87,8 +91,10 @@ if __name__ == "__main__":
     parser.add_argument("routes", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--queries", type=Path, metavar="EXTENDED", help="exp447 panels using exp444's extended.tsv")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--queries", type=Path, metavar="EXTENDED", help="exp447 panels using exp444's extended.tsv")
+    mode.add_argument("--counts", type=Path, metavar="EXTENDED", help="exp448 panels using exp444's extended.tsv")
     parser.add_argument("--walk", nargs=3, metavar=("ROOM", "LAYOUT", "SEED"), action="append", required=True)
     args = parser.parse_args()
     leg_trial.controller(args.directory)
-    movies(args.directory, args.routes, args.out, args.walk, args.capture, args.queries)
+    movies(args.directory, args.routes, args.out, args.walk, args.capture, args.queries, args.counts)
