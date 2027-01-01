@@ -38,7 +38,8 @@ def inputs(furniture, seed, layout, tape):
     return blank_turn_trial.digest(geometry), blank_turn_trial.digest(noise)
 
 
-def simulate(directory, folder, seed, layout, stream, delay, estimate, arms, seconds, furniture, tape):
+def simulate(directory, folder, seed, layout, stream, delay, estimate, arms, seconds, furniture, tape, *,
+             scans=None, check_route=None):
     from robot import chair_room, early_trial, feedback_audit, watch_audit
 
     ages, sectors, orders = (a[:seconds] for a in tape)
@@ -53,23 +54,26 @@ def simulate(directory, folder, seed, layout, stream, delay, estimate, arms, sec
         return room
 
     options = dict(tape=orders, delays=delay, estimate=estimate)
+    if scans is None:
+        scans = dict.fromkeys(product([layout], arms))
     batch = watch_trial.run((directory, folder, seed), cells=[("current", layout)], room_type=scene,
-                            sample=lambda *_: start, arms=arms, scans=dict.fromkeys(product([layout], arms)),
+                            sample=lambda *_: start, arms=arms, scans=scans,
                             limit=seconds, dispatch_type=partial(command_feedback.Dispatch, **options))
     rows = {r["arm"]: blank_turn_trial.strings(r) for r in batch}
     tracks, records = watch_audit.replay(
         folder, (grid.CONDITION, layout, seed), "current", rows, start, ages, None,
         tape=sectors if stream == "block" else None, old_echo=True, limit=seconds, room_type=scene,
-        check_clock=partial(feedback_audit.verify, **options), check_boundary=chair_room.boundary)
+        check_clock=partial(feedback_audit.verify, **options), check_boundary=chair_room.boundary,
+        check_route=check_route)
     for r in records:
         rows[r["arm"]].update(blank_turn_trial.strings(r))
     return rows, tracks
 
 
-def describe(row, track, reference):
+def describe(row, track, reference, *, prefix=None):
     from robot import echo_clock, feedback_audit
 
-    first = feedback_audit.prefix(reference, track)
+    first = (prefix or feedback_audit.prefix)(reference, track)
     request = first["first_request"]
     due = None if request is None else int(track["queue"][request // echo_clock.HZ - 1, 1])
     load = int(row["walking_ms"]) + int(row["lowering_ms"]) > 0
@@ -116,12 +120,12 @@ def run(job):
     return results
 
 
-def check(rows, seed):
+def check(rows, seed, variants=VARIANTS):
     from robot import chair_room
 
     expected = {(layout, stream, delay, e, arm)
                 for layout, stream, delay in product(chair_room.LAYOUTS, STREAMS, command_feedback.DELAYS)
-                for e, arms in VARIANTS.items() for arm in arms}
+                for e, arms in variants.items() for arm in arms}
     groups = {}
     for r in rows:
         key = tuple(r[k] for k in ("layout", "stream", "delays", "estimate", "arm"))
@@ -146,7 +150,7 @@ def check(rows, seed):
     return groups
 
 
-def main(directory, out, seeds, workers):
+def main(directory, out, seeds, workers, *, execute=run, validate=check):
     base.calibrated(directory)
     from robot import guard_report
     from robot.mat_replay import write
@@ -159,13 +163,13 @@ def main(directory, out, seeds, workers):
     missing = {p: s for p, s in paths.items() if not p.exists()}
     records = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        jobs = pool.map(run, ((directory, s) for s in missing.values()))
+        jobs = pool.map(execute, ((directory, s) for s in missing.values()))
         for i, (path, seed) in enumerate(paths.items(), 1):
             if path in missing:
                 write(path.with_suffix(".tmp"), next(jobs))
                 path.with_suffix(".tmp").replace(path)
             rows = guard_report.read(path)
-            check(rows, seed)
+            validate(rows, seed)
             records.extend(rows)
             if i == 1 or not i % 4 or i == len(paths):
                 print(i, "of", len(paths), "triples,", len(records), "motions,", round(monotonic() - start, 1),
@@ -173,10 +177,7 @@ def main(directory, out, seeds, workers):
     write(out / "motions.tsv", records)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("out", type=Path)
+def selection(parser):
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--first", type=int, default=0)
@@ -186,4 +187,12 @@ if __name__ == "__main__":
     end = len(seeds) if args.count is None else args.first + args.count
     if not 0 <= args.first < end <= len(seeds) or args.workers < 1:
         parser.error("invalid scene range or worker count")
-    main(args.directory, args.out, seeds[args.first:end], args.workers)
+    return args, seeds[args.first:end]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("out", type=Path)
+    args, seeds = selection(parser)
+    main(args.directory, args.out, seeds, args.workers)

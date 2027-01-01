@@ -13,7 +13,7 @@ METRICS = (*COUNTS, "contact_s")
 POLICIES = tuple((e, a) for e, arms in trial.VARIANTS.items() for a in arms)
 
 
-def collect(directory, shards, seeds):
+def collect(directory, shards, seeds, *, validate=trial.check, joint_variants=()):
     from robot import chair_room, echo_clock, guard_report, leg_report
 
     batches = {s: [] for s in seeds}
@@ -22,7 +22,7 @@ def collect(directory, shards, seeds):
             batches[int(r["seed"])].append(r)
     groups = {}
     for seed, rows in batches.items():
-        groups[seed] = trial.check(rows, seed)
+        groups[seed] = validate(rows, seed)
         tape = trial.clocks(directory, seed)
         layouts = {}
         start = chair_room.Furniture(seed, "open").start
@@ -41,7 +41,7 @@ def collect(directory, shards, seeds):
             load = int(r["walking_ms"]) + int(r["lowering_ms"]) > 0
             hit = stop == "rest" and float(r["loaded"]) >= .5
             touch = bool(r["first_s"])
-            ref = groups[seed][name, stream, delay, "copy", a][budget]
+            ref = groups[seed][name, stream, delay, "copy", "joint" if a in joint_variants else a][budget]
             hashes, straight, bypass = layouts[name]
             counts = touch, hit, hit and not touch, load, load and not touch
             if ((r["layout_hash"], r["noise_hash"]) != hashes or abs(float(r["straight"]) - straight) > 1e-12
@@ -63,8 +63,8 @@ def collect(directory, shards, seeds):
     return groups
 
 
-def bootstrap(seeds):
-    rng = np.random.default_rng(459)
+def bootstrap(seeds, seed=459):
+    rng = np.random.default_rng(seed)
     weights = np.zeros((10000, len(seeds)))
     for side in (0, 1):
         mask = np.asarray(seeds) % 2 == side
@@ -103,64 +103,67 @@ def intervals(info, names, delta, weights):
         yield dict(info, metric=name, net=delta[:, i].sum(), low=lo[i], high=hi[i])
 
 
-def contrast(tables, info, before, after, weights):
+def contrast(tables, info, before, after, weights, extra=()):
     from robot import delivery_report
 
     batch = [{"a": a, "b": b} for a, b in zip(before, after, strict=True)]
     moves = delivery_report.transitions(batch, "b", "a")
+    for key in extra:
+        moves["gained_" + key] = sum(int(g["b"][key]) > int(g["a"][key]) for g in batch)
+        moves["lost_" + key] = sum(int(g["b"][key]) < int(g["a"][key]) for g in batch)
     rec = dict(info, **moves,
                changed=sum(g["a"]["physical"] != g["b"]["physical"] for g in batch),
                clean_to_touch=sum(int(g["a"]["clean"]) and int(g["b"]["touch"]) for g in batch),
                touch_to_clean=sum(int(g["a"]["touch"]) and int(g["b"]["clean"]) for g in batch))
     tables["transitions"].append(rec)
     if weights is not None:
-        delta = np.array([[float(b[k]) - float(a[k]) for k in METRICS]
+        metrics = (*METRICS, *extra)
+        delta = np.array([[float(b[k]) - float(a[k]) for k in metrics]
                           for a, b in zip(before, after, strict=True)])
         # Rows are ordered by layout, then by seed. Both moved sides belong to the same draw.
-        delta = delta.reshape(-1, weights.shape[1], len(METRICS)).sum(axis=0)
-        tables["intervals"].extend(intervals(info, METRICS, delta, weights))
+        delta = delta.reshape(-1, weights.shape[1], len(metrics)).sum(axis=0)
+        tables["intervals"].extend(intervals(info, metrics, delta, weights))
 
 
-def summarize(tables, groups, seeds, weights, stream, delay, budget, facing):
+def summarize(tables, groups, seeds, weights, stream, delay, budget, facing, *,
+              policies=POLICIES, contrasts=comparisons, extra=()):
     from robot import chair_room
 
     info = dict(stream=stream, delays=delay, budget=budget, facing=facing)
     panels, joint = {}, {}
-    for policy in POLICIES:
+    for policy in policies:
         frames = {layout: [groups[s][layout, stream, delay, *policy][budget] for s in seeds]
                   for layout in chair_room.LAYOUTS}
         frames["moved"] = frames["left"] + frames["right"]
         panels[policy] = frames
         label = "-".join(policy)
         for layout, rows in frames.items():
-            tables["summary"].append(dict(info, layout=layout, policy=label, **totals(rows)))
+            counts = {k: sum(int(r[k]) for r in rows) for k in extra}
+            tables["summary"].append(dict(info, layout=layout, policy=label, **totals(rows), **counts))
         joint[policy] = sides(frames["left"], frames["right"])
         both, neither = joint[policy].sum(axis=0)
         tables["pairs"].append(dict(info, policy=label, n=len(seeds), both=both, neither=neither,
                                     one=len(seeds) - both - neither))
         for moved in ("left", "right"):
             key = dict(info, layout=moved, base="open-" + label, policy=label)
-            contrast(tables, key, frames["open"], frames[moved], weights)
-    for a, b in comparisons():
+            contrast(tables, key, frames["open"], frames[moved], weights, extra)
+    for a, b in contrasts():
         pair = dict(info, base="-".join(a), policy="-".join(b))
         for layout in panels[a]:
-            contrast(tables, dict(pair, layout=layout), panels[a][layout], panels[b][layout], weights)
+            contrast(tables, dict(pair, layout=layout), panels[a][layout], panels[b][layout], weights, extra)
         if weights is not None:
             tables["intervals"].extend(intervals(dict(pair, layout="pairs"), ("both", "neither"),
                                                  joint[b] - joint[a], weights))
 
 
-def report(directory, out, shards, pilot):
-    trial.base.calibrated(directory)
+def export(out, groups, seeds, weights, **options):
     from robot.mat_replay import write
 
-    seeds = trial.PILOT if pilot else trial.SEEDS
-    groups = collect(directory, shards, seeds)
-    weights = None if pilot else bootstrap(seeds)
     tables = defaultdict(list)
     for stream, delay, budget in product(trial.STREAMS, trial.command_feedback.DELAYS, trial.BUDGETS):
         for facing, subset in (("all", seeds), ("ahead", seeds[::2]), ("away", seeds[1::2])):
-            summarize(tables, groups, subset, weights if facing == "all" else None, stream, delay, budget, facing)
+            summarize(tables, groups, subset, weights if facing == "all" else None, stream, delay, budget, facing,
+                      **options)
     out.mkdir(exist_ok=True, parents=True)
     rows = [r for group in groups.values() for pair in group.values() for key, r in pair.items() if key == r["budget"]]
     write(out / "motions.tsv", rows)
@@ -170,7 +173,14 @@ def report(directory, out, shards, pilot):
     for r in tables["summary"]:
         if (r["layout"], r["stream"], r["delays"], r["budget"], r["facing"]) == (
                 "moved", "block", "ordinary", "finish", "all"):
-            print(r["policy"], *(f"{k}={r[k]}" for k in METRICS))
+            print(r["policy"], *(f"{k}={r[k]}" for k in (*METRICS, *options.get("extra", ()))))
+
+
+def report(directory, out, shards, pilot):
+    trial.base.calibrated(directory)
+    seeds = trial.PILOT if pilot else trial.SEEDS
+    groups = collect(directory, shards, seeds)
+    export(out, groups, seeds, None if pilot else bootstrap(seeds))
 
 
 if __name__ == "__main__":
