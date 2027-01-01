@@ -1,4 +1,4 @@
-"""Exp426. Rebuild eligibility and inputs without the simulator's fork flags or any outcomes."""
+"""Exp426 and exp441. Rebuild eligibility and inputs without the simulator's fork flags or any outcomes."""
 import argparse
 from pathlib import Path
 from types import SimpleNamespace
@@ -118,32 +118,64 @@ def predict(data, method, x):
     return torch.stack(probabilities).mean(dim=0).numpy()
 
 
-def check(out, observations):
+def history_inputs(obs, method):
+    scan, state, echoes, sectors = obs
+    motion, orders, goal = np.split(state, (30, 36))
+    measured = method in ("motion", "state", "track", "update")
+    requested = method in ("orders", "state", "sent", "update")
+    fresh = method in ("view", "sent", "track", "update")
+    context = np.r_[motion * measured, orders * requested, goal, echoes[-1] * fresh, sectors[-1] * fresh]
+    return np.column_stack((scan, np.broadcast_to(context, (len(scan), len(context)))))
+
+
+def reference(folder, choices, scores, methods):
+    from robot import guard_report
+
+    old = guard_report.read(folder / "choices.tsv")
+    for current, prior in zip(choices, old, strict=True):
+        for field in ("room", "layout", "seed", "fold", "state", "update"):
+            if current[field] != prior[field]:
+                raise ValueError(f"changed exp426 decision: {field}")
+    with np.load(folder / "scores.npz") as saved:
+        np.testing.assert_array_equal(saved["keys"], [(r["room"], r["layout"], r["seed"]) for r in old])
+        for name in ("state", "update"):
+            earlier = saved["scores"][:, list(saved["methods"]).index(name)]
+            np.testing.assert_allclose(scores[:, methods.index(name)], earlier, atol=1e-12, rtol=0.)
+    print(len(old), "State and Update decisions and forecasts recovered from exp426")
+
+
+def check(out, observations, *, original=None):
     import torch
     from robot import branch_readings as b, guard_report, rank_routes
 
     torch.set_num_threads(1)
+    methods = b.METHODS if original is None else b.HISTORIES
     keys = list(observations)
     choices = guard_report.read(out / "choices.tsv")
     with np.load(out / "scores.npz") as saved:
         np.testing.assert_array_equal(saved["keys"], keys)
         np.testing.assert_array_equal(saved["menu"], rank_routes.MENU)
         np.testing.assert_array_equal(saved["targets"], ("clear", "hit", "clean", "any_load"))
-        np.testing.assert_array_equal(saved["methods"], b.METHODS)
+        np.testing.assert_array_equal(saved["methods"], methods)
         scores = saved["scores"]
+    if original is not None:
+        reference(original, choices, scores, methods)
+        for obs in observations.values():
+            for method in methods:
+                np.testing.assert_array_equal(b.design(obs, method), history_inputs(obs, method))
     for key, row in zip(keys, choices, strict=True):
         if key != (row["room"], row["layout"], int(row["seed"])):
             raise ValueError("choice order differs from replay")
     draws = np.array(sorted(flank_trial.SEEDS))
     np.random.default_rng(426).shuffle(draws)
-    worst = np.zeros(len(b.METHODS))
+    worst = np.zeros(len(methods))
     for fold, reserved in enumerate(draws.reshape(8, 16)):
         test = np.isin([k[2] for k in keys], reserved)
         held = np.flatnonzero(test)
         with np.load(out / f"fold-{fold}.npz") as data:
             np.testing.assert_array_equal(data["held_out"], reserved)
             np.testing.assert_array_equal(data["training"], np.array(keys)[~test])
-            for j, method in enumerate(b.METHODS):
+            for j, method in enumerate(methods):
                 x = np.stack([b.design(v, method) for v in observations.values()])
                 np.testing.assert_array_equal(data[f"{method}_mean"], x[~test].mean(axis=(0, 1)))
                 np.testing.assert_array_equal(data[f"{method}_scale"], np.maximum(.05, x[~test].std(axis=(0, 1))))
@@ -153,14 +185,17 @@ def check(out, observations):
                 for i, forecast in zip(held, values, strict=True):
                     if int(choices[i]["fold"]) != fold or choices[i][method] != rank_routes.MENU[choose(forecast)]:
                         raise ValueError(f"wrong fold or selection: {keys[i]} {method}")
-    print(len(keys) * len(b.METHODS), "choices matched, largest absolute probability error", max(worst))
+    print(len(keys) * len(methods), "choices matched, largest absolute probability error", max(worst))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--locked", type=Path, help="also check held-out probabilities and choices in this folder")
+    parser.add_argument("--original", type=Path, help="exp441: verify input masks and compare to the exp426 lock")
     args = parser.parse_args()
+    if args.original and not args.locked:
+        parser.error("--original requires --locked")
     examples = inputs(args.directory)
     if args.locked:
-        check(args.locked, examples)
+        check(args.locked, examples, original=args.original)

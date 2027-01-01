@@ -1,4 +1,4 @@
-"""Exp426. Fit all six matched comparisons with whole draws held out."""
+"""Exp426 and exp441. Fit matched input comparisons with whole draws held out."""
 import argparse
 from pathlib import Path
 
@@ -94,7 +94,7 @@ def split(keys, fold, assignment):
     return ~test, test
 
 
-def train(out, observations, labels):
+def train(out, observations, labels, *, methods=None):
     from robot import branch_readings as b
 
     assignment = folds()
@@ -107,7 +107,7 @@ def train(out, observations, labels):
         training = [k for k, include in zip(keys, train, strict=True) if include]
         y = np.stack([labels[k] for k in training])
         data = dict(training=training, held_out=[s for s, f in assignment.items() if f == fold])
-        for method in b.METHODS:
+        for method in b.METHODS if methods is None else methods:
             x = np.stack([b.design(observations[k], method) for k in training])
             params = fit(x, y)
             data.update({f"{method}_{k}": v for k, v in params.items()})
@@ -115,7 +115,7 @@ def train(out, observations, labels):
         print("fold", fold, "trained on", len(y), "decisions, held out", test.sum(), flush=True)
 
 
-def models(out, keys, fold):
+def models(out, keys, fold, *, methods=None):
     from robot import branch_readings as b
 
     assignment = folds()
@@ -127,27 +127,29 @@ def models(out, keys, fold):
         if fitted.intersection(data["held_out"]):
             raise ValueError("a held-out draw reached the fit")
         result = {}
-        for m in b.METHODS:
+        for m in b.METHODS if methods is None else methods:
             fields = {k.removeprefix(m + "_"): data[k] for k in data.files if k.startswith(m + "_")}
             result[m] = predictor(fields)
     return [k for k, use in zip(keys, test, strict=True) if use], result
 
 
-def choices(out, observations, *, verify):
+def choices(out, observations, *, verify, methods=None):
     from robot import branch_readings as b, guard_report, rank_routes
     from robot.mat_replay import write
 
+    if methods is None:
+        methods = b.METHODS
     keys = list(observations)
     assignment = folds()
     selected, scores = {}, {}
     for fold in sorted(set(assignment.values())):
-        held, policies = models(out, keys, fold)
+        held, policies = models(out, keys, fold, methods=methods)
         for k in held:
             predictions = {m: p(b.design(observations[k], m)) for m, p in policies.items()}
             scores[k] = np.stack(list(predictions.values()))
             selected[k] = {m: rank_routes.select(v) for m, v in predictions.items()}
     rows = [dict(room=k[0], layout=k[1], seed=k[2], fold=assignment[k[2]], **selected[k]) for k in keys]
-    data = dict(keys=keys, methods=b.METHODS, menu=rank_routes.MENU, targets=rank_routes.TARGETS,
+    data = dict(keys=keys, methods=methods, menu=rank_routes.MENU, targets=rank_routes.TARGETS,
                 scores=np.stack([scores[k] for k in keys]))
     table, archive = out / "choices.tsv", out / "scores.npz"
     if verify:
@@ -165,17 +167,18 @@ def choices(out, observations, *, verify):
     return selected, scores
 
 
-def main(directory, out, verify):
+def main(directory, out, verify, *, orders=False):
     leg_trial.controller(directory)
-    from robot import rank_routes
+    from robot import branch_readings as b, rank_routes
 
+    methods = b.HISTORIES if orders else b.METHODS
     root = directory.parent
     observations = histories(root)
     if not verify:
         out.mkdir(parents=True, exist_ok=False)
         labels = {k: targets(g) for k, g in menus(root) if len(g) == len(rank_routes.MENU)}
-        train(out, observations, labels)
-    selected, _ = choices(out, observations, verify=verify)
+        train(out, observations, labels, methods=methods)
+    selected, _ = choices(out, observations, verify=verify, methods=methods)
     print(len(selected), "decisions per method")
 
 
@@ -183,6 +186,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="exp297 alongside exp414 and exp425")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--orders", action="store_true", help="exp441: separate orders from estimated motion")
     parser.add_argument("--verify", action="store_true", help="replay held-out choices without reading any outcomes")
     args = parser.parse_args()
-    main(args.directory, args.out, args.verify)
+    main(args.directory, args.out, args.verify, orders=args.orders)

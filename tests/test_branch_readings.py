@@ -63,6 +63,35 @@ def test_duplicate_departure_frame_does_not_count_as_a_post_departure_view():
         readings.replay((reports, views, commands), int(views[-3, 0]))
 
 
+def test_past_orders_and_odometry_are_independently_withheld_from_the_selector():
+    reports, views, commands = history()
+    tick = int(views[-3, 0])
+
+    def designs():
+        obs = readings.replay((reports, views, commands), tick)
+        return {m: readings.design(obs, m) for m in readings.HISTORIES}
+
+    def affected(before, after):
+        return {m for m in before if not np.array_equal(before[m], after[m])}
+
+    zero = designs()
+    commands[tick:tick + return_body.HZ] = [.1, .2, -.1]
+    commands[tick + return_body.HZ:] = [-.2, .1, .3]
+    sent = designs()
+    assert affected(zero, sent) == {"orders", "sent", "state", "update"}
+    assert np.count_nonzero(sent["orders"][0] != zero["orders"][0]) == 6
+    reports[-readings.POLLS:, :3] = [.2, .1, -.5]
+    moved = designs()
+    assert affected(sent, moved) == {"motion", "track", "state", "update"}
+    assert np.count_nonzero(moved["motion"][0] != sent["motion"][0]) == 30
+    views[-2, 11:13] = [.3, -.3]
+    goal = designs()
+    assert affected(moved, goal) == set(readings.HISTORIES)
+    views[-1, 4] = .35
+    reports[-1, 3] = .25
+    assert affected(goal, designs()) == {"view", "sent", "track", "update"}
+
+
 def test_back_uses_the_older_window_instead_of_copying_updated_values():
     reports, views, commands = history()
     reports[-readings.POLLS:, 3] = .31

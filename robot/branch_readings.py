@@ -7,6 +7,7 @@ from robot import early_branch, family_fit, path_correction, rank_routes, return
 from spider import belief_step, forage2d, world2d
 
 METHODS = ("scan", "state", "back", "echo", "sectors", "update")
+HISTORIES = ("goal", "orders", "motion", "state", "view", "sent", "track", "update")
 DELAY = 2
 POLLS = DELAY * return_scan.RATE
 
@@ -33,12 +34,19 @@ def observe(inputs, reports, walls, commands, seen, targets):
 
 
 def design(observation, method):
-    if method not in METHODS:
+    if method not in METHODS and method not in HISTORIES:
         raise ValueError(method)
     scan, state, echoes, sectors = observation
     index = 0 if method == "back" else 1
-    context = np.r_[state * (method != "scan"), echoes[index] * (method in ("back", "echo", "update")),
-                    sectors[index] * (method in ("back", "sectors", "update"))]
+    if method in HISTORIES:
+        state = state.copy()
+        if method in ("goal", "orders", "view", "sent"):
+            state[:3 * POLLS] = 0.
+        if method in ("goal", "motion", "view", "track"):
+            state[3 * POLLS:3 * (POLLS + DELAY)] = 0.
+    both = method in ("back", "view", "sent", "track", "update")
+    context = np.r_[state * (method != "scan"), echoes[index] * (both or method == "echo"),
+                    sectors[index] * (both or method == "sectors")]
     return np.column_stack((scan, np.tile(context, (len(scan), 1))))
 
 
