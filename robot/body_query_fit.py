@@ -53,17 +53,17 @@ def surveys(root):
         yield key, history, scan, points, sites
 
 
-def training(root):
+def training(root, target=occupied):
     for key, history, scan, points, sites in surveys(root):
-        yield key, history, scan, occupied(points, sites)
+        yield key, history, scan, target(points, sites)
 
 
-def prepare(root, cache, *, sources=("field", "sweep"), register=None):
+def prepare(root, cache, *, sources=("field", "sweep"), register=None, target=occupied):
     from robot import body_query
 
     arrays, totals = {}, {}
     keys, labels = [], []
-    for i, (key, history, scan, y) in enumerate(training(root)):
+    for i, (key, history, scan, y) in enumerate(training(root, target)):
         keys.append(key)
         labels.append(y)
         if register is not None:
@@ -79,10 +79,11 @@ def prepare(root, cache, *, sources=("field", "sweep"), register=None):
             totals[name][1] += (x * x).sum(axis=0)
         if (i + 1) % 256 == 0:
             print(i + 1, "training histories matched", flush=True)
-    print(len(keys), "departures,", np.size(labels), "training queries", flush=True)
+    queries = len(keys) * x.shape[0]
+    print(len(keys), "departures,", queries, "training queries", flush=True)
     for name, data in arrays.items():
         data.flush()
-        mean, second = totals[name] / np.size(labels)
+        mean, second = totals[name] / queries
         scale = np.sqrt(np.maximum(second - mean**2, .05**2))
         np.savez(cache / f"{name}.npz", mean=mean, scale=scale, keys=keys, labels=labels)
 

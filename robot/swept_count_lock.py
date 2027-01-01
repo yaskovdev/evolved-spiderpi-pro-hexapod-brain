@@ -1,4 +1,4 @@
-"""Exp448. Freeze count models, path scores and decisions from delivered observations alone."""
+"""Exp448 and exp449. Freeze models, forecasts and decisions from delivered observations alone."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -8,21 +8,19 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 import numpy as np
 
-from robot import leg_trial, path_maps_lock, swept_count_fit as fit, view_route_trial as trial
+from robot import leg_trial, path_maps_lock, view_route_trial as trial
 
 
-def decisions(prefixes, predictors):
-    from robot import swept_count as count
-
+def decisions(prefixes, predictors, study):
     rows, scores, seen = [], {}, {}
     for key, schedule, history in prefixes:
         room, layout, seed = key
         row = dict(room=room, layout=layout, seed=seed, schedule=schedule, departure="", inputs="")
         if history is None:
-            row.update(dict.fromkeys(count.METHODS, ""))
+            row.update(dict.fromkeys(study.METHODS, ""))
         else:
             stamp = trial.fingerprint(history)
-            values, lengths, choices = count.evaluate(history, predictors)
+            values, lengths, choices = study.evaluate(history, predictors)
             row.update(departure=len(history[-1]), inputs=stamp, **choices)
             scores[key] = values, lengths
             first = seen.setdefault(stamp, key)
@@ -37,33 +35,39 @@ def decisions(prefixes, predictors):
     return rows, scores
 
 
-def pack(model, rows, scores):
-    from robot import body_query, swept_count as count
+def pack(model, rows, scores, number, fits, methods):
+    from robot import body_query
     from robot.mat_replay import write
 
     data = BytesIO()
     with TemporaryDirectory() as tmp, ZipFile(data, "w") as z:
         def store(name, content):
-            z.writestr(ZipInfo("exp448/" + name), content, compress_type=ZIP_DEFLATED)
+            z.writestr(ZipInfo(f"exp{number}/" + name), content, compress_type=ZIP_DEFLATED)
 
-        for name in fit.FITS:
+        for name in fits:
             store(f"model/{name}.npz", (model / f"{name}.npz").read_bytes())
         path = Path(tmp) / "fixed.tsv"
         write(path, rows)
         store("fixed.tsv", path.read_bytes())
         buf = BytesIO()
         values, lengths = zip(*scores.values(), strict=True)
-        np.savez(buf, keys=list(scores), routes=body_query.ROUTES, methods=count.METHODS,
+        np.savez(buf, keys=list(scores), routes=body_query.ROUTES, methods=methods,
                  scores=values, lengths=lengths)
         store("forecasts.npz", buf.getvalue())
     return data.getvalue()
 
 
-def lock(data, model, path, verify):
-    predictors = [fit.predictor(model, name) for name in fit.FITS]
+def lock(data, model, path, verify, distribution=False):
+    if distribution:
+        from robot import clear_path as study, clear_path_fit as fit
+        number, names = 449, study.FITS
+    else:
+        from robot import swept_count as study, swept_count_fit as fit
+        number, names = 448, fit.FITS
+    predictors = [fit.predictor(model, name) for name in names]
     prefixes = path_maps_lock.approaches(data / "exp429.zip", data / "exp429-offers.zip")
-    rows, scores = decisions(prefixes, predictors)
-    payload = pack(model, rows, scores)
+    rows, scores = decisions(prefixes, predictors, study)
+    payload = pack(model, rows, scores, number, names, study.METHODS)
     if not verify:
         with path.open("xb") as f:
             f.write(payload)
@@ -79,6 +83,7 @@ if __name__ == "__main__":
     parser.add_argument("model", type=Path)
     parser.add_argument("lock", type=Path)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--distribution", action="store_true", help="exp449 per-member probability distributions")
     args = parser.parse_args()
     leg_trial.controller(args.directory)
-    lock(args.data, args.model, args.lock, args.verify)
+    lock(args.data, args.model, args.lock, args.verify, args.distribution)
