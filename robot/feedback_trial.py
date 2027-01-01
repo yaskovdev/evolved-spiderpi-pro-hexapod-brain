@@ -46,7 +46,8 @@ def setup(directory, seed):
     return start, ages, sectors, tape
 
 
-def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tape, *, arms=grid.ARMS):
+def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tape, *, arms=grid.ARMS,
+            scans=None, check_motion=None):
     from robot import feedback_audit, watch_audit, window_audit
 
     def scene(*args):
@@ -61,7 +62,8 @@ def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tap
         options = dict(tape=tape, delays=delays, estimate=estimate)
         dispatch = partial(feedback.Dispatch, **options)
         check = partial(feedback_audit.verify, **options)
-    scans = dict.fromkeys(product(client.WATCHES, arms))
+    if scans is None:
+        scans = dict.fromkeys(product(client.WATCHES, arms))
     batch = watch_trial.run((directory, folder, seed), cells=[("current", w) for w in client.WATCHES],
                             room_type=scene, sample=inputs, arms=arms, scans=scans, limit=SECONDS,
                             dispatch_type=dispatch)
@@ -71,7 +73,7 @@ def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tap
         group = {a: rows[watch, a] for a in arms}
         traces, records = watch_audit.replay(folder, (grid.CONDITION, watch, seed), "current", group, start,
                                              ages, None, tape=sectors, old_echo=True, limit=SECONDS,
-                                             check_clock=check)
+                                             check_clock=check, check_motion=check_motion)
         for r in records:
             a = r["arm"]
             tracks[watch, a] = traces[a]
