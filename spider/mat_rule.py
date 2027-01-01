@@ -1,7 +1,7 @@
 """
 The judge's mats (spider/flat.py's SPIDER_MAT_COVER, task-and-progress.md) checked in each flat: how many, that every
-arena's mats keep the rule (where the robot can lie, 1.5 m apart, out of each other's sight where they can be, every
-floor the robot reaches within 8 m of way of one, every mat reachable past the chairs), and the way from the start to
+arena's mats keep the rule (where the robot can lie, 1.5 m apart, out of each other's sight, every floor the robot
+can get to from the start past the chairs within 8 m of way of one at omni5's width), and the way from the start to
 the nearest mat; with --png, a picture of each flat: the first arena's way to the nearest mat over its floor, its
 mats (yellow), chairs and start (blue), and the mats of all the arenas (small dots).
 
@@ -19,40 +19,40 @@ AREA, FOODS, COVER = 20.0, 2, 8.0
 
 
 def check(path, seeds, png=None):
-    from spider import flat, forage2d
+    from spider import flat
 
     f = flat.load(path)
     count = flat.chargers(f, FOODS, AREA)
-    cells, _, graph = flat.floor_graph(f)
-    worst, starts, notes, rows = 0.0, [], 0, []
+    screen = flat.screens(f)
+    bare = len(flat.posts(f, flat.closed_doors())[0])
+    worst, starts, rows = 0.0, [], []
     for seed in seeds:
-        (_, centres, radii), mats, normals, start = flat.arena(f, seed, count, apart=forage2d.in_sight)
+        (_, centres, radii), mats, normals, start = flat.arena(f, seed, count)
         mats = mats + start
         centres = centres + start
         assert len(mats) == count
         assert (flat.clearance(mats, centres, radii) > flat.MAT_CLEAR).all(), (path, seed)
         assert (np.linalg.norm(mats[:, None] - mats[None], axis=2) + 9 * np.eye(count)).min() >= 1.5, (path, seed)
-        notes += bool(forage2d.in_sight(mats, normals))
+        assert all(flat.hidden(m, np.delete(mats, k, 0), screen).all() for k, m in enumerate(mats)), (path, seed)
+        cells, _, graph = flat.floor_graph(f, None, (centres[bare:], radii[bare:]), start)
         at = [int(np.linalg.norm(cells - m, axis=1).argmin()) for m in mats]
+        assert np.linalg.norm(cells[at] - mats, axis=1).max() < 1e-6, (path, seed)
         ways = flat.mat_ways(graph, at)
         worst = max(worst, ways.max())
         assert ways.max() <= COVER, (path, seed, ways.max())
-        low, _, seen = flat.reachable(f, centres, radii, start)
-        index = np.floor((mats - low) / flat.CHECK).astype(int)
-        assert seen[index[:, 0], index[:, 1]].all(), (path, seed)
         starts.append(ways[np.linalg.norm(cells - start, axis=1).argmin()])
-        rows.append((mats, centres[len(flat.posts(f, flat.closed_doors())[0]):], start, ways))
+        rows.append((mats, centres[bare:], start, ways, cells))
     rooms = sum(r["area"] for r in f["rooms"] if not r["name"].startswith("balcony"))
     s = np.array(starts)
     print(f"{path:22} {rooms:6.1f} m2 {count:2} mats  {len(seeds)} arenas keep the rule, floor at most {worst:4.1f} m "
           f"of way from a mat; start to the nearest mat: median {np.median(s):4.1f} m, 90 % {np.quantile(s, 0.9):4.1f}"
-          f" m, most {s.max():4.1f} m; mats in each other's sight in {notes} arenas", flush=True)
+          f" m, most {s.max():4.1f} m", flush=True)
     if png:
-        draw(f, cells, rows, png)
+        draw(f, rows, png)
     return count, s
 
 
-def draw(f, cells, rows, png):
+def draw(f, rows, png):
     from PIL import Image, ImageDraw
 
     from spider import flat
@@ -66,7 +66,7 @@ def draw(f, cells, rows, png):
     left, bottom, margin = min(xs), min(ys), 0.3
     height = max(ys) - bottom + 2 * margin
     at = lambda x, y: ((x - left + margin) * scale, (height - (y - bottom + margin)) * scale)
-    mats, legs, start, ways = rows[0]
+    mats, legs, start, ways, cells = rows[0]
     half = flat.CHECK / 2
     for (x, y), w in zip(cells, ways):
         t = min(w / COVER, 1.0)
@@ -74,7 +74,7 @@ def draw(f, cells, rows, png):
         pen.rectangle([a, b], fill=(int(255 * t), int(200 * (1 - t)), 60, 90))
     image = Image.alpha_composite(image.convert("RGBA"), shade).convert("RGB")
     pen = ImageDraw.Draw(image)
-    for m, _, _, _ in rows:
+    for m, *_ in rows:
         for x, y in m:
             u, v = at(x, y)
             pen.ellipse([u - 3, v - 3, u + 3, v + 3], fill=(200, 160, 0))

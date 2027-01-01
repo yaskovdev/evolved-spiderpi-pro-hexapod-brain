@@ -70,6 +70,10 @@ TAG_CLEAR = 1e-6
 # the robot's centre can reach farther than D m of way from the nearest mat (covers); drawn again till so.
 MAT_CLEAR = 0.31
 COVER_TRIES = 2000
+# The judge's way over the floor (floor_graph; addendum 14): the robot's centre wherever omni5's feet clear the posts
+# walking straight, WAY_HALF_WIDTH m either side of its way (measured in MuJoCo: 0.227 to 0.230 across walking
+# forward or back, 0.231 sideways; 0.26 to 0.27 along), not world2d's disc of RADIUS.
+WAY_HALF_WIDTH = 0.235
 
 
 def mat_cover():
@@ -222,21 +226,29 @@ def faces(flat, step=0.1):
     return np.array(points), np.array(normals)
 
 
-def reachable(flat, centres, radii, start):
-    """The grid (CHECK a cell) over the flat's box, and which of its cells the robot's centre can get to from start."""
+def lattice(flat):
+    """reachable's grid (CHECK a cell) over the flat's box: its low corner and the cells' centres."""
     o = np.array(flat["outline"], float)
     low = o.min(axis=0) - 0.2
     shape = np.ceil((o.max(axis=0) + 0.2 - low) / CHECK).astype(int)
-    grid = low + (np.stack(np.meshgrid(*map(np.arange, shape), indexing="ij"), -1) + 0.5) * CHECK
-    free = (clearance(grid.reshape(-1, 2), centres, radii) > RADIUS).reshape(shape)
-    seen = np.zeros(shape, bool)
-    stack = [tuple(np.floor((np.asarray(start) - low) / CHECK).astype(int))]
-    while stack:
-        i, j = stack.pop()
-        if 0 <= i < shape[0] and 0 <= j < shape[1] and free[i, j] and not seen[i, j]:
-            seen[i, j] = True
-            stack += [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
-    return low, grid, seen
+    return low, low + (np.stack(np.meshgrid(*map(np.arange, shape), indexing="ij"), -1) + 0.5) * CHECK
+
+
+def reachable(flat, centres, radii, start, body=RADIUS, room=None):
+    """The grid (CHECK a cell) over the flat's box, and which of its cells the robot's centre (body m clear of the
+    posts; room: the cells' clearance, if known) can get to from start, a cell to its four neighbours."""
+    from scipy import ndimage
+
+    low, grid = lattice(flat)
+    shape = grid.shape[:2]
+    if room is None:
+        room = clearance(grid.reshape(-1, 2), centres, radii).reshape(shape)
+    free = room > body
+    i, j = np.floor((np.asarray(start) - low) / CHECK).astype(int)
+    if not (0 <= i < shape[0] and 0 <= j < shape[1] and free[i, j]):
+        return low, grid, np.zeros(shape, bool)
+    parts, _ = ndimage.label(free)
+    return low, grid, parts == parts[i, j]
 
 
 def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
@@ -246,7 +258,10 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     random, each with a wall behind it 0.2 m either way, its first 0.15 m in front clear for 0.25 m either way, and its
     plate (dock out) where the robot can reach from the start; clear of the posts (hang); at least 1.5 m apart, and
     with apart (a function of the tags and normals saying whether one is in sight of another), out of each other's
-    sight where they can be."""
+    sight where they can be. The judge's mats (SPIDER_MAT_COVER) keep their rule instead, apart unused: drawn one by
+    one (mat_draw), 1.5 m apart and out of each other's sight (screens), and with the chairs in every floor the robot
+    can get to from the start within the way of one (final_cover); a draw that breaks it is drawn again, and none
+    found in COVER_TRIES raises."""
     centres, radii, cells, points, normals, choices = places(flat, closed, dock)
     rng = np.random.default_rng([seed, 17])
     start = cells[rng.integers(len(cells))]
@@ -263,6 +278,23 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
         points, choices = cells, np.arange(len(cells))
         angle = np.random.default_rng([seed, 17, 2]).uniform(-math.pi, math.pi, len(cells))
         normals = np.stack([np.cos(angle), np.sin(angle)], -1)
+    if cover is not None:
+        screen = screens(flat, closed)
+        for _ in range(COVER_TRIES):
+            pick = mat_draw(rng, points, choices, foods, screen)
+            if pick is None or not covers(graph, pick, cover):
+                continue
+            if os.environ.get("SPIDER_CHAIRS"):
+                try:
+                    centres, radii = chairs(flat, seed, centres, radii, cells, start, points[pick],
+                                            lambda c, r: final_cover(flat, closed, (c, r), start, points[pick], cover))
+                except ValueError:
+                    continue
+            centres = centres - start
+            half = np.abs(centres).max() + 0.3
+            return (half, centres, radii), points[pick] - start, normals[pick], start
+        raise ValueError(f"no {foods} places for mats in the flat {cover} m of way from all its floor, 1.5 m apart and "
+                         f"out of each other's sight, in arena {seed}")
     best = None
     for k in range(COVER_TRIES):
         pick = rng.choice(choices, foods, replace=False)
@@ -296,22 +328,30 @@ def start(flat, seed, closed=None):
     return cells[np.random.default_rng([seed, 17]).integers(len(cells))]
 
 
-_graphs = {}
+_graphs, _rooms = {}, {}
 
 
-def floor_graph(flat, closed=None):
-    """The floor the robot's centre can reach from the living room (reachable's cells, kept as places'): the cells'
-    centres, which of them a mat may be on (MAT_CLEAR clear), and the way between neighbours (m; to the 16 nearest:
-    a way on it is at most 2.7 % longer than the shortest, Dijkstra's on a grid)."""
+def floor_graph(flat, closed=None, extra=None, origin=None):
+    """The floor the robot's centre can reach walking (reachable's cells, WAY_HALF_WIDTH clear) from origin (default
+    the living room), with extra posts (centres, radii: the arena's chairs) if given: the cells' centres, which of them
+    a mat may be on (MAT_CLEAR clear), and the way between neighbours (m; to the 16 nearest, a diagonal step only
+    between two free cells: a way on it is at most 2.7 % longer than the shortest, Dijkstra's on a grid)."""
     closed = closed_doors() if closed is None else tuple(closed)
     key = (json.dumps(flat, sort_keys=True), closed)
-    if key in _graphs:
+    if extra is None and origin is None and key in _graphs:
         return _graphs[key]
     from scipy.sparse import coo_matrix
 
-    centres, radii = posts(flat, closed)
-    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
-    _, grid, seen = reachable(flat, centres, radii, living)
+    if key not in _rooms:
+        _, grid = lattice(flat)
+        _rooms[key] = clearance(grid.reshape(-1, 2), *posts(flat, closed)).reshape(grid.shape[:2])
+    room = _rooms[key]
+    if extra is not None:
+        _, grid = lattice(flat)
+        room = np.minimum(room, clearance(grid.reshape(-1, 2), *extra).reshape(room.shape))
+    if origin is None:
+        origin = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
+    _, grid, seen = reachable(flat, None, None, origin, WAY_HALF_WIDTH, room)
     index = np.full(seen.shape, -1)
     index[seen] = np.arange(seen.sum())
     i, j = np.nonzero(seen)
@@ -325,6 +365,8 @@ def floor_graph(flat, closed=None):
     rows, cols, ways = [], [], []
     for di, dj in ((1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2)):
         ok = free(i + di, j + dj)
+        if abs(di) + abs(dj) == 2:  # a diagonal step: both cells beside it free
+            ok &= free(i + di, j) & free(i, j + dj)
         if abs(di) + abs(dj) == 3:  # a knight's step: both cells it passes between free too
             ok &= free(i + np.sign(di), j + np.sign(dj)) & free(i + di // 2 * (abs(di) == 2),
                                                                   j + dj // 2 * (abs(dj) == 2))
@@ -334,8 +376,69 @@ def floor_graph(flat, closed=None):
     n = int(seen.sum())
     graph = coo_matrix((np.concatenate(ways), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
     cells = grid[seen]
-    _graphs[key] = cells, np.flatnonzero(clearance(cells, centres, radii) > MAT_CLEAR), graph
-    return _graphs[key]
+    out = cells, np.flatnonzero(room[seen] > MAT_CLEAR), graph
+    if extra is None and origin is None:
+        _graphs[key] = out
+    return out
+
+
+_screens = {}
+
+
+def screens(flat, closed=None):
+    """What hides one of the judge's mats from another (task-and-progress.md: not in sight of each other): the posts of
+    the outline, the walls, the shut doors and the furniture standing on the floor (boxes: a wardrobe, a sofa, a bed),
+    not the furniture on legs (a table) nor the chairs, which the camera sees under and between. As reachable's grid
+    (its low corner, and which cells' centres are inside those posts), kept."""
+    closed = closed_doors() if closed is None else tuple(closed)
+    key = (json.dumps(flat, sort_keys=True), closed)
+    if key not in _screens:
+        centres, radii = posts(dict(flat, fixtures=[f for f in flat["fixtures"] if "box" in f]), closed)
+        low, grid = lattice(flat)
+        _screens[key] = low, (clearance(grid.reshape(-1, 2), centres, radii) < 0).reshape(grid.shape[:2])
+    return _screens[key]
+
+
+def hidden(a, points, screen):
+    """Which points the straight line from a meets the screen on (screens': walls and the like at least 0.1 m thick,
+    the line looked at every CHECK / 2 m or less, from its end first in x then y, so the same both ways): out of sight
+    from a."""
+    low, solid = screen
+    a = np.broadcast_to(np.asarray(a, float), points.shape)
+    swap = (points[:, 0] < a[:, 0]) | (points[:, 0] == a[:, 0]) & (points[:, 1] < a[:, 1])
+    first, last = np.where(swap[:, None], points, a), np.where(swap[:, None], a, points)
+    v = last - first
+    steps = np.maximum(1, np.ceil(np.linalg.norm(v, axis=1) / (CHECK / 2))).astype(int)
+    t = np.minimum(np.arange(steps.max(initial=1) + 1)[None] / steps[:, None], 1.0)
+    index = np.floor((first[:, None] + t[..., None] * v[:, None] - low) / CHECK).astype(int)
+    index = np.clip(index, 0, np.array(solid.shape) - 1)
+    return solid[index[..., 0], index[..., 1]].any(axis=1)
+
+
+def mat_draw(rng, points, choices, foods, screen):
+    """foods of the choices (indices into points) drawn one by one, each 1.5 m from and out of sight (hidden, by the
+    screen's posts) of those before, or None where none is left."""
+    pick, left = [], np.asarray(choices)
+    for _ in range(foods):
+        if not len(left):
+            return None
+        k = left[rng.integers(len(left))]
+        pick.append(k)
+        left = left[np.linalg.norm(points[left] - points[k], axis=1) >= 1.5]
+        left = left[hidden(points[k], points[left], screen)]
+    return np.array(pick)
+
+
+def final_cover(flat, closed, legs, start, mats, way):
+    """Whether, with the arena's chairs (legs: centres, radii) in, every floor the robot can get to from start is at
+    most way (m) of way from one of the mats, and each mat is on it (floor_graph's, the judge's final geometry)."""
+    cells, _, graph = floor_graph(flat, closed, legs, start)
+    if not len(cells):
+        return False
+    at = np.floor((mats - cells.min(axis=0)) / CHECK + 0.5).astype(int)
+    index = {tuple(k): n for n, k in enumerate(np.floor((cells - cells.min(axis=0)) / CHECK + 0.5).astype(int))}
+    found = [index.get(tuple(k)) for k in at]
+    return None not in found and covers(graph, found, way)
 
 
 def mat_ways(graph, mats, limit=np.inf):
@@ -361,8 +464,9 @@ CHAIR_CLEAR = 0.7
 CHAIR_TRIES = 30
 
 
-def chairs(flat, seed, centres, radii, cells, start, plates):
-    """centres and radii (the flat's frame) with SPIDER_CHAIRS's chairs' legs added (see CHAIR_SIDE)."""
+def chairs(flat, seed, centres, radii, cells, start, plates, accept=None):
+    """centres and radii (the flat's frame) with SPIDER_CHAIRS's chairs' legs added (see CHAIR_SIDE); with accept (a
+    function of the legs' centres and radii, the judge's final_cover), only chairs it keeps."""
     given = [float(v) for v in os.environ["SPIDER_CHAIRS"].split(",")]
     count = int(given[0])
     side, leg = (given[1:3] + [CHAIR_SIDE, CHAIR_LEG][len(given) - 1:])[:2]
@@ -381,6 +485,10 @@ def chairs(flat, seed, centres, radii, cells, start, plates):
         if len(legs) and clearance(legs, centres, radii).min() < leg + 0.02:
             continue
         c, r = np.concatenate([centres, legs]), np.concatenate([radii, np.full(len(legs), leg)])
+        if accept is not None:
+            if accept(legs, np.full(len(legs), leg)):
+                return c, r
+            continue
         low, _, seen = reachable(flat, c, r, start)
         index = np.floor((plates - low) / CHECK).astype(int)
         if seen[index[:, 0], index[:, 1]].all():
@@ -612,10 +720,9 @@ def rooms_reached(flat):
 
 def check(path, arenas=16, first=2000100):
     """The flat at path checked as the judge places it (mats, SPIDER_CHAIRS=4, a mat per 20 m² and at least 2, all
-    its floor within 8 m of way of one, out of sight where they can be): the floor left to starts in each room
+    its floor within 8 m of way of one with the chairs in, out of each other's sight): the floor left to starts in each room
     (rooms_reached), and arenas arenas drawn from first; raises if a room lost all its floor or an arena cannot be
     placed (flat.arena's and chairs' errors)."""
-    from spider import forage2d
     f = load(path)
     for name, c in rooms_reached(f).items():
         print(f"{path}: {name}: reach {c['furnished reach']:.1f} of {c['bare reach']:.1f} m2, free for starts and mats"
@@ -625,7 +732,7 @@ def check(path, arenas=16, first=2000100):
     saved = {k: os.environ.get(k) for k in ("SPIDER_MATS", "SPIDER_CHAIRS", "SPIDER_MAT_COVER")}
     os.environ.update(SPIDER_MATS="1", SPIDER_CHAIRS="4", SPIDER_MAT_COVER="8")
     try:
-        _, tags, _ = worlds(path, list(range(first, first + arenas)), 2, forage2d.in_sight, area=20.0)
+        _, tags, _ = worlds(path, list(range(first, first + arenas)), 2, area=20.0)
     finally:
         for k, v in saved.items():
             os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)

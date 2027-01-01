@@ -123,8 +123,12 @@ def test_the_judges_mats_are_a_20_m2_each_where_the_robot_can_lie_and_cover_the_
     monkeypatch.setenv("SPIDER_MAT_COVER", "8")
     assert [flat.chargers(flat.load(path), 2, 20.0) for path in TRAIN] == [3, 3, 2, 4, 5, 7, 3, 4, 3, 3,
                                                                           3, 3, 4, 4, 4, 4, 4, 5, 5, 5]
+    # Out of each other's sight (a wall, a shut door or a wardrobe between; addendum 6), and the 8 m checked on the
+    # final geometry, the chairs in, at omni5's width (addendum 14).
+    monkeypatch.setenv("SPIDER_CHAIRS", "4")
     f = flat.load("worlds/flat.json")
     cells, _, graph = flat.floor_graph(f)
+    screen, bare = flat.screens(f), len(flat.posts(f, flat.closed_doors())[0])
     near = []
     for seed in range(2000100, 2000120):
         (_, centres, radii), mats, _, start = flat.arena(f, seed, 3, apart=forage2d.in_sight)
@@ -132,15 +136,25 @@ def test_the_judges_mats_are_a_20_m2_each_where_the_robot_can_lie_and_cover_the_
         assert (room > flat.MAT_CLEAR).all()
         near.append(room.min())
         assert (np.linalg.norm(mats[:, None] - mats[None], axis=2) + 9 * np.eye(3)).min() >= 1.5
-        at = [np.linalg.norm(cells - (m + start), axis=1).argmin() for m in mats]
-        assert flat.mat_ways(graph, at).max() <= 8.0
+        assert all(flat.hidden(m, np.delete(mats + start, k, 0), screen).all() for k, m in enumerate(mats + start))
+        final, _, way = flat.floor_graph(f, None, (centres[bare:] + start, radii[bare:]), start)
+        at = [np.linalg.norm(final - (m + start), axis=1).argmin() for m in mats]
+        assert np.allclose(final[at], mats + start) and flat.mat_ways(way, at).max() <= 8.0
         assert np.array_equal(start, flat.start(f, seed))
     assert min(near) < flat.RADIUS + flat.START_CLEAR
+    # A diagonal step only between two free cells.
+    rows, cols = graph.nonzero()
+    i, j = (np.round((cells - cells.min(axis=0)) / flat.CHECK).astype(int).T)
+    diagonal = (np.abs(i[rows] - i[cols]) == 1) & (np.abs(j[rows] - j[cols]) == 1)
+    free = set(zip(i, j))
+    assert diagonal.any() and all((i[a], j[b]) in free and (i[b], j[a]) in free
+                                  for a, b in zip(rows[diagonal], cols[diagonal]))
     # The way is along the floor: around the walls, longer than the straight line.
     ways = flat.mat_ways(graph, [0])
     assert (ways >= np.linalg.norm(cells - cells[0], axis=1) - 1e-9).all() and ways.max() > np.linalg.norm(
         cells - cells[0], axis=1).max() + 0.5
     with pytest.raises(ValueError, match="0.5 m of way"):
+        monkeypatch.setattr(flat, "COVER_TRIES", 20)
         monkeypatch.setenv("SPIDER_MAT_COVER", "0.5")
         flat.arena(f, 2000100, 2)
 
