@@ -113,6 +113,14 @@ class Body(world2d.Discs):
         m = self.walker.model
         self.obstacles = [m.geom(f"arena_obstacle{i}").id for i in range(len(self.posts))]
         self.solid = {i for i in range(m.ngeom) if (m.geom(i).name or "").startswith("arena")}
+        # The judge's obstacles (a blow counts once an obstacle): a box of the flat is one (a wall, a fixture); its
+        # posts go to the part they stand for (flat.owners: a table's legs one table), each chair's four legs one chair.
+        self.label = {m.geom(f"arena_home{i}").id: ("part", i) for i in range(len(flat.boxes(self.home)[0]))} \
+            if home else {}
+        owner = flat.owners(self.home, flat.closed_doors()) if home else np.zeros(0, int)
+        for g, p in zip(self.obstacles, self.posts):
+            self.label[g] = (("part", int(owner[p])) if owner[p] >= 0 else ("furniture", int(-1 - owner[p]))) \
+                if p < len(owner) else ("chair", int((p - len(owner)) // 4)) if home else ("post", int(p))
         self.contacts = forage2d.Contacts()
         self.paused = 0.0  # the seconds the physics stood still (lying), for Contacts' clock
         self.tally = np.zeros(3)  # this DT's starts' price, blows and seconds touching awake (forage2d.run's ledger)
@@ -186,7 +194,8 @@ class Body(world2d.Discs):
             part, obstacle, sign = (c.geom1, c.geom2, 1.0) if c.geom2 in self.solid else (c.geom2, c.geom1, -1.0)
             mujoco.mj_jac(m, d, self._jacobian, None, c.pos, m.geom_bodyid[part])
             speed = sign * float(self._jacobian @ before @ c.frame[:3])
-            touching[part, obstacle] = max(touching.get((part, obstacle), -math.inf), speed)
+            key = part, self.label.get(obstacle, ("geom", obstacle))
+            touching[key] = max(touching.get(key, -math.inf), speed)
         self.tally += self.contacts.step(touching, d.time + self.paused, m.opt.timestep)
 
     def _step(self, d):

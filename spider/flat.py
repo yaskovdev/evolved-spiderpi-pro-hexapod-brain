@@ -105,6 +105,36 @@ def posts(flat, closed=()):
     return np.array(centres), np.array(radii)
 
 
+def owners(flat, closed=()):
+    """Which solid part of the flat each post of posts(flat, closed) belongs to (the judge's obstacle: a blow counts
+    once an obstacle, task-and-progress.md): the index of its box in boxes(flat, closed) (an outline's edge, a wall, a
+    closed door or a fixture's box), or -1 - k for the k-th fixture on legs (a table, all its legs one)."""
+    o = np.array(flat["outline"], float)
+    doors = [d["box"] for d in flat["doors"] if d["name"] in closed]
+    fixed = len(o) + len(flat["walls"]) + len(doors)
+    out = []
+
+    def count(add, *args):
+        c, r = [], []
+        add(c, r, *args)
+        return len(c)
+
+    for k, (a, b) in enumerate(zip(o, np.roll(o, -1, 0))):
+        out += [k] * count(row, a, b, OUTLINE_POST)
+    for k, w in enumerate(flat["walls"]):
+        out += [len(o) + k] * count(fill, [w])
+    boxed = 0
+    for k, f in enumerate(flat["fixtures"]):
+        if "box" in f:
+            out += [fixed + boxed] * count(fill, [f["box"]])
+            boxed += 1
+        else:
+            out += [-1 - k] * len(f["posts"])
+    for k, d in enumerate(doors):
+        out += [len(o) + len(flat["walls"]) + k] * count(fill, [d])
+    return np.array(out, int)
+
+
 def row(centres, radii, a, b, r):
     """Posts of radius r from a to b, overlapping, onto the lists centres and radii."""
     n = max(1, math.ceil(np.linalg.norm(b - a) / r))

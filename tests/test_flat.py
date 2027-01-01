@@ -291,8 +291,13 @@ def test_a_foot_striking_a_chairs_leg_while_turning_in_place_is_a_blow(monkeypat
     assert body.speed < forage2d.HIT_SPEED  # the body's centre does not move into the leg
     body.tally = np.zeros(3)
     body._substep(d, d.qvel.copy())
-    assert geom in body.contacts.blown and body.tally[1] >= 1
-    assert (foot, geom) in body.contacts.active
+    assert body.contacts.blown == {("chair", 0): 0.0} and body.tally[1] == 1
+    assert (foot, ("chair", 0)) in body.contacts.active
+    # One chair is one obstacle (its four legs), as a table is and a box (a wall, a fixture) is.
+    legs = [body.label[g] for g, p in zip(body.obstacles, body.posts) if np.isclose(body.radii[0, p], flat.CHAIR_LEG)]
+    assert legs == [("chair", 0)] * 4
+    tables = [body.label[g] for g in body.obstacles if body.label[g][0] == "furniture"]
+    assert len(tables) > len(set(tables)) > 0
 
 
 def test_furniture_the_robot_fits_under_is_its_legs_and_the_rest_boxes():
