@@ -1,4 +1,4 @@
-"""Exp426. Show the paths selected from different parts of the same two-second history."""
+"""Exp426 and exp441. Show the paths selected from different parts of the same two-second history."""
 import argparse
 from pathlib import Path
 
@@ -29,11 +29,13 @@ def footer(draw, left, top, row, tick):
     draw.text((left + 6, top + 42), f"Time in contact: {seconds:.2f} s", fill=INK, font=FONT)
 
 
-def film(out, job, choices, predictions, saved, methods):
+def film(out, job, choices, predictions, saved, methods, *, orders=False):
     from robot import branch_readings as b, leg_film, post_visibility, rank_routes, rank_trial
     from robot import region_report, return_body, staged_film
 
     _, room, key, c, _, audit = job
+    inputs = b.HISTORIES if orders else b.METHODS
+    number = "441" if orders else "426"
     paths = dict(choices, original="spinhold")
     request = {(b.DELAY, paths[m]) for m in methods if paths[m] != "spinhold"}
     info, _, rows, traces = trial.walk(job, only=request)
@@ -60,15 +62,16 @@ def film(out, job, choices, predictions, saved, methods):
             row["delay"] = tick, tick + int(audit["override"]), "Step " + side
         row.update(label=m.title(), choice=(due, path), forecast=None)
         if m != "original":
-            row["forecast"] = predictions[b.METHODS.index(m), rank_routes.MENU.index(path)]
+            row["forecast"] = predictions[inputs.index(m), rank_routes.MENU.index(path)]
         samples = (traces[r["arm"]]["touch"] != 0).cumsum()
         row["elapsed"] = np.r_[0., samples[region_report.STEPS - 1::region_report.STEPS] / 500]
         np.testing.assert_allclose(row["elapsed"][-1], float(r["contact_s"]), rtol=0., atol=1e-10)
         panels.append(part)
     _, layout, seed = key
-    output = out / f"exp426-{room}-{layout}-{seed}.gif"
+    suffix = "-ranges" if orders and "view" in methods else ""
+    output = out / f"exp{number}-{room}-{layout}-{seed}{suffix}.gif"
     title = f"{room.title()} / Both / {layout.title()} / choice at {due / return_body.HZ:.0f} s"
-    leg_film.render(model, panels, output, "426", title, str(seed), footer=footer, extra_height=66)
+    leg_film.render(model, panels, output, number, title, str(seed), footer=footer, extra_height=66)
     print(output, flush=True)
 
 
@@ -77,15 +80,21 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--walk", nargs=3, metavar=("ROOM", "LAYOUT", "SEED"), action="append", required=True)
-    parser.add_argument("--sensors", action="store_true", help="show Echo and Sectors in place of Scan and Back")
+    parser.add_argument("--sensors", action="store_true", help="show sensor comparisons or exp441 with fresh ranges")
+    parser.add_argument("--orders", action="store_true", help="exp441: show orders and motion separately")
     args = parser.parse_args()
     leg_trial.controller(args.directory)
+    from robot import branch_readings
+
     root = args.directory.parent
     observations = branch_learning.histories(root)
-    locked, scores = branch_learning.choices(args.out, observations, verify=True)
+    inputs = branch_readings.HISTORIES if args.orders else branch_readings.METHODS
+    locked, scores = branch_learning.choices(args.out, observations, verify=True, methods=inputs)
     jobs = {(j[1], *j[2][1:]): j for j in trial.jobs(args.directory)}
     saved = blank_turn_report.indexed(root / "exp425/returns.tsv")
     methods = ("original", "state", "echo", "sectors", "update") if args.sensors else PANELS
+    if args.orders:
+        methods = ("original", *(inputs[4:] if args.sensors else inputs[:4]))
     for room, layout, seed in args.walk:
         key = room, layout, int(seed)
-        film(args.out, jobs[key], locked[key], scores[key], saved, methods)
+        film(args.out, jobs[key], locked[key], scores[key], saved, methods, orders=args.orders)

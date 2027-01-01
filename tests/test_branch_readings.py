@@ -141,3 +141,15 @@ def test_gains_include_a_clear_miss_and_extra_time_when_both_choices_strike():
     assert (result["lost_touch"], result["touch_to_clean"], result["added_clean"]) == (2, 1, 1)
     assert result["touch_to_touch_seconds"] == 7.
     assert result["added_contact_s"] - result["lost_contact_s"] == 3.
+
+
+def test_distinct_orders_can_produce_the_same_walk_or_diverge_on_the_same_tick():
+    left = dict(arm="2-taper+12", digest="a", change_tick="350", seconds="20", overlap_cm="1.1",
+                mat_cm="0", bottom_mm="1", lift_mm="2", walking_ms="0", lowering_ms="0", contact_s="0")
+    other = dict(left, arm="2-hold+24")
+    assert not branch_comparison.different_motion(left, other)
+    right = dict(other, digest="b")
+    assert branch_comparison.different_motion(left, dict(right, change_tick="375"))
+    assert branch_comparison.different_motion(left, dict(right, overlap_cm="1.2"))
+    with pytest.raises(ValueError, match="physical witness"):
+        branch_comparison.different_motion(left, right)
