@@ -67,8 +67,9 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   with the decision it will take written down. Ideas off the largest cause go to issues, not experiments. Standard
   parts get a standard method from the literature; search inside a component is an optimizer's job (RL,
   evolution), not hand rules.
-- Track it on the wiki's Measure page: a row a change (expected, actual with its interval, the ratchet's decision),
-  the best system on the test over time.
+- Track it on the wiki's Measure page: a row a change measured by the ratchet (expected, actual with its interval,
+  accepted, rejected or undetermined); at its top the series' state (the pinned version, the limit and checkpoints,
+  the budgets left with a log of their spending, the next allowed action), where a new session carries on.
 - Stuck: 5 changes in a row measured and not accepted (diagnosis not counted), or a day without a change measured:
   change the approach (the literature or an optimizer instead of another patch), redo the failure breakdown and
   tell the owner.
@@ -76,6 +77,23 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   (the measure before, expected and, when done, after), checked by `spider.wiki_check`.
 - Where the rest of this file differs (an experiment for every idea, robot sessions, a film for every result, busy
   hardware), this section wins: the real robot and films serve the measure's cycle, not the other way round.
+
+### The series' limit (the owner, 1.01.2027)
+
+90 days for everything (the judge, the oracle, the baseline and the series), from 1.01.2027 22:43 to 1.04.2027, pc1
+and pc2 whole. At each checkpoint a paired comparison with the baseline (its machine time reserved in advance) and a
+report to the owner; a checkpoint not met: stop until the owner decides.
+
+- 8.01: the judge, the oracle and the baseline pinned (preparation at most 7 days).
+- 17.01: at least one accepted change, the measure significantly above the baseline.
+- 31.01: continue or stop: the measure grows in steps above the noise, and at least one cell that failed the
+  baseline's screen passes it; the report forecasts the screen and the week from the pace of accepted changes and
+  the ceilings of the causes left.
+- 1.03: the screen passed in every cell, the weeks begun.
+- 1.04: solved in simulation, or a final report: what is in the way and how much more it needs.
+
+A short status to the owner once a day and at any block: what is closed, what blocks, what is needed from him, what
+is done until he answers.
 
 ### The judge
 
