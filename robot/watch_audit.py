@@ -103,7 +103,8 @@ def views(room, track, ages, first, furniture, tape=None):
 
 
 def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False,
-           check_route=None, limit=trial.SECONDS + 1, check_motion=None, check_clock=None, step=False):
+           check_route=None, limit=trial.SECONDS + 1, check_motion=None, check_clock=None, step=False,
+           check_boundary=boundary):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -129,7 +130,7 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=No
                       if f"{a}_{k}" in data})
         n, stop = len(track["action"]), row["stop"]
         np.testing.assert_array_equal(track["initial"], room.initial_disc)
-        boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1], delay)
+        check_boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1], delay)
         if check_clock:
             track["feedback"] = data[f"{a}_feedback"]
             requested = check_clock(row, track)

@@ -31,18 +31,22 @@ class Apartment(return_body.Room):
     def __init__(self, start, disc, scale, seed, layout, condition):
         if layout not in ("pilot", "patch") or condition not in ("ordinary", "burst", "blind"):
             raise ValueError((layout, condition))
-        self.layout, self.seed, self.condition = layout, seed, condition
-        self.fixed, self.offset, self.burst = False, None, None
-        self.initial = np.radians([float(start["heading"])])
-        self.initial_disc = np.array([float(start["dx"]), float(start["dy"])])
-        self.disc = self.initial_disc[None].copy()
-        offset = disc - self.initial_disc
+        offset = disc - np.array([float(start["dx"]), float(start["dy"])])
         self.furniture = f = echo_room.Furniture(scale, offset)
         self.bounds = f.patch.copy()
         if layout == "pilot":
             lo, hi = PILOT * [scale, -scale] - offset
             self.bounds[0] = np.maximum(lo, f.patch[0])
             self.bounds[1] = np.minimum(hi, f.patch[1])
+        self.prepare(start, seed, layout, condition)
+
+    def prepare(self, start, seed, layout, condition):
+        self.layout, self.seed, self.condition = layout, seed, condition
+        self.fixed, self.offset, self.burst = False, None, None
+        self.initial = np.radians([float(start["heading"])])
+        self.initial_disc = np.array([float(start["dx"]), float(start["dy"])])
+        self.disc = self.initial_disc[None].copy()
+        f = self.furniture
         if self.outside(np.zeros(2)):
             raise ValueError("start outside the measured patch")
         self.half = np.array([5.])  # No square wall within visual range of the survey.

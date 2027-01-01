@@ -16,17 +16,17 @@ def nearest(sites, bend, distance):
     return segment_gaps(sites, lines).ravel()
 
 
-def segment_gaps(sites, lines, *, sides=False):
+def segment_gaps(sites, lines, *, sides=False, cap=.60):
     v = np.diff(lines, axis=1)
     delta = sites[:, None, None, :2] - lines[:, :-1]
     t = (delta * v).sum(axis=-1) / np.maximum(1e-12, (v * v).sum(axis=-1))
     gaps = np.linalg.norm(delta - np.clip(t, 0., 1.)[..., None] * v, axis=-1)
     if not sides:
-        return gaps.min(axis=0, initial=.60)
+        return gaps.min(axis=0, initial=cap)
     cross = v[..., 0] * delta[..., 1] - v[..., 1] * delta[..., 0]
     # A site on the line constrains both sides. No return is not a long range.
     eligible = np.stack((cross >= 0., cross <= 0.), axis=-1)
-    nearest = np.where(eligible, gaps[..., None], .60).min(axis=0, initial=.60)
+    nearest = np.where(eligible, gaps[..., None], cap).min(axis=0, initial=cap)
     return np.stack((nearest, eligible.any(axis=0)), axis=-1)
 
 
