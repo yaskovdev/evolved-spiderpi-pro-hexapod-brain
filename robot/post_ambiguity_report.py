@@ -74,14 +74,12 @@ def compare(starts, histories, controls, menus):
                    rescued=int(bounds["one"] and struck))
 
 
-def report(archive, survey, out):
-    from robot import flank_report, guard_report, midpost_report, post_pair_report, view_route_fixed
-    from robot import view_route_replay, view_route_report, width_pair_report
-    from robot.mat_replay import write
+def load(archive, survey):
+    from robot import guard_report, midpost_report, post_pair_report, view_route_fixed
+    from robot import view_route_replay, view_route_report
 
     if sha256(archive.read_bytes()).hexdigest() != STUDY or sha256(survey.read_bytes()).hexdigest() != SURVEY:
         raise ValueError("expected the published exp429 results and survey")
-    controls, menus = defaultdict(list), []
     with TemporaryDirectory() as tmp:
         with ZipFile(archive) as z:
             z.extractall(tmp)
@@ -90,9 +88,20 @@ def report(archive, survey, out):
         starts, _ = view_route_report.locked(source)
         view_route_replay.verify(starts, guard_report.read(source / "online.tsv"))
         histories = {k: post_pair_report.load(source / f"{k}.npz") for k in trial.ROOMS}
-        rows = list(compare(starts, histories, controls, menus))
+        controls = defaultdict(list)
+        for _, room, stream, pair in view_route_fixed.pairs(starts):
+            controls[stream, room].extend(pair)
         midpost_report.check_prior(source / "summary.tsv", controls, prior.METRICS, ARMS,
                                    ignore=("turn", "hold", "constant"))
+    return starts, histories
+
+
+def report(archive, survey, out):
+    from robot import flank_report, width_pair_report
+    from robot.mat_replay import write
+
+    controls, menus = defaultdict(list), []
+    rows = list(compare(*load(archive, survey), controls, menus))
     groups, totals = defaultdict(list), []
     for r in rows:
         batch = {k: dict(seed=r["seed"], solved=r[k]) for k in (*ARMS, *ambiguity.BOUNDS)}
