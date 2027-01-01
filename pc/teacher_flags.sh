@@ -43,9 +43,15 @@
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h,
 # i, l, m, n, o, p, r, s, t, u, v, w, y are lower case).
 
-WORLD="--charger-area 12 --touch-awake --camera-measured"
-SCORE="--reserve 0.5 --apart --gap 1 --sleep --real --life 600 --charge 120 --plate-clear 0.51 --collision 2 --hit 1
-  --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 1200 2400 --threads 4 --episodes 64
+# The judge's world (AGENTS.md, The judge; task-and-progress.md): the battery measured on the robot (exp241: treading
+# in place empties it in --life 2400 s, JUDGE's SPIDER_BATTERY the drains), full from empty in 3 h (--charge 10800),
+# each life starting at 0.1 to 0.3 of it; a mat per 20 m² of rooms, at least 2, rounded up, anywhere the robot can lie
+# and no floor farther than 8 m of way from one (JUDGE's SPIDER_MAT_COVER, spider/flat.py); each mat holds --reserve
+# and refills from empty in --refill s (exp466).
+JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8)
+WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 2400 --charge 10800 --start-charge 0.1 0.3"
+SCORE="--reserve 0.218 --apart --gap 1 --sleep --real --collision 2 --hit 1
+  --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 6790 6790 --threads 4 --episodes 64
   --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1
   --camera-walls --camera-near --frontier-reach $WORLD"
 
@@ -112,9 +118,9 @@ teacher() {  # ARM: the teacher's flags
   $until --dark-fed $fed $hungry --keep-relight --frontier-reach --camera-walls --camera-near$extra"
 }
 
-# The world's letters (pc/teacher.sh's TAGS) as SPIDER_* settings, into the array tags.
+# The world's letters (pc/teacher.sh's TAGS) as SPIDER_* settings, into the array tags, after the judge's (JUDGE).
 world_tags() {
-  tags=()
+  tags=("${JUDGE[@]}")
   [[ $1 =~ r([0-9.]+) ]] && tags+=(SPIDER_TAG_REACH=${BASH_REMATCH[1]})
   [[ $1 =~ s([0-9.]+) ]] && tags+=(SPIDER_TAG_SLANT=${BASH_REMATCH[1]})
   [[ $1 =~ m ]] && tags+=(SPIDER_MATS=1)

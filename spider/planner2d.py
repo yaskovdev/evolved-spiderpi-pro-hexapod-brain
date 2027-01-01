@@ -1109,6 +1109,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         known=getattr(args, "know_chargers", None) or 0.0,
                         area=getattr(args, "charger_area", None),
                         touch_awake=bool(getattr(args, "touch_awake", False)),
+                        start_charge=tuple(getattr(args, "start_charge", None) or (0.6, 1.0)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -1153,7 +1154,7 @@ def evolve(args):
                              ("gap", None), ("collision", None), ("budget", None), ("price_step", PRICE_STEP),
                              ("price_control", False),
                              ("hidden", None), ("ramp", None), ("standoff", None), ("standoff_ramp", None),
-                             ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_ramp", None),
+                             ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("start_charge", None), ("dock_ramp", None),
                              ("camera_lag", None), ("dock_out", None), ("plate_clear", None),
                              ("collision_ramp", None), ("collision_from", 0.1),
                              ("dock_out_ramp", None), ("dock_out_from", 0.8), ("near_plate", False),
@@ -1303,7 +1304,7 @@ def settings(brain, args):
     for key, default in (("agent", "planner"), ("model", None), ("life", 300.0), ("foods", 4), ("regrow", 30.0),
                          ("margin", 0.06), ("seconds", forage2d.HEAT_SECONDS), ("changing", False), ("gap", None),
                          ("hidden", None), ("ramp", None), ("standoff", 0.0),
-                         ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("dock_out", None),
+                         ("pad", None), ("rest", 1.0), ("charge", forage2d.EAT), ("start_charge", None), ("dock_out", None),
                          ("plate_clear", None), ("hit", None), ("sleep", False), ("delay", None),
                          ("reliability", None), ("heat", "guess"), ("real", False), ("reserve", None),
                          ("refill", None), ("apart", False), ("camera_walls", False), ("camera_near", False),
@@ -1635,6 +1636,8 @@ def main():
     e.add_argument("--rest", type=float, default=1.0,
                    help="with --pad, it charges only moving less than this (of any command, 0 to 1): lying down")
     e.add_argument("--charge", type=float, default=forage2d.EAT, help="with --pad, seconds to fill from empty")
+    e.add_argument("--start-charge", type=float, nargs=2, metavar=("LOW", "HIGH"),
+                   help="each life's battery at the start, drawn between these (default 0.6 1.0)")
     e.add_argument("--dock-out", type=float,
                    help=f"with --pad, the plate's centre this far (m) out from its tag (default {forage2d.DOCK})")
     e.add_argument("--dock-out-ramp", type=int,
@@ -2027,6 +2030,8 @@ def main():
         s.add_argument("--pad", type=float, help="the food a dock: its plate's radius (m)")
         s.add_argument("--rest", type=float, help="with --pad: charging only moving less than this")
         s.add_argument("--charge", type=float, help="with --pad: seconds to fill from empty")
+        s.add_argument("--start-charge", type=float, nargs=2, metavar=("LOW", "HIGH"),
+                       help="each life's battery at the start, drawn between these (default 0.6 1.0)")
         s.add_argument("--dock-out", type=float, help="with --pad: the plate's centre this far (m) from its tag")
         s.add_argument("--camera-lag", type=float, help="the brain sees the camera's view of that many seconds ago")
         s.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")

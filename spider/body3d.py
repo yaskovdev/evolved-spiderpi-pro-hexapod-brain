@@ -95,14 +95,15 @@ class Body(world2d.Discs):
         walls = ""
         self.posts = np.arange(self.radii.shape[1])
         if home:
-            # A flat (spider/flat.py): its walls and fixtures as boxes in MuJoCo, and the posts no box holds (chairs'
-            # legs, doors that swing, furniture) as cylinders.
+            # A flat (spider/flat.py): its walls and fixtures as boxes in MuJoCo, and the posts no box holds whole
+            # (chairs' legs, doors that swing, furniture, a post jutting out of a box: held) as cylinders.
             from spider import flat
             self.home = flat.load(home)
-            self.start = flat.arena(self.home, self.seed, 1)[3]
+            self.start = flat.start(self.home, self.seed)
             walls = home_xml(self.home, self.start, self.turn)
-            self.posts = np.flatnonzero(~in_boxes(self.centres[0], np.array(flat.boxes(self.home)[0], float).reshape(
-                -1, 4) - np.tile(self.start, 2)))
+            self.posts = np.flatnonzero(~held(self.centres[0], self.radii[0], np.array(
+                flat.boxes(self.home)[0], float).reshape(-1, 4) - np.tile(self.start, 2),
+                np.array(self.home["outline"], float) - self.start))
         radii = self.radii[0, self.posts]
         xml = arena_xml(self.seed, self.turn, (self.half, self.centres[:, self.posts],
                                                np.where(radii > 0, radii, forage2d.BARRIER_POST)[None])) + walls
@@ -214,6 +215,21 @@ def in_boxes(points, boxes, tolerance=1e-6):
     p, b = points[:, None, :], boxes[None]
     return ((p[..., 0] >= b[..., 0] - tolerance) & (p[..., 0] <= b[..., 2] + tolerance) &
             (p[..., 1] >= b[..., 1] - tolerance) & (p[..., 1] <= b[..., 3] + tolerance)).any(axis=1)
+
+
+def held(centres, radii, boxes, outline=None, tolerance=1e-3):
+    """Which posts (centres n x 2, radii n) the boxes hold whole: every point of the disc's edge (but tolerance m) in
+    one of them, or off the floor (outside the outline, a polygon, if given). A post only partly in the boxes (as an
+    outline's post at a corner that juts into a room) stands solid beside them in MuJoCo."""
+    from matplotlib.path import Path as Polygon
+
+    angle = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+    ring = np.stack([np.cos(angle), np.sin(angle)], -1)
+    edge = (centres[:, None] + np.maximum(radii - tolerance, 0.0)[:, None, None] * ring[None]).reshape(-1, 2)
+    ok = in_boxes(edge, boxes, tolerance)
+    if outline is not None:
+        ok |= ~Polygon(outline).contains_points(edge, radius=0.0)
+    return in_boxes(centres, boxes, tolerance) & ok.reshape(len(centres), -1).all(axis=1)
 
 
 def home_xml(home, start, turn):

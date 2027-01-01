@@ -30,7 +30,8 @@ class Plain:
 
 args = score_args(sys.argv[1:])
 seeds = score_seeds(args)[0]
-out = {"start": [np.random.default_rng([s, 23]).uniform(0.6, 1.0) for s in seeds], "seconds": args.seconds,
+charge = args.start_charge or (0.6, 1.0)
+out = {"start": [np.random.default_rng([s, 23]).uniform(*charge) for s in seeds], "seconds": args.seconds,
        "life": args.life, "lying": forage2d.LYING_DRAIN}
 for robust in (False, True):
     for name, wish in (("still", -1.0), ("lie", 1.0)):

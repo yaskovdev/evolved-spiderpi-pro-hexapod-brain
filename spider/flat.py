@@ -64,6 +64,18 @@ CHECK = 0.05
 START_CLEAR = 0.25
 # How far a tag hangs clear of the posts (m: a hair, against rounding; see hang).
 TAG_CLEAR = 1e-6
+# SPIDER_MAT_COVER=D (with SPIDER_MATS; the judge's mats, task-and-progress.md): a mat per MAT_AREA m² of rooms
+# (chargers, rounded up, at least --foods), each anywhere the robot can lie on it in MuJoCo (MAT_CLEAR clear of the
+# posts: the six legs' farthest reach from the body's centre walking omni5, 0.31 m, exp466) and reachable, and no floor
+# the robot's centre can reach farther than D m of way from the nearest mat (covers); drawn again till so.
+MAT_CLEAR = 0.31
+COVER_TRIES = 2000
+
+
+def mat_cover():
+    """SPIDER_MAT_COVER's way (m) from any floor to the nearest mat, or None (the mats as before)."""
+    value = os.environ.get("SPIDER_MAT_COVER")
+    return float(value) if value and os.environ.get("SPIDER_MATS") else None
 
 
 def closed_doors():
@@ -208,7 +220,13 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
     centres, radii, cells, points, normals, choices = places(flat, closed, dock)
     rng = np.random.default_rng([seed, 17])
     start = cells[rng.integers(len(cells))]
-    if os.environ.get("SPIDER_MATS"):
+    cover = mat_cover()
+    if cover is not None:
+        # The judge's mats (MAT_CLEAR): any reachable floor the robot can lie on, covering the flat (covers).
+        points, choices, graph = floor_graph(flat, closed)
+        angle = np.random.default_rng([seed, 17, 2]).uniform(-math.pi, math.pi, len(points))
+        normals = np.stack([np.cos(angle), np.sin(angle)], -1)
+    elif os.environ.get("SPIDER_MATS"):
         # Mats on the floor instead (forage2d.MATS): any cell a start may be in (reachable, its posts farther than
         # --plate-clear, so none is taken away), the normals at random (a round mat has no face; the brain is told the
         # line of sight instead, see forage2d.run).
@@ -216,11 +234,11 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
         angle = np.random.default_rng([seed, 17, 2]).uniform(-math.pi, math.pi, len(cells))
         normals = np.stack([np.cos(angle), np.sin(angle)], -1)
     best = None
-    for k in range(2000):
+    for k in range(COVER_TRIES):
         pick = rng.choice(choices, foods, replace=False)
         p = points[pick]
         d = np.linalg.norm(p[:, None] - p[None], axis=2) + 9 * np.eye(foods)
-        if d.min() < 1.5:
+        if d.min() < 1.5 or cover is not None and not covers(graph, pick, cover):
             continue
         best = pick
         if apart is None or not apart(points[pick], normals[pick]):
@@ -232,13 +250,75 @@ def arena(flat, seed, foods, closed=None, dock=0.42, apart=None):
             print(f"note: arena {seed}: no draw of {foods} tags had them out of each other's sight, kept the last one "
                   f"1.5 m apart", file=sys.stderr)
     if best is None:
-        raise ValueError(f"no {foods} places for tags in the flat")
+        raise ValueError(f"no {foods} places for tags in the flat" + (f" {cover} m of way from all its floor"
+                                                                          if cover is not None else ""))
     if os.environ.get("SPIDER_CHAIRS"):
         plates = points[best] + (0.0 if os.environ.get("SPIDER_MATS") else dock) * normals[best]
         centres, radii = chairs(flat, seed, centres, radii, cells, start, plates)
     centres = centres - start
     half = np.abs(centres).max() + 0.3
     return (half, centres, radii), points[best] - start, normals[best], start
+
+
+def start(flat, seed, closed=None):
+    """Where seed's arena starts the robot (arena's start, without drawing its tags)."""
+    cells = places(flat, closed)[2]
+    return cells[np.random.default_rng([seed, 17]).integers(len(cells))]
+
+
+_graphs = {}
+
+
+def floor_graph(flat, closed=None):
+    """The floor the robot's centre can reach from the living room (reachable's cells, kept as places'): the cells'
+    centres, which of them a mat may be on (MAT_CLEAR clear), and the way between neighbours (m; to the 16 nearest:
+    a way on it is at most 2.7 % longer than the shortest, Dijkstra's on a grid)."""
+    closed = closed_doors() if closed is None else tuple(closed)
+    key = (json.dumps(flat, sort_keys=True), closed)
+    if key in _graphs:
+        return _graphs[key]
+    from scipy.sparse import coo_matrix
+
+    centres, radii = posts(flat, closed)
+    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
+    _, grid, seen = reachable(flat, centres, radii, living)
+    index = np.full(seen.shape, -1)
+    index[seen] = np.arange(seen.sum())
+    i, j = np.nonzero(seen)
+
+    def free(a, b):
+        inside = (a >= 0) & (a < seen.shape[0]) & (b >= 0) & (b < seen.shape[1])
+        out = np.zeros(len(a), bool)
+        out[inside] = seen[a[inside], b[inside]]
+        return out
+
+    rows, cols, ways = [], [], []
+    for di, dj in ((1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2)):
+        ok = free(i + di, j + dj)
+        if abs(di) + abs(dj) == 3:  # a knight's step: both cells it passes between free too
+            ok &= free(i + np.sign(di), j + np.sign(dj)) & free(i + di // 2 * (abs(di) == 2),
+                                                                  j + dj // 2 * (abs(dj) == 2))
+        rows.append(index[i[ok], j[ok]])
+        cols.append(index[i[ok] + di, j[ok] + dj])
+        ways.append(np.full(ok.sum(), math.hypot(di, dj) * CHECK))
+    n = int(seen.sum())
+    graph = coo_matrix((np.concatenate(ways), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
+    cells = grid[seen]
+    _graphs[key] = cells, np.flatnonzero(clearance(cells, centres, radii) > MAT_CLEAR), graph
+    return _graphs[key]
+
+
+def mat_ways(graph, mats, limit=np.inf):
+    """The way (m) from each of floor_graph's cells to the nearest of the mats (indices of its cells), inf past
+    limit."""
+    from scipy.sparse.csgraph import dijkstra
+
+    return dijkstra(graph, directed=False, indices=np.asarray(mats), min_only=True, limit=limit)
+
+
+def covers(graph, mats, way):
+    """Whether every cell of floor_graph's is at most way (m) from one of the mats."""
+    return bool(np.isfinite(mat_ways(graph, mats, way)).all())
 
 
 # SPIDER_CHAIRS=N[,SIDE,LEG]: N chairs in each arena, each four legs LEG m in radius at the corners of a square SIDE m
@@ -328,10 +408,12 @@ def chosen(seed, count):
 def chargers(flat, foods, area=None):
     """How many chargers the flat has: foods, or with area one per area m² of its rooms (the balconies left out), at
     least foods: with area 12 every flat about as dense as the home (11.7 m² a charger; the world audit, experiment
-    129)."""
+    129). Rounded to the nearest, or up with SPIDER_MAT_COVER (the judge's: a mat per 20 m²)."""
     if area is None:
         return foods
     rooms = sum(r["area"] for r in flat["rooms"] if not r["name"].startswith("balcony"))
+    if mat_cover() is not None:  # the judge's: rounded up (task-and-progress.md)
+        return max(foods, math.ceil(rooms / area - 1e-9))
     return max(foods, int(np.floor(rooms / area + 0.5)))
 
 
@@ -392,6 +474,10 @@ def worlds(paths, seeds, foods, apart=None, area=None, doors=False):
     for seed in seeds:
         k, mirrored = chosen(seed, len(flats))
         (half, centres, radii), tags, normals, start = arena(flats[k], seed, counts[k], closed, apart=apart)
+        if os.environ.get("SPIDER_MATS_KEEP"):
+            # Only the mats nearest the start (straight) are left, the rest taken away (exp466's one-mat check).
+            keep = np.sort(np.argsort(np.linalg.norm(tags, axis=1))[:int(os.environ["SPIDER_MATS_KEEP"])])
+            tags, normals = tags[keep], normals[keep]
         door = np.full(len(radii), -1)
         if doors:
             c, r, d = door_posts(flats[k])
@@ -492,9 +578,10 @@ def rooms_reached(flat):
 
 
 def check(path, arenas=16, first=2000100):
-    """The flat at path checked as the judge places it (mats, SPIDER_CHAIRS=4, a charger per 12 m², out of sight where
-    they can be): the floor left to starts and mats in each room (rooms_reached), and arenas arenas drawn from first;
-    raises if a room lost all its floor or an arena cannot be placed (flat.arena's and chairs' errors)."""
+    """The flat at path checked as the judge places it (mats, SPIDER_CHAIRS=4, a mat per 20 m² and at least 2, all
+    its floor within 8 m of way of one, out of sight where they can be): the floor left to starts in each room
+    (rooms_reached), and arenas arenas drawn from first; raises if a room lost all its floor or an arena cannot be
+    placed (flat.arena's and chairs' errors)."""
     from spider import forage2d
     f = load(path)
     for name, c in rooms_reached(f).items():
@@ -502,10 +589,10 @@ def check(path, arenas=16, first=2000100):
               f" {c['furnished starts']:.1f} of {c['bare starts']:.1f} m2")
         if c["bare reach"] > 0 and c["furnished reach"] == 0:
             raise ValueError(f"{path}: the furniture cuts {name} off")
-    saved = {k: os.environ.get(k) for k in ("SPIDER_MATS", "SPIDER_CHAIRS")}
-    os.environ.update(SPIDER_MATS="1", SPIDER_CHAIRS="4")
+    saved = {k: os.environ.get(k) for k in ("SPIDER_MATS", "SPIDER_CHAIRS", "SPIDER_MAT_COVER")}
+    os.environ.update(SPIDER_MATS="1", SPIDER_CHAIRS="4", SPIDER_MAT_COVER="8")
     try:
-        _, tags, _ = worlds(path, list(range(first, first + arenas)), 4, forage2d.in_sight, area=12.0)
+        _, tags, _ = worlds(path, list(range(first, first + arenas)), 2, forage2d.in_sight, area=20.0)
     finally:
         for k, v in saved.items():
             os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)

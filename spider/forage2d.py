@@ -851,7 +851,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         camera_lag=0.0, plate_clear=0.0, hit=None, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
         camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False, area=None,
-        touch_awake=False):
+        touch_awake=False, start_charge=(0.6, 1.0)):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -917,7 +917,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     area (in a flat): a charger per area m² of the flat's rooms, at least foods (see world); where the batch's flats
     have fewer than the most, the tags they lack are absent: never there, known, nor holding any charge (foods is then
     the most). touch_awake: only the touching while up and awake costs (contact_awake), not that lying or getting up:
-    its servos released, the robot rubs nothing then (the world audit, experiment 129).
+    its servos released, the robot rubs nothing then (the world audit, experiment 129). start_charge: each life's
+    battery at the start is drawn between these (by its seed).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -1026,7 +1027,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     if MAT is not None:
         pad, reliability = MAT[0], MAT[1]
         flicker_rng = np.random.default_rng([seeds[0], len(seeds), 97])
-    battery = np.tile([np.random.default_rng([seed, 23]).uniform(0.6, 1.0) for seed in seeds], b)
+    battery = np.tile([np.random.default_rng([seed, 23]).uniform(*start_charge) for seed in seeds], b)
     start = battery.copy()
     remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1)) & ~absent
     # With energy: what the chargers gave, what the drain took, and what the battery could not hold (the offspring's).

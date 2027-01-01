@@ -109,6 +109,37 @@ def test_mats_lie_on_free_floor_and_are_seen_from_any_side_but_not_under_the_cla
             assert np.allclose(told, np.stack([np.cos(sides), np.sin(sides)], -1))
 
 
+def test_the_judges_mats_are_a_20_m2_each_where_the_robot_can_lie_and_cover_the_flat(monkeypatch):
+    # task-and-progress.md: ceil(rooms / 20 m²), at least 2; anywhere the robot can lie (MAT_CLEAR, not START_CLEAR's
+    # room around), 1.5 m apart, and no floor farther than 8 m of way from a mat.
+    from spider import flat
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setenv("SPIDER_MAT_COVER", "8")
+    paths = ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"))]
+    assert [flat.chargers(flat.load(path), 2, 20.0) for path in paths] == [3, 3, 2, 4, 5, 7, 3, 4, 3, 3]
+    f = flat.load("worlds/flat.json")
+    cells, _, graph = flat.floor_graph(f)
+    near = []
+    for seed in range(2000100, 2000120):
+        (_, centres, radii), mats, _, start = flat.arena(f, seed, 3, apart=forage2d.in_sight)
+        room = flat.clearance(mats, centres, radii)
+        assert (room > flat.MAT_CLEAR).all()
+        near.append(room.min())
+        assert (np.linalg.norm(mats[:, None] - mats[None], axis=2) + 9 * np.eye(3)).min() >= 1.5
+        at = [np.linalg.norm(cells - (m + start), axis=1).argmin() for m in mats]
+        assert flat.mat_ways(graph, at).max() <= 8.0
+        assert np.array_equal(start, flat.start(f, seed))
+    assert min(near) < flat.RADIUS + flat.START_CLEAR
+    # The way is along the floor: around the walls, longer than the straight line.
+    ways = flat.mat_ways(graph, [0])
+    assert (ways >= np.linalg.norm(cells - cells[0], axis=1) - 1e-9).all() and ways.max() > np.linalg.norm(
+        cells - cells[0], axis=1).max() + 0.5
+    with pytest.raises(ValueError, match="0.5 m of way"):
+        monkeypatch.setenv("SPIDER_MAT_COVER", "0.5")
+        flat.arena(f, 2000100, 2)
+
+
 def test_an_owner_moves_a_mat_to_free_floor_near_to_far_from_where_it_was(monkeypatch):
     # Experiment 230 (forage2d.MATS_MOVE): one mat of each arena moves once, near to far m, onto floor a mat may lie on,
     # 1.5 m from the others; the cells are in the arena's frame (its mats are among them).
@@ -202,9 +233,15 @@ def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
                        seconds=10.0)
     legs = np.flatnonzero(np.isclose(body.radii[0], flat.CHAIR_LEG))
     assert len(legs) == 4 and set(legs) <= set(body.posts)
-    # Every other post stands in one of the flat's boxes, already solid, but the furniture's legs (tables'), solid too.
-    tables = sum(len(x.get("posts", [])) for x in flat.load("worlds/flat.json")["fixtures"] if x.get("furniture"))
-    assert tables > 0 and len(body.posts) == 4 + tables
+    # Every other post stands whole in one of the flat's boxes, already solid, but the furniture's legs (tables') and
+    # the posts jutting out of the boxes onto the floor (the outline's at a corner that juts into a room), solid too.
+    home = flat.load("worlds/flat.json")
+    tables = sum(len(x.get("posts", [])) for x in home["fixtures"] if x.get("furniture"))
+    boxes = np.array(flat.boxes(home)[0], float).reshape(-1, 4)
+    centres, radii = flat.posts(home, flat.closed_doors())
+    jut = np.flatnonzero(body3d.in_boxes(centres, boxes) & ~body3d.held(centres, radii, boxes, np.array(home["outline"])))
+    assert tables > 0 and len(jut) > 0 and len(body.posts) == 4 + tables + len(jut)
+    assert set(jut) <= set(body.posts)
     m, d = body.walker.model, body.walker.data
     body.until = np.inf
     leg = body.centres[0, legs[0]]

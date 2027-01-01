@@ -49,8 +49,7 @@
 #           arenas from its --first (default 64), in WORLDS (default "nominal robust"), over LEN s, WORKERS (default
 #           8) at once, a run a flat and world, each arena a row (and its flat-world run's) to
 #           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
-#           deaths. SEED=N runs the arenas from seed N instead (3000000 on: arenas no run was tuned on,
-#           task-and-progress.md's test).
+#           deaths. SEED=N runs the arenas from seed N instead (the judge's test is worlds/test's flats, FLAT test).
 # FLAT is home, 1 to 9, or all (home and 1 to 9); a test flat (worlds/test, held out: the verdict only) is t1, t2, ...,
 # or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...

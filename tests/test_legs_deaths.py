@@ -1,5 +1,6 @@
 """exp465's breakdown (spider/legs_deaths.py)."""
 import numpy as np
+import pytest
 
 from spider import forage2d
 
@@ -16,7 +17,7 @@ def test_posts_are_told_apart_as_walls_furniture_and_chairs(monkeypatch):
     assert not (kind == "other").any()
 
 
-def judged_rows(path, seconds, score, blows, kind="held out"):
+def judged_rows(path, seconds, score, blows, kind="test", lived=None):
     """A legs table (body3d teacher --each's columns) of 16 arenas a flat and world in two flats."""
     import csv
     columns = ("seed", "flat", "world", "fell", "score", "lived", "died", "dockings", "touching", "asleep", "blows",
@@ -24,11 +25,13 @@ def judged_rows(path, seconds, score, blows, kind="held out"):
     with open(path, "w", newline="") as f:
         w = csv.writer(f, delimiter="\t")
         w.writerow(list(columns) + [f"flat_{c}" for c in columns[4:]])
-        for flat in ("worlds/flat.json", "worlds/train/1.json"):
+        for flat in (("worlds/test/1.json", "worlds/test/2.json") if kind == "test" else
+                     ("worlds/flat.json", "worlds/train/1.json")):
             for world in ("nominal", "robust"):
                 for k in range(16):
-                    seed = (3000000 if kind == "held out" else 2000100) + k
-                    one = [score + 0.1 * (k % 4), seconds, 0, 10, 5.0, 100.0, blows, 5.0, seconds, 1.0, 0.006]
+                    seed = 2000100 + k
+                    b, t = blows(k) if callable(blows) else blows, seconds if lived is None else lived(k)
+                    one = [score + 0.1 * (k % 4), t, 0, 10, 5.0, 100.0, b, 5.0, seconds, 1.0, 0.006]
                     w.writerow([seed, flat, world, 0] + one + one)
 
 
@@ -43,10 +46,24 @@ def test_legs_report_gives_no_verdict_on_2_hour_lives(tmp_path, capsys):
 def test_legs_report_solves_only_a_weeks_lives_clear_of_0_and_of_a_blow_a_day(tmp_path, capsys):
     from spider import legs_report
     week = 604800.0
-    for score, blows, kind, said in ((3.0, 0, "held out", "solved (provisional"),
-                                     (3.0, 14, "held out", "not solved"),
-                                     (-0.5, 0, "held out", "not solved"),
+    for score, blows, kind, said in ((3.0, 0, "test", "solved"),
+                                     (3.0, 14, "test", "not solved"),
+                                     (-0.5, 0, "test", "not solved"),
                                      (3.0, 0, "training", "no verdict: no test arenas")):
         judged_rows(tmp_path / "week.tsv", week, score, blows, kind)
         legs_report.main([str(tmp_path / "week.tsv")])
         assert capsys.readouterr().out.strip().splitlines()[-1].startswith(said)
+
+
+def test_legs_report_pools_the_blows_over_all_the_lives(tmp_path, capsys):
+    """8 blows in a life cut short at a day, none in 15 weeks' lives: 8 over 106 days pooled (0.08 a day), not the lives'
+    mean of 0.5 a day."""
+    from spider import legs_report
+    week = 604800.0
+    judged_rows(tmp_path / "week.tsv", week, 3.0, lambda k: 8 if k == 0 else 0,
+                lived=lambda k: legs_report.DAY if k == 0 else week)
+    legs_report.main([str(tmp_path / "week.tsv")])
+    out = capsys.readouterr().out
+    line = next(l for l in out.splitlines() if l.startswith("test") and "nominal" in l and " 1 " in l)
+    assert float(line.split("]")[1].split()[0]) == pytest.approx(8 / (1 + 15 * 7), abs=0.05)
+    assert out.strip().splitlines()[-1].startswith("solved")

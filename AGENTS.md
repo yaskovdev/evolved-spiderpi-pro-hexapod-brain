@@ -16,24 +16,30 @@ best brains that current research and the available computing power allow.
 A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapod-brain-architecture/blob/master/task-and-progress.md)
 (Russian; the owner's, it wins where they differ; change both together). It governs what to run next.
 
-- Task: the robot lives on its own in a flat in MuJoCo: finds the mats (not all seen at first), rests on them (a belly
-  touch counts), avoids walls, furniture and chair legs, with a limited battery, mats with a limited stock that
-  refills, noisy sensors and small mats. Mats do not move, appear or vanish. Energy over the battery's capacity is
+- Task: the robot lives on its own in a flat in MuJoCo: starts at 10 to 30 % charge, finds the mats (not all seen at
+  first), rests on them (a belly touch counts), avoids walls, furniture and chair legs, with the battery measured on
+  the robot (treading about 40 min, walking forward 1.35 times treading, lying 0.11 of it; full from empty in about
+  3 h), mats with a limited stock that refills, noisy sensors and small mats. Energy over the battery's capacity is
   offspring.
-- Fixed: physics, gait, sensors and their measured noise. Only the brain changes. Learn anywhere; only MuJoCo judges.
+- Mats: one rule in training and test flats, as a person would lay them: a mat per 20 m² of rooms (balconies out),
+  rounded up, at least 2; anywhere on the floor the robot can lie on; 1.5 m apart and out of each other's direct
+  sight; no floor the robot can reach farther than 8 m of way from one. A chair may stand between. Stock and refill
+  are the task's own, set once before the baseline (one mat is not enough even lying, a full one empties in about an
+  hour lying on it, two are enough for a brain that knows where they are) and pinned. Mats do not move, appear or
+  vanish.
+- Fixed: physics, the robot's firmware, gait, sensors and their measured noise. Only the brain changes. Learn
+  anywhere; only MuJoCo judges.
 - Measure: one number, net energy over a life in batteries (offspring included) less the contacts' price, fixed on
   1.01.2027: a blow (a contact starting at 0.05 m/s or more towards the obstacle; contacts less than 1 s apart are
   one contact and one blow) costs 1 battery whatever its speed; a second of contact awake costs twice the drain of
-  walking forward at full speed in the same world (about 0.006 a second), on top of that drain. Only MuJoCo's
+  walking forward at full speed in the same world (about 0.0011 a second), on top of that drain. Only MuJoCo's
   contacts count (all the task's obstacles, chairs' legs too, are in MuJoCo), not closeness. The judged brain sees
   only the robot's sensors; more knowledge (mats, true pose, map) is for ceiling analysis only. Prices may change
   freely in training, never in the judge.
 - Flats: two sets, both furnished alike (wardrobes, sofas and beds, tables and chairs on legs; furniture stays put a
   life, chairs drawn anew each arena): training (`worlds/flat.json`, `worlds/train`) and test (`worlds/test`, other
   floor plans), never trained, tuned or filmed on. Decisions only on the training flats; the test for the verdict
-  and a check of the best system after each accepted change, each use recorded. Until `worlds/test` exists, the test
-  is the held-out arenas (seeds 3000000 on) in the training flats, and a verdict there is provisional. Against
-  `still` and `lie`.
+  and a check of the best system after each accepted change, each use recorded. Against `still` and `lie`.
 - Noise and the ratchet: a change is compared with the best system paired, on the same arenas, and goes in only if
   the 95 % interval of the difference is above 0; the number of arenas is set before the run so that the expected
   effect is at least 2 SE (exp465, old prices: SD of a paired difference about 1.84 a 2 h life, so 0.3 needs about
@@ -41,7 +47,7 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
 - Episodes of 2 h to iterate (an experiment with a change: minutes to a couple of hours on pc1 and pc2), a week for
   the verdict (16 arenas a flat and world, about a day), run rarely: once the best system meets "solved" on 2 h.
   Solved: on the test flats over a week, in every flat and world apart, the 95 % interval of net energy above 0 and
-  that of blows at most 1 a day. Never declared on 2 h lives.
+  that of blows at most 1 a day (pooled: all blows over all the time lived). Never declared on 2 h lives.
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
   comparison).
 - Each cycle: build the whole system first, then break down the best system's failures by cause, each cause priced
@@ -70,14 +76,21 @@ Pinned on 1.01.2027; a change here is a new baseline.
 - Body: six legs in MuJoCo, gait `gaits/omni5.npz`, `spider.body3d teacher` (`pc/teacher.sh legs`); the sensors by
   the flat world's rules from MuJoCo's pose.
 - World: the honest world, `TAGS=mdg0.02f4h0.01w0.00001b0.02ln4_0.08k4u9i0.45p1_10t2.2_0_0.3S`, nominal and robust,
-  score's settings (`SCORE` in `pc/teacher_flags.sh`) with the prices above.
-- Flats and arenas: training flats with seeds 2000100 on; test flats `worlds/test` (until they exist, the training
-  flats with seeds 3000000 on, provisional).
+  score's settings (`SCORE` and `JUDGE` in `pc/teacher_flags.sh`) with the prices above: the measured battery
+  (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 2400`: a touching second 0.001125), `--charge 10800`,
+  `--start-charge 0.1 0.3`; mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
+  anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, no floor farther than 8 m of way), each holding
+  `--reserve 0.218` and refilling from empty in `--refill 6790 6790` s.
+- Flats and arenas: training flats with seeds 2000100 on; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
+- Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
+  chairs' traps grow that into other lives.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts
   less than 1 s apart one blow, at most one a chain, the first hard start; `forage2d.TOUCH` times
   `forage2d.walking_drain` a second touching awake; every post of the flat outside its boxes solid in MuJoCo, no
-  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals).
+  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals). JUDGE_COMMIT
+  (the world above: battery, charge, start, mats; the posts jutting out of a box solid too; the blows a day pooled;
+  exp466).
 
 ## Priorities
 
