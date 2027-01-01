@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from robot import body_query_fit, leg_trial, swept_count_report as prior, training_rooms as study, view_route_trial
+from robot import body_query_fit, leg_trial, swept_count_report as prior, training_rooms as study
 
 REFERENCE = "028ec5b55d9a4229d0393d00513b89cd65537643c14ee3ba38c014dd2f056e0a"
 
@@ -32,8 +32,7 @@ def report(data, lock, expected, out):
     menus = prior.measure(data, rows, scores, diagnose)
     results = prior.outcomes(data, rows, study.METHODS, 449, REFERENCE, prior.DEADLINES)
     for group in (menus, results[0]):
-        for room in view_route_trial.ROOMS:
-            group["all", room] = group["native", room] + group["block", room]
+        prior.by_room(group)
     measures = (("brier", study.METHODS), ("clear", study.METHODS))
     prior.tables(out, rows, menus, results, primary="mixed", measures=measures,
                  selected=("retry", "min", "peak", *study.METHODS), seed=450)

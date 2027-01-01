@@ -45,3 +45,25 @@ def test_use_the_shortest_path_only_on_an_exact_tie():
     scores[0, 0, 0] = np.nan
     with pytest.raises(ValueError, match="invalid"):
         study.choose(scores, lengths)
+
+
+def test_compare_the_two_actual_walks_even_when_their_inputs_differ():
+    from robot import flank_hypotheses_report as report, view_route_trial as trial
+
+    rows, starts = {}, []
+    for i, (room, (_, layout, seed)) in enumerate(trial.starts(trial.SEEDS)):
+        pair = i // 2
+        stamp = "" if pair >= 441 else str(pair) if pair < 96 else f"input-{i}"
+        rows[room, layout, seed] = dict(inputs=stamp)
+        strike = int(i == 193)
+        hit = int(pair < 441 and not strike)
+        starts.append(dict(retry=dict(room=room, layout=layout, seed=seed, touch=str(strike),
+                                      hit=str(hit), clean=str(hit), any_load=hit)))
+    sides, pairs = report.matched({("all", "all"): starts[::-1]}, rows, ["retry"])
+    assert len(sides["left", "all"]) == len(sides["right", "all"]) == 512
+    assert sum(g["retry"]["two_clean"] for g in pairs["identical", "all"]) == 96
+    assert sum(g["retry"]["two_clean"] for g in pairs["different", "all"]) == 344
+    assert sum(g["retry"]["opposite"] for g in pairs["different", "all"]) == 1
+    rows["gate", "left-native", trial.SEEDS[0]]["inputs"] = ""
+    with pytest.raises(ValueError, match="unpaired"):
+        report.matched({("all", "all"): starts}, rows, ["retry"])

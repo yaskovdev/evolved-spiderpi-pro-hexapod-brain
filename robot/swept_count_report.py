@@ -80,7 +80,14 @@ def measure(data, rows, scores, describe):
     return groups
 
 
-def outcomes(data, rows, methods, reference, checksum, deadlines):
+def by_room(groups):
+    from robot import view_route_trial
+
+    for room in view_route_trial.ROOMS:
+        groups["all", room] = groups["native", room] + groups["block", room]
+
+
+def outcomes(data, rows, methods, reference, checksum, deadlines, *, room_totals=False):
     from robot import midpost_report
 
     with prior.archive(data / f"exp{reference}.zip", checksum) as z:
@@ -96,6 +103,8 @@ def outcomes(data, rows, methods, reference, checksum, deadlines):
                 raise ValueError("different sensor history")
             rows[key].update(old)
         groups, pairs = prior.collect(data, rows, (*controls, *methods))
+        if room_totals:
+            by_room(groups)
         bases = (*clocks.study.BASES, *controls)
         labels = [clocks.label(c, a) for c in deadlines for a in bases]
         midpost_report.check_prior(ZipPath(z, f"exp{reference}/main/summary.tsv"), groups, clocks.METRICS, labels)

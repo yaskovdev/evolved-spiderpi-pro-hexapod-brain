@@ -130,18 +130,18 @@ def menu_rates(menus, measures, primary, seed):
                            draws=np.count_nonzero(counts), mean=v.sum() / counts.sum(), low=low, high=high)
 
 
-def intervals(groups, contrasts, *, seed=445):
+def intervals(groups, contrasts, *, seed=445, metrics=METRICS):
     # Retain draws with no step in the bootstrap of the stepped subset.
     n = len(trial.SEEDS)
     weights = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
     for (stream, room), batch in groups.items():
         for arm, base in contrasts:
-            delta = np.zeros((n, len(METRICS)))
+            delta = np.zeros((n, len(metrics)))
             for g in batch:
                 i = trial.SEEDS.index(int(g["region"]["seed"]))
-                delta[i] += [float(g[arm][k]) - float(g[base][k]) for k in METRICS]
+                delta[i] += [float(g[arm][k]) - float(g[base][k]) for k in metrics]
             lo, hi = np.percentile(weights @ delta, [2.5, 97.5], axis=0)
-            for j, name in enumerate(METRICS):
+            for j, name in enumerate(metrics):
                 yield dict(stream=stream, room=room, arm=arm, base=base, n=len(batch), metric=name,
                            net=delta[:, j].sum(), low=lo[j], high=hi[j])
 
