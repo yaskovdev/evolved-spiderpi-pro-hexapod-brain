@@ -29,6 +29,7 @@ warnings.filterwarnings("ignore", message="Could not import matplotlib")
 import cma  # noqa: E402
 import numpy as np
 
+from spider.seeds import TRAIN_END
 from spider import provenance
 
 from spider.tripod import imitate
@@ -128,7 +129,7 @@ def main():
             generation = es.countiter
             start = time.time()
             rng = np.random.default_rng(args.seed * 1_000_003 + generation)
-            seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
+            seeds = rng.integers(0, TRAIN_END, args.episodes).tolist()
             candidates = es.ask()
             strictness = min(1.0, max(0.0, (generation - args.warmup) / max(args.ramp, 1)))
             assist = max(0.0, 1 - generation / args.assist_fade) if args.assist_fade else 0.0

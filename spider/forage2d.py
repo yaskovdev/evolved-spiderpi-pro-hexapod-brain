@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from spider.seeds import TRAIN_END
 from spider import provenance
 
 from spider import world2d
@@ -201,6 +202,12 @@ WAKE = 2.0
 # The real robot's camera (--real, issue 32): moving with the body, it misses the tag about one decision in the three
 # seconds lying down takes, and while getting up; for now a blink: that chance at every decision then.
 REAL_SITTING = 3.0
+# SPIDER_LYING="SIT,WAKE,DRAIN": lying down and getting up as the robot's scripts do them (robot/walk_brain.py's
+# lie_down 1.7 s, stand_up 1.5 s), each draining DRAIN (standing's 0.63 of treading, the battery session of
+# 2026-12-26) for its time, no physics between (no fall); walking waits for the next decision after them.
+TRANSITION_DRAIN = None
+if os.environ.get("SPIDER_LYING"):
+    SIT, WAKE, TRANSITION_DRAIN = (float(x) for x in os.environ["SPIDER_LYING"].split(","))
 BLINK = 0.5
 # Depleting chargers (run's reserve, issue 35): a charger emptied goes dark (its tag shown no more) until it has
 # refilled to REAPPEAR of its reserve; each starts the episode with a random part of it, from STOCKED.
@@ -779,6 +786,19 @@ class Doors:
             discs.swap(np.where(self.door >= 0, discs.most * shut, discs.radii))
 
 
+def gross_charge(net, life):
+    """The seconds a mat takes to give a battery's worth when lying on it fills an empty battery in net seconds: it
+    also feeds lying's drain (the Pi, the board and the servos' electronics)."""
+    return 1.0 / (1.0 / net + LYING_DRAIN / life)
+
+
+def on_mat(pos, docks, out, pad):
+    """The distances (n x mats) from each robot's centre, its belly, to each mat's centre (inf where out: dark or
+    gone) and whether it lies on one: within pad (m), the judge's one tolerance (task-and-progress.md: 15 cm)."""
+    d = np.where(out, np.inf, np.linalg.norm(pos[:, None] - docks, axis=2))
+    return d, d.min(axis=1) < pad
+
+
 def walking_drain(life):
     """The battery's drain a second walking forward at full speed (batteries; DRAIN, so SPIDER_BATTERY's too)."""
     return float(drain(np.array([0.0, 1.0, 0.0]))) / life
@@ -851,7 +871,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         camera_lag=0.0, plate_clear=0.0, hit=None, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
         camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False, area=None,
-        touch_awake=False, start_charge=(0.6, 1.0)):
+        touch_awake=False, start_charge=(0.6, 1.0), net_charge=False):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -918,7 +938,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     have fewer than the most, the tags they lack are absent: never there, known, nor holding any charge (foods is then
     the most). touch_awake: only the touching while up and awake costs (contact_awake), not that lying or getting up:
     its servos released, the robot rubs nothing then (the world audit, experiment 129). start_charge: each life's
-    battery at the start is drawn between these (by its seed).
+    battery at the start is drawn between these (by its seed). net_charge: charge is the time to fill from empty net of
+    lying's drain (the mat also feeds the Pi, the board and the servos' electronics while it charges).
     The hints for evolution: meal adds that much
     for every meal, near that much for every minute seeing a tag within NEAR, explore that much for every square of
     the arena CELL wide it has walked into (curiosity: a search that fails still pays a little). agent, if given, decides instead of the
@@ -1025,8 +1046,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     mat_rng = np.random.default_rng([seeds[0], len(seeds), 83])
     noise_rng = np.random.default_rng([seeds[0], len(seeds), 103])
     if MAT is not None:
+        if pad is not None and abs(pad - MAT[0]) > 1e-9:
+            raise ValueError(f"two mat tolerances: pad {pad} and SPIDER_MAT's {MAT[0]} (the judge has one)")
         pad, reliability = MAT[0], MAT[1]
         flicker_rng = np.random.default_rng([seeds[0], len(seeds), 97])
+    if net_charge and charge is not None:
+        charge = gross_charge(charge, life)
     battery = np.tile([np.random.default_rng([seed, 23]).uniform(*start_charge) for seed in seeds], b)
     start = battery.copy()
     remembered = np.tile([np.random.default_rng([seed, 61]).random(foods) < known for seed in seeds], (b, 1)) & ~absent
@@ -1069,6 +1094,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     docked = np.zeros(n, bool)
     alive = np.ones(n, bool)
     lived = np.zeros(n)
+    fell = np.zeros(n, bool)  # a fall (on six legs in MuJoCo) ends the life, the battery as it is
     contact = np.zeros(n)
     contact_awake = np.zeros(n)
     blows = np.zeros(n)
@@ -1077,6 +1103,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     asleep = np.zeros(n, bool)
     since = np.zeros(n)
     getting_up = np.zeros(n)
+    transition = np.zeros(n)  # with TRANSITION_DRAIN: the seconds left lying down or getting up
     works = np.ones(n, bool)
     charging = np.zeros(n, bool)
     awake = np.zeros(n)
@@ -1133,10 +1160,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 ij = np.clip(((discs.pos + edge) / CELL).astype(int), 0, cells - 1)
                 visited[np.arange(n)[alive], (ij[:, 0] * cells + ij[:, 1])[alive]] = True
             if sleep:
-                dock = tags + dock_out * normals
-                d = np.where((gone > 0) | dark, np.inf, np.linalg.norm(discs.pos[:, None] - dock, axis=2))
+                d, within = on_mat(discs.pos, tags + dock_out * normals, (gone > 0) | dark, pad)
                 was = charging
-                charging = alive & asleep & (since >= delay) & works & (d.min(axis=1) < pad)
+                charging = alive & asleep & (since >= delay) & works & within
                 if MAT is not None and MAT[2] > 0:
                     charging &= flicker_rng.random(n) >= MAT[2]
                 # A meal is the start of a charge.
@@ -1240,6 +1266,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 works = np.where(lie, rng.random(n) < reliability, works)
                 since = np.where(lie, DECIDE, since + DECIDE)  # since it lay down, at the next decision
                 getting_up = np.where(rise, wake, np.maximum(getting_up - DECIDE, 0.0))
+                transition = np.where(lie, delay, np.where(rise, wake, transition))
                 asleep = (asleep | lie) & ~rise
                 charging &= asleep
                 command[:, :3] *= ~(asleep | (getting_up > 0))[:, None]
@@ -1258,6 +1285,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 kind = gait_kind(command)
                 walking = odo_gait[np.arange(n), np.maximum(kind, 0)] * (kind >= 0)
         touched = discs.move(command) & alive
+        if (fallen := getattr(discs, "fallen", None)) is not None:
+            fell |= alive & fallen
         if dead.any():
             discs.pos[dead], discs.velocity[dead] = pos[dead], 0.0
             discs.heading = np.where(dead, heading, discs.heading)
@@ -1311,6 +1340,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         effort = np.abs(command).max(axis=1)
         released = asleep | (overheated if heat == "measured" else False)
         use = alive * DT / life * np.where(released, LYING_DRAIN, drain(command))
+        if TRANSITION_DRAIN is not None:
+            use = np.where(transition > 1e-9, alive * DT / life * TRANSITION_DRAIN, use)
+            transition = np.maximum(transition - DT, 0.0)
         battery -= use
         spent += use
         if sleep:
@@ -1329,7 +1361,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         lived += alive * DT
         if reserve is not None and (dying := alive & (battery <= 0)).any():
             left_life[dying] = stock[dying].sum(axis=1)
-        alive &= battery > 0
+        alive &= (battery > 0) & ~fell
         if record and step >= skip:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
@@ -1354,6 +1386,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         stats["contact_awake"] = contact_awake.reshape(b, s)
         stats["hits"] = blows.reshape(b, s)
         stats["blows"] = blows.reshape(b, s)
+        stats["lived"] = lived.reshape(b, s)
+        # How the life ended: 0 lived to its end, 1 the battery ran flat, 2 it fell.
+        stats["end_cause"] = np.where(fell, 2, np.where(alive, 0, 1)).reshape(b, s)
         if energy:
             for key, value in (("taken", taken), ("spent", spent), ("offspring", offspring), ("start", start),
                                ("end", np.maximum(battery, 0.0))):
@@ -1414,7 +1449,7 @@ def evolve(args):
         best_test = -float("inf")
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
-        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, TRAIN_END, args.episodes).tolist()
         candidates = es.ask()
         fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust, meal=args.meal,
                       near=args.near, regrow=args.regrow, margin=args.margin, foods=args.foods,

@@ -5,7 +5,7 @@ import tracemalloc
 import numpy as np
 import pytest
 
-from spider import forage2d
+from spider import forage2d, world2d
 
 
 def test_chargers_eaten_counts_different_chargers():
@@ -532,3 +532,77 @@ def test_a_sector_of_rays_sees_a_chair_s_leg_between_the_middle_lines():
         assert (thin == forage2d.WALL_REACH).all()
         assert wide[3] < 0.7 and wide[4] < 0.7, wide
         assert (np.delete(wide, [3, 4]) == forage2d.WALL_REACH).all()
+
+
+def test_the_belly_within_15_cm_of_a_mat_s_centre_is_on_it_and_16_cm_is_not():
+    docks = np.array([[[1.0, 1.0], [3.0, 1.0]]] * 3)
+    pos = np.array([[1.14, 1.0], [1.0, 1.16], [3.0, 1.1]])
+    out = np.array([[False, False], [False, False], [False, True]])
+    d, within = forage2d.on_mat(pos, docks, out, 0.15)
+    assert within.tolist() == [True, False, False]
+    assert np.isinf(d[2, 1])
+
+
+def test_a_pad_other_than_spider_mat_s_is_refused(monkeypatch):
+    monkeypatch.setattr(forage2d, "MAT", (0.15, 1.0, 0.0, 0.45))
+    with pytest.raises(ValueError, match="two mat tolerances"):
+        forage2d.run(None, 0, [2000001], agent=WalkThenStop(True), sleep=True, pad=0.2, seconds=1.0, life=600.0)
+
+
+
+def test_net_charge_fills_an_empty_battery_in_charge_s_while_lying_drains_it(monkeypatch):
+    monkeypatch.setattr(forage2d, "LYING_DRAIN", 0.11)
+    gross = forage2d.gross_charge(10800.0, 840.0)
+    assert 10800.0 * (1.0 / gross - 0.11 / 840.0) == pytest.approx(1.0)
+
+
+class Toppling(world2d.Discs):
+    """The flat world's disc that falls, as a body on six legs may, after FALL s."""
+    FALL = 5.0
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.clock = 0.0
+
+    def move(self, command):
+        self.clock += forage2d.DT
+        return super().move(command)
+
+    @property
+    def fallen(self):
+        return np.full(len(self.pos), self.clock >= self.FALL - 1e-9)
+
+
+def test_a_fall_ends_the_life_with_the_battery_as_it_is_and_no_price():
+    # A fall ends the life (task-and-progress.md): the battery left counts as it is; a flat battery and a life lived
+    # to its end are told apart by end_cause.
+    seeds = [2000001, 2000002]
+    runs = {}
+    for name, body, life in (("fall", Toppling, 600.0), ("flat", None, 2.0), ("end", None, 600.0)):
+        stats = {}
+        fitness = forage2d.run(None, 0, seeds, agent=WalkThenStop(False), sleep=True, pad=0.15, seconds=20.0,
+                               life=life, reserve=0.5, energy=True, stats=stats, body=body)
+        runs[name] = fitness.ravel(), stats
+    fitness, stats = runs["fall"]
+    assert stats["end_cause"].ravel().tolist() == [2, 2]
+    assert np.allclose(stats["lived"], Toppling.FALL)
+    assert np.allclose(fitness, stats["end"].ravel() - stats["start"].ravel()
+                       - forage2d.TOUCH * forage2d.walking_drain(600.0) * stats["contact"].ravel()
+                       - stats["blows"].ravel())
+    assert (stats["end"] > 0).all()
+    assert runs["flat"][1]["end_cause"].ravel().tolist() == [1, 1]
+    assert runs["end"][1]["end_cause"].ravel().tolist() == [0, 0]
+    assert np.allclose(runs["end"][1]["lived"], 20.0)
+
+
+def test_lying_down_and_getting_up_drain_standing_s_share_for_their_scripted_time(monkeypatch):
+    # SPIDER_LYING (the judge's): lying down 1.7 s and getting up 1.5 s, at standing's drain, not lying's.
+    spent = {}
+    for script in (None, 0.63):
+        monkeypatch.setattr(forage2d, "TRANSITION_DRAIN", script)
+        stats = {}
+        forage2d.run(None, 0, [2000001], agent=WalkThenStop(True), sleep=True, pad=0.15, seconds=60.0, life=600.0,
+                     reserve=0.5, energy=True, stats=stats, delay=1.7, wake=1.5)
+        spent[script] = float(stats["spent"].ravel()[0])
+        assert stats["sleeps"].ravel()[0] == 1
+    assert spent[0.63] - spent[None] == pytest.approx(1.7 * (0.63 - forage2d.LYING_DRAIN) / 600.0, rel=1e-6)

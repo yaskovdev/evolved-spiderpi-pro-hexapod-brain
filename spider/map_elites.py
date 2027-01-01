@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from spider.seeds import TRAIN_END
 from spider import provenance
 
 from spider.brains import BRAINS
@@ -107,7 +108,7 @@ def main():
                 b = np.array([elites[i] for i in rng.integers(0, len(elites), args.batch)])
                 candidates = (a + rng.normal(0, args.iso, a.shape)
                               + rng.normal(0, args.line, (args.batch, 1)) * (b - a))
-            seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
+            seeds = rng.integers(0, TRAIN_END, args.episodes).tolist()
             results = pool.map(walk, [(args.brain, c, args.hidden, seeds, args.seconds) for c in candidates],
                                chunksize=4)
             for c, (f, duty) in zip(candidates, results):

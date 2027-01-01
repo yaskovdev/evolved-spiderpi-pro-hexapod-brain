@@ -40,6 +40,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from spider.seeds import TRAIN_END
 from spider import planner2d, provenance
 from spider.fast_reflex import FastReflex
 from spider.world2d import DECIDE, TEST_SEEDS
@@ -348,7 +349,7 @@ def train(args, p):
             print(f"iteration {iteration}: test {test}", flush=True)
             break
         rolling = time.time()
-        seeds = np.random.default_rng(args.seed * 1_000_003 + iteration).integers(0, 2 ** 31, args.arenas).tolist()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + iteration).integers(0, TRAIN_END, args.arenas).tolist()
         std = policy.log_std.detach().exp().double().numpy()
         fitness, d = episodes(model, params, seeds, args, std, np.random.default_rng([args.seed, iteration, 7]))
         error = float(np.abs(d["reward"].sum(1) - fitness).max())

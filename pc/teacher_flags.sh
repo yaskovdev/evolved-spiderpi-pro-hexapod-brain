@@ -43,13 +43,16 @@
 # A letter matches anywhere in the arm, so a capital must not stand in it for anything else (a, b, c, e, f, g, h,
 # i, l, m, n, o, p, r, s, t, u, v, w, y are lower case).
 
-# The judge's world (AGENTS.md, The judge; task-and-progress.md): the battery measured on the robot (exp241: treading
-# in place empties it in --life 2400 s, JUDGE's SPIDER_BATTERY the drains), full from empty in 3 h (--charge 10800),
-# each life starting at 0.1 to 0.3 of it; a mat per 20 m² of rooms, at least 2, rounded up, anywhere the robot can lie
+# The judge's world (AGENTS.md, The judge; task-and-progress.md): the battery measured on the robot (exp241, JUDGE's
+# SPIDER_BATTERY the drains), empty where walking forward at full command the board reads 11.1 V, where the robot
+# stops walking (the battery session of 2026-12-26: 840 s of treading in place from full, --life 840), full from
+# empty in 3 h net of lying's drain (--charge 10800 --net-charge), each life starting at 0.1 to 0.3 of it; a mat per 20 m² of rooms, at least 2, rounded up, anywhere the robot can lie
 # and no floor farther than 8 m of way from one (JUDGE's SPIDER_MAT_COVER, spider/flat.py); each mat holds --reserve
 # and refills from empty in --refill s (exp466).
-JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8)
-WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 2400 --charge 10800 --start-charge 0.1 0.3"
+# Lying down and getting up are the robot's scripts (SPIDER_LYING: 1.7 s and 1.5 s at standing's drain, no fall).
+JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63)
+WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 840 --charge 10800 --net-charge
+  --start-charge 0.1 0.3"
 SCORE="--reserve 0.218 --apart --gap 1 --sleep --real --collision 2 --hit 1
   --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 6790 6790 --threads 4 --episodes 64
   --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1

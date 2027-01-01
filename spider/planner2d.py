@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from spider.seeds import TRAIN_END
 from spider import forage2d, provenance
 from spider.forage2d import DECIDE, HOT, RADIUS, heat_level
 from spider.world2d import SONAR_MAX, SONAR_X, TEST_SEEDS
@@ -314,7 +315,7 @@ def collect(args):
     provenance.record(out.parent)
     life = 1e5
     logger = Logger(args.copies, args.seed, life)
-    seeds = list(np.random.default_rng(args.seed).integers(0, 2 ** 31, args.episodes))
+    seeds = list(np.random.default_rng(args.seed).integers(0, TRAIN_END, args.episodes))
     forage2d.run(None, 0, seeds, robust=0.5, heat=True, life=life, foods=args.foods, agent=logger,
                  seconds=args.seconds)
     data = np.concatenate(logger.rows)
@@ -1110,6 +1111,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         area=getattr(args, "charger_area", None),
                         touch_awake=bool(getattr(args, "touch_awake", False)),
                         start_charge=tuple(getattr(args, "start_charge", None) or (0.6, 1.0)),
+                        net_charge=bool(getattr(args, "net_charge", False)),
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 
@@ -1167,7 +1169,8 @@ def evolve(args):
                              ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                              ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                              ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
-                             ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
+                             ("touch_awake", False), ("net_charge", False), ("frontier_free", False),
+                             ("occlude_depth", 0.0),
                              ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                              ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                              ("lit_afford", None), ("dark_idle", False), ("frontier_face", False),
@@ -1222,7 +1225,7 @@ def evolve(args):
     limit_threads(args.threads)
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
-        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, TRAIN_END, args.episodes).tolist()
         candidates = es.ask()
         stats = {}
         # With a ramp, the mixed world's roaming episodes come in gradually: none at first, half from args.ramp on.
@@ -1314,7 +1317,8 @@ def settings(brain, args):
                          ("unknown_cost", 1), ("frontier_turn", 0.0), ("dark_below", None),
                          ("dark_fed", None), ("keep_relight", False), ("frontier_reach", False),
                          ("sense_charged", False), ("camera_measured", False), ("charger_area", None),
-                         ("touch_awake", False), ("frontier_free", False), ("occlude_depth", 0.0),
+                         ("touch_awake", False), ("net_charge", False), ("frontier_free", False),
+                         ("occlude_depth", 0.0),
                          ("occlude_known", False), ("occlude_wall", 0.0), ("camera_margin", 0.0),
                          ("dark_relight", 0.0), ("dark_afford", False), ("dark_reserve", None),
                          ("lit_afford", None), ("dark_idle", False), ("frontier_face", False), ("face_price", 0.0),
@@ -1359,7 +1363,7 @@ ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "or
            "oracle-seen-explorer": "all", "oracle-camera-explorer": "camera", "oracle-sonar-explorer": "sonar",
            "oracle-seen-settled": "all", "oracle-camera-settled": "camera", "oracle-sonar-settled": "sonar",
            "oracle-sonar-map": "map", "oracle-camp": "all"}
-# score's arenas: apart from TEST_SEEDS (evolution's training seeds are random below 2 ** 31, so hardly ever these).
+# score's arenas: apart from TEST_SEEDS (evolution draws its training seeds below spider.seeds.TRAIN_END, never these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.
 SCORE_BATCH = 128
@@ -1661,6 +1665,8 @@ def main():
                    help="the score lost for every second touching (default forage2d.COLLISION: a minute of life; "
                         "with --fitness energy, times the drain of walking forward at full speed, default "
                         "forage2d.TOUCH, the judge's)")
+    e.add_argument("--net-charge", action="store_true",
+                   help="--charge fills from empty net of lying's drain (the mat also feeds the robot lying on it)")
     e.add_argument("--touch-awake", action="store_true",
                    help="only the touching while up and awake costs, not that lying or getting up: its servos "
                         "released, the robot rubs nothing (experiment 129)")
@@ -2037,6 +2043,8 @@ def main():
         s.add_argument("--plate-clear", type=float, help="with --pad: no barrier post nearer than this (m) to a plate's centre")
         s.add_argument("--collision", type=float, help="the score lost for every second touching (default: the run's, "
                                                                      "or forage2d.run's with a budget; see evolve's)")
+        s.add_argument("--net-charge", action="store_true", default=None,
+                       help="--charge fills from empty net of lying's drain (default: the run's)")
         s.add_argument("--touch-awake", action="store_true", default=None,
                        help="only the touching while up and awake costs, not that lying or getting up (default: the "
                             "run's)")

@@ -116,12 +116,17 @@ class Body(world2d.Discs):
         self.seconds = seconds
         self.command = np.zeros(3)
         self.poses = []
-        self.fell = False
+        self.fell = self.toppled = False
         self.contact, self.speed = False, 0.0
         self.time, self.until, self.clock = 0.0, 0.0, 0.0
         self.still = np.zeros(1, bool)
         self.go, self.done = queue.Queue(), queue.Queue()
         self.velocity = np.zeros((1, 3))
+
+    @property
+    def fallen(self):
+        """Whether the body has fallen (forage2d.run ends its life)."""
+        return np.array([self.toppled])
 
     # Discs sets these as it starts; then they are MuJoCo's.
     @property
@@ -149,7 +154,9 @@ class Body(world2d.Discs):
         g = self.gait
         self.walker.episode(g["params"], int(g["hidden"]), self.seed, self.seconds + 1.0, randomise=False,
                             on_step=self._step, kind=str(g["brain"]), task="omni", steer=lambda d, k: self.command)
+        # The walker stops as the body falls (walker.py) or its time (a second past the life's) is up.
         self.fell = True
+        self.toppled = self.time < self.seconds
         self.done.put(None)
 
     def _step(self, d):
@@ -496,7 +503,7 @@ def teacher(argv):
                                        robust=not args.nominal, device="cpu", stats=stats, body=body)
         track = {k: np.asarray(v[0]) for k, v in track.items()}
         score = float(np.ravel(fitness)[0])
-        print(f"six legs{' (fell)' if bodies[0].fell else ''}: score {score:.6g}, lived "
+        print(f"six legs{' (fell)' if bodies[0].toppled else ''}: score {score:.6g}, lived "
               f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
               f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
         if args.trace:
@@ -509,8 +516,10 @@ def teacher(argv):
                 forage2d.walking_drain(args.life) if args.fitness == "energy" else 1.0))
 
             def numbers(score, track, stats):
-                return dict(score=score, lived=(track["battery"] > 0).sum() * forage2d.DT,
-                            died=int((track["battery"] <= 0).any()), dockings=int(track["ate"].sum()),
+                # end: 0 lived to its end, 1 the battery ran flat, 2 it fell (forage2d.run's end_cause).
+                end = int(np.ravel(stats["end_cause"])[0])
+                return dict(score=score, lived=float(np.ravel(stats["lived"])[0]), died=int(end == 1), end=end,
+                            dockings=int(track["ate"].sum()),
                             touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
                             blows=float(np.ravel(stats.get("blows", [np.nan]))[0]),
                             touching_awake=float(np.ravel(stats.get("contact_awake", [np.nan]))[0]), **prices)
@@ -520,7 +529,7 @@ def teacher(argv):
                                              robust=not args.nominal, device="cpu", stats=flat_stats)
             flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
             row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""),
-                       world="nominal" if args.nominal else "robust", fell=int(bodies[0].fell),
+                       world="nominal" if args.nominal else "robust", fell=int(bodies[0].toppled),
                        **numbers(score, track, stats),
                        **{f"flat_{k}": v for k, v in numbers(float(np.ravel(flat)[0]), flat_track, flat_stats).items()})
             new = not Path(mine.each).exists()

@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from spider.seeds import TRAIN_END
 from spider import fast_reflex, forage2d, oracle, planner2d, provenance, world2d
 from spider.fast_reflex import FastReflex
 from spider.world2d import TEST_SEEDS
@@ -584,7 +585,7 @@ def main():
     for k in range(args.rounds):
         start = time.time()
         share = 0.5 ** k
-        seeds = rng.integers(0, 2 ** 31, args.episodes).tolist()
+        seeds = rng.integers(0, TRAIN_END, args.episodes).tolist()
         data.append(shared(model, params, rules, seeds, share, args, rng))
         collected = time.time()
         params = train(params, data, inputs, args)
@@ -602,7 +603,7 @@ def main():
               f"{split[0]:.0f}, training {split[1]:.0f}, test {split[2]:.0f})", flush=True)
         if args.holdout:
             held = time.time()
-            other = [shared(model, params, rules, rng.integers(0, 2 ** 31, args.holdout).tolist(), 1.0, args, rng)]
+            other = [shared(model, params, rules, rng.integers(0, TRAIN_END, args.holdout).tolist(), 1.0, args, rng)]
             fits = {"trained": fit(params, data, inputs, args), "held_out": fit(params, other, inputs, args)}
             (out / f"fit{k}.json").write_text(json.dumps(fits, indent=2))
             print("  fit (error, share within 0.1): " + ", ".join(f"{k} {e:.4f} {c:.3f}" for k, (e, c) in fits.items())

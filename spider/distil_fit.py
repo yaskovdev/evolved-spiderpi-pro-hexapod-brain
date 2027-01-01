@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from spider.seeds import TRAIN_END
 from spider import distil, fast_reflex, planner2d, world2d
 
 
@@ -348,7 +349,7 @@ def main():
         inputs = (at_sleep + planner2d.SLEEP_INPUTS +
                   planner2d.KNOWN_INPUTS * bool(getattr(args, "plates_known", False)) +
                   planner2d.CHARGED_INPUTS * int(getattr(args, "sense_charged", False) or 0))
-        seeds = np.random.default_rng(a.seed).integers(0, 2 ** 31, a.episodes).tolist()
+        seeds = np.random.default_rng(a.seed).integers(0, TRAIN_END, a.episodes).tolist()
         print(f"{run} ({a.params}; {a.episodes} episodes of {args.seconds:.0f} s for each driver, a share "
               f"{float(args.robust):g} of them robust)", flush=True)
         for name, share in (("teacher drives", 1.0), ("pupil drives", 0.0)):

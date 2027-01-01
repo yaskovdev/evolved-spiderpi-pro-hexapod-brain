@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from spider.seeds import TRAIN_END
 from spider import provenance
 
 DT = 0.1
@@ -366,7 +367,7 @@ def evolve(args):
         best_test = -float("inf")
     while es.countiter < args.generations:
         generation, start = es.countiter, time.time()
-        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, 2 ** 31, args.episodes).tolist()
+        seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(0, TRAIN_END, args.episodes).tolist()
         candidates = es.ask()
         fitness = run(np.array(candidates), args.hidden, seeds, robust=args.robust).mean(axis=1)
         es.tell(candidates, (-fitness).tolist())

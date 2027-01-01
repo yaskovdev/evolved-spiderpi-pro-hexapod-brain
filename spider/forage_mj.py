@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from spider.seeds import TRAIN_END
 from spider import provenance
 
 from spider import forage2d
@@ -76,7 +77,7 @@ def main():
         while es.countiter < args.generations:
             generation, start = es.countiter, time.time()
             seeds = np.random.default_rng(args.seed * 1_000_003 + generation).integers(
-                0, 2 ** 31, args.episodes).tolist()
+                0, TRAIN_END, args.episodes).tolist()
             candidates = es.ask()
             fitness, _ = scores(pool, candidates, args, seeds, args.meal)
             es.tell(candidates, (-fitness).tolist())

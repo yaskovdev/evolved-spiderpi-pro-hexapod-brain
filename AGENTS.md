@@ -40,6 +40,8 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   charge at the start, plus offspring, less the prices of touches and blows, fixed on 1.01.2027. Death (battery empty
   or a fall) ends the life with no price of its own; deaths are bounded by the rules (the ratchet's tolerance, none in
   the screen and "solved"). A run cut by a machine fault is no death: it is rerun with the same seed.
+  - The speed of a touch: the normal part of the relative velocity of the parts that touch (a leg, the body, the arm
+    and the obstacle) just before contact, not the body centre's speed.
   - A blow: a start of touching at 0.05 m/s or more towards the obstacle, counted if at least 1 s has passed since
     the last counted blow on the same obstacle (weak touches do not extend the window: blow, light touch 0.6 s later,
     blow 1.2 s after the first = two blows). Different obstacles count apart.
@@ -59,22 +61,23 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
 - Seeds: different in every flat and world, pairs within a flat and world. Training below 2000000, the ratchet's
   comparisons 2000000 to 2999999 (unseen by training), validation from 3000000; check seeds' provenance before a
   verdict and keep a register of those used.
-- The ratchet, one acceptance rule: before the run one basis is written down of three, and the change is accepted
-  only by it: the measure grew (the 95 % lower bound of the paired difference above 0), fewer deaths (the upper bound
-  of the paired difference of the death share below 0) or fewer blows a day (its upper bound below 0). In each case
-  nothing worse beyond the tolerances over all flats and worlds together (cells weighted equally, for blows the
-  mean of the cells' rates): deaths at most +1 percentage point, blows a day at most +0.2, the measure at most −0.2
-  battery a life, time lived at most −1 % of the life (the 95 % bounds). Deaths by an exact interval that does not
-  collapse at zero discordant pairs; blows by a bootstrap over pairs of lives within cells (blows come in runs) and
-  also the exact conditional test of two Poisson rates, with equal pairs in every cell when the basis is blows. In
-  no flat and world the measure significantly lower, and in cells that have passed the screen deaths not
-  significantly higher, with Holm's correction over cells. An early death must not pay: the gain by the basis
-  (measure or blows) must hold when, in pairs where the change dies earlier, the best system is cut at that death's
-  time; deaths are compared over the full life. A change against a cell that blocks the week may prove itself in that
-  cell by what blocks it (the measure or deaths; blows only overall, or in that cell at the life's length where the
-  week failed on them), if written before the run; tolerances over all cells. Whether the blocker moved is for the
-  next screen on new validation seeds. Too little data to check the tolerances: undetermined, not accepted. The
-  tolerances are set in advance; changing them is changing the judge.
+- The ratchet, one acceptance rule: before the run one basis is written down of three, and the change is accepted only
+  by it: the measure grew (the 95 % lower bound of the paired difference above 0), fewer deaths (the upper bound of the
+  paired difference of the death share below 0) or fewer blows a day (its upper bound below 0). In each case nothing
+  worse beyond the tolerances over all flats and worlds together (cells weighted equally, for blows the mean of the
+  cells' rates): deaths at most +1 percentage point, blows a day at most +0.2, the measure at most −0.2 battery a life,
+  time lived at most −1 % of the life (the 95 % bounds). Deaths by an exact interval that does not collapse at zero
+  discordant pairs; blows by a bootstrap over pairs of lives within cells (blows come in runs) and also a permutation
+  test swapping within pairs on the same equally weighted difference (exact with rare blows; a pooled Poisson test over
+  all cells is no veto: with unequal time lived it tests another difference). In no flat and world the measure
+  significantly lower, and in cells that have passed the screen deaths not significantly higher, with Holm's correction
+  over cells. An early death must not pay: the gain by the basis (measure or blows) must hold when, in pairs where the
+  change dies earlier, the best system is cut at that death's time; deaths are compared over the full life. A change
+  against a cell that blocks the week may prove itself in that cell by what blocks it (the measure or deaths; blows only
+  overall in the screen); so may a change against a cell that failed the week, by the failed condition (measure, deaths
+  or blows) at the life's length where it failed. The basis is written before the run; tolerances over all cells.
+  Whether the blocker moved is for the next screen on new validation seeds. Too little data to check the tolerances:
+  undetermined, not accepted. The tolerances are set in advance; changing them is changing the judge.
 - The number of pairs is set before the run by the smallest effect worth having: at least 2.8 SE and the whole
   rule's power (tolerances and Holm included) about 80 %, simulated on the pilot's data (exp465, old prices: SD of a
   paired difference about 1.84 a 2 h life, 0.3 needs about 300 pairs, 0.1 about 2650), rare deaths and runs of blows
@@ -92,14 +95,16 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   also gets a short paired long run, its length, budget and stopping signal written before; at the signal one
   bounded paired recheck, and if it does not settle it, the owner decides.
 - The week (16 arenas a flat and world, about a day, exp465) runs rarely, by steps. The screen, on 2 h lives on
-  validation: in every flat and world the measure's 95 % lower bound above 0 and no death; blows a day pooled over
-  all cells (all blows over all time lived) at most 1. Lives a cell set before the first screen so a system at the
-  goal passes all cells with a reasonable chance, never changed after; an unchanged version is not screened again. If
-  no size gives such a system a fair chance on both measure and deaths, the owner sets the screen's death threshold
-  ("solved" stays deathless). Then a week on validation; if "solved" holds there, a verdict attempt on the test. A
-  failed week is run again only for a system that fixed the failed condition and showed it paired on new training
-  arenas at the life's length where it showed; if the cause cannot be reproduced there within the written budget,
-  one confirming week of the same system on new validation seeds.
+  validation: in every flat and world the measure's 95 % lower bound above 0 and no death; blows a day pooled over all
+  cells (all blows over all time lived) at most 1. If the screen fails only by the measure in a cell and a paired long
+  run on training seeds shows the start's deficit pays back (the brain, having learnt the flat, gains more), one week on
+  validation is allowed, its budget written in advance. Lives a cell set before the first screen so a system at the goal
+  passes all cells with a reasonable chance, never changed after; an unchanged version is not screened again. If no size
+  gives such a system a fair chance on both measure and deaths, the owner sets the screen's death threshold ("solved"
+  stays deathless). Then a week on validation; if "solved" holds there, a verdict attempt on the test. A failed week is
+  run again only for a system that fixed the failed condition and showed it paired on new training arenas at the life's
+  length where it showed; if the cause cannot be reproduced there within the written budget, one confirming week of the
+  same system on new validation seeds.
 - Solved: on the test flats over a week, in every flat and world apart, each with all its 16 arenas as whole weeks on
   one pinned judge: no death; the measure's 95 % lower bound above 0; blows a day at most 1 by both one-sided 95 %
   bounds, the exact Poisson bound over the cell's lives together (0 blows in 16 weeks gives about 0.027 a day) and a
@@ -110,11 +115,14 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
   comparison).
 - Before the first cycle: the task is shown solvable on the pinned judge: an oracle, a brain of its own that knows the
-  map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the
-  same bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in a day of pc1 and
-  pc2 is a pilot, so written. If it fails, first why: energy, passage with the robot's size or following the route; a
-  poor oracle planner is the agent's to fix within the oracle's budget (2 days of pc1 and pc2, the owner, 2.01).
-  The stage ends with a full pass or the owner's decision; short of energy or passage, the owner decides.
+  map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the same
+  bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in a day of pc1 and pc2 is a
+  pilot, so written. The oracle that knows the mats proves only reachability; a second oracle, knowing the map and its
+  pose but not the mats, checks the first search: from 10 % charge it reaches its first charge on the screen's starts,
+  or the owner decides (start charge, number of mats). If it fails, first why: energy, passage with the robot's size or
+  following the route; a poor oracle planner is the agent's to fix within the oracle's budget (2 days of pc1 and pc2,
+  the owner, 2.01). The stage ends with a full pass or the owner's decision; short of energy or passage, the owner
+  decides.
 - Each cycle starts with the best system's failures by cause, each priced in the measure's units. Work only on the
   largest, or on what blocks a cell or condition from the next step even if cheaper on average (analysed on that
   cell's training arenas). The measure's items (blows, touches, deaths) are accounts, not causes: a cause is the
@@ -129,12 +137,15 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   all sessions, not reset by a change of method. Before measuring a change, check cheaply that it fires where it
   should and, on a random sample of full training lives, how often it changes the action in time and what that could
   return; if even the optimistic estimate is below the smallest effect worth having, no judged run.
-- The series starts from the pinned baseline, with the owner's limit, milestone and checkpoint (below); the
-  paired comparison with the series' start is reserved in advance. Preparation runs in its own limit: calibrations
-  lacking the owner's data run on a temporary model with explicit parameters (the assumptions below) unless he calls
-  them blocking. Ideas off the largest cause go to issues. An experiment tells hypotheses apart (Platt). Literature
-  first: a standard part gets a standard method; search inside a component is an optimizer's job (RL, evolution);
-  the gap to the robot by randomising the world and teacher → pupil.
+- The owner's overall term covers everything (preparation, the oracle, every series); restarting a series does not
+  extend it. The series starts from the pinned baseline, with the owner's limit, milestone and checkpoint (below); the
+  paired comparison with the series' start is reserved in advance. At the interim check a confirmed shift against the
+  series' start below the minimum written for that date (the pace at which the milestone is reachable in time) stops
+  everything until the owner decides, however many changes were accepted. Preparation runs in its own limit:
+  calibrations lacking the owner's data run on a temporary model with explicit parameters (the assumptions below) unless
+  he calls them blocking. Ideas off the largest cause go to issues. An experiment tells hypotheses apart (Platt).
+  Literature first: a standard part gets a standard method; search inside a component is an optimizer's job (RL,
+  evolution); the gap to the robot by randomising the world and teacher → pupil.
 - Track it on the wiki's Measure page: a row a change measured by the ratchet (expected, actual with its interval,
   accepted, rejected or undetermined); at its top the series' state (the pinned version, the limit and checkpoints,
   the budgets left with a log of their spending by the bottleneck: hypothesis, hours, the decision it changed; the next
@@ -184,6 +195,8 @@ assumptions, not blockers; tightening one is a change of the judge by the owner'
 - Furniture, overhangs (table tops, seats), the arm's collision size and the mat's visibility as today; the home's
   bathroom threshold passable as by default.
 - The battery's voltage: the true charge plus noise (no sag under load).
+- The battery's scale: empty when walking forward at full speed reads 11.1 V under load (840 treading-seconds of
+  runs/battery1), not the 40 min the robot walked down to 10.4 V at rest; the owner's to confirm.
 - The simulation-to-robot interface audit (item 58) is put off; this list stands for it.
 
 ### The judge
@@ -194,12 +207,16 @@ Pinned on 1.01.2027; a change here is a new baseline.
   the flat world's rules from MuJoCo's pose.
 - World: the honest world, `TAGS=mdg0.02f4h0.01w0.00001b0.02ln4_0.08k4u9i0.45p1_10t2.2_0_0.3S`, nominal and robust,
   score's settings (`SCORE` and `JUDGE` in `pc/teacher_flags.sh`) with the prices above: the measured battery
-  (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 2400`: a touching second 0.001125), `--charge 10800`,
-  `--start-charge 0.1 0.3`; mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
+  (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 840`: walking forward at full speed empties it to 11.1 V under
+  load, runs/battery1; a touching second 0.0032), `--charge 10800 --net-charge` (the charge net of lying's drain),
+  `--start-charge 0.1 0.3`, scripted lying `SPIDER_LYING=1.7,1.5,0.63` (down 1.7 s, up 1.5 s, at standing's drain),
+  a fall ends the life (`stats["end_cause"]`), one mat tolerance for charge and contact;
+  mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
   anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, no floor farther than 8 m of way), each holding
   `--reserve 0.218` and refilling from empty in `--refill 6790 6790` s.
-- Flats and arenas: training flats with seeds 2000100 on, validation there from 3000000; test flats `worlds/test`
-  (`FLAT=test`).
+- Flats and arenas: seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
+  `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
+  ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
 - Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
   chairs' traps grow that into other lives.

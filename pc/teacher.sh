@@ -49,13 +49,14 @@
 #           arenas from its --first (default 64), in WORLDS (default "nominal robust"), over LEN s, WORKERS (default
 #           8) at once, a run a flat and world, each arena a row (and its flat-world run's) to
 #           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
-#           deaths. SEED=N runs the arenas from seed N instead (the judge's test is worlds/test's flats, FLAT test).
+#           deaths. Each flat and world has its own arenas (spider/seeds.py), the ratchet's (SEEDS=validation: the
+#           validation's); SEED=N runs the arenas from seed N instead (the judge's test is worlds/test, FLAT test).
 # FLAT is home, 1 to 9, or all (home and 1 to 9); a test flat (worlds/test, held out: the verdict only) is t1, t2, ...,
 # or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
 #            ARM:FLAT:ARENA...
-#        OUT=.. [LEN=..] [TAGS=..] [ARENAS=..] [WORLDS=..] [SEED=..] pc/teacher.sh legs HOST GROUP ARM:FLAT...
+#        OUT=.. [LEN=..] [TAGS=..] [ARENAS=..] [WORLDS=..] [SEEDS=..|SEED=..] pc/teacher.sh legs HOST GROUP ARM:FLAT...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 #        OUT=.. [LEN=..] [TAGS=..] pc/teacher.sh maps HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
@@ -96,7 +97,13 @@ for x in "${xs[@]}"; do
 done
 if [[ $mode == legs ]]; then
   ys=()
-  for x in "${xs[@]}"; do for w in ${WORLDS:-nominal robust}; do ys+=("$x:${SEED:-$((BASE + first))}:$w"); done; done
+  for x in "${xs[@]}"; do
+    IFS=: read -r arm f a <<< "$x"
+    for w in ${WORLDS:-nominal robust}; do
+      # Each flat and world its own arenas (spider/seeds.py): SEEDS=ratchet (default) or validation.
+      ys+=("$x:${SEED:-$(.venv/bin/python -m spider.seeds ${SEEDS:-ratchet} $f $w $first)}:$w")
+    done
+  done
   xs=("${ys[@]}")
 fi
 [[ $mode == cells ]] && { ys=(); for x in "${xs[@]}"; do for k in ${KS:-0 05}; do ys+=("$x:$k"); done; done; xs=("${ys[@]}"); }
