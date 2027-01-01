@@ -1,0 +1,23 @@
+import numpy as np
+import pytest
+
+from robot import calibration_audit as audit
+
+
+def test_lost_and_new_routes_do_not_cancel_or_mask_changed_commands():
+    same = dict(command=np.zeros((2, 3)), target=np.full((1, 2), np.nan))
+    step = dict(same, command=np.array([[0., .08, 0.], [0., 0., 0.]]))
+    old = {"left0": same, "turn": same, "right1": step}
+    new = {"right1": same, "turn": same, "left2": step}
+    commands, targets = audit.compare("delivered", old, new, ("command", "target"), arrays=True)
+    assert (commands["missing"], commands["added"], commands["paired"], commands["changed"]) == (1, 1, 2, 1)
+    assert not targets["changed"]
+
+
+def test_a_brief_load_does_not_count_as_a_requested_hit_or_a_valid_standing_control():
+    row = dict(stop="timeout", arm="straight", walking_ms="2", lowering_ms="0", loaded="0", clean="0",
+               hit="0", obstacle="", touch="0", contact_s="0", first_s="")
+    assert audit.events(row)["any_load"] == 1
+    for change in (dict(hit="1"), dict(stop="still", arm="still"), dict(first_s="0.0")):
+        with pytest.raises(ValueError, match="contact or landing"):
+            audit.events(dict(row, **change))
