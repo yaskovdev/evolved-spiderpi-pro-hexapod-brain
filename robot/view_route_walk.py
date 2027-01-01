@@ -11,7 +11,7 @@ from robot import leg_trial, mirror_trial, recheck_trial, search_menu_prefix, se
 from robot import view_route_trial as trial
 
 
-def survey(out, seeds):
+def survey(out, seeds, *, rooms=trial.ROOMS):
     from robot import guard_report, region_report, view_route
 
     controls = blank_turn_report.indexed(out / "controls.tsv")
@@ -24,7 +24,7 @@ def survey(out, seeds):
             for k in ("yaw", "left", "right", "turn"):
                 r[k] = float(r[k]) if r[k] else None
             offers[tag].append(r)
-    for room, key in trial.starts(seeds):
+    for room, key in trial.starts(seeds, rooms=rooms):
         base = {a: controls.pop((room, *key, a)) for a in blank_turn_report.BASES}
         checks = offers.pop((room, key), [])
         yield room, key, base, checks, view_route.schedules(checks)

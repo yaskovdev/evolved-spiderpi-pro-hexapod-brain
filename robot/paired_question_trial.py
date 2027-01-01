@@ -57,7 +57,8 @@ def run(directory, room, key, *, path, sample=draw, load=policies, record=None):
     return stamp, base, checks, tested
 
 
-def main(directory, out, seeds, workers, *, sample=draw, load=policies, record=None, filename="rules.tsv"):
+def main(directory, out, seeds, workers, *, sample=draw, load=policies, record=None, filename="rules.tsv",
+         rooms=prior.ROOMS):
     leg_trial.controller(directory)
     from robot.mat_replay import write
 
@@ -67,7 +68,7 @@ def main(directory, out, seeds, workers, *, sample=draw, load=policies, record=N
     if not (out / "blocks.tsv").exists():
         write(out / "blocks.tsv", list(prior.gate.manifest(directory, False, seeds=seeds)))
     flank_audit.donors(directory, out, False, seeds=seeds)
-    jobs = [(directory, room, key) for room, key in prior.starts(seeds)]
+    jobs = [(directory, room, key) for room, key in prior.starts(seeds, rooms=rooms)]
     controls, offers, rows = [], [], []
     execute = partial(run, path=path, sample=sample, load=load, record=record)
     for (_, room, key), (lock, base, checks, batch) in prior.batches(out, jobs, execute, workers, "motions"):

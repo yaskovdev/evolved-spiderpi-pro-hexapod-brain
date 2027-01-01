@@ -19,8 +19,8 @@ ROOMS = ("gate", "centre")
 FLANKS = ("left", "right")
 
 
-def starts(seeds):
-    for seed, room, stream, flank in product(seeds, ROOMS, gate.STREAMS, FLANKS):
+def starts(seeds, *, rooms=ROOMS):
+    for seed, room, stream, flank in product(seeds, rooms, gate.STREAMS, FLANKS):
         yield room, (early_trial.CONDITION, f"{flank}-{stream}", seed)
 
 

@@ -7,18 +7,18 @@ import numpy as np
 from robot import leg_trial, paired_question_trial as trial, view_route_film as prior
 
 
-def capture(directory, out, pairs, base, *, rules=None, sample=trial.draw):
+def capture(directory, out, pairs, base, *, rules=None, sample=trial.draw, cases=None):
     from robot import blank_turn_report, blank_turn_trial
 
     if rules is None:
         rules = trial.policies(out / "rules.tsv")
-    saved = blank_turn_report.indexed(out / "returns.tsv")
+    saved = blank_turn_report.indexed(out / "returns.tsv") if cases is None else None
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
     predict = trial.recheck_trial.models(directory.parent)
     for room, stream, seed, choice in pairs:
         for key, arm, _, name in prior.panels(room, stream, int(seed), base, choice):
-            row = saved[room, *key, arm]
+            row = saved[room, *key, arm] if cases is None else cases[room, key[1], key[2]][arm]
             target = folder / name
             if target.exists():
                 with np.load(target) as z:

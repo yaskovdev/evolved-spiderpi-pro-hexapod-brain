@@ -40,12 +40,13 @@ def check_decision(row, rule, checks, answers, *, features=None):
             raise ValueError("different decisions on identical histories")
 
 
-def collect(directory, out, seeds, *, filename="rules.tsv", load=trial.policies, check=check_decision):
+def collect(directory, out, seeds, *, filename="rules.tsv", load=trial.policies, check=check_decision,
+            rooms=trial.prior.ROOMS):
     trial.flank_audit.donors(directory, out, False, seeds=seeds)
     policies = load(out / filename)
     saved = blank_turn_report.indexed(out / "returns.tsv")
     cases, answers = {}, {}
-    for room, key, base, checks, _ in trial.view_route_walk.survey(out, seeds):
+    for room, key, base, checks, _ in trial.view_route_walk.survey(out, seeds, rooms=rooms):
         group = cases[room, key[1], key[2]] = dict(offers=checks)
         reference = base["spinhold"]
         motions = {("turn", "spinhold" if reference["bend"] else ""): reference["digest"]}
@@ -106,9 +107,9 @@ def together(left, right):
     return pair
 
 
-def groups(cases, seeds, arms):
+def groups(cases, seeds, arms, *, rooms=trial.prior.ROOMS):
     groups, pairs, details = defaultdict(list), defaultdict(list), []
-    for room in trial.prior.ROOMS:
+    for room in rooms:
         for stream in trial.prior.gate.STREAMS:
             for seed in seeds:
                 left, right = (cases[room, f"{side}-{stream}", seed] for side in trial.prior.FLANKS)
@@ -149,12 +150,12 @@ def report(directory, out, lock, *, pilot=False, shards=None):
     summarize(out, cases, seeds, tested, "pair", 430, pilot)
 
 
-def summarize(out, cases, seeds, tested, primary, seed, pilot):
+def summarize(out, cases, seeds, tested, primary, seed, pilot, *, rooms=trial.prior.ROOMS):
     from robot import width_pair_report
     from robot.mat_replay import write
 
     arms = (*blank_turn_report.BASES, *tested)
-    sets, pairs, details = groups(cases, seeds, arms)
+    sets, pairs, details = groups(cases, seeds, arms, rooms=rooms)
     contrasts = [(primary, a) for a in arms if a != primary]
     write(out / "summary.tsv", list(flank_report.totals(sets, blank_turn_report.METRICS, arms=arms)))
     write(out / "pairs.tsv", details)
