@@ -145,6 +145,21 @@ def test_replay_table_cannot_invent_a_step_or_choose_different_answers_for_ident
         report.check_decision(dict(row, path="straight"), rule, checks, answers)
 
 
+def test_film_explains_the_observation_not_the_truth_of_the_lower_branch():
+    from robot.paired_question_film import question
+
+    rule = policy.Rule("retry", "stepped", 0., "spinhold", "taper-48")
+    for stepped in (False, True):
+        x = np.zeros(len(policy.QUESTIONS))
+        x[policy.QUESTIONS.index("stepped")] = stepped
+        answer, _ = rule.decide(x)
+        expected = "Stepped before departure" if stepped else "No step before departure"
+        assert question(rule, str(int(answer))) == expected
+    bearing = policy.Rule("retry", "bearing", np.pi / 6, "gain", "spinhold")
+    assert question(bearing, "0") == "Bearing > 30.00 deg"
+    assert not question(bearing, "")
+
+
 def test_joint_report_resamples_whole_draws_and_does_not_count_a_timeout_as_a_split():
     from robot import paired_question_report as report, view_route_trial
     from robot.width_pair_report import intervals

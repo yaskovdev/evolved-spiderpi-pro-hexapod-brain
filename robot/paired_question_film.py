@@ -32,14 +32,24 @@ def capture(directory, out, pairs, base):
             print(name, flush=True)
 
 
+def question(rule, answer):
+    if not answer:
+        return ""
+    if rule.question == "stepped" and rule.cut == 0:
+        return "No step before departure" if answer == "1" else "Stepped before departure"
+    op = "<=" if answer == "1" else ">"
+    if rule.question == "bearing":
+        return f"Bearing {op} {np.degrees(rule.cut):.2f} deg"
+    return f"{rule.question} {op} {rule.cut:g}"
+
+
 def footer(draw, x, y, row, tick):
     from robot import search_menu_film
     from robot.local_film import BLUE, FONT
 
     search_menu_film.footer(draw, x, y, row, tick)
-    if row["answer"] and tick >= row["leave"]:
-        answer = "yes" if row["answer"] == "1" else "no"
-        draw.text((x + 6, y + 63), f"{row['question']}: {answer}", fill=BLUE, font=FONT)
+    if row["question"] and tick >= row["leave"]:
+        draw.text((x + 6, y + 63), row["question"], fill=BLUE, font=FONT)
 
 
 def render(directory, out, pairs, base):
@@ -55,7 +65,8 @@ def render(directory, out, pairs, base):
                 models[layout] = trial.prior.scene(directory, room, sample=trial.draw)(key).physics()
             case = cases[room, layout, int(seed)]
             r = case[arm]
-            row = dict(r, arm=r["path"] or "spinhold", departure=r["leave"], question=rules[arm].question)
+            row = dict(r, arm=r["path"] or "spinhold", departure=r["leave"],
+                       question=question(rules[arm], r["answer"]))
             panel = {arm: row, "offers": case["offers"]}
             parts.append(prior.panel(models[layout], out / "footage" / name, panel, arm, label))
         title = f"{room.title()} / Both / {stream.title()} / {base} vs {choice}"
