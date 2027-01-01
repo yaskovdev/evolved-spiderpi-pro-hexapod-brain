@@ -102,6 +102,8 @@ def main():
 
     seeds = list(range(args.first, args.first + args.arenas))
     starts = []
+    if args.png:
+        Path(args.png).mkdir(parents=True, exist_ok=True)
     for path in flat.files(",".join(args.flats)):
         png = None
         if args.png:
