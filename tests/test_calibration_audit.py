@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from robot import calibration_audit as audit
+from robot.calibration_channels import stamp
 
 
 def test_lost_and_new_routes_do_not_cancel_or_mask_changed_commands():
@@ -21,3 +22,13 @@ def test_a_brief_load_does_not_count_as_a_requested_hit_or_a_valid_standing_cont
     for change in (dict(hit="1"), dict(stop="still", arm="still"), dict(first_s="0.0")):
         with pytest.raises(ValueError, match="contact or landing"):
             audit.events(dict(row, **change))
+
+
+def test_channel_comparison_ignores_missing_reading_bits_but_not_a_changed_command():
+    observed = np.array([0., np.nan, .25])
+    same = np.array([-0., -np.nan, .25])
+    assert stamp(observed) == stamp(same)
+    assert np.signbit(same[0])
+    same[-1] = np.nextafter(.25, 1.)
+    assert stamp(observed) != stamp(same)
+    assert stamp(observed) != stamp(observed[None, :])
