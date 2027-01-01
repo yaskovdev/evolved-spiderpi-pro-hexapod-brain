@@ -4,7 +4,7 @@
 # (--know-chargers 1, a resident), in the flat world of the judge (JUDGE, the judge's TAGS, SCORE but for the reflex's
 # own flags), each arena a task of its own (a week's life is hours), both worlds, a TSV row an arena and world.
 #
-#     OUT=.. RESERVE=.. REFILL=.. [LEN=7200] [KEEP=] [ARENAS=8] pc/mat_econ.sh HOST FLAT...
+#     OUT=.. RESERVE=.. REFILL=.. [LEN=7200] [KEEP=] [ARENAS=8] [MEM=1.5] pc/mat_econ.sh HOST FLAT...
 #
 # FLAT as pc/teacher.sh's (home, 1 to 9, tN); KEEP=1 leaves only the mat nearest the start (SPIDER_MATS_KEEP), the
 # one-mat check. Rows go to runs/OUT/oracle-<flat>-r<RESERVE>-t<REFILL>-s<LEN>[-keep<KEEP>]-a<arena>.tsv.
@@ -32,7 +32,7 @@ for f in "$@"; do
          ${S/--episodes 64 --first $first/--episodes 1 --first $a} --seconds $LEN --know-chargers 1
          --each runs/$OUT/$n.tsv)
     if [[ -n "$DRY" ]]; then echo "${cmd[*]}"; continue; fi
-    bash pc/submit.sh $host ${P:+-p $P} -l $OUT-$n -t 1 -m 3 -o runs/$OUT/$n.txt "${cmd[@]}" 2>&1 |
+    bash pc/submit.sh $host ${P:+-p $P} -l $OUT-$n -t 1 -m ${MEM:-1.5} -o runs/$OUT/$n.txt "${cmd[@]}" 2>&1 |
       grep -q "New task" || { echo "$n not queued" >&2; exit 1; }
   done
 done
