@@ -15,11 +15,11 @@ KEYS = (("gait", "Gait", BLUE), ("motors", "Motor targets", RED),
 WIDTH, HEIGHT, SCALE = 304, 335, 360
 
 
-def panel(walk, data, seconds):
+def panel(walk, data, seconds, keys=KEYS):
     image = Image.new("RGB", (WIDTH, HEIGHT), "white")
     d = ImageDraw.Draw(image)
     d.rectangle((3, 30, WIDTH - 4, 262), fill=FAINT)
-    paths = np.vstack([data[name] for name, _, _ in KEYS])
+    paths = np.vstack([data[name] for name, _, _ in keys])
     centre = (paths.max(axis=0) + paths.min(axis=0))[:2] / 2
     origin = np.array([WIDTH / 2, 146]) - centre * [SCALE, -SCALE]
     for k in range(-6, 7):
@@ -30,7 +30,7 @@ def panel(walk, data, seconds):
             d.line((4, y, WIDTH - 4, y), fill="white", width=2)
     d.circle(tuple(origin), 6, outline=INK, width=2)
     d.text((9, 4), f"{walk.upper()}   +{min(seconds, data['time'][-1]):.2f} s", font=FONT, fill=INK)
-    for i, (name, label, colour) in enumerate(KEYS):
+    for i, (name, label, colour) in enumerate(keys):
         path = data[name]
         phone = name == "phone"
         times = data["time"] if phone else np.arange(len(path)) / HZ
