@@ -121,22 +121,24 @@ def walks(batch, methods):
                                                               *clocks.METRICS)})
 
 
-def tables(out, rows, menus, results, *, primary, measures, selected, seed):
+def tables(out, rows, menus, results, *, primary, measures, selected, seed, extra=()):
     from robot.mat_replay import write
 
     groups, pairs, arms = results
     labels = [clocks.label(c, a) for c in DEADLINES for a in arms]
     comparisons = [(clocks.label(c, primary), clocks.label(c, b)) for c in DEADLINES for b in arms if b != primary]
+    comparisons.extend((clocks.label(c, a), clocks.label(c, b)) for c in DEADLINES for a, b in extra)
     out.mkdir(parents=True, exist_ok=True)
     write(out / "routes.tsv", list(rows.values()))
     write(out / "menus.tsv", menus["all", "all"])
-    write(out / "rates.tsv", list(query.menu_rates(menus, measures, primary, seed)))
+    write(out / "rates.tsv", list(query.menu_rates(menus, measures, primary, seed, extra=extra)))
     write(out / "summary.tsv", list(flank_report.totals(groups, clocks.METRICS, arms=labels)))
     write(out / "walks.tsv", list(walks(groups["all", "all"], selected)))
     write(out / "pairs.tsv", pairs)
     write(out / "changes.tsv", list(query.maps.changes(groups, comparisons)))
     write(out / "intervals.tsv", list(query.intervals(groups, comparisons, seed=seed)))
     print(len(rows), "starts,", len(menus["all", "all"]), "menus,", len(pairs), "paired decisions at two clocks")
+    return comparisons
 
 
 def report(data, lock, expected, out):

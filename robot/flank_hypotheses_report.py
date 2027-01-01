@@ -35,7 +35,8 @@ def diagnose(key, row, scores, sites, reach):
 
 def together(left, right):
     opposite = int(left["clean"]) * int(right["touch"]) + int(right["clean"]) * int(left["touch"])
-    return dict(**flank_report.together(left, right), opposite=opposite)
+    neither = (1 - int(left["clean"])) * (1 - int(right["clean"]))
+    return dict(**flank_report.together(left, right), opposite=opposite, neither_clean=neither)
 
 
 def matched(groups, rows, labels):

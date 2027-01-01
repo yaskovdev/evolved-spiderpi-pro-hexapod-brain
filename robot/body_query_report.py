@@ -105,7 +105,7 @@ def rates(menus, *, fields=None, primary="field", seed=445):
     yield from menu_rates(menus, measures, primary, seed)
 
 
-def menu_rates(menus, measures, primary, seed):
+def menu_rates(menus, measures, primary, seed, *, extra=()):
     n = len(trial.SEEDS)
     weights = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
     for (stream, room), rows in menus.items():
@@ -124,6 +124,8 @@ def menu_rates(menus, measures, primary, seed):
             for base in methods:
                 if base != primary:
                     totals[primary + "-" + base] = totals[primary] - totals[base]
+            for arm, base in extra:
+                totals[arm + "-" + base] = totals[arm] - totals[base]
             for method, v in totals.items():
                 low, high = np.percentile((weights @ v) / draws, [2.5, 97.5])
                 yield dict(stream=stream, room=room, metric=metric, method=method, n=int(counts.sum()),

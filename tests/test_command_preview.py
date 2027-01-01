@@ -75,3 +75,30 @@ def test_best_clean_probability_then_length_then_menu_order():
     scores[0, 0, 0] = np.nan
     with pytest.raises(ValueError, match="probabilities"):
         preview.choose(scores, lengths)
+
+
+def test_brier_counts_every_route_and_rejects_a_different_search_prefix():
+    from robot import command_preview_report as report
+
+    key = "centre", "left-native", 4290000
+    rows = {key: dict(schedule="turn", inputs="stamp")}
+    y = np.zeros((len(body_query.ROUTES), 4))
+    y[-1] = [1., 1., 1., 1.]
+    p = np.zeros((len(preview.METHODS), *y.shape))
+    p[:, -1] = [1., .5, .25, 1.]
+    scores = {key: (p, None)}
+    menus = report.errors(rows, scores, {key: ("turn", "stamp", y)})
+    row, = menus["all", "centre"]
+    assert row["clean_preview"] == .75**2 / len(y)
+    assert row["contact_static"] == 0.
+    with pytest.raises(ValueError, match="search history"):
+        report.errors(rows, scores, {key: ("turn", "different", y)})
+
+
+def test_neither_clean_is_not_the_complement_of_two_clean():
+    from robot import flank_hypotheses_report as report
+
+    hit = dict(seed=0, hit="1", clean="1", touch="0", any_load=1)
+    miss = dict(hit, clean="0", touch="1")
+    assert report.together(hit, miss)["neither_clean"] == 0
+    assert report.together(miss, miss)["neither_clean"] == 1
