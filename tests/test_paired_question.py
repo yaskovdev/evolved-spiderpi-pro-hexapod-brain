@@ -125,3 +125,41 @@ def test_full_replay_checks_the_last_command_even_when_a_fall_prevents_the_next_
     commands[-1, 2] = .5
     with pytest.raises(AssertionError):
         replay(True)
+
+
+def test_replay_table_cannot_invent_a_step_or_choose_different_answers_for_identical_histories():
+    from robot import paired_question_report as report
+
+    checks = [dict(delay=0, tick=400, left=None, right=None, reveal=None),
+              dict(delay=1, tick=425, left=.2, right=None, reveal=1)]
+    rule = policy.Rule("retry", "range", .8, "spinhold", "hold+36")
+    row = dict(schedule="left1", tick="425", side="1", override="25", inputs="same", leave="875",
+               bend=".36", answer="0", path="hold+36", request="hold+36")
+    answers = {}
+    report.check_decision(row, rule, checks, answers)
+    with pytest.raises(ValueError, match="search or veto"):
+        report.check_decision(row, rule, checks[:1], answers)
+    with pytest.raises(ValueError, match="identical histories"):
+        report.check_decision(dict(row, answer="1", request="spinhold", path="spinhold"), rule, checks, answers)
+    with pytest.raises(ValueError, match="branch or route"):
+        report.check_decision(dict(row, path="straight"), rule, checks, answers)
+
+
+def test_joint_report_resamples_whole_draws_and_does_not_count_a_timeout_as_a_split():
+    from robot import paired_question_report as report, view_route_trial
+    from robot.width_pair_report import intervals
+
+    cases = {}
+    for room, (_, layout, seed) in view_route_trial.starts([1, 2]):
+        left = layout.startswith("left")
+        good = seed == 1 or left
+        row = dict(seed=seed, hit=int(good), clean=int(good), any_load=int(good), touch=0,
+                   inputs=layout if good else "", path="straight" if good else "",
+                   answer=str(int(left)) if good else "")
+        cases[room, layout, seed] = dict(pair=row, region=dict(row, clean=0))
+    _, paired, details = report.groups(cases, [1, 2], ["region", "pair"])
+    assert sum(d["split"] for d in details if d["arm"] == "pair") == 4
+    data = {("all", "all"): paired["all", "all"]}
+    result, = intervals(data, seed=430, contrasts=[("pair", "region")], metrics=["two_clean"])
+    assert result["draws"] == 2 and result["n"] == 8 and result["net"] == 4
+    assert (result["low"], result["high"]) == (0, 8)
