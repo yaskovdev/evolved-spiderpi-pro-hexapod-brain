@@ -440,8 +440,15 @@ def teacher(argv):
     own.add_argument("--azimuth", type=float, default=0.0, help="the camera turned about the flat (degrees)")
     own.add_argument("--follow", action="store_true", help="the camera follows the robot (film's follow)")
     own.add_argument("--each", help="append the arena's numbers on six legs and, the same arena, flat (flat_*) to this "
-                     "TSV (for many arenas, one process each)")
+                     "TSV")
+    own.add_argument("--arenas", type=int, help="with --each: this many arenas from the seed on, a process each")
+    own.add_argument("--workers", type=int, default=4, help="with --arenas: processes at once")
     mine, rest = own.parse_known_args(argv)
+    if mine.arenas:
+        if not mine.each:
+            own.error("--arenas needs --each")
+        arenas(mine, rest)
+        return
 
     def six_legs(args):
         if args.threads:
@@ -490,6 +497,34 @@ def teacher(argv):
     planner2d.film = six_legs
     sys.argv[1:] = ["film"] + rest
     planner2d.main()
+
+
+def arenas(mine, rest):
+    """body3d teacher --each on mine.arenas arenas from the seed (rest[1]) on, mine.workers at once, their rows into
+    mine.each in the seeds' order."""
+    import subprocess
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+    first = int(rest[1])
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(seed):
+            out = os.path.join(tmp, f"{seed}.tsv")
+            done = subprocess.run([sys.executable, "-m", "spider.body3d", "teacher", "--each", out, rest[0], str(seed),
+                                   *rest[2:]], capture_output=True, text=True)
+            print(f"{seed}: {(done.stdout.strip().splitlines() or [''])[-1]}"
+                  f"{'' if done.returncode == 0 else ' FAILED ' + done.stderr.strip()[-500:]}", flush=True)
+            return out if done.returncode == 0 else None
+
+        with ThreadPoolExecutor(mine.workers) as pool:
+            outs = list(pool.map(one, range(first, first + mine.arenas)))
+        new = not Path(mine.each).exists()
+        with open(mine.each, "a") as f:
+            for i, out in enumerate(o for o in outs if o):
+                rows = open(out).read().splitlines()
+                f.write("\n".join(rows if new and i == 0 else rows[1:]) + "\n")
+    failed = sum(o is None for o in outs)
+    if failed:
+        sys.exit(f"{failed} of {mine.arenas} arenas failed")
 
 
 def main():

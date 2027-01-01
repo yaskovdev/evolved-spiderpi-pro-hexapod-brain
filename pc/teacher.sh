@@ -46,9 +46,10 @@
 #   maps:   spider.map_eval of each ARM:FLAT over LEN s (the memory map against the truth; Plan 27), TAGS and KNOW as
 #           in deaths, to runs/OUT/X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-maps.tsv.
 #   legs:   body3d teacher (six legs in MuJoCo, task-and-progress.md's measure) of each ARM:FLAT on ARENAS of score's
-#           arenas from its --first (default 64), in WORLDS (default "nominal robust"), over LEN s, one run an
-#           arena, each a row to runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<seed>[-robust].tsv. TAGS and
-#           KNOW as in deaths. SEED=N runs the arenas from seed N instead (3000000 on: arenas no run was tuned on,
+#           arenas from its --first (default 64), in WORLDS (default "nominal robust"), over LEN s, WORKERS (default
+#           8) at once, a run a flat and world, each arena a row (and its flat-world run's) to
+#           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
+#           deaths. SEED=N runs the arenas from seed N instead (3000000 on: arenas no run was tuned on,
 #           task-and-progress.md's test).
 # FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
@@ -93,8 +94,7 @@ for x in "${xs[@]}"; do
 done
 if [[ $mode == legs ]]; then
   ys=()
-  for x in "${xs[@]}"; do for ((i = 0; i < ${ARENAS:-64}; i++)); do for w in ${WORLDS:-nominal robust}; do
-    ys+=("$x:$((${SEED:-$((BASE + first))} + i)):$w"); done; done; done
+  for x in "${xs[@]}"; do for w in ${WORLDS:-nominal robust}; do ys+=("$x:${SEED:-$((BASE + first))}:$w"); done; done
   xs=("${ys[@]}")
 fi
 [[ $mode == cells ]] && { ys=(); for x in "${xs[@]}"; do for k in ${KS:-0 05}; do ys+=("$x:$k"); done; done; xs=("${ys[@]}"); }
@@ -128,9 +128,10 @@ for x in "${xs[@]}"; do
       F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
       nom=; [[ $w == nominal ]] && nom=--nominal
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
-           OPENBLAS_NUM_THREADS=1 spider.body3d teacher --each runs/$OUT/$n.tsv runs/exp93-memory/champion.npz $seed -
+           OPENBLAS_NUM_THREADS=1 spider.body3d teacher --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
+           --workers ${WORKERS:-8} runs/exp93-memory/champion.npz $seed -
            --teach $(teacher $arm) $F --seconds $LEN --know-chargers $KNOW $nom)
-      t=1 ;;
+      t=${WORKERS:-8} ;;
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
       n=$OUT-X0U3WF8DKCR$arm-$f-k$a-s$LEN
