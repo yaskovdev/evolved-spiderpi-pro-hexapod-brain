@@ -48,7 +48,7 @@ def alternatives(old, extra):
     return dict(short=old, finish=finish, late=finish if late else old)
 
 
-def match(case, choices, extended, key):
+def endings(case, choices, extended, key, selections):
     from robot import early_routes
 
     ref = case["retry"]
@@ -57,18 +57,24 @@ def match(case, choices, extended, key):
             choices["retry"] != (ref["arm"] if ref["departure"] else "")):
         raise ValueError("changed search or Retry choice")
     walks = {a: alternatives(row, extended.pop((*key, a), None)) for a, row in study.requests(case)}
-    counts = dict.fromkeys(CLOCKS, 0)
+    clean = {clock: set() for clock in CLOCKS}
     if ref["departure"]:
         for path in early_routes.PATHS:
             for clock, r in walks[f"{schedule}:{path}"].items():
-                counts[clock] += int(r["clean"])
+                if int(r["clean"]):
+                    clean[clock].add(path)
     chosen = {a: walks[a] for a in study.BASES}
-    for arm in SELECTIONS:
+    for arm in selections:
         if bool(choices[arm]) != bool(ref["departure"]):
             raise ValueError("changed departure")
         chosen[arm] = (walks[f"{schedule}:{choices[arm]}"] if ref["departure"]
                        else alternatives(ref, None))
-    return {label(c, a): r for a, by_clock in chosen.items() for c, r in by_clock.items()}, counts
+    return {label(c, a): r for a, by_clock in chosen.items() for c, r in by_clock.items()}, clean
+
+
+def match(case, choices, extended, key):
+    chosen, clean = endings(case, choices, extended, key, SELECTIONS)
+    return chosen, {clock: len(paths) for clock, paths in clean.items()}
 
 
 def comparisons():
@@ -82,9 +88,9 @@ def comparisons():
             yield label(clock, "gap" + suffix), label(clock, "pass" + suffix)
 
 
-def costs(groups):
+def costs(groups, *, arms=ARMS):
     for (stream, room), batch in groups.items():
-        for arm in ARMS:
+        for arm in arms:
             for clock in CLOCKS[1:]:
                 pairs = [(g[arm], g[label(clock, arm)]) for g in batch]
                 changed = [(a, b) for a, b in pairs if a["digest"] != b["digest"]]

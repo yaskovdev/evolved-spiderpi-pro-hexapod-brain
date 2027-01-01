@@ -1,4 +1,4 @@
-"""Exp444. Show complete endings, including the alternative descents at the short deadline."""
+"""Exp444 and exp447. Show complete endings, including alternative descents at the short deadline."""
 import argparse
 from pathlib import Path
 
@@ -8,6 +8,8 @@ from robot import approach_deadline as study, approach_deadline_report as report
 from robot import leg_trial, view_route_film, view_route_trial as trial
 
 PANELS = (("retry", "short"), ("retry", "finish"), ("pass", "finish"), ("gap", "short"), ("gap", "finish"))
+QUERIES = (("retry", "finish"), ("field", "short"), ("field", "finish"),
+           ("min", "finish"), ("rate", "finish"), ("plus", "finish"))
 
 
 def footer(draw, x, y, row, tick):
@@ -20,13 +22,14 @@ def footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 63), row["late"], fill=BLUE, font=FONT)
 
 
-def movies(directory, routes, out, walks, capture):
+def movies(directory, routes, out, walks, capture, queries=None):
     from robot import leg_film, post_pair_report, view_route_fixed
     from robot.mat_replay import write
 
     starts = view_route_fixed.collect(directory.parent / "exp429/main")
     choices = report.read([routes])
-    extended = report.read([out / "extended.tsv"], "request")
+    experiment, panels = ("447", QUERIES) if queries else ("444", PANELS)
+    extended = report.read([queries or out / "extended.tsv"], "request")
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
     ledger = []
@@ -42,7 +45,7 @@ def movies(directory, routes, out, walks, capture):
         if not capture:
             model = trial.scene(directory, room)(key).physics()
             parts = []
-        for arm, clock in PANELS:
+        for arm, clock in panels:
             route = choice[arm]
             request = f"{schedule}:{route}"
             old = case["menus"][schedule][route]
@@ -61,7 +64,7 @@ def movies(directory, routes, out, walks, capture):
                     np.savez_compressed(target, **trace)
                 continue
             row = {**old, **ref, "schedule": schedule, "departure": old["departure"]}
-            name = "Retry" if arm == "retry" else "Survey " + arm.title()
+            name = ("Survey " if arm in ("gap", "pass") else "") + arm.title()
             part = view_route_film.panel(model, target, dict(case, ending=row), "ending", name + " / " + clock.title())
             late = endings["late"] is ref
             part[0]["late"] = ("No extension needed" if not study.needed(old) else
@@ -71,7 +74,7 @@ def movies(directory, routes, out, walks, capture):
                                inputs=old["inputs"], seconds=seconds, late=int(late), digest=ref["digest"]))
         if not capture:
             label = f"{room.title()} / {layout.title()} / short 64 s, finish up to 96 s"
-            leg_film.render(model, parts, out / f"exp444-{title}.gif", "444", label, number,
+            leg_film.render(model, parts, out / f"exp{experiment}-{title}.gif", experiment, label, number,
                             footer=footer, extra_height=88)
         print(title, flush=True)
     if not capture:
@@ -84,7 +87,8 @@ if __name__ == "__main__":
     parser.add_argument("routes", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--queries", type=Path, metavar="EXTENDED", help="exp447 panels using exp444's extended.tsv")
     parser.add_argument("--walk", nargs=3, metavar=("ROOM", "LAYOUT", "SEED"), action="append", required=True)
     args = parser.parse_args()
     leg_trial.controller(args.directory)
-    movies(args.directory, args.routes, args.out, args.walk, args.capture)
+    movies(args.directory, args.routes, args.out, args.walk, args.capture, args.queries)
