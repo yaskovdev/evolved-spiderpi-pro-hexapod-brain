@@ -62,7 +62,9 @@ MEMORY = {"spider.deaths": 6, "spider.distil": 8}
 # spider.body3d --arenas' 6-hour episodes on six legs took 1.7 cores each (MuJoCo and the flat side) and grew to 3.5 to
 # 4.3 GB on pc2. On 26.12 exp239's 16 runs of 8 such workers were let in at 0 GB (a pool holds nothing as it starts):
 # 256 GB on pc2's 125 thrashed for 9 hours and killed workers, which hangs a pool.
-WORKER = {"spider.body3d": (2, 4.5)}
+# spider.body3d teacher --arenas' workers run a 2-hour life each, one core and 0.5 GB at its peak (score's light record;
+# exp465 on 1.01, the full record held 4 GB).
+WORKER = {"spider.body3d": (2, 4.5), "spider.body3d teacher": (1, 1.0)}
 # The machine's memory the runs may hold when ~/.spider-memory does not say.
 SHARE = 0.75
 # A run's cap when neither GB nor its module's peak says more: this share of the memory budget (the Mac 20 GB).
@@ -71,6 +73,11 @@ CAP = 0.75
 GUARD = float(os.environ.get("SPIDER_GUARD_POLL", 15))
 # Where pueue is when it is not on the PATH (a pueue task's may lack it): the PCs', the Mac's.
 PUEUE = (Path.home() / ".local/bin/pueue", Path("/opt/homebrew/bin/pueue"))
+
+
+def pool(command):
+    """The command's key in WORKER: its module, or its module and subcommand if WORKER has them."""
+    return " ".join(command[:2]) if " ".join(command[:2]) in WORKER else command[0]
 
 
 def workers(command):
@@ -143,7 +150,7 @@ def need(command):
     if command[0] == "spider.evolve" and "--gpu" in command:
         return 1
     if workers(command):
-        return workers(command) * WORKER[command[0]][0]
+        return workers(command) * WORKER[pool(command)][0]
     threads = flags.get("--threads") or flags.get("--workers")
     if threads is None:
         threads = DEFAULT.get(" ".join(command[:2]), DEFAULT.get(command[0], 1))
@@ -154,7 +161,7 @@ def peak(command):
     """The memory in GB a command (a module and its args) holds at its peak, 0 for not known."""
     command = profiled(command)
     if workers(command):
-        return workers(command) * WORKER[command[0]][1]
+        return workers(command) * WORKER[pool(command)][1]
     return MEMORY.get(" ".join(command[:2]), MEMORY.get(command[0], 0))
 
 

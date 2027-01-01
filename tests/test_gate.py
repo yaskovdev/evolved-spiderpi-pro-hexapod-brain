@@ -32,6 +32,9 @@ def test_a_pool_of_six_legged_episodes_takes_each_worker_s_threads_and_memory():
                         "--arenas", "64", "--workers", "8"])
     assert (gate.need(command), gate.peak(command)) == (16, 36)
     assert (gate.need(command[:4]), gate.peak(command[:4])) == (4, 0)
+    teacher = gate.job(["spider.body3d", "teacher", "--each", "x.tsv", "--arenas", "64", "--workers", "8", "brain.npz",
+                        "2000100", "-", "--threads", "1"])
+    assert (gate.need(teacher), gate.peak(teacher)) == (8, 8)
 
 
 def test_a_profiled_run_holds_its_module_s_peak():

@@ -461,7 +461,9 @@ def teacher(argv):
             return bodies[-1]
 
         model = planner2d.Model(args.model, "cpu")
-        fitness, track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=True,
+        # Score's light record when no film or trace needs the rest: a 2-hour life's full one holds about 2 GB.
+        record = True if args.gif != "-" or args.trace else "light"
+        fitness, track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=record,
                                        robust=not args.nominal, device="cpu", stats=stats, body=body)
         track = {k: np.asarray(v[0]) for k, v in track.items()}
         score = float(np.ravel(fitness)[0])
@@ -478,7 +480,7 @@ def teacher(argv):
                             blows=float(np.ravel(stats.get("blows", [np.nan]))[0]))
 
             flat_stats = {}
-            flat, flat_track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=True,
+            flat, flat_track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record="light",
                                              robust=not args.nominal, device="cpu", stats=flat_stats)
             flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
             row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""),
