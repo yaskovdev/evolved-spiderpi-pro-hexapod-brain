@@ -28,9 +28,11 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   contacts count (all the task's obstacles, chairs' legs too, are in MuJoCo), not closeness. The judged brain sees
   only the robot's sensors; more knowledge (mats, true pose, map) is for ceiling analysis only. Prices may change
   freely in training, never in the judge.
-- Test: held-out flats never trained, tuned or filmed on; decisions only on training arenas, the test for the verdict
-  and a check of the best system after each accepted change, each use recorded. Until 3-5 new floor plans exist, the
-  test is the held-out arenas (seeds 3000000 on) in the ten flats, and a verdict there is provisional. Against
+- Flats: two sets, both furnished alike (wardrobes, sofas and beds, tables and chairs on legs; furniture stays put a
+  life, chairs drawn anew each arena): training (`worlds/flat.json`, `worlds/train`) and test (`worlds/test`, other
+  floor plans), never trained, tuned or filmed on. Decisions only on the training flats; the test for the verdict
+  and a check of the best system after each accepted change, each use recorded. Until `worlds/test` exists, the test
+  is the held-out arenas (seeds 3000000 on) in the training flats, and a verdict there is provisional. Against
   `still` and `lie`.
 - Noise and the ratchet: a change is compared with the best system paired, on the same arenas, and goes in only if
   the 95 % interval of the difference is above 0; the number of arenas is set before the run so that the expected
@@ -68,7 +70,8 @@ Pinned on 1.01.2027; a change here is a new baseline.
   the flat world's rules from MuJoCo's pose.
 - World: the honest world, `TAGS=mdg0.02f4h0.01w0.00001b0.02ln4_0.08k4u9i0.45p1_10t2.2_0_0.3S`, nominal and robust,
   score's settings (`SCORE` in `pc/teacher_flags.sh`) with the prices above.
-- Arenas: training seeds 2000100 on; test seeds 3000000 on (provisional, until new flats).
+- Flats and arenas: training flats with seeds 2000100 on; test flats `worlds/test` (until they exist, the training
+  flats with seeds 3000000 on, provisional).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
 - Not in the code yet (3b9aad5 prices a blow at 0.1 × (speed / 0.235)², a second touching at 0.001, and chairs'
   legs by the flat world's margin; `spider.legs_report` says "solved" on any length): bring the code to the above
