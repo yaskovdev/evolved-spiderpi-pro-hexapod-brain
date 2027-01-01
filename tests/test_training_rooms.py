@@ -40,3 +40,19 @@ def test_held_out_forecasts_use_min_even_for_near_ties():
     assert choices["directions"] == "straight"
     with pytest.raises(ValueError, match="forecasts"):
         study.choose(values[:-1], lengths)
+
+
+def test_point_error_uses_all_queries_but_clearance_uses_only_the_chosen_path():
+    from robot.training_rooms_report import diagnose
+
+    points, lengths = body_query.queries(1.6)
+    sites = np.array([[.8, 0.], [4., 1.], [5., 2.], [6., 3.]])
+    values = np.zeros((len(study.METHODS), *points.shape[:2]))
+    values[0, 0, 12] = 1.
+    choices = study.choose(values, lengths)
+    row = diagnose(("gate", "left-native", 1), choices, (values, lengths), sites, 1.6)
+    assert row["brier_mixed"] == pytest.approx(row["brier_directions"] - 1 / 525)
+    assert not row["clear_directions"]
+    choices["mixed"] = "wide+84"
+    wide = diagnose(("gate", "left-native", 1), choices, (values, lengths), sites, 1.6)
+    assert wide["clear_mixed"] and wide["brier_mixed"] == row["brier_mixed"]
