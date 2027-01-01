@@ -220,6 +220,9 @@ Pinned on 1.01.2027; a change here is a new baseline.
   `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
   ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
+- The ratchet's rule: `python -m spider.ratchet BEST.tsv CHANGE.tsv --basis measure|deaths|blows [--cell F:W]
+  [--screened F:W,...]` on six legs' rows, every bound one-sided 95 % (the deaths' tolerance then needs at least 268
+  pairs), the blows' bootstrap and permutation seed pinned (`ratchet.SEED`).
 - Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
   chairs' traps grow that into other lives.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts
