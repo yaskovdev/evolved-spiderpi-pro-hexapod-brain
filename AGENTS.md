@@ -16,67 +16,139 @@ best brains that current research and the available computing power allow.
 A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapod-brain-architecture/blob/master/task-and-progress.md)
 (Russian; the owner's, it wins where they differ; change both together). It governs what to run next.
 
-- Task: the robot lives on its own in a flat in MuJoCo: starts at 10 to 30 % charge, finds the mats (not all seen at
-  first), rests on them (a belly touch counts), avoids walls, furniture and chair legs, with the battery measured on
-  the robot (treading about 40 min, walking forward 1.35 times treading, lying 0.11 of it; full from empty in about
-  3 h), mats with a limited stock that refills, noisy sensors and small mats. Energy over the battery's capacity is
-  offspring.
+- Task: the robot is born in a flat in MuJoCo at 10 to 30 % charge (of the capacity down to the threshold where it
+  stops walking, "empty"), finds the mats (not all seen at first) and rests on them, avoids walls, furniture and
+  chair legs. The battery is the robot's measured one (treading about 40 min, walking forward 1.35 times treading,
+  lying 0.11 of it), full from empty in about 3 h net lying on a mat (lying's drain already in). Charge flows only
+  while the robot physically lies belly down on a mat: its centre within 15 cm of the mat's while the task is in
+  simulation (the real Ø250 mm mat's is about 3 cm, later). Energy over the capacity is offspring. A fall is death.
 - Mats: one rule in training and test flats, as a person would lay them: a mat per 20 m² of rooms (balconies out),
-  rounded up, at least 2; anywhere on the floor the robot can lie on; 1.5 m apart and out of each other's direct
-  sight; no floor the robot can reach farther than 8 m of way from one. A chair may stand between. Stock and refill
-  are the task's own, set once before the baseline (one mat is not enough even lying, a full one empties in about an
-  hour lying on it, two are enough for a brain that knows where they are) and pinned. Mats do not move, appear or
-  vanish.
+  rounded up, at least 2; anywhere on the floor the robot can stand on; 1.5 m apart and out of each other's direct
+  sight; no floor the robot can reach farther than 8 m of way from one (a rule of geometry, not of energy: the oracle
+  checks that the energy suffices). A chair may stand between. The rule is the judge's. Stock and refill are the
+  task's own, set once before the baseline (one mat is not enough even lying, a full one empties in about an hour
+  lying on it, two are enough for a brain that knows where they are) and pinned. Mats do not move, appear or vanish.
 - Fixed: physics, the robot's firmware, gait, sensors and their measured noise. Only the brain changes. Learn
-  anywhere; only MuJoCo judges.
-- Measure: one number, net energy over a life in batteries (offspring included) less the contacts' price, fixed on
-  1.01.2027: a blow (a contact starting at 0.05 m/s or more towards the obstacle; contacts less than 1 s apart are
-  one contact and one blow) costs 1 battery whatever its speed; a second of contact awake costs twice the drain of
-  walking forward at full speed in the same world (about 0.0011 a second), on top of that drain. Only MuJoCo's
-  contacts count (all the task's obstacles, chairs' legs too, are in MuJoCo), not closeness. The judged brain sees
-  only the robot's sensors; more knowledge (mats, true pose, map) is for ceiling analysis only. Prices may change
-  freely in training, never in the judge.
+  anywhere (the flat world too); only MuJoCo judges, the sensors by the flat world's rules from MuJoCo's pose,
+  contacts only MuJoCo's (all the task's obstacles, chair legs too, are in MuJoCo), closeness is not a contact. Of
+  its charge the brain knows what the robot does: the battery's voltage (a noisy estimate of the charge) and a mat
+  contact signal; not whether a mat is full. Its heading counts from the start, not in the flat's frame. The judged
+  brain sees only the robot's sensors; more (mats, true pose, map) is for ceiling analysis only.
+- First the task is solved in simulation only, and the judge is soft on all not yet measured on the robot (the
+  assumptions below); tightening them towards the robot is a change of the judge by the owner's decision.
+- Measure: one number, net energy over a life in batteries: the charge at the end (at death, at its moment) less the
+  charge at the start, plus offspring, less the prices of touches and blows, fixed on 1.01.2027. Death (battery empty
+  or a fall) ends the life with no price of its own; deaths are bounded by the rules (the ratchet's tolerance, none in
+  the screen and "solved"). A run cut by a machine fault is no death: it is rerun with the same seed.
+  - A blow: a start of touching at 0.05 m/s or more towards the obstacle, counted if at least 1 s has passed since
+    the last counted blow on the same obstacle (weak touches do not extend the window: blow, light touch 0.6 s later,
+    blow 1.2 s after the first = two blows). Different obstacles count apart.
+  - A start of touching costs min(v / 0.05 m/s, 1) battery, smoothly, but pays only what it costs over the earlier
+    starts on the same obstacle, each start's memory fading linearly to 0 over 1 s from that start even if contact
+    never broke. A blow thus costs 1 battery whatever its speed, a touch at 0.025 m/s 0.5.
+  - A second of contact awake costs twice the drain of walking forward at full speed in the same world (about 0.0011
+    battery a second with the measured battery), on top of that drain.
+  - Prices may change freely in training, never in the judge.
 - Flats: two sets, both furnished alike (wardrobes, sofas and beds, tables and chairs on legs; furniture stays put a
   life, chairs drawn anew each arena): training (`worlds/flat.json`, `worlds/train`) and test (`worlds/test`, other
-  floor plans), never trained, tuned or filmed on, brains run there only for a verdict, each attempt recorded (after
-  three failed, the owner decides). Decisions only on the training flats. Validation: the training flats' arenas
-  from seed 3000000, only measured (no training, tuning or films), for the progress chart and control checks. Films
-  and failure analysis on the training arenas. Against `still` and `lie`.
-- Noise and the ratchet: a change is compared with the best system paired, on the same arenas (new for each
-  comparison; pairs within a flat and world), and goes in only if the 95 % interval of the difference is above 0
-  and deaths are not significantly more (significantly fewer deaths with the measure not significantly lower is
-  accepted too); the number of arenas is set before the run so that the smallest effect worth having is at least
-  2.8 SE (80 % power). The SD from a pilot on the pinned judge (exp465, old prices: SD of a paired difference about
-  1.84 a 2 h life, 0.3 needs about 300 pairs, 0.1 about 2650). If the pairs needed exceed the machine time, no run.
-  Every 5 accepted changes the best system is compared with the one 5 changes back on new arenas.
-- Episodes of 2 h to iterate (an experiment with a change: minutes to a couple of hours on pc1 and pc2), a week for
-  the verdict (16 arenas a flat and world, about a day), run rarely, by steps: on 2 h lives on validation, in every
-  flat and world the measure's 95 % lower bound above 0 and no death, blows a day pooled over all flats and worlds
-  (all blows over all time lived) at most 1; then a week on validation; if "solved" holds there, a verdict attempt
-  on the test. Solved: on the test flats over a week, in every flat and world apart, each with all its 16 arenas:
-  no death, the 95 % interval of net energy above 0, the exact one-sided 95 % Poisson upper bound of blows a day
-  (pooled over the cell's lives) at most 1. Never declared on 2 h lives.
+  floor plans), never trained, tuned or filmed on, run only for a verdict, each attempt recorded (after three failed,
+  the owner decides). Decisions (the ratchet) only on the training flats. Validation: the training flats' arenas from
+  seed 3000000, only measured (no training, tuning or films), for the progress chart and control checks; every
+  measurement there (screen, week, control) on new seeds, none repeated. Films and failure analysis on the training
+  arenas. Against `still` and `lie`.
+- Seeds: different in every flat and world, pairs within a flat and world. Training below 2000000, the ratchet's
+  comparisons 2000000 to 2999999 (unseen by training), validation from 3000000; check seeds' provenance before a
+  verdict and keep a register of those used.
+- The ratchet, one acceptance rule: before the run one basis is written down of three, and the change is accepted
+  only by it: the measure grew (the 95 % lower bound of the paired difference above 0), fewer deaths (the upper bound
+  of the paired difference of the death share below 0) or fewer blows a day (its upper bound below 0). In each case
+  nothing worse beyond the tolerances over all flats and worlds together (cells weighted equally, for blows the
+  mean of the cells' rates): deaths at most +1 percentage point, blows a day at most +0.2, the measure at most −0.2
+  battery a life, time lived at most −1 % of the life (the 95 % bounds). Deaths by an exact interval that does not
+  collapse at zero discordant pairs; blows by a bootstrap over pairs of lives within cells (blows come in runs) and
+  also the exact conditional test of two Poisson rates, with equal pairs in every cell when the basis is blows. In
+  no flat and world the measure significantly lower, and in cells that have passed the screen deaths not
+  significantly higher, with Holm's correction over cells. An early death must not pay: the gain by the basis
+  (measure or blows) must hold when, in pairs where the change dies earlier, the best system is cut at that death's
+  time; deaths are compared over the full life. A change against a cell that blocks the week may prove itself in that
+  cell by what blocks it (the measure or deaths; blows only overall, or in that cell at the life's length where the
+  week failed on them), if written before the run; tolerances over all cells. Whether the blocker moved is for the
+  next screen on new validation seeds. Too little data to check the tolerances: undetermined, not accepted. The
+  tolerances are set in advance; changing them is changing the judge.
+- The number of pairs is set before the run by the smallest effect worth having: at least 2.8 SE and the whole
+  rule's power (tolerances and Holm included) about 80 %, simulated on the pilot's data (exp465, old prices: SD of a
+  paired difference about 1.84 a 2 h life, 0.3 needs about 300 pairs, 0.1 about 2650), rare deaths and runs of blows
+  the pilot may have missed included. The pilot only picks the variant and the size; then brain, basis and pairs are
+  frozen and the decision is taken on new pairs only, no topping up. More pairs than the machine time allows: no run
+  (put the change off or find a bigger one). If a tolerance, not the effect, sets the size, do not repeat a similar
+  pilot: the owner chooses.
+- Every 5 accepted changes the best system is compared, on new ratchet arenas (not validation), with the one 5
+  changes back, on 2 h lives and, if some changes were against slow errors, on their life's length; no difference
+  above the noise: review those changes and run no new judged runs until the owner decides. The tolerances are
+  checked summed against the system 5 changes back too; beyond them, do not promote without the owner.
+- Lives: 2 h to iterate (an experiment with a change: minutes to a couple of hours on pc1 and pc2). A change against
+  a slow error (e.g. pose drift, killing only from the second day, exp240) is compared paired at the life's length
+  where it shows (written in advance) on new training arenas. A change to accumulated state (odometry, memory, pose)
+  also gets a short paired long run, its length, budget and stopping signal written before; at the signal one
+  bounded paired recheck, and if it does not settle it, the owner decides.
+- The week (16 arenas a flat and world, about a day, exp465) runs rarely, by steps. The screen, on 2 h lives on
+  validation: in every flat and world the measure's 95 % lower bound above 0 and no death; blows a day pooled over
+  all cells (all blows over all time lived) at most 1. Lives a cell set before the first screen so a system at the
+  goal passes all cells with a reasonable chance, never changed after; an unchanged version is not screened again. If
+  no size gives such a system a fair chance on both measure and deaths, the owner sets the screen's death threshold
+  ("solved" stays deathless). Then a week on validation; if "solved" holds there, a verdict attempt on the test. A
+  failed week is run again only for a system that fixed the failed condition and showed it paired on new training
+  arenas at the life's length where it showed; if the cause cannot be reproduced there within the written budget,
+  one confirming week of the same system on new validation seeds.
+- Solved: on the test flats over a week, in every flat and world apart, each with all its 16 arenas as whole weeks on
+  one pinned judge: no death; the measure's 95 % lower bound above 0; blows a day at most 1 by both one-sided 95 %
+  bounds, the exact Poisson bound over the cell's lives together (0 blows in 16 weeks gives about 0.027 a day) and a
+  percentile bootstrap over the cell's weeks (10000 resamples, seed pinned in the judge). Blows gathered in few arenas
+  are written down and analysed. Each verdict attempt on its own reserved, disjoint set of test seeds; a new attempt
+  only for a system with a fix confirmed off the test. Never declared on 2 h lives. Then the real robot under the
+  owner's eye.
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
   comparison).
-- Each cycle: build the whole system first, then break down the best system's failures by cause, each cause priced
-  in the measure (energy it costs, not a share of deaths), and work only on the largest; before improving a
-  component, swap in a perfect one (ceiling analysis). Write down how far a change will move the measure, in its
-  units, before running it; no run without that. A change is judged only by the measure on the whole system:
-  single scenes and their counts (hits, contacts on a scene) are diagnosis, never grounds to accept a change. One
-  change at a time: the next starts only once the last is measured and accepted or dropped; a diagnostic run only
-  with the decision it will take written down. Ideas off the largest cause go to issues, not experiments. Standard
-  parts get a standard method from the literature; search inside a component is an optimizer's job (RL,
-  evolution), not hand rules.
+- Before the first cycle: the task is shown solvable on the pinned judge: an oracle, a brain of its own that knows the
+  map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the
+  same bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in a day of pc1 and
+  pc2 is a pilot, so written. If it fails, first why: energy, passage with the robot's size or following the route; a
+  poor oracle planner is the agent's to fix within the oracle's budget (2 days of pc1 and pc2, the owner, 2.01).
+  The stage ends with a full pass or the owner's decision; short of energy or passage, the owner decides.
+- Each cycle starts with the best system's failures by cause, each priced in the measure's units. Work only on the
+  largest, or on what blocks a cell or condition from the next step even if cheaper on average (analysed on that
+  cell's training arenas). The measure's items (blows, touches, deaths) are accounts, not causes: a cause is the
+  earliest decision of the brain that could have been fixed, from a random sample of lives and the dearest, with an
+  "unclear" bin, and is declared largest only by an oracle that fixes it alone. A training world serves a cause only
+  if it reproduces it (checked paired against MuJoCo). Before improving a component, swap in a perfect one; if what
+  the change would be accepted by barely grows, leave it; if each alone gives little and the full oracle much, measure
+  their joint ceiling and try them as one change.
+- Before the run write how far the change moves its basis, in its units, and what to expect of the tolerances; no
+  explanation, no run. A change is judged only on the whole system; single scenes are diagnosis. One change at a time.
+  A diagnostic run only with its decision and budget (lives and hours) written; the budget is the bottleneck's, over
+  all sessions, not reset by a change of method. Before measuring a change, check cheaply that it fires where it
+  should and, on a random sample of full training lives, how often it changes the action in time and what that could
+  return; if even the optimistic estimate is below the smallest effect worth having, no judged run.
+- The series starts from the pinned baseline, with the owner's limit, milestone and checkpoint (below); the
+  paired comparison with the series' start is reserved in advance. Preparation runs in its own limit: calibrations
+  lacking the owner's data run on a temporary model with explicit parameters (the assumptions below) unless he calls
+  them blocking. Ideas off the largest cause go to issues. An experiment tells hypotheses apart (Platt). Literature
+  first: a standard part gets a standard method; search inside a component is an optimizer's job (RL, evolution);
+  the gap to the robot by randomising the world and teacher → pupil.
 - Track it on the wiki's Measure page: a row a change measured by the ratchet (expected, actual with its interval,
   accepted, rejected or undetermined); at its top the series' state (the pinned version, the limit and checkpoints,
-  the budgets left with a log of their spending, the next allowed action), where a new session carries on.
-- Stuck: 5 changes in a row measured and not accepted (diagnosis not counted), or a day without a change measured:
-  change the approach (the literature or an optimizer instead of another patch), redo the failure breakdown and
-  tell the owner.
+  the budgets left with a log of their spending by the bottleneck: hypothesis, hours, the decision it changed; the next
+  allowed action), where a new session carries on. Also: the best system's measure on validation over time (verdict
+  attempts marked), its failures by cause in the measure, the share of changes accepted, whether predictions held.
+- Stuck: 5 changes in a row measured and not accepted (diagnosis not counted; a spent diagnosis budget without a
+  decision counts), or a day without a change measured (from the pinned baseline): change the approach (the
+  literature or an optimizer instead of another patch), redo the failure breakdown, move to the next cause if the
+  largest cannot be singled out or its ceiling is small, and tell the owner. A spent bottleneck budget: no new runs on
+  it without the owner.
 - From experiment 465 on each entry has **Cause.** (the failure cause it attacks and its share) and **Measure.**
   (the measure before, expected and, when done, after), checked by `spider.wiki_check`.
-- Where the rest of this file differs (an experiment for every idea, robot sessions, a film for every result, busy
-  hardware), this section wins: the real robot and films serve the measure's cycle, not the other way round.
+- Where the rest of this file differs (robot sessions, films, busy hardware, experiments for ideas), this section
+  wins: the real robot and films serve the measure's cycle, not the other way round.
 
 ### The series' limit (the owner, 1.01.2027)
 
@@ -94,6 +166,25 @@ report to the owner; a checkpoint not met: stop until the owner decides.
 
 A short status to the owner once a day and at any block: what is closed, what blocks, what is needed from him, what
 is done until he answers.
+
+### Assumptions of the soft judge (the owner, item 61 of his addendum, 1.01-2.01)
+
+The task is first solved in simulation only; all not yet measured on the robot is soft, as in today's world. These are
+assumptions, not blockers; tightening one is a change of the judge by the owner's decision.
+
+- The mat: the robot's centre within 15 cm of the mat's charges (the real Ø250 mm mat allows about 3 cm; exp244).
+- Contact: reliable, no flicker or bounce; the contact signal is "lying within the tolerance", whatever the mat's stock
+  (whether the real rings give a signal on an empty mat is not known).
+- Lying down and getting up: a script with the measured duration and drain, not physics; no fall during it, and
+  lying is not a fall (the owner, 2.01). Charge flows while the belly is down within the tolerance.
+- No frame or command delay; heading and odometry as in today's judge (the heading error of an episode constant, no
+  re-measured gyro bias on standing up).
+- Commands to motion as in today's MuJoCo (the flat world's speeds, no slowing on a low battery, 0.173 m/s measured);
+  the teacher's camera pan kept (the real client drops it).
+- Furniture, overhangs (table tops, seats), the arm's collision size and the mat's visibility as today; the home's
+  bathroom threshold passable as by default.
+- The battery's voltage: the true charge plus noise (no sag under load).
+- The simulation-to-robot interface audit (item 58) is put off; this list stands for it.
 
 ### The judge
 
@@ -148,9 +239,9 @@ behaviour is wanted by making the world pay for it (plates that move or run dry,
 of its own for novelty, metres or surprise. The means may be hand-made (a teacher's rule), the judge may not; what
 energy cannot pay within a life is measured apart (blinded films), not rewarded.
 
-An experiment is written into the wiki's Experiments (Question, Why, Setup and Expected with checkable numbers, marked
-planned) as soon as it is thought of, and completed when it has run, so that no idea is lost; one less important, or too
-big to start soon, becomes an issue (label `experiment`) instead. When it is done it gets Actual, opening with a verdict
+An experiment (a change on the largest cause, or a diagnosis with its decision and budget) is written into the wiki's
+Experiments (Question, Why, Setup and Expected with checkable numbers, marked planned) before it runs, and completed
+when it has run; an idea off the largest cause becomes an issue (label `experiment`). When it is done it gets Actual, opening with a verdict
 against Expected (met, partly or not, and where it differs), and Lessons.
 
 The wiki's Plan page lists what is being done now, one line an item (an experiment, a tool, a robot session). When an
@@ -169,14 +260,15 @@ recurrent memory), and note what it suggests in Goals-and-plan ("Methods to try"
 method with its links and what we found when we tried it) and in the experiment's Why: a method someone has shown to
 work beats one we invent.
 
-Every experiment's result gets a film (`spider.film2d`; for planner2d brains in the dock world
+Films serve the failure analysis, on training arenas only (never validation or test) (`spider.film2d`; for planner2d brains in the dock world
 `python -m spider.planner2d film BRAIN ARENA GIF`, with the plates and blows, and with score's `--episodes` (and
 `--first`) the episode score ran, as alone an arena draws other noise; in 3D, on six legs in MuJoCo, a teacher in a
 flat with `python -m spider.body3d teacher [--follow] <planner2d film's arguments, its GIF an MP4>` (`pc/teacher.sh
 legs` runs it on many arenas, a TSV row each), a brain in the dock world with
 `python -m spider.forage BRAIN gaits/omni5.npz ARENA OUT.mp4 --speed 20 --size 720 480 --distance 4.9 --elevation -70`,
 made a GIF with ffmpeg's `palettegen`/`paletteuse`, which keeps the plates' yellow; a GIF in `films/` shown in the wiki
-with a caption), failures included, a good arena and the typical failures: the user reads behaviour from films, not numbers, and ideas come from watching (the wanderer's did).
+with a caption), failures included, a good arena and the typical failures: the user reads behaviour from films, not
+numbers, and ideas come from watching (the wanderer's did).
 
 ## Choosing methods
 
