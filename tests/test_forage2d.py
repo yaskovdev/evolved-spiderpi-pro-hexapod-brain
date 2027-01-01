@@ -638,3 +638,59 @@ def test_contacts_price_starts_and_count_blows_per_obstacle():
     assert (paid, blows) == pytest.approx((1, 1))
     # A slow touch costs its share: 0.025 m/s half a battery, no blow.
     assert _ledger([(0, 0.1, "foot", 1, hard / 2)])[:2] == pytest.approx([0.5, 0])
+
+
+def turn_of(v, h):
+    return (math.atan2(v[1], v[0]) - h + math.pi) % (2 * math.pi) - math.pi
+
+
+class LieThenLook:
+    """Walks to the nearest mat (by the truth), lies on it till the mat is emptied and 5 s more, then backs off 12 s,
+    turns to it and looks at it: what it was told lying on the emptied mat (contact) and then (seen)."""
+    copies = 1
+
+    def __init__(self):
+        self.t_dark, self.k, self.contact, self.seen = None, None, [], []
+
+    def __call__(self, o):
+        truth, t = o["truth"], o["time"]
+        dock = truth["dock"][0]
+        k = np.linalg.norm(dock - truth["pos"][0], axis=1).argmin() if self.k is None else self.k
+        v = dock[k] - truth["pos"][0]
+        h = truth["heading"][0]
+        if self.t_dark is None and np.isinf(truth["gone"][0]).any():
+            self.t_dark, self.k = t, k
+        if self.t_dark is None or t < self.t_dark + 5.0:
+            if self.t_dark is not None:
+                self.contact.append(o["charging"][0])
+            if np.linalg.norm(v) < 0.03 or o["asleep"][0]:
+                return np.array([[0.0, 0.0, 0.0, 1.0]])
+            turn = turn_of(v, h)
+            return np.array([[np.clip(3 * turn, -1, 1), float(abs(turn) < 0.3) * min(1.0, 3 * np.linalg.norm(v)),
+                              0.0, -1.0]])
+        if t < self.t_dark + 20.0:
+            return np.array([[0.0, -1.0, 0.0, -1.0]])
+        turn = turn_of(v, h)
+        if abs(turn) < 0.2:
+            self.seen.append(bool(o["seen"][0]) and o["which"][0] == k)
+        return np.array([[np.clip(3 * turn, -1, 1), 0.0, 0.0, -1.0]])
+
+
+def test_an_emptied_mat_stays_in_sight_and_the_contact_signal_is_the_belly_on_it(monkeypatch):
+    # SPIDER_STOCK_UNSEEN (the judge's; task-and-progress.md: mats never vanish, whether one is full is not seen):
+    # lying on a mat it has emptied, the robot is told its belly is on a mat, and standing back it sees the mat; without
+    # it the emptied mat vanishes from the camera and the contact with it.
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/flat.json")
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", math.pi)
+    told = {}
+    for unseen in (False, True):
+        monkeypatch.setattr(forage2d, "STOCK_UNSEEN", unseen)
+        agent = LieThenLook()
+        forage2d.run(None, 0, [2000001], agent=agent, sleep=True, pad=0.15, seconds=200.0, life=600.0, foods=2,
+                     dock_out=0.0, reserve=0.01, refill=(5000.0, 5000.0), energy=True, start_charge=(0.2, 0.2))
+        assert agent.t_dark is not None and agent.seen
+        told[unseen] = np.mean(agent.contact), np.mean(agent.seen)
+    assert told[True][0] == 1.0 and told[True][1] > 0.8  # the camera misses a tenth (MISS)
+    assert told[False][0] < 0.5 and told[False][1] == 0.0

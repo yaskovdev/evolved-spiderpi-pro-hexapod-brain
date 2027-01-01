@@ -92,6 +92,10 @@ MAT_NEAR = 0.6
 # is told the nearest dark mat in sight apart (mat_which, mat_bearing, mat_distance; -1 none), not that it is lit
 # (experiment 221). Its own generator, so the rest of the world draws as without it.
 MATS_DARK = MATS and bool(os.environ.get("SPIDER_MATS_DARK"))
+# SPIDER_STOCK_UNSEEN=1 (the judge's; task-and-progress.md: mats never vanish, whether one is full is not seen): a mat
+# emptied (dark, run's reserve) stays in the camera's sight, and the brain's contact signal (its "charging") is its
+# belly on a mat (within the pad, lying, --mat's flicker and reliability), empty or not; it charges only from stock.
+STOCK_UNSEEN = bool(os.environ.get("SPIDER_STOCK_UNSEEN"))
 # SPIDER_MATS_MOVE="NEAR,FAR[,EARLY,LATE]": each arena's owner moves one mat once, NEAR to FAR m, at a time between
 # EARLY and LATE s (default 3600 and 18000; spider.flat.mat_moves). Owners move them weekly to monthly (the user's
 # guess): one move in an episode of hours is a stress.
@@ -1143,6 +1147,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     transition = np.zeros(n)  # with TRANSITION_DRAIN: the seconds left lying down or getting up
     works = np.ones(n, bool)
     charging = np.zeros(n, bool)
+    contact_signal = np.zeros(n, bool)
+    hide = (lambda dark: np.zeros_like(dark)) if STOCK_UNSEEN else (lambda dark: dark)
     awake = np.zeros(n)
     sleeps = np.zeros(n)
     meals = np.zeros(n)
@@ -1183,12 +1189,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 discs.radii = radii
         ate = np.zeros(n, bool)
         if camera_lag:
-            views = (views + [camera(discs, tags, normals, (gone > 0) | dark, rng, pan)])[-(lag_steps + 2):]
+            views = (views + [camera(discs, tags, normals, (gone > 0) | hide(dark), rng, pan)])[-(lag_steps + 2):]
         if step % every == 0:
             reading = discs.sense()
             walls = wall_ranges(discs, rng, camera_near, measured, pan) if camera_walls else None
-            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals, (gone > 0) | dark,
-                                                                                 rng, pan)
+            seen, bearing, distance, which = views[-1] if camera_lag else camera(discs, tags, normals,
+                                                                                 (gone > 0) | hide(dark), rng, pan)
             looked = pan
             close += alive * seen * (distance < NEAR) * DECIDE
             if sight is not None:
@@ -1199,9 +1205,12 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             if sleep:
                 d, within = on_mat(discs.pos, tags + dock_out * normals, (gone > 0) | dark, pad)
                 was = charging
-                charging = alive & asleep & (since >= delay) & works & within
+                lying = alive & asleep & (since >= delay) & works
                 if MAT is not None and MAT[2] > 0:
-                    charging &= flicker_rng.random(n) >= MAT[2]
+                    lying &= flicker_rng.random(n) >= MAT[2]
+                charging = lying & within
+                if STOCK_UNSEEN:
+                    contact_signal = lying & on_mat(discs.pos, tags + dock_out * normals, gone > 0, pad)[1]
                 # A meal is the start of a charge.
                 ate = charging & ~was
                 if reserve is None:
@@ -1268,7 +1277,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy() if ODOMETRY is None else odo_pos.copy(),
                     heading=discs.heading.copy() if ODOMETRY is None else odo_heading.copy(),
-                    asleep=(asleep | (getting_up > 0)).astype(float), charging=charging.astype(float),
+                    asleep=(asleep | (getting_up > 0)).astype(float),
+                    charging=(contact_signal if STOCK_UNSEEN else charging).astype(float),
                     # The camera's turn off the body's heading as it looked (radians): the bearing above is the body's.
                     pan=np.zeros(n) if pan is None else pan.copy(),
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),

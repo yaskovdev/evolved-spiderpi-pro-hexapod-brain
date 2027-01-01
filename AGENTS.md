@@ -215,8 +215,15 @@ Pinned on 1.01.2027; a change here is a new baseline.
   counted by `forage2d.Contacts` on every physics step, each part of the body and obstacle (geom) apart, the speed
   the part's at the contact's point into it just before the step (`body3d.Body._substep`, `stats["paid"]`);
   mats `--charger-area 20 --foods 2` rounded up, `SPIDER_MAT_COVER=8` (`spider/flat.py`:
-  anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, no floor farther than 8 m of way), each holding
-  `--reserve 0.218` and refilling from empty in `--refill 6790 6790` s.
+  drawn one by one, each anywhere `flat.MAT_CLEAR`, 0.31 m, clear of the posts, reachable, 1.5 m or more from and out
+  of sight of the others (a straight line of any length between centres; walls, closed doors and boxed furniture hide,
+  tables on legs and chairs do not), and the final flat, chairs in place, with no floor farther than 8 m of way from a
+  mat (the way omni5's width, `flat.WAY_HALF_WIDTH` 0.235 m a side; an arena that cannot keep the rule is drawn again
+  and never accepted with a warning); each mat holding `--reserve 0.218`, at the start 0.3 to 1.0 of it, and refilling
+  from empty in `--refill 6790 6790` s; an emptied mat gives no charge till half full again but is seen and lain on as
+  before, the brain told its belly is on a mat, not whether it charges (`SPIDER_STOCK_UNSEEN`). The parts of one
+  object (a table's top and legs, a chair's four legs) are one obstacle for the blows; slanted outline walls are turned
+  boxes in MuJoCo.
 - Flats and arenas: seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
   `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
   ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).

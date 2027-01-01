@@ -27,7 +27,7 @@ def test_world_tags_set_the_world_for_every_task_but_the_graft_and_end_every_nam
         graft = "spider.graft_memory" in words
         assert all((w in words) != graft for w in world)
         # Without WORLD_TAGS only the judge's settings (pc/teacher_flags.sh's JUDGE) are set, and not in the graft.
-        judge = {"SPIDER_BATTERY", "SPIDER_MAT_COVER", "SPIDER_LYING"}
+        judge = {"SPIDER_BATTERY", "SPIDER_MAT_COVER", "SPIDER_LYING", "SPIDER_STOCK_UNSEEN"}
         assert not any(w.startswith("SPIDER_") and w.split("=")[0] not in {"SPIDER_FLAT"} | judge
                        for w in before.split())
         assert all((any(w.startswith(j + "=") for w in words)) != graft for j in judge)

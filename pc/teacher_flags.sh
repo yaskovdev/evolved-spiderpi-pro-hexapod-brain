@@ -48,9 +48,10 @@
 # of 2026-12-26, runs/battery1: 2388 s of treading, --life 2388; the owner, 2.01), full from
 # empty in 3 h net of lying's drain (--charge 10800 --net-charge), each life starting at 0.1 to 0.3 of it; a mat per 20 m² of rooms, at least 2, rounded up, anywhere the robot can lie
 # and no floor farther than 8 m of way from one (JUDGE's SPIDER_MAT_COVER, spider/flat.py); each mat holds --reserve
-# and refills from empty in --refill s (exp466).
+# and refills from empty in --refill s (exp466); an emptied mat is still seen and lain on, only its charge stops till it
+# is half full again (SPIDER_STOCK_UNSEEN: the brain is told the belly on a mat, not the charge).
 # Lying down and getting up are the robot's scripts (SPIDER_LYING: 1.7 s and 1.5 s at standing's drain, no fall).
-JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63)
+JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63 SPIDER_STOCK_UNSEEN=1)
 WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 2388 --charge 10800 --net-charge
   --start-charge 0.1 0.3"
 SCORE="--reserve 0.218 --apart --gap 1 --sleep --real --collision 2 --hit 1
