@@ -33,6 +33,27 @@ def original(track, log, seed, ages, mode):
     return source
 
 
+def switch(track, arm):
+    """First qualifying unconfirmed view, reconstructed without the search state."""
+    views = track["views"]
+    attempts = np.flatnonzero(views[:, 1:3].any(axis=1))
+    if not len(attempts):
+        return None
+    start = attempts[0]
+    if arm in ("pause", "glide"):
+        return start
+    ticks = track["decision"][:len(views), 0].astype(int)
+    if arm == "clock":
+        active = ticks >= ticks[start] + 13 * echo_clock.HZ
+    elif arm in ("sweep", "ease"):
+        headings = track["signal"][ticks // echo_clock.EVERY, 2]
+        active = np.abs(headings - headings[start]) >= 2 * np.pi
+    else:
+        return None
+    candidates = np.flatnonzero(active[start:])
+    return start + candidates[0] if len(candidates) else None
+
+
 def requests(track, arm):
     views, queue = track["views"], track["queue"]
     active = np.flatnonzero(views[:, 1:3].any(axis=1))
@@ -40,15 +61,38 @@ def requests(track, arm):
     if not len(active):
         return yaw
     first = active[0]
+    onset = switch(track, arm)
     for i in range(first, len(views)):
-        hold = track["decision"][i, 1] or arm == "pause" and i > first and queue[i - 1, 2] != 0.
+        slow = onset is not None and i >= onset
+        pause = slow and arm in ("pause", "sweep", "clock") and i > first and queue[i - 1, 2] != 0.
+        hold = track["decision"][i, 1] or pause
         if not hold:
-            yaw[i] = sonar_route.turn(views[i, 4]) / (2 if arm == "glide" else 1)
+            yaw[i] = sonar_route.turn(views[i, 4]) / (2 if slow and arm in ("glide", "ease") else 1)
     sl = slice(first, len(views))
     np.testing.assert_array_equal(queue[sl, 2], yaw[sl])
     if queue[sl, 3:].any():
         raise ValueError("search translated or requested rest")
     return yaw
+
+
+def changed_request(original, trace, switched, first_move):
+    left, right = original["queue"], trace["queue"]
+    n = min(len(left), len(right))
+    different = np.flatnonzero((left[:n] != right[:n]).any(axis=1))
+    if not len(different):
+        if len(left) != len(right) or first_move is not None:
+            raise ValueError("motion changed before a different request")
+        return None
+    i = different[0]
+    first, due = right[i, :2].astype(int)
+    if switched is None or first < switched or not np.array_equal(left[i, :2], right[i, :2]):
+        raise ValueError("request changed before switch or timing changed")
+    if not np.array_equal(left[i, 3:], right[i, 3:]) or right[i, 5]:
+        raise ValueError("first change must be search yaw only")
+    np.testing.assert_array_equal(original["exposure"][:i + 1], trace["exposure"][:i + 1])
+    if first_move != (due if due < len(trace["action"]) else None):
+        raise ValueError("physical change did not follow delivery")
+    return int(first)
 
 
 def motion(row, data, trace, *, log, mode, arm, ages, **options):

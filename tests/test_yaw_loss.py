@@ -38,6 +38,51 @@ def test_only_modify_search_between_refused_translation_and_confirmation(monkeyp
     assert turns == expected
 
 
+@pytest.mark.parametrize("arm,after", [("sweep", [0., .8, 0.]), ("ease", [.4, .4, .4])])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_switch_on_net_turn_from_refusal_not_total_motion_and_latch(monkeypatch, arm, after, sign):
+    def parent(self, o, *args):
+        i = len(self.views)
+        if i == 1:
+            self.trigger = i
+        if i == 7:
+            self.start[0] = i
+        self.views.append(None)
+        return np.array([[.8, 0., 0.]]), None
+
+    monkeypatch.setattr(target_search.BeforeMark, "decide", parent)
+    policy = yaw_loss.Scan(arm, None)
+    angles = np.radians([0, 30, 315, 195, 391, 360, 381, 403]) * sign
+    turns = [policy.decide({"heading": [h]}, None, None, np.zeros((1, 4)))[0][0, 0] for h in angles]
+    assert turns == [.8] * 4 + after + [.8]
+    assert policy.switch == 4
+
+
+def test_clock_waits_thirteen_seconds_from_refusal_and_keeps_hold_on_sighting(monkeypatch):
+    def parent(self, o, *args):
+        if len(self.views) == 2:
+            self.trigger = 2
+        self.views.append(None)
+        return np.array([[0. if o["seen"] else .8, 0., 0.]]), None
+
+    monkeypatch.setattr(target_search.BeforeMark, "decide", parent)
+    p = yaw_loss.Scan("clock", None)
+    turns = [p.decide({"heading": [i], "seen": i == 16}, None, None, np.zeros((1, 4)))[0][0, 0]
+             for i in range(19)]
+    assert turns == [.8] * 15 + [0., 0., .8, 0.]
+    assert p.switch == 15
+
+
+def test_switch_at_deadline_can_change_request_but_not_physical_motion():
+    a = dict(queue=np.array([[350, 352, .8, 0., 0., 0.]]), exposure=np.zeros((1, 7)))
+    b = dict(a, queue=np.array([[350, 352, 0., 0., 0., 0.]]), action=np.zeros((350, 4)))
+    assert yaw_loss_audit.changed_request(a, b, 350, None) == 350
+    with pytest.raises(ValueError, match="before switch"):
+        yaw_loss_audit.changed_request(a, b, 375, None)
+    with pytest.raises(ValueError, match="delivery"):
+        yaw_loss_audit.changed_request(a, b, 350, 350)
+
+
 def test_report_resamples_both_noise_draws_of_a_placement_together():
     from robot import client_report, phase_report, placement_trial
 

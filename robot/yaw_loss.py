@@ -1,4 +1,4 @@
-"""Exp437. Suppress only the final disc message. The client never receives the suppression flag or body rate."""
+"""Exp437 and exp440. Suppress only the final disc message, without telling the client."""
 import math
 
 import numpy as np
@@ -7,6 +7,7 @@ from robot import four_post_trial, return_body, route_menu, settle_trial, target
 
 MODES = ("base", "turn", "strong", "random")
 EXTRA = ("pause", "glide")
+DELAYED = ("sweep", "clock", "ease")
 
 
 class Camera:
@@ -38,19 +39,35 @@ class Camera:
 
 class Scan(target_search.BeforeMark, route_menu.Scan):
     def __init__(self, arm, speeds):
-        if arm not in EXTRA:
+        if arm not in (*EXTRA, *DELAYED):
             raise ValueError(arm)
         super().__init__("spin", "residual", speeds, hold=True)
         self.second_fraction = four_post_trial.RULES["taper"]
         self.search_mode = arm
         self.pause = False
+        self.origin = self.switch = None
+
+    def slower(self, heading):
+        if self.origin is None:
+            self.origin = heading
+        i = len(self.views) - 1
+        if self.switch is None:
+            if self.search_mode == "clock":
+                ready = i - self.trigger >= 13
+            else:
+                # The onboard gyro accumulates yaw, including reversals.
+                ready = abs(heading - self.origin) >= math.tau
+            if ready:
+                self.switch = i
+        return self.switch is not None
 
     def decide(self, o, teacher, previous, proposed):
         command, reason = super().decide(o, teacher, previous, proposed)
         if self.trigger is not None and self.start[0] < 0 and proposed[0, 3] <= 0.:
-            if self.search_mode == "glide":
-                command[0, 0] *= .5
-            elif self.pause:
-                command[0, 0] = 0.
+            if self.search_mode in EXTRA or self.slower(o["heading"][0]):
+                if self.search_mode in ("glide", "ease"):
+                    command[0, 0] *= .5
+                elif self.pause:
+                    command[0, 0] = 0.
             self.pause = command[0, 0] != 0.
         return command, reason

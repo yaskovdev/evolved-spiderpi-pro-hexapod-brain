@@ -1,4 +1,4 @@
-"""Exp437. Show the last delivered target report and the motion at its exposure, not a fresh draw."""
+"""Exp437 and exp440. Show the delivered report, exposure speed and optional search switch."""
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,12 +16,19 @@ def footer(draw, x, y, row, tick):
         end, rate, _, drop, raw, *_ = row["frames"][t]
         label, colour = ("Lost", RED) if drop and raw else ("Seen", GREEN) if raw else ("Blank", BLUE)
         draw.text((x + 6, y), f"{label}   |   {rate:.0f} deg/s at {end / 25:.2f} s", fill=colour, font=FONT)
+    if "switch_tick" in row and row["arm"] not in grid.ARMS:
+        status = "Normal"
+        for k, title in (("switch_tick", "Switched"), ("vs_request", "New request"), ("vs_spin", "New motion")):
+            if row[k] and tick >= int(row[k]):
+                status = f"{title} at {int(row[k]) / 25:.2f} s"
+        draw.text((x + 6, y + 21), status, fill=BLUE, font=FONT)
 
 
 def film(directory, folder, watch, seed, panels, *, capture=False):
     leg_trial.controller(directory)
     from robot import guard_report, yaw_loss
 
+    spec = trial.study(seed)
     rows = {(r["mode"], r["arm"]): r for r in guard_report.read(folder / "motions.tsv")
             if int(r["seed"]) == seed and r["layout"] == watch}
     footage = folder / "footage"
@@ -36,7 +43,7 @@ def film(directory, folder, watch, seed, panels, *, capture=False):
         parts = []
     for panel in panels:
         mode, arm = panel.split("-")
-        if mode not in yaw_loss.MODES or arm not in (*grid.ARMS, *yaw_loss.EXTRA):
+        if mode not in yaw_loss.MODES or arm not in spec.arms:
             raise ValueError("unknown camera condition or policy")
         row = rows[mode, arm]
         path = footage / f"{watch}-{seed}-{panel}.npz"
@@ -56,9 +63,9 @@ def film(directory, folder, watch, seed, panels, *, capture=False):
         part[0].update(frames={int(t[0]): r for t, r in zip(trace["decision"], trace["exposure"], strict=True)})
         parts.append(part)
     if not capture:
-        target = folder / f"exp437-{watch}-{seed}.gif"
-        leg_film.render(model, parts, target, "437", f"Old Block  |  {watch}  |  {seed}", start["walk"],
-                        footer=footer, extra_height=24)
+        target = folder / f"exp{spec.number}-{watch}-{seed}.gif"
+        leg_film.render(model, parts, target, str(spec.number), f"Old Block  |  {watch}  |  {seed}", start["walk"],
+                        footer=footer, extra_height=46 if spec.number == 440 else 24)
         print(target)
 
 
