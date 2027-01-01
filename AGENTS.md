@@ -21,18 +21,58 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   refills, noisy sensors and small mats. Mats do not move, appear or vanish. Energy over the battery's capacity is
   offspring.
 - Fixed: physics, gait, sensors and their measured noise. Only the brain changes. Learn anywhere; only MuJoCo judges.
-- Measure: one number, net energy over a life (offspring included) minus a contact price fixed in advance, on held-out
-  test flats never trained or tuned on, against `still` and `lie`, with seeds and confidence intervals. Episodes of
-  2 h to iterate, a week for the verdict. Solved: net energy > 0 in every test flat over a week.
-- Each cycle: build the whole system first, then break down the best system's failures by cause and work only on the
-  largest; before improving a component, swap in a perfect one (ceiling analysis). Write down how far a run will move
-  the measure before running it; no run without that. Ratchet: only what beats the noise goes in. Standard parts get
-  a standard method from the literature; search inside a component is an optimizer's job (RL, evolution), not hand
-  rules.
-- Stuck: 5 experiments in a row without moving the measure: change the approach (the literature or an optimizer
-  instead of another patch), redo the failure breakdown and tell the owner.
+- Measure: one number, net energy over a life in batteries (offspring included) less the contacts' price, fixed on
+  1.01.2027: a blow (a contact starting at 0.05 m/s or more towards the obstacle; contacts less than 1 s apart are
+  one contact and one blow) costs 1 battery whatever its speed; a second of contact awake costs twice the drain of
+  walking forward at full speed in the same world (about 0.006 a second), on top of that drain. Only MuJoCo's
+  contacts count (all the task's obstacles, chairs' legs too, are in MuJoCo), not closeness. The judged brain sees
+  only the robot's sensors; more knowledge (mats, true pose, map) is for ceiling analysis only. Prices may change
+  freely in training, never in the judge.
+- Test: held-out flats never trained, tuned or filmed on; decisions only on training arenas, the test for the verdict
+  and a check of the best system after each accepted change, each use recorded. Until 3-5 new floor plans exist, the
+  test is the held-out arenas (seeds 3000000 on) in the ten flats, and a verdict there is provisional. Against
+  `still` and `lie`.
+- Noise and the ratchet: a change is compared with the best system paired, on the same arenas, and goes in only if
+  the 95 % interval of the difference is above 0; the number of arenas is set before the run so that the expected
+  effect is at least 2 SE (exp465, old prices: SD of a paired difference about 1.84 a 2 h life, so 0.3 needs about
+  150 lives, 0.1 about 1350; to redo with the new prices).
+- Episodes of 2 h to iterate, a week for the verdict (16 arenas a flat and world, about a day on pc1 and pc2).
+  Solved: on the test flats over a week, in every flat and world apart, the 95 % interval of net energy above 0 and
+  that of blows at most 1 a day. Never declared on 2 h lives.
+- The judge is pinned below; changing it starts a new baseline (the best system measured again before any
+  comparison).
+- Each cycle: build the whole system first, then break down the best system's failures by cause, each cause priced
+  in the measure (energy it costs, not a share of deaths), and work only on the largest; before improving a
+  component, swap in a perfect one (ceiling analysis). Write down how far a change will move the measure, in its
+  units, before running it; no run without that. A change is judged only by the measure on the whole system:
+  single scenes and their counts (hits, contacts on a scene) are diagnosis, never grounds to accept a change. One
+  change at a time: the next starts only once the last is measured and accepted or dropped; a diagnostic run only
+  with the decision it will take written down. Ideas off the largest cause go to issues, not experiments. Standard
+  parts get a standard method from the literature; search inside a component is an optimizer's job (RL,
+  evolution), not hand rules.
+- Track it on the wiki's Measure page: a row a change (expected, actual with its interval, the ratchet's decision),
+  the best system on the test over time.
+- Stuck: 5 changes in a row measured and not accepted (diagnosis not counted), or a day without a change measured:
+  change the approach (the literature or an optimizer instead of another patch), redo the failure breakdown and
+  tell the owner.
 - From experiment 465 on each entry has **Cause.** (the failure cause it attacks and its share) and **Measure.**
   (the measure before, expected and, when done, after), checked by `spider.wiki_check`.
+- Where the rest of this file differs (an experiment for every idea, robot sessions, a film for every result, busy
+  hardware), this section wins: the real robot and films serve the measure's cycle, not the other way round.
+
+### The judge
+
+Pinned on 1.01.2027; a change here is a new baseline.
+
+- Body: six legs in MuJoCo, gait `gaits/omni5.npz`, `spider.body3d teacher` (`pc/teacher.sh legs`); the sensors by
+  the flat world's rules from MuJoCo's pose.
+- World: the honest world, `TAGS=mdg0.02f4h0.01w0.00001b0.02ln4_0.08k4u9i0.45p1_10t2.2_0_0.3S`, nominal and robust,
+  score's settings (`SCORE` in `pc/teacher_flags.sh`) with the prices above.
+- Arenas: training seeds 2000100 on; test seeds 3000000 on (provisional, until new flats).
+- Lives: 7200 s to iterate, 604800 s for the verdict.
+- Not in the code yet (3b9aad5 prices a blow at 0.1 × (speed / 0.235)², a second touching at 0.001, and chairs'
+  legs by the flat world's margin; `spider.legs_report` says "solved" on any length): bring the code to the above
+  first, pin the commit here, and measure exp465's teacher again as the baseline.
 
 ## Priorities
 
