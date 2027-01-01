@@ -27,6 +27,13 @@ def needed(row):
     return row["stop"] == "still" or row["stop"] == "timeout" and allowed("finish", row["mark_tick"])
 
 
+def check_choice(old, new):
+    # Region and Joint can still be scanning when a late confirmation earns the extension.
+    if (old["mark_tick"] != new["mark_tick"] or old["arm"] != new["arm"]
+            or old["bend"] is not None and (old["goal"], old["bend"]) != (new["goal"], new["bend"])):
+        raise ValueError("changed target or first route")
+
+
 def requests(case):
     for name in BASES:
         yield name, case[name]
@@ -110,8 +117,7 @@ def extend(directory, room, key, request, digest, mark):
         raise ValueError(f"not the original timeout: {room} {key} {request}")
     row, after, delays = motion(directory, room, key, request, LONG)
     stamp = prefix(before, after)
-    if any(row[k] != old[k] for k in ("mark_tick", "goal", "bend", "arm")):
-        raise ValueError("changed target or first route")
+    check_choice(old, row)
     loads = audit(directory, room, key, row, after, delays)
     return dict(room=room, request=request, original=digest, prefix=stamp, digest=blank_turn_trial.digest(after),
                 **row, **loads)
