@@ -57,11 +57,11 @@ def odometry(track):
     np.testing.assert_allclose(points, signal[:, :2], atol=1e-13, rtol=0.)
 
 
-def queue(clock, row, track):
+def queue(clock, row, track, *, first_view=False):
     from robot.echo_clock import EVERY, HZ
 
     q, action, decision = track["queue"], track["action"], track["decision"]
-    n, limit = len(action), trial.SECONDS * HZ
+    n, limit = len(action), (trial.SECONDS - int(first_view)) * HZ
     if n > limit or row["stop"] in ("still", "timeout") and n != limit:
         raise ValueError("wrong deadline")
     if row["stop"] == "still":
@@ -69,6 +69,7 @@ def queue(clock, row, track):
             raise ValueError("active standing controller")
         return action
     np.testing.assert_array_equal(q[:, 0], decision[:, 0])
+    np.testing.assert_array_equal(q[:, 0], (np.arange(len(q)) + int(not first_view)) * HZ)
     if (q[:-1, 5].any() or decision[:-1, -1].any() or (q[q[:, 5] == 1, 2:5] != 0.).any()
             or (len(q) and not n - HZ <= q[-1, 0] <= n)):
         raise ValueError("invalid rest or decision clock")
@@ -98,16 +99,19 @@ def queue(clock, row, track):
         raise ValueError("missed or mislabelled rest")
     if row["stop"] == "rest" and (not pending or due[-1] != n):
         raise ValueError("premature rest")
-    if row["stop"] != "fall":
-        close = track["signal"][times // EVERY, 3] < .25
-        pre = (times % EVERY == 0) & close & np.r_[False, action[:, 1] > 0.]
-        post = close & (executed[:, 1] > 0.) & (times < limit)
-        if np.any((pre | post)[:n]) or (row["stop"] == "near") != (pre[n] or post[n]):
-            raise ValueError("missed local stop")
-        if pending and due[-1] == n and not pre[n] and row["stop"] != "rest":
-            raise ValueError("discarded a delivered rest")
-        if len(q) != n // HZ - int(pre[n] and not n % HZ):
-            raise ValueError("wrong decision count")
+    # A fall or a boundary exit ends a step before the next sample or decision.
+    cut = row["stop"] in ("fall", "edge")
+    ticks = times[:n + 1 - cut]
+    close = track["signal"][ticks // EVERY, 3] < .25
+    pre = (ticks % EVERY == 0) & close & np.r_[False, action[:, 1] > 0.][:len(ticks)]
+    post = close & (executed[ticks, 1] > 0.) & (ticks < limit)
+    if np.any((pre | post)[:n]) or (row["stop"] == "near") != (not cut and (pre[n] or post[n])):
+        raise ValueError("missed local stop")
+    if not cut and pending and due[-1] == n and not pre[n] and row["stop"] != "rest":
+        raise ValueError("discarded a delivered rest")
+    last = n - int(cut or pre[n])
+    if len(q) != last // HZ + int(first_view):
+        raise ValueError("wrong decision count")
     requested = action.copy()
     requested[:, :3] = demands[np.searchsorted(starts, times[:n], side="right")]
     return requested
