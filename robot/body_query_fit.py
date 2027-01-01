@@ -88,7 +88,7 @@ def prepare(root, cache, *, sources=("field", "sweep"), register=None, target=oc
         np.savez(cache / f"{name}.npz", mean=mean, scale=scale, keys=keys, labels=labels)
 
 
-def fit(x, y, seed):
+def fit(x, y, seed, *, epoch_size=None):
     import torch
     from torch import nn
     from robot import rank_fit
@@ -98,8 +98,8 @@ def fit(x, y, seed):
     model = nn.Sequential(nn.Linear(x.shape[-1], 64), nn.SiLU(), nn.Linear(64, 64), nn.SiLU(), nn.Linear(64, 1))
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
     for _ in range(30):
-        order = rng.permutation(len(x))
-        for i in range(0, len(x), 64):
+        order = rng.permutation(epoch_size or len(x)) % len(x)
+        for i in range(0, len(order), 64):
             rows = order[i:i + 64, None]
             points = rng.integers(x.shape[1], size=(len(rows), 64))
             inputs = torch.from_numpy(x[rows, points])
@@ -145,8 +145,14 @@ def predictor(path, name):
         if str(z["method"]) != name:
             raise ValueError("wrong query predictor")
         rank_fit.check_seeds(np.unique(z["keys"][:, 2].astype(int)))
-        mean, scale = z["mean"], z["scale"]
-        weights = [[z[f"w{seed}_{i}"] for i in range(6)] for seed in SEEDS]
+        return ensemble(z)
+
+
+def ensemble(z):
+    from robot import rank_fit
+
+    mean, scale = z["mean"], z["scale"]
+    weights = [[z[f"w{seed}_{i}"] for i in range(6)] for seed in SEEDS]
 
     def predict(x):
         normal = (x - mean) / scale
