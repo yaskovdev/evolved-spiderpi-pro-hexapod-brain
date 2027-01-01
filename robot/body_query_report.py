@@ -31,36 +31,42 @@ def forecast(path):
     return choices, scores
 
 
-def diagnose(case, choice, scores, sites, reach):
+def diagnose(case, choice, scores, sites, reach, *, fields=None):
     from robot import body_query as query
 
+    include_min = fields is None
+    fields = query.FIELDS if include_min else fields
     risks, lengths = scores
     points, expected = query.queries(reach)
     np.testing.assert_allclose(lengths, expected, atol=1e-12, rtol=0.)
     y = body_query_fit.occupied(points, sites).reshape(points.shape[:2])
-    if risks.shape != (len(query.FIELDS), *y.shape) or not ((risks >= 0) & (risks <= 1)).all():
+    if risks.shape != (len(fields), *y.shape) or not ((risks >= 0) & (risks <= 1)).all():
         raise ValueError("incomplete forecast")
-    for method, values in zip(query.FIELDS, risks, strict=True):
+    for method, values in zip(fields, risks, strict=True):
         if query.select(values, lengths) != choice[method]:
             raise ValueError("choice differs from forecasts")
-    if query.select(risks[0], lengths, 0.) != choice["min"]:
-        raise ValueError("changed minimum-risk route")
-    # A low maximum is preferred. Min only changes the tie band, not the ranking.
     utility = -risks.max(axis=-1)
-    rank = maps.join(case, choice, (np.vstack((utility, utility[0])),), query.METHODS, query.ROUTES)
+    methods = fields
+    if include_min:
+        if query.select(risks[0], lengths, 0.) != choice["min"]:
+            raise ValueError("changed minimum-risk route")
+        # Min changes only the tie band, not the ranking.
+        methods = (*fields, "min")
+        utility = np.vstack((utility, utility[0]))
+    rank = maps.join(case, choice, (utility,), methods, query.ROUTES)
     case["straight"] = case["menus"][choice["schedule"]]["straight"]
     errors = np.square(risks - y).mean(axis=(1, 2))
     row = dict(step=int(choice["schedule"] != "turn"), occupied=y.sum(), clean=rank["clean"],
                post=rank["post"], wall=rank["wall"], pairs=rank["pairs"])
-    for method, brier in zip(query.FIELDS, errors, strict=True):
+    for method, brier in zip(fields, errors, strict=True):
         row["brier_" + method] = brier
         row["rank_" + method] = rank[method]
-    for method in (*APPROACHES, *query.METHODS):
+    for method in (*APPROACHES, *methods):
         row["first_" + method] = int(case[method]["clean"]) if rank["clean"] else None
     return row
 
 
-def collect(starts, choices, scores, survey):
+def collect(starts, choices, scores, survey, *, fields=None):
     from robot import body_query as query
 
     if choices.keys() != starts.keys() or scores.keys() != survey.keys():
@@ -73,14 +79,14 @@ def collect(starts, choices, scores, survey):
         scopes = [(stream, room), (stream, "all"), ("all", "all")]
         if key in scores:
             sites, reach = survey[key]
-            info = diagnose(case, choice, scores[key], sites, reach)
+            info = diagnose(case, choice, scores[key], sites, reach, fields=fields)
             if info["step"]:
                 scopes.append(("step", "all"))
             row = dict(room=room, layout=layout, seed=seed, **info)
             for scope in scopes:
                 menus[scope].append(row)
         else:
-            maps.join(case, choice, None, query.METHODS, query.ROUTES)
+            maps.join(case, choice, None, query.METHODS if fields is None else fields, query.ROUTES)
             case["straight"] = case["retry"]
         for scope in scopes:
             groups[scope].append(case)
@@ -90,18 +96,19 @@ def collect(starts, choices, scores, survey):
     return groups, menus, rows
 
 
-def rates(menus):
+def rates(menus, *, fields=None, primary="field", seed=445):
     from robot import body_query as query
 
+    choices = query.METHODS if fields is None else fields
+    fields = query.FIELDS if fields is None else fields
     n = len(trial.SEEDS)
-    weights = np.random.default_rng(445).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
+    weights = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
     for (stream, room), rows in menus.items():
-        for metric, methods in (("brier", query.FIELDS), ("rank", query.FIELDS),
-                                ("first", (*APPROACHES, *query.METHODS))):
+        for metric, methods in (("brier", fields), ("rank", fields), ("first", (*APPROACHES, *choices))):
             values = np.zeros((n, len(methods)))
             counts = np.zeros(n)
             for r in rows:
-                if r[metric + "_field"] is not None:
+                if r[metric + "_" + primary] is not None:
                     i = trial.SEEDS.index(r["seed"])
                     counts[i] += 1
                     values[i] += [r[metric + "_" + m] for m in methods]
@@ -110,18 +117,18 @@ def rates(menus):
                 raise ValueError("empty sampled denominator")
             totals = dict(zip(methods, values.T, strict=True))
             for base in methods:
-                if base != "field":
-                    totals["field-" + base] = totals["field"] - totals[base]
+                if base != primary:
+                    totals[primary + "-" + base] = totals[primary] - totals[base]
             for method, v in totals.items():
                 low, high = np.percentile((weights @ v) / draws, [2.5, 97.5])
                 yield dict(stream=stream, room=room, metric=metric, method=method, n=int(counts.sum()),
                            draws=np.count_nonzero(counts), mean=v.sum() / counts.sum(), low=low, high=high)
 
 
-def intervals(groups, contrasts):
+def intervals(groups, contrasts, *, seed=445):
     # Retain draws with no step in the bootstrap of the stepped subset.
     n = len(trial.SEEDS)
-    weights = np.random.default_rng(445).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
+    weights = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), 10000).astype(float)
     for (stream, room), batch in groups.items():
         for arm, base in contrasts:
             delta = np.zeros((n, len(METRICS)))

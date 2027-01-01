@@ -53,7 +53,7 @@ def training(root):
         yield key, history, scan, occupied(points, sites)
 
 
-def prepare(root, cache):
+def prepare(root, cache, *, sources=("field", "sweep"), register=None):
     from robot import body_query
 
     arrays, totals = {}, {}
@@ -61,7 +61,9 @@ def prepare(root, cache):
     for i, (key, history, scan, y) in enumerate(training(root)):
         keys.append(key)
         labels.append(y)
-        for name in ("field", "sweep"):
+        if register is not None:
+            history = register(history)
+        for name in sources:
             x, _ = body_query.features(history, scan, sweep=name == "sweep")
             if not i:
                 arrays[name] = np.lib.format.open_memmap(cache / f"{name}.npy", mode="w+", dtype="f4",
