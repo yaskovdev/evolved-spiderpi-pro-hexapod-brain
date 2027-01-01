@@ -159,7 +159,7 @@ class Knowing(WalkThenStop):
 def test_the_tags_a_flat_lacks_are_absent(monkeypatch):
     # With area each flat has its own count of chargers (experiment 129): in a batch the tags of a flat with fewer than
     # the most are absent: never known, holding nothing; each arena goes as it would alone with its count of foods.
-    monkeypatch.setenv("SPIDER_FLAT", "worlds/train")
+    monkeypatch.setenv("SPIDER_FLAT", ",".join(f"worlds/train/{n}.json" for n in range(1, 10)))
     seeds, counts = [2000000, 2000001, 2000006], [7, 4, 6]  # flats 4, 6 and 3
 
     def episodes(seeds, foods, area, agent):

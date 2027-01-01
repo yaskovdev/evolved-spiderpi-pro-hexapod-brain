@@ -8,11 +8,16 @@ import pytest
 
 from spider import forage2d
 
+# Every flat of the training set in the order of its number, and the batch tests' set: flats 1 to 9, whose seeds
+# pick the flats the comments name (a seed's flat is its index among the set's files: flat.chosen).
+TRAIN = ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"), key=lambda f: int(os.path.basename(f)[:-5]))]
+NINE = ",".join(f"worlds/train/{n}.json" for n in range(1, 10))
+
 
 def test_every_tag_is_seen_from_its_plate():
     # A tag could hang inside a post (where one touches its face, or at the outline's outer corners) or behind a box
     # standing against its wall, and the camera never saw it: flat 4's arena 2000005 had one.
-    for path in ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"))]:
+    for path in TRAIN:
         os.environ["SPIDER_FLAT"] = path
         try:
             (_, centres, radii), tags, normals = forage2d.world(list(range(2000000, 2000016)), 4, True)
@@ -42,14 +47,14 @@ def test_with_area_each_flat_has_its_count_of_chargers():
     # A charger per 12 m² of rooms (experiment 129): the home's density in every flat, at least foods; a batch pads
     # the tags of a flat with fewer than the most with absent ones, and an arena's tags are those it has alone.
     from spider import flat
-    paths = ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"))]
-    assert [flat.chargers(flat.load(path), 4, 12.0) for path in paths] == [4, 4, 4, 6, 7, 10, 4, 6, 4, 4]
+    assert [flat.chargers(flat.load(path), 4, 12.0) for path in TRAIN] == [4, 4, 4, 6, 7, 10, 4, 6, 4, 4,
+                                                                          4, 5, 5, 5, 6, 6, 6, 7, 7, 7]
     assert flat.chargers(flat.load("worlds/train/5.json"), 4) == 4
     seeds = [2000000, 2000001, 2000006]  # flats 4, 6 and 3
-    _, tags, _ = flat.worlds("worlds/train", seeds, 4, area=12.0)
+    _, tags, _ = flat.worlds(NINE, seeds, 4, area=12.0)
     assert tags.shape == (3, 7, 2) and flat.present(tags).sum(axis=1).tolist() == [7, 4, 6]
     for i, seed in enumerate(seeds):
-        _, alone, _ = flat.worlds("worlds/train", [seed], 4, area=12.0)
+        _, alone, _ = flat.worlds(NINE, [seed], 4, area=12.0)
         assert np.array_equal(tags[i][flat.present(tags[i])], alone[0])
 
 
@@ -116,8 +121,8 @@ def test_the_judges_mats_are_a_20_m2_each_where_the_robot_can_lie_and_cover_the_
     monkeypatch.setenv("SPIDER_MATS", "1")
     monkeypatch.setattr(forage2d, "MATS", True)
     monkeypatch.setenv("SPIDER_MAT_COVER", "8")
-    paths = ["worlds/flat.json", *sorted(glob.glob("worlds/train/*.json"))]
-    assert [flat.chargers(flat.load(path), 2, 20.0) for path in paths] == [3, 3, 2, 4, 5, 7, 3, 4, 3, 3]
+    assert [flat.chargers(flat.load(path), 2, 20.0) for path in TRAIN] == [3, 3, 2, 4, 5, 7, 3, 4, 3, 3,
+                                                                          3, 3, 4, 4, 4, 4, 4, 5, 5, 5]
     f = flat.load("worlds/flat.json")
     cells, _, graph = flat.floor_graph(f)
     near = []
@@ -145,7 +150,7 @@ def test_an_owner_moves_a_mat_to_free_floor_near_to_far_from_where_it_was(monkey
     # 1.5 m from the others; the cells are in the arena's frame (its mats are among them).
     from spider import flat
     monkeypatch.setenv("SPIDER_MATS", "1")
-    paths, seeds = "worlds/train", list(range(2000000, 2000012))
+    paths, seeds = NINE, list(range(2000000, 2000012))
     _, tags, _ = flat.worlds(paths, seeds, 4)
     flats = [flat.load(f) for f in flat.files(paths)]
     moves = flat.mat_moves(paths, seeds, tags, 0.5, 1.5, 3600.0, 18000.0)
@@ -323,7 +328,7 @@ def test_the_test_flats_load_and_place_their_arenas_as_the_judge_does():
     # Only loaded, drawn and checked: no brain runs on them (AGENTS.md).
     from spider import flat
     train, test = flat.files("train"), flat.files("test")
-    assert len(train) == 10 and len(test) >= 10 and not set(train) & set(test)
+    assert len(train) == 20 and len(test) >= 10 and not set(train) & set(test)
     assert all(os.path.basename(os.path.dirname(p)) == "test" for p in test)
     f = flat.load(test[0])
     assert any(x.get("furniture") for x in f["fixtures"]) and "held out" in f["about"]
