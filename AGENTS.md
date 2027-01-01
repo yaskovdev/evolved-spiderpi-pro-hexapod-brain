@@ -88,7 +88,7 @@ Pinned on 1.01.2027; a change here is a new baseline.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts
   less than 1 s apart one blow, at most one a chain, the first hard start; `forage2d.TOUCH` times
   `forage2d.walking_drain` a second touching awake; every post of the flat outside its boxes solid in MuJoCo, no
-  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals). JUDGE_COMMIT
+  margin on six legs; `spider.legs_report`'s verdict only on lives of 604800 s, by the 95 % intervals). 043c3c3
   (the world above: battery, charge, start, mats; the posts jutting out of a box solid too; the blows a day pooled;
   exp466).
 
