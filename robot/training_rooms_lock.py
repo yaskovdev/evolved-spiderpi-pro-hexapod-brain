@@ -1,4 +1,4 @@
-"""Exp450. Verify every training list and reproduce the original Min before freezing new decisions."""
+"""Exp450-451. Verify every training list and reproduce Min before freezing new decisions."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -6,14 +6,13 @@ from pathlib import Path
 
 import numpy as np
 
-from robot import body_query_fit as fit, leg_trial, path_maps_lock, swept_count_lock, training_rooms as study
-from robot import view_route_fixed, view_route_trial as trial
+from robot import body_query_fit as fit, flank_hypotheses, leg_trial, path_maps_lock, swept_count_lock
+from robot import training_rooms, training_rooms_fit, view_route_trial as trial
 
 
 def predictors(model, keys, old):
     bank, names = {}, []
-    for fold, held, _ in view_route_fixed.folds():
-        selected = study.samples(fold, held, keys, old)
+    for fold, held, selected in training_rooms_fit.partitions(keys, old):
         group = {}
         for method, indices in selected.items():
             name = f"{fold}-{method}"
@@ -35,7 +34,7 @@ def predictors(model, keys, old):
     return bank, names
 
 
-def evaluate(history, group, original, expected, route):
+def evaluate(history, group, original, expected, route, study=training_rooms):
     from robot import body_query, rank_routes
 
     x, lengths = body_query.features(history, rank_routes.replay(history))
@@ -45,19 +44,20 @@ def evaluate(history, group, original, expected, route):
     np.testing.assert_array_equal(control, expected[0][body_query.FIELDS.index("field")])
     if body_query.select(control, lengths, 0.) != route:
         raise ValueError("changed Min choice")
-    values = np.stack([group[m](x[:, study.columns(m)]).reshape(shape) for m in study.METHODS])
+    values = np.stack([group[m](x[:, study.columns(m)]).reshape(shape) for m in study.FITS])
     return values, lengths, study.choose(values, lengths)
 
 
-def lock(data, model, path, verify):
+def lock(data, model, path, verify, flanks=False):
     from robot import body_query_report, query_deadline_report, search_drift_lock
 
+    study = flank_hypotheses if flanks else training_rooms
     prior = data / "exp445-fixed.zip"
     with query_deadline_report.archive(prior, search_drift_lock.REFERENCE) as z:
         with np.load(BytesIO(z.read("exp445/model/field.npz"))) as a:
             old, original = a["keys"], fit.ensemble(a)
     fixed, scores = body_query_report.forecast(prior)
-    bank, names = predictors(model, np.asarray(list(scores)), old)
+    bank, names = predictors(model, np.asarray(list(scores)), None if flanks else old)
     rows, forecasts, seen = [], {}, {}
     for key, schedule, history in path_maps_lock.approaches(data / "exp429.zip", data / "exp429-offers.zip"):
         ref = fixed.pop(key)
@@ -68,14 +68,15 @@ def lock(data, model, path, verify):
         if history is None:
             row.update(dict.fromkeys(study.METHODS, ""))
         else:
-            values, lengths, choices = evaluate(history, bank[key[2]], original, scores.pop(key), ref["min"])
+            values, lengths, choices = evaluate(history, bank[key[2]], original, scores.pop(key), ref["min"], study)
             np.testing.assert_array_equal(values, seen.setdefault(stamp, values))
             forecasts[key] = values, lengths
             row.update(choices)
         rows.append(row)
     if fixed or scores or len(forecasts) != 882 or len(seen) != 786:
         raise ValueError("changed population")
-    payload = swept_count_lock.pack(model, rows, forecasts, 450, names, study.METHODS)
+    payload = swept_count_lock.pack(model, rows, forecasts, 451 if flanks else 450, names, study.METHODS,
+                                    predictors=study.FITS if flanks else None)
     if not verify:
         with path.open("xb") as f:
             f.write(payload)
@@ -92,6 +93,7 @@ if __name__ == "__main__":
     parser.add_argument("model", type=Path)
     parser.add_argument("lock", type=Path)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--flanks", action="store_true", help="exp451 conditional maps and paired decisions")
     args = parser.parse_args()
     leg_trial.controller(args.directory)
-    lock(args.data, args.model, args.lock, args.verify)
+    lock(args.data, args.model, args.lock, args.verify, args.flanks)

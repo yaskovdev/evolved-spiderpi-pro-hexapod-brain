@@ -35,7 +35,7 @@ def decisions(prefixes, predictors, study):
     return rows, scores
 
 
-def pack(model, rows, scores, number, fits, methods):
+def pack(model, rows, scores, number, fits, methods, *, predictors=None):
     from robot import body_query
     from robot.mat_replay import write
 
@@ -51,8 +51,9 @@ def pack(model, rows, scores, number, fits, methods):
         store("fixed.tsv", path.read_bytes())
         buf = BytesIO()
         values, lengths = zip(*scores.values(), strict=True)
+        axes = {} if predictors is None else {"predictors": predictors}
         np.savez(buf, keys=list(scores), routes=body_query.ROUTES, methods=methods,
-                 scores=values, lengths=lengths)
+                 scores=values, lengths=lengths, **axes)
         store("forecasts.npz", buf.getvalue())
     return data.getvalue()
 

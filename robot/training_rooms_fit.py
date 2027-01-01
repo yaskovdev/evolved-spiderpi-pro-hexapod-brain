@@ -1,4 +1,4 @@
-"""Exp450. Refit Min on equally many departures per population, before looking at any walk outcomes."""
+"""Exp450-451. Refit Min on whole-draw splits before looking at any walk outcomes."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from io import BytesIO
@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from robot import body_query_fit as fit, leg_trial, path_maps_lock, training_rooms as study, view_route_fixed
+from robot import body_query_fit as fit, flank_hypotheses, leg_trial, path_maps_lock, training_rooms, view_route_fixed
 
 EPOCH = 2290
 
@@ -55,13 +55,21 @@ def scaling(moments, indices, points):
     return mean, np.sqrt(np.maximum(second - mean**2, .05**2))
 
 
+def partitions(keys, old):
+    for fold, held, training in view_route_fixed.folds():
+        if old is None:
+            samples = flank_hypotheses.samples(fold, training, keys)
+        else:
+            samples = training_rooms.samples(fold, held, keys, old)
+        yield fold, held, samples
+
+
 def train_one(job):
     import torch
 
     torch.set_num_threads(1)
-    cache, out, fold, method, indices = job
+    cache, out, fold, method, indices, keep = job
     source = "old" if method == "distant" else "recent"
-    keep = study.columns(method)
     raw = np.load(cache / f"{source}.npy", mmap_mode="r")
     with np.load(cache / f"{source}.npz") as z:
         y = z["labels"][indices].astype("f4")
@@ -78,15 +86,16 @@ def train_one(job):
     print(fold, method, len(indices), "training departures", flush=True)
 
 
-def train(directory, data, out, workers):
+def train(directory, data, out, workers, flanks=False):
     leg_trial.controller(directory)
+    study = flank_hypotheses if flanks else training_rooms
     out.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory(dir=out) as tmp:
         cache = Path(tmp)
         keys = prepare(cache, "recent", recent(data), 882)
-        old = prepare(cache, "old", fit.training(directory.parent), EPOCH)
-        jobs = [(cache, out, fold, method, indices) for fold, held, _ in view_route_fixed.folds()
-                for method, indices in study.samples(fold, held, keys, old).items()]
+        old = None if flanks else prepare(cache, "old", fit.training(directory.parent), EPOCH)
+        jobs = [(cache, out, fold, method, indices, study.columns(method))
+                for fold, _, samples in partitions(keys, old) for method, indices in samples.items()]
         with ProcessPoolExecutor(workers) as pool:
             list(pool.map(train_one, jobs))
 
@@ -97,5 +106,6 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--flanks", action="store_true", help="exp451 real, shuffled and no-return flank pairs")
     args = parser.parse_args()
-    train(args.directory, args.data, args.out, args.workers)
+    train(args.directory, args.data, args.out, args.workers, args.flanks)

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from robot import approach_deadline as study, approach_deadline_report as report, blank_turn_trial
-from robot import leg_trial, view_route_film, view_route_trial as trial
+from robot import flank_hypotheses, leg_trial, view_route_film, view_route_trial as trial
 
 PANELS = (("retry", "short"), ("retry", "finish"), ("pass", "finish"), ("gap", "short"), ("gap", "finish"))
 QUERIES = (("retry", "finish"), ("field", "short"), ("field", "finish"),
@@ -13,6 +13,7 @@ QUERIES = (("retry", "finish"), ("field", "short"), ("field", "finish"),
 COUNTS = tuple((arm, "finish") for arm in ("retry", "field", "tube", "peak", "repeat", "coverage"))
 DISTRIBUTION = tuple((arm, "finish") for arm in ("retry", "peak", "zero", "mean", "binary", "look"))
 ROOMS = tuple((arm, "finish") for arm in ("retry", "mixed", "directions", "distant", "gateonly", "centreonly"))
+FLANKS = tuple((arm, "finish") for arm in ("retry", *flank_hypotheses.METHODS))
 
 
 def footer(draw, x, y, row, tick):
@@ -25,7 +26,7 @@ def footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 63), row["late"], fill=BLUE, font=FONT)
 
 
-def movies(directory, routes, out, walks, capture, queries=None, counts=None, distribution=None, rooms=None):
+def movies(directory, routes, out, walks, capture, queries=None, counts=None, distribution=None, rooms=None, flanks=None):
     from robot import leg_film, post_pair_report, view_route_fixed
     from robot.mat_replay import write
 
@@ -38,7 +39,9 @@ def movies(directory, routes, out, walks, capture, queries=None, counts=None, di
         experiment, panels = "449", DISTRIBUTION
     if rooms:
         experiment, panels = "450", ROOMS
-    extended = report.read([rooms or distribution or counts or queries or out / "extended.tsv"], "request")
+    if flanks:
+        experiment, panels = "451", FLANKS
+    extended = report.read([flanks or rooms or distribution or counts or queries or out / "extended.tsv"], "request")
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
     ledger = []
@@ -82,7 +85,7 @@ def movies(directory, routes, out, walks, capture, queries=None, counts=None, di
             ledger.append(dict(room=room, layout=layout, seed=seed, arm=arm, clock=clock, request=request,
                                inputs=old["inputs"], seconds=seconds, late=int(late), digest=ref["digest"]))
         if not capture:
-            timing = "finish up to 96 s" if rooms or counts or distribution else "short 64 s, finish up to 96 s"
+            timing = "finish up to 96 s" if all(c == "finish" for _, c in panels) else "short 64 s, finish up to 96 s"
             label = f"{room.title()} / {layout.title()} / {timing}"
             leg_film.render(model, parts, out / f"exp{experiment}-{title}.gif", experiment, label, number,
                             footer=footer, extra_height=88)
@@ -102,8 +105,9 @@ if __name__ == "__main__":
     mode.add_argument("--counts", type=Path, metavar="EXTENDED", help="exp448 panels using exp444's extended.tsv")
     mode.add_argument("--distribution", type=Path, metavar="EXTENDED", help="exp449 panels using exp444's extended.tsv")
     mode.add_argument("--rooms", type=Path, metavar="EXTENDED", help="exp450 panels using exp444's extended.tsv")
+    mode.add_argument("--flanks", type=Path, metavar="EXTENDED", help="exp451 panels using exp444's extended.tsv")
     parser.add_argument("--walk", nargs=3, metavar=("ROOM", "LAYOUT", "SEED"), action="append", required=True)
     args = parser.parse_args()
     leg_trial.controller(args.directory)
     movies(args.directory, args.routes, args.out, args.walk, args.capture, args.queries, args.counts,
-           args.distribution, args.rooms)
+           args.distribution, args.rooms, args.flanks)

@@ -2,6 +2,7 @@
 import numpy as np
 
 METHODS = ("mixed", "directions", "distant", "gateonly", "centreonly")
+FITS = METHODS
 
 
 def samples(fold, held, keys, distant):

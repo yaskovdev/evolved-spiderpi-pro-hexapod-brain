@@ -14,7 +14,7 @@ REFERENCE = "fe461d328182ee4d1d0b635553d4c1db659908f803892a1a1576f3341c1536bb"
 DEADLINES = ("short", "finish")
 
 
-def locked(path, expected, number, methods, choose):
+def locked(path, expected, number, methods, choose, *, predictors=None):
     from robot import body_query
 
     with prior.archive(path, expected) as z:
@@ -23,6 +23,8 @@ def locked(path, expected, number, methods, choose):
         with np.load(BytesIO(z.read(f"exp{number}/forecasts.npz"))) as a:
             np.testing.assert_array_equal(a["routes"], body_query.ROUTES)
             np.testing.assert_array_equal(a["methods"], methods)
+            if predictors is not None:
+                np.testing.assert_array_equal(a["predictors"], predictors)
             for (room, layout, seed), values, lengths in zip(a["keys"], a["scores"], a["lengths"], strict=True):
                 key = room, layout, int(seed)
                 if key in scores or any(rows[key][m] != v for m, v in choose(values, lengths).items()):
