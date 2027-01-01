@@ -65,7 +65,7 @@ def step(points, yaw):
     return cue
 
 
-def design(command, yaw_rate, demand, read):
+def local_features(command, yaw_rate, demand, read):
     if not (len(command) == len(yaw_rate) == len(demand) == len(read)):
         raise ValueError("misaligned joint history")
     alternated(read)
@@ -77,16 +77,28 @@ def design(command, yaw_rate, demand, read):
     features = {"fit": base}
     for name, pulses in (("read", read), ("demand", targets(demand))):
         features[name] = np.column_stack((base, step(feet(pulses), yaw[:-1])))
+    return prior, axes, features
+
+
+def world_terms(axes, features):
     # Each pair of output coefficient rows maps body-frame features to a local step.
-    terms = {k: (axes[:, :, :, None] * f[:, None, None, :]).reshape(len(f), 2, -1)
-             for k, f in features.items()}
-    return prior, terms
+    return {k: (axes[:, :, :, None] * f[:, None, None, :]).reshape(len(f), 2, -1)
+            for k, f in features.items()}
+
+
+def design(command, yaw_rate, demand, read):
+    prior, axes, features = local_features(command, yaw_rate, demand, read)
+    return prior, world_terms(axes, features)
 
 
 def predict(command, yaw_rate, demand, read, weights):
     prior, terms = design(command, yaw_rate, demand, read)
+    return corrected(command, yaw_rate, prior, terms, weights)
+
+
+def corrected(command, yaw_rate, prior, terms, weights, names=FITS):
     paths = dict(still=np.zeros_like(prior), gyro=motion_replay.odometry(command, yaw_rate, False), elapsed=prior)
-    for name in FITS:
+    for name in names:
         path = prior.copy()
         path[1:, :2] += np.cumsum(terms[name] @ weights[name], axis=0)
         paths[name] = path

@@ -10,7 +10,7 @@ from spider import landing
 from spider.show import save_gif
 
 
-def panel(source, rows, *, experiment=333, method="one", label="Joint"):
+def panel(source, rows, *, experiment=333, method="one", label="Joint", base="last"):
     walk = rows[0]["walk"]
     left = 448 if walk[0] == "b" else 0
     for row in rows:
@@ -20,7 +20,7 @@ def panel(source, rows, *, experiment=333, method="one", label="Joint"):
         image.paste(source.crop((left, 0, left + 448, 299)), (0, 0))
         d = ImageDraw.Draw(image)
         d.rectangle((452, 4, 748, 300), fill=FAINT)
-        points = {k: (float(row[k + "_x"]), float(row[k + "_y"])) for k in ("actual", "last", method)
+        points = {k: (float(row[k + "_x"]), float(row[k + "_y"])) for k in ("actual", base, method)
                   if row[k + "_x"]}
         radius = max(55., max((abs(c) for p in points.values() for c in p), default=0.) + 16.)
         scale = 146 / radius
@@ -36,7 +36,7 @@ def panel(source, rows, *, experiment=333, method="one", label="Joint"):
             if k == "actual":
                 d.circle((u, v), 100 * landing.DISC * scale, outline=GREEN, width=3)
                 d.circle((u, v), 2, fill=GREEN)
-            if k == "last":
+            if k == base:
                 d.line((u - 6, v - 6, u + 6, v + 6), fill=RED, width=3)
                 d.line((u - 6, v + 6, u + 6, v - 6), fill=RED, width=3)
             if k == method:
@@ -49,7 +49,7 @@ def panel(source, rows, *, experiment=333, method="one", label="Joint"):
         text(32, "Body forward up, grid 10 cm")
         text(52, "Box: belly before lowering")
         text(81, "Mat: phone" if "actual" in points else "No paired reference", GREEN if "actual" in points else INK)
-        for k, y, title, color in (("last", 104, "X  Last", RED), (method, 126, "Dot  " + label, BLUE)):
+        for k, y, title, color in ((base, 104, "X  " + base.title(), RED), (method, 126, "Dot  " + label, BLUE)):
             if k in points:
                 error = f"   error {float(row[k + '_cm']):.1f} cm" if k + "_cm" in row and row[k + "_cm"] else ""
                 text(y, title + error, color)

@@ -118,7 +118,7 @@ def blind(folder, body, log, paths, selected):
                        tp=int(gap >= 0. and overlap >= 0.), fp=int(gap >= 0. and overlap < 0.))
 
 
-def aggregate(rows):
+def aggregate(rows, methods=travel.METHODS):
     for duration in (1, 3):
         for shift in motion_replay.SHIFTS:
             for height in blind_reference.HEIGHTS:
@@ -128,13 +128,13 @@ def aggregate(rows):
                     for walk in sorted({r["walk"] for r in part}):
                         group = [r for r in part if r["walk"] == walk]
                         errors = {}
-                        for name in travel.METHODS:
+                        for name in methods:
                             values = [r["cm"] for r in group if r["method"] == name]
-                            if len(values) * len(travel.METHODS) != len(group):
+                            if len(values) * len(methods) != len(group):
                                 raise ValueError("unbalanced motion comparison")
                             errors[name] = np.sqrt(np.mean(np.square(values)))
                         yield dict(duration=duration, shift=shift, height=height, common=int(common), walk=walk,
-                                   n=len(group) // len(travel.METHODS), **errors)
+                                   n=len(group) // len(methods), **errors)
 
 
 def summary(walks):

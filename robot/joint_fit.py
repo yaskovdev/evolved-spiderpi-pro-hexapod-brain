@@ -27,6 +27,10 @@ def extract(directory, inputs, out):
 
 def equations(values, windows):
     prior, terms = travel.design(*travel.arrays(values))
+    yield from residuals(prior, terms, windows)
+
+
+def residuals(prior, terms, windows):
     for start, a, b, fixes in windows:
         axes = travel.rotation(-np.radians(prior[a, 2]))
         actual = motion_replay.local(fixes[:, 1:])[-1, :2]
@@ -35,6 +39,16 @@ def equations(values, windows):
         row = dict(start=start, a=a, b=b, first=fixes[0, 0], last=fixes[-1, 0],
                    x=actual[0], y=actual[1], base_x=base[0], base_y=base[1])
         yield row, x, actual - base
+
+
+def solve(matrices, names):
+    y = np.concatenate([error / scale for _, error, scale in matrices])
+    weights = {}
+    for name in names:
+        x = np.vstack([terms[name] / scale for terms, _, scale in matrices])
+        ridge = .05 * np.eye(x.shape[1])
+        weights[name] = np.linalg.lstsq(np.vstack((x, ridge)), np.r_[y, np.zeros(len(ridge))], rcond=None)[0]
+    return weights
 
 
 def fit(inputs, out):
@@ -51,12 +65,8 @@ def fit(inputs, out):
             for r, terms, y in equations(values, windows):
                 rows.append(dict(walk=name, **r))
                 matrices.append((terms, y, np.sqrt(len(windows))))
-    weights = {}
-    for name in travel.FITS:
-        x = np.vstack([terms[name] / scale for terms, _, scale in matrices])
-        y = np.concatenate([error / scale for _, error, scale in matrices])
-        ridge = .05 * np.eye(x.shape[1])
-        weights[name] = np.linalg.lstsq(np.vstack((x, ridge)), np.r_[y, np.zeros(len(ridge))], rcond=None)[0]
+    weights = solve(matrices, travel.FITS)
+    for name in weights:
         print(name, weights[name].reshape(2, -1))
     print(len(rows), "intervals in", sum(r["intervals"] > 0 for r in counts), "reset walks")
     write(out / "coverage.tsv", counts)
