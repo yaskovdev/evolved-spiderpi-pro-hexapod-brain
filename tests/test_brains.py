@@ -210,6 +210,25 @@ def test_numba_imported_before_spider_still_caches_apart():
     assert "numba-flat-" in own and used.startswith(own)
 
 
+def test_profiled_return_uses_the_recorded_map_after_a_square_run(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SPIDER_", "NUMBA_CACHE_DIR"))}
+    env["PYTHONPATH"] = str(ROOT)
+    settings = dict(env=dict(SPIDER_EXTENT="15.2", SPIDER_MATS="1", SPIDER_WALL_SECTOR="9"),
+                    flags="--model gaits/self-model1.npz --device cpu")
+    for i in range(1, 7):
+        folder = tmp_path / f"a{i}"
+        folder.mkdir()
+        (folder / "settings.json").write_text(json.dumps(settings))
+    probe = ("from spider import memory_map as m; "
+             "assert m.cell(0., 0.) == m.cell.py_func(0., 0.), (m.cell(0., 0.), m.cell.py_func(0., 0.))")
+    profiled = ("import spider.profile, sys; from pathlib import Path; from robot import leg_trial; "
+                "leg_trial.controller(Path(sys.argv[1])); ")
+    for code in (probe, profiled + probe):
+        done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=ROOT, env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-3000:]
+
+
 def test_the_numba_cache_is_kept_while_only_modules_numba_cannot_read_change(tmp_path):
     # The cache was keyed on every module, so a change to a tool (deaths, distil) compiled everything anew: 172 of a
     # deaths run's 1360 s. numba reads only the modules that define its functions and those they import.

@@ -136,6 +136,9 @@ def main(directory, measured=False):
             del os.environ[key]
     os.environ.update({k: v for k, v in settings["env"].items() if k.startswith("SPIDER_")})
     os.environ["SPIDER_MAT_SLAM"] = "6,0.10,0.008,2,0.15"
+    from spider import configure_numba_cache
+
+    configure_numba_cache()
     from robot import floor_replay, mat_replay, paired_report
     from spider import planner2d
 
