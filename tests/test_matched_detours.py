@@ -90,3 +90,31 @@ def test_held_outcomes_and_other_held_observations_cannot_change_a_fit():
 
 def test_round_before_breaking_ties_by_request_order():
     np.testing.assert_array_equal(model.winner(np.array([[.1, .1 + 2e-13], [.1, .1 + 9e-13]])), [0, 1])
+
+
+def test_carry_only_the_offset_not_the_search_or_the_other_walk():
+    from robot import matched_detours_report as report
+
+    gate = "gate", "left-block", 1
+    centre = "centre", "left-block", 1
+    starts, fixed, scores, walks = {}, {}, {}, {}
+    for key, schedule, choice in ((gate, "turn", "straight"), (centre, "right0", "hold-36")):
+        ref = dict(schedule=schedule, departure="600", tick="", inputs=key[0], goal="0")
+        menu = {a: dict(ref, digest=schedule + a, **dict.fromkeys(report.METRICS, int(a == choice)))
+                for a in ("straight", "hold-36")}
+        starts[key] = dict(retry=ref, menus={schedule: menu})
+        fixed[key] = dict.fromkeys(model.METHODS, choice)
+        scores[key] = np.zeros((len(model.METHODS), len(lock.ROUTES)))
+        walks[key] = SimpleNamespace(clean={choice})
+        walks[key[0], "right-block", 1] = SimpleNamespace(clean={choice})
+    rows, errors = report.comparisons(starts, fixed, scores, walks)
+    there, back = rows[:2]
+    assert (there["digest"], there["other_digest"]) == ("turnstraight", "turnhold-36")
+    assert (back["digest"], back["other_digest"]) == ("right0hold-36", "right0straight")
+    assert errors[0]["mse"] == pytest.approx(2 / len(lock.ROUTES))
+    with pytest.raises(ValueError, match="missing approach"):
+        report.execute(starts[gate], "")
+    refused = dict(retry=dict(departure="", touch="1"))
+    assert report.execute(refused, "") is refused["retry"]
+    with pytest.raises(ValueError, match="unavailable"):
+        report.execute(refused, "straight")
