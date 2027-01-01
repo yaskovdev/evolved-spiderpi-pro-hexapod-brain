@@ -3,7 +3,19 @@ import math
 import numpy as np
 import pytest
 
-from robot import coverage_audit, target_search, view_coverage
+from robot import cause_report, coverage_audit, return_scan, route_menu, target_search, view_coverage
+from spider import forage2d, world2d
+
+
+@pytest.mark.parametrize("mode", view_coverage.MODES)
+def test_route_keeps_a_detour_seen_only_before_the_last_frame(mode):
+    samples = np.zeros((return_scan.BLOCK, 4))
+    samples[:, 3] = world2d.SONAR_MAX
+    walls = np.full((len(return_scan.LOOKS), 7), forage2d.WALL_REACH)
+    walls[-2, 3] = .76
+    _, expected = cause_report.replay(samples, walls, [1.6, 0.], route_menu.Scan("residual", None))
+    _, bend = cause_report.replay(samples, walls, [1.6, 0.], view_coverage.Scan(mode, None))
+    assert bend == expected != 0.
 
 
 def test_repeated_views_and_sector_shadows_do_not_complete_both_pairs():

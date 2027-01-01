@@ -75,7 +75,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         super().__init__("spin", "residual", speeds, hold=True)
         self.second_fraction = four_post_trial.RULES["taper"]
         self.mode = mode
-        self.memory = Coverage(mode == "pair") if mode != "pause" else None
+        self.coverage = Coverage(mode == "pair") if mode != "pause" else None
         self.initial = None
         self.seen = False
         self.switch = None
@@ -89,8 +89,8 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
         yaw = o["heading"][0]
         if self.initial is None:
             self.initial = yaw
-        if self.memory is not None:
-            self.memory.observe(o["pos"][0], yaw, o["walls"][0])
+        if self.coverage is not None:
+            self.coverage.observe(o["pos"][0], yaw, o["walls"][0])
         second = len(self.views)
         if self.switch is None and self.trigger is not None and abs(yaw - self.initial) >= math.tau:
             self.switch = second
@@ -99,7 +99,7 @@ class Scan(target_search.BeforeMark, route_menu.Scan):
                 if not (second - self.switch) % 2:
                     command[0, 0] = 0.
             else:
-                scores = self.memory.scores(previous[0, 0])
+                scores = self.coverage.scores(previous[0, 0])
                 self.forecasts.append(scores)
                 command[0, 0] = sonar_route.turn(TURNS[scores.argmax() // len(TURNS)])
         return command, reason
