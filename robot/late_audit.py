@@ -36,11 +36,11 @@ def index(out, pilot):
     return groups
 
 
-def odometry(track):
+def positions(track, acts):
     from robot import echo_clock
     from robot.floor_replay import live_brain
 
-    acts, signal, yaw = track["action"][:, :3], track["signal"], track["yaw"]
+    signal, yaw = track["signal"], track["yaw"]
     if len(yaw) != len(acts):
         raise ValueError("missing gyro history")
     ticks = np.arange(len(signal)) * echo_clock.EVERY
@@ -54,10 +54,15 @@ def odometry(track):
         pose.walked(acts[a], angles[a], angles[b], (b - a) / echo_clock.HZ, elapsed=True)
         if not b % echo_clock.EVERY:
             points.append(pose.pos.copy())
-    np.testing.assert_allclose(points, signal[:, :2], atol=1e-13, rtol=0.)
+    return np.asarray(points)
 
 
-def queue(clock, row, track, *, first_view=False, seconds=trial.SECONDS):
+def odometry(track):
+    points = positions(track, track["action"][:, :3])
+    np.testing.assert_allclose(points, track["signal"][:, :2], atol=1e-13, rtol=0.)
+
+
+def queue(clock, row, track, *, first_view=False, seconds=trial.SECONDS, schedule=None):
     from robot.echo_clock import EVERY, HZ
 
     q, action, decision = track["queue"], track["action"], track["decision"]
@@ -78,7 +83,9 @@ def queue(clock, row, track, *, first_view=False, seconds=trial.SECONDS):
     delays[:1] = 8
     event = None
     moves = np.flatnonzero(q[:-1, 3:5].any(axis=1))
-    if clock == "now":
+    if schedule is not None:
+        delays, event = schedule
+    elif clock == "now":
         delays[:] = 0
     elif clock in ("hold", "tread") and len(moves):
         j = moves[0] + 1

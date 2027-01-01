@@ -29,7 +29,7 @@ def inputs(directory, seed):
 
 
 def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=inputs, arms=ARMS, scans=None,
-        limit=SECONDS + 1, search_limit=None):
+        limit=SECONDS + 1, search_limit=None, dispatch_type=late_command.Dispatch):
     directory, out, seed = job
     make = leg_trial.controller(directory)
     from robot import apartment, slide_body
@@ -48,15 +48,17 @@ def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=in
         key = f"view-{clock}-ordinary", watch, seed
         data = {}
         for arm in arms:
-            dispatch = late_command.Dispatch(CLOCKS[clock])
+            dispatch = dispatch_type(CLOCKS[clock])
             buffer = delivery_trial.Last() if clock == "current" and arm in ARMS[3:] else None
             row, tr = frozen_sweep_trial.motion(
                 make, key, ages if clock == "current" else 0, arm, None, make_scene=scene,
                 body_type=slide_body.Body, seconds=search_limit if arm == "still" and search_limit else seconds,
                 buffer=buffer, dispatch=dispatch, first=first, raw=raw, search_limit=search_limit,
                 scan=None if scans is None else scans[watch, arm])
-            row.update(walk=start["walk"], event=None, pending=int(dispatch.rest and row["stop"] != "rest"))
+            row.update(walk=start["walk"], event=dispatch.event, pending=int(dispatch.rest and row["stop"] != "rest"))
             tr.update(queue=np.asarray(dispatch.log).reshape(-1, 6), yaw=np.asarray(dispatch.yaw))
+            if hasattr(dispatch, "feedback"):
+                tr["feedback"] = np.asarray(dispatch.feedback).reshape(-1, 2)
             if buffer is not None:
                 tr["delivered"] = np.asarray(buffer.delivered).reshape(-1, 4)
             data.update({f"{arm}_{k}": v for k, v in tr.items()})

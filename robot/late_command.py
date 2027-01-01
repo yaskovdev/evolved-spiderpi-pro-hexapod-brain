@@ -18,17 +18,21 @@ class Dispatch:
         self.zero = np.zeros(3)
         self.old = self.pending = self.zero
 
+    def delay(self, tick):
+        late = self.clock in ("hold", "tread") and self.event is None and self.old[1:].any()
+        if late:
+            self.event = tick
+            return LONG
+        if self.clock == "now":
+            return 0
+        return COLD if not self.log else NORMAL
+
     def post(self, tick, demand, rest):
         if tick < 0 or self.log and tick <= self.due:
             raise ValueError("overlapping decisions")
         self.old = self.pending
-        late = self.clock in ("hold", "tread") and self.event is None and self.old[1:].any()
-        delay = COLD if not self.log else NORMAL
-        if late:
-            self.event = tick
-            delay = LONG
         self.start = tick
-        self.due = tick if self.clock == "now" else tick + delay
+        self.due = tick + self.delay(tick)
         self.rest = rest
         self.pending = self.zero if rest else demand.copy()
         self.log.append((tick, self.due, *self.pending, rest))
