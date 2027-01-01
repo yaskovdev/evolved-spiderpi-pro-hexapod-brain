@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from robot import approach_deadline as study, approach_deadline_report as report, blank_turn_trial
-from robot import flank_hypotheses, leg_trial, view_route_film, view_route_trial as trial
+from robot import command_preview, flank_hypotheses, leg_trial, view_route_film, view_route_trial as trial
 
 PANELS = (("retry", "short"), ("retry", "finish"), ("pass", "finish"), ("gap", "short"), ("gap", "finish"))
 QUERIES = (("retry", "finish"), ("field", "short"), ("field", "finish"),
@@ -14,6 +14,7 @@ COUNTS = tuple((arm, "finish") for arm in ("retry", "field", "tube", "peak", "re
 DISTRIBUTION = tuple((arm, "finish") for arm in ("retry", "peak", "zero", "mean", "binary", "look"))
 ROOMS = tuple((arm, "finish") for arm in ("retry", "mixed", "directions", "distant", "gateonly", "centreonly"))
 FLANKS = tuple((arm, "finish") for arm in ("retry", *flank_hypotheses.METHODS))
+PREVIEW = tuple((arm, "finish") for arm in ("retry", *command_preview.METHODS))
 
 
 def footer(draw, x, y, row, tick):
@@ -26,7 +27,8 @@ def footer(draw, x, y, row, tick):
         draw.text((x + 6, y + 63), row["late"], fill=BLUE, font=FONT)
 
 
-def movies(directory, routes, out, walks, capture, queries=None, counts=None, distribution=None, rooms=None, flanks=None):
+def movies(directory, routes, out, walks, capture, queries=None, counts=None, distribution=None, rooms=None, flanks=None,
+           preview=None):
     from robot import leg_film, post_pair_report, view_route_fixed
     from robot.mat_replay import write
 
@@ -41,7 +43,10 @@ def movies(directory, routes, out, walks, capture, queries=None, counts=None, di
         experiment, panels = "450", ROOMS
     if flanks:
         experiment, panels = "451", FLANKS
-    extended = report.read([flanks or rooms or distribution or counts or queries or out / "extended.tsv"], "request")
+    if preview:
+        experiment, panels = "452", PREVIEW
+    source = preview or flanks or rooms or distribution or counts or queries or out / "extended.tsv"
+    extended = report.read([source], "request")
     folder = out / "footage"
     folder.mkdir(exist_ok=True)
     ledger = []
@@ -106,8 +111,9 @@ if __name__ == "__main__":
     mode.add_argument("--distribution", type=Path, metavar="EXTENDED", help="exp449 panels using exp444's extended.tsv")
     mode.add_argument("--rooms", type=Path, metavar="EXTENDED", help="exp450 panels using exp444's extended.tsv")
     mode.add_argument("--flanks", type=Path, metavar="EXTENDED", help="exp451 panels using exp444's extended.tsv")
+    mode.add_argument("--preview", type=Path, metavar="EXTENDED", help="exp452 panels using exp444's extended.tsv")
     parser.add_argument("--walk", nargs=3, metavar=("ROOM", "LAYOUT", "SEED"), action="append", required=True)
     args = parser.parse_args()
     leg_trial.controller(args.directory)
     movies(args.directory, args.routes, args.out, args.walk, args.capture, args.queries, args.counts,
-           args.distribution, args.rooms, args.flanks)
+           args.distribution, args.rooms, args.flanks, args.preview)

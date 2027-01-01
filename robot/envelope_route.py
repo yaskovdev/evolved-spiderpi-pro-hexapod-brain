@@ -11,7 +11,7 @@ SHAPES = ("circle", "box", "parts")
 RULES = (*SHAPES, "clear")
 
 
-def pursuit(target, goal, bend, *, second_fraction=.5, seconds=24, leg=0):
+def pursuit(target, goal, bend, *, second_fraction=.5, seconds=24, leg=0, orders=None):
     end = np.array(target, float)
     if goal:
         end += path_correction.axes(math.atan2(*end[::-1])) @ return_scan.GOALS[goal - 1]
@@ -25,6 +25,8 @@ def pursuit(target, goal, bend, *, second_fraction=.5, seconds=24, leg=0):
             break
         command, leg = sonar_route.follow(local, axis - pose.heading, distance, bend, leg, speeds,
                                           second_fraction=second_fraction)
+        if orders is not None:
+            orders.append(command)
         for _ in range(10):
             yaw = pose.heading + .1 * command[0] * step_guard.TURN
             pose.walked(command, pose.heading, yaw, .1)
