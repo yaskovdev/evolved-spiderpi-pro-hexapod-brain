@@ -29,7 +29,7 @@ def inputs(directory, seed):
 
 
 def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=inputs, arms=ARMS, scans=None,
-        limit=SECONDS + 1, search_limit=None, dispatch_type=late_command.Dispatch):
+        limit=SECONDS + 1, search_limit=None, dispatch_type=late_command.Dispatch, extra_rest=None):
     directory, out, seed = job
     make = leg_trial.controller(directory)
     from robot import apartment, slide_body
@@ -54,7 +54,7 @@ def run(job, *, cells=tuple(product(CLOCKS, WATCHES)), room_type=None, sample=in
                 make, key, ages if clock == "current" else 0, arm, None, make_scene=scene,
                 body_type=slide_body.Body, seconds=search_limit if arm == "still" and search_limit else seconds,
                 buffer=buffer, dispatch=dispatch, first=first, raw=raw, search_limit=search_limit,
-                scan=None if scans is None else scans[watch, arm])
+                scan=None if scans is None else scans[watch, arm], extra_rest=extra_rest)
             row.update(walk=start["walk"], event=dispatch.event, pending=int(dispatch.rest and row["stop"] != "rest"))
             tr.update(queue=np.asarray(dispatch.log).reshape(-1, 6), yaw=np.asarray(dispatch.yaw))
             if hasattr(dispatch, "feedback"):

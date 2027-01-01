@@ -46,7 +46,7 @@ def setup(directory, seed):
     return start, ages, sectors, tape
 
 
-def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tape, *, arms=grid.ARMS):
+def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tape, *, arms=grid.ARMS, extra_rest=None):
     from robot import feedback_audit, watch_audit, window_audit
 
     def scene(*args):
@@ -64,7 +64,7 @@ def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tap
     scans = dict.fromkeys(product(client.WATCHES, arms))
     batch = watch_trial.run((directory, folder, seed), cells=[("current", w) for w in client.WATCHES],
                             room_type=scene, sample=inputs, arms=arms, scans=scans, limit=SECONDS,
-                            dispatch_type=dispatch)
+                            dispatch_type=dispatch, extra_rest=extra_rest)
     rows = {(r["layout"], r["arm"]): blank_turn_trial.strings(r) for r in batch}
     tracks = {}
     for watch in client.WATCHES:

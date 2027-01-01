@@ -116,11 +116,12 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
             if check is not None and np.isfinite(scan.offset[0]) and proposed[0, 3] <= 0.:
                 check.adjust(previous[0], action[0])
             rest = proposed[0, 3] > 0.
+            options = None
             if scan and not rest:
                 options = belief_rest.options(teacher.memory, previous, action, o["alive"], SPEEDS)
                 rest = options["choice"][0]
-                if extra_rest is not None:
-                    rest = extra_rest(k, options) or rest
+            if extra_rest is not None and proposed[0, 3] <= 0.:
+                rest = extra_rest(k, options) or rest
             target = belief_step.confirmed(teacher.memory)[0][0]
             confirmed = confirmed or math.isfinite(target[0])
             if dispatch is not None:

@@ -50,7 +50,7 @@ def scene(key):
 
 
 def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, seconds=region_trial.SECONDS, scan=None,
-           buffer=None, dispatch=None, search_move=None, first=None, raw=None, search_limit=None):
+           buffer=None, dispatch=None, search_move=None, first=None, raw=None, search_limit=None, extra_rest=None):
     from robot import centre_error, closer_route, frozen_sweep, return_body, return_walk, view_persistence, weak_post
 
     condition, _, seed = key
@@ -81,7 +81,8 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
     if buffer is not None:
         scan.buffer = buffer
     row, track = return_walk.run(make, room, str(seed), parent, seconds, first=first,
-                                 scan=scan, body=body, observe=observe, dispatch=dispatch, search_limit=search_limit)
+                                 scan=scan, body=body, observe=observe, dispatch=dispatch, search_limit=search_limit,
+                                 extra_rest=extra_rest)
     if "goal" not in row:
         row["goal"] = scan.goal if row["bend"] is not None else None
     body.record(row, track)
