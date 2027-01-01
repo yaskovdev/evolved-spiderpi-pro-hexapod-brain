@@ -38,7 +38,8 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   the 95 % interval of the difference is above 0; the number of arenas is set before the run so that the expected
   effect is at least 2 SE (exp465, old prices: SD of a paired difference about 1.84 a 2 h life, so 0.3 needs about
   150 lives, 0.1 about 1350; to redo with the new prices).
-- Episodes of 2 h to iterate, a week for the verdict (16 arenas a flat and world, about a day on pc1 and pc2).
+- Episodes of 2 h to iterate (an experiment with a change: minutes to a couple of hours on pc1 and pc2), a week for
+  the verdict (16 arenas a flat and world, about a day), run rarely: once the best system meets "solved" on 2 h.
   Solved: on the test flats over a week, in every flat and world apart, the 95 % interval of net energy above 0 and
   that of blows at most 1 a day. Never declared on 2 h lives.
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
