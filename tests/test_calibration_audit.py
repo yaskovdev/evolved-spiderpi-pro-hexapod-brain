@@ -32,3 +32,15 @@ def test_channel_comparison_ignores_missing_reading_bits_but_not_a_changed_comma
     same[-1] = np.nextafter(.25, 1.)
     assert stamp(observed) != stamp(same)
     assert stamp(observed) != stamp(observed[None, :])
+
+
+def test_reusing_forecasts_rejects_swapped_labels_even_with_identical_totals():
+    from robot.calibration_report import require_same
+
+    miss = dict(touch="0", hit="0", clean="0", any_load=0, contact_s="0")
+    brief = dict(miss, any_load=1)
+    old = {"left": miss, "right": brief}
+    require_same(old, {"right": brief, "left": miss}, audit.LABELS)
+    for new in ({"right": miss, "left": brief}, {"right": brief, "other": miss}):
+        with pytest.raises(ValueError, match="refit"):
+            require_same(old, new, audit.LABELS)
