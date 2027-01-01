@@ -73,20 +73,22 @@ def numba_key(here):
 # reading (SPIDER_TAG_REACH, SPIDER_TAG_SLANT, SPIDER_MATS) and version of the sources numba can read, else a stale one
 # silently reads the map with another size. A change to any other module (deaths, distil, the tools) keeps the cache:
 # compiling anew took 172 of a deaths run's 1360 s (runs/prof/deaths-f8, 2026-12-22).
-_here = os.path.dirname(__file__)
-_extent = os.environ.get("SPIDER_EXTENT") or ("flat" if os.environ.get("SPIDER_FLAT") else "2.8")
-for _mark, _variable in (("r", "SPIDER_TAG_REACH"), ("s", "SPIDER_TAG_SLANT")):
-    if os.environ.get(_variable):
-        _extent += f"-{_mark}{os.environ[_variable]}"
-if os.environ.get("SPIDER_MATS"):
-    _extent += "-mats"
-_dir = os.path.join(_here, "__pycache__", f"numba-{_extent}-{numba_key(_here)[:12]}")
-# A cache dir set by hand is kept; one inherited from a process that imported spider (a test starting runs in other
-# map sizes) is not: it may be another size's. The mark is not named SPIDER_...: those are the world's settings, which
-# spider/provenance.py writes into launches.txt.
-if os.environ.get("NUMBA_CACHE_DIR", _dir) == os.environ.get("NUMBA_CACHE_DIR_SET_BY_SPIDER", _dir):
-    os.environ["NUMBA_CACHE_DIR"] = os.environ["NUMBA_CACHE_DIR_SET_BY_SPIDER"] = _dir
-    # numba reads the variable once, when it is first imported: a script that imported it before spider would
-    # otherwise cache spider's functions beside their sources, for every map size alike.
+def configure_numba_cache():
+    """Select after installing the world's settings, before importing any of its kernels."""
+    # Keep an explicit override, not an inherited cache or one selected early by spider.profile.
+    if os.environ.get("NUMBA_CACHE_DIR") != os.environ.get("NUMBA_CACHE_DIR_SET_BY_SPIDER"):
+        return
+    extent = os.environ.get("SPIDER_EXTENT") or ("flat" if os.environ.get("SPIDER_FLAT") else "2.8")
+    for mark, variable in (("r", "SPIDER_TAG_REACH"), ("s", "SPIDER_TAG_SLANT")):
+        if os.environ.get(variable):
+            extent += f"-{mark}{os.environ[variable]}"
+    if os.environ.get("SPIDER_MATS"):
+        extent += "-mats"
+    here = os.path.dirname(__file__)
+    directory = os.path.join(here, "__pycache__", f"numba-{extent}-{numba_key(here)[:12]}")
+    os.environ["NUMBA_CACHE_DIR"] = os.environ["NUMBA_CACHE_DIR_SET_BY_SPIDER"] = directory
     if "numba" in sys.modules:
-        sys.modules["numba"].core.config.CACHE_DIR = _dir
+        sys.modules["numba"].core.config.CACHE_DIR = directory
+
+
+configure_numba_cache()

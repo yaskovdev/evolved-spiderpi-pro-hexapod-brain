@@ -21,6 +21,9 @@ def stock(directory):
     os.environ.update({k: v for k, v in settings["env"].items() if k.startswith("SPIDER_")})
     os.environ.update(SPIDER_MAT_SLAM="6,0.10,0.008,2,0.15", SPIDER_WALL_LENS="1",
                       SPIDER_MAT_NOISE="4,0.08", SPIDER_MAT="0.04,1,0,0.45")
+    from spider import configure_numba_cache
+
+    configure_numba_cache()
     from robot.floor_replay import live_brain
     from spider import forage2d, mat_slam, planner2d
 
