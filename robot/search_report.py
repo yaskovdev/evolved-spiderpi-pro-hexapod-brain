@@ -36,7 +36,7 @@ def batches(groups):
     return sets
 
 
-def views(row, z, *, hold_parent=None, search=None, search_yaw=None):
+def views(row, z, *, hold_parent=None, search=None, search_yaw=None, search_side=None):
     arm = row["arm"]
     policy = hold_parent or search or arm
     decisions = z[arm + "_decision"]
@@ -47,7 +47,8 @@ def views(row, z, *, hold_parent=None, search=None, search_yaw=None):
     if mark != (int(row["mark_tick"]) if row["mark_tick"] else None):
         raise ValueError("wrong confirmation time")
     touch = z[arm + "_touch"][:None if mark is None else mark * 20].any()
-    if touch != int(row["touched_before"]) or actions[:mark, 1:3].any() != int(row["moved_before"]):
+    actual = z.get(arm + "_executed", actions) if search_side is not None else actions
+    if touch != int(row["touched_before"]) or actual[:mark, 1:3].any() != int(row["moved_before"]):
         raise ValueError("incorrect pre-confirmation score")
     if policy not in target_search.ARMS:
         return
@@ -60,7 +61,8 @@ def views(row, z, *, hold_parent=None, search=None, search_yaw=None):
     if trigger is not None:
         probe[trigger:mark] = True
     np.testing.assert_array_equal(probe, z[arm + "_probe"])
-    if float(row["search_s"]) != probe.sum() / return_body.HZ or actions[probe, 1:].any():
+    if (float(row["search_s"]) != probe.sum() / return_body.HZ or actions[probe, 1::2].any()
+            or search_side is None and actions[probe, 2].any()):
         raise ValueError("search must end before the approach scan")
     belief = target_search.Belief(policy == "search") if policy in ("search", "nomiss") else None
     for i, entry in enumerate(log):
@@ -84,6 +86,8 @@ def views(row, z, *, hold_parent=None, search=None, search_yaw=None):
             command = [sonar_route.turn(angle), 0., 0.] if active else entry[:3]
             if active and search_yaw is not None:
                 command[0] = search_yaw[i]
+            if active and search_side is not None:
+                command[2] = search_side[i]
             np.testing.assert_array_equal(actions[tick, :3], command)
         yield dict(condition=row["condition"], layout=row["layout"], seed=row["seed"], arm=arm,
                    tick=tick, x=x, y=y, yaw=yaw, seen=int(seen), bearing=bearing, distance=distance,

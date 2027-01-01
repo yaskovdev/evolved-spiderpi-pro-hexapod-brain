@@ -103,7 +103,7 @@ def views(room, track, ages, first, furniture, tape=None):
 
 
 def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False,
-           check_route=None, limit=trial.SECONDS + 1, check_motion=None, check_clock=None):
+           check_route=None, limit=trial.SECONDS + 1, check_motion=None, check_clock=None, step=False):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -163,8 +163,11 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=No
             client["signal"][times, 3] = polls[times - 1, 3]
         chooser = delivery_audit.chooser(client, delivered)
         if a in staged_trial.SEARCH:
+            if step:
+                data[a + "_executed"] = track["action"]
             data[a + "_action"] = requested
-            if track["action"][:int(row["mark_tick"]) if row["mark_tick"] else None, 1:3].any():
+            before = track["action"][:int(row["mark_tick"]) if row["mark_tick"] else None, 1:3]
+            if before.any() and not (step and a == "spinhold" and check_motion and not before[:, 0].any()):
                 raise ValueError("actual translation before confirmation")
         motion = check_motion or staged_audit.motion
         motion(row, data, chooser, errors=errors, initial=initial, check_route=check_route or delivery_audit.route)

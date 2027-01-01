@@ -90,11 +90,12 @@ def motion(make, key, delays, arm, model, *, make_scene=scene, body_type=None, s
         handoff = next((int(d[0]) for d, r in zip(track["decision"], scan.records, strict=True)
                         if r["leg"][0] > 0), None)
     trigger = scan.trigger if parent in staged_trial.SEARCH else None
+    lateral = getattr(scan, "lateral", None) if search_move is not None or dispatch is not None else None
     row.update(arm=arm, condition=condition, heading=room.initial[0], distance=np.linalg.norm(room.initial_disc),
                masked="" if room.missed_posts is None else "".join(map(str, room.missed_posts[0].astype(int))),
                handoff=handoff,
                departure=None, interrupt=None, new_goal=None, new_bend=None, accepted=None,
-               **search_trial.events(track, trigger, lateral=search_move.lateral if search_move is not None else None))
+               **search_trial.events(track, trigger, lateral=lateral, queue=dispatch.log if lateral and dispatch else None))
     track.update(detection=np.asarray(room.mat_camera.log).reshape(-1, 9),
                  error=np.asarray(room.mat_report.log).reshape(-1, 2))
     if parent in staged_trial.SEARCH:

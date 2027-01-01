@@ -35,23 +35,29 @@ def inputs(directory, seed):
     return grid.inputs(directory, seed, index=cell(seed))
 
 
-def setup(directory, seed):
+def setup(directory, seed, seconds=SECONDS):
     from robot import placement_audit
 
     start = inputs(directory, seed)
     pose = placement_audit.start_pose(seed, start, index=cell(seed))
-    ages, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=SECONDS)
-    sectors, _ = client.blocks(sector_blocks.library(directory), pose["walk"], seed, SECONDS)
-    tape = feedback.sample(directory.parent / "exp366/commands.tsv", seed, SECONDS)
+    ages, _ = transport_trial.clocks(transport_trial.ages(directory), seed, "mid", seconds=seconds)
+    sectors, _ = client.blocks(sector_blocks.library(directory), pose["walk"], seed, seconds)
+    tape = feedback.sample(directory.parent / "exp366/commands.tsv", seed, seconds)
     return start, ages, sectors, tape
 
 
 def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tape, *, arms=grid.ARMS,
-            scans=None, check_motion=None):
+            scans=None, check_motion=None, step=False):
     from robot import feedback_audit, watch_audit, window_audit
 
     def scene(*args):
         room = grid.scene(*args)
+        if len(tape) > len(room.hidden):
+            from robot import early_trial
+
+            if len(tape) != early_trial.SECONDS:
+                raise ValueError("unexpected extended sensor clock")
+            early_trial.extend(room)
         room.old_echo = True
         sector_blocks.inject(room, "block", {"block": sectors})
         return room
@@ -65,15 +71,15 @@ def execute(directory, folder, seed, delays, estimate, start, ages, sectors, tap
     if scans is None:
         scans = dict.fromkeys(product(client.WATCHES, arms))
     batch = watch_trial.run((directory, folder, seed), cells=[("current", w) for w in client.WATCHES],
-                            room_type=scene, sample=inputs, arms=arms, scans=scans, limit=SECONDS,
+                            room_type=scene, sample=inputs, arms=arms, scans=scans, limit=len(tape),
                             dispatch_type=dispatch)
     rows = {(r["layout"], r["arm"]): blank_turn_trial.strings(r) for r in batch}
     tracks = {}
     for watch in client.WATCHES:
         group = {a: rows[watch, a] for a in arms}
         traces, records = watch_audit.replay(folder, (grid.CONDITION, watch, seed), "current", group, start,
-                                             ages, None, tape=sectors, old_echo=True, limit=SECONDS,
-                                             check_clock=check, check_motion=check_motion)
+                                             ages, None, tape=sectors, old_echo=True, limit=len(tape),
+                                             room_type=scene, check_clock=check, check_motion=check_motion, step=step)
         for r in records:
             a = r["arm"]
             tracks[watch, a] = traces[a]

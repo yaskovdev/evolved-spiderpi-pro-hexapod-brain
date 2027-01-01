@@ -67,14 +67,17 @@ def compare(rows, tracks):
 
 
 def motion(row, data, trace, *, errors=None, initial=None, parent=None, original=None, check_route=route,
-           search_yaw=None):
+           search_yaw=None, search_side=None):
     arm = parent or row["arm"]
     model = row["condition"].split("-", 1)[0]
     views = list(search_report.views(row, data, search=trial.SEARCH.get(arm), search_yaw=search_yaw,
+                                     search_side=search_side,
                                      hold_parent="spin" if arm == "spinhold" else None))
-    if arm in trial.SEARCH and (int(row["moved_before"]) or len(views) != len(trace["decision"][
-            ~np.isfinite(trace["decision"][:, 11]) & (trace["decision"][:, -2] <= 0.)])):
-        raise ValueError("incomplete acquisition history or translation without a mark")
+    if arm in trial.SEARCH:
+        d = trace["decision"]
+        if (int(row["moved_before"]) and search_side is None
+                or len(views) != np.count_nonzero(~np.isfinite(d[:, 11]) & (d[:, -2] <= 0.))):
+            raise ValueError("incomplete acquisition history or translation without a mark")
     reports = trace["decision"] if original is None else original
     stats = persistence_report.detections(model, int(row["seed"]), trace["detection"], reports,
                                           errors=errors, initial=initial)
