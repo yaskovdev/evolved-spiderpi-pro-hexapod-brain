@@ -56,6 +56,24 @@ def test_identical_departure_inputs_ignore_other_proposals_and_distinguish_a_mis
     assert rule.decide(policy.features(inputs, True, False)) == (False, "hold+36")
 
 
+def test_online_question_preserves_the_original_proposal_before_choosing_an_offset():
+    from robot import cause_report, rank_routes, return_scan
+    from spider import forage2d, world2d
+
+    reports = np.zeros((return_scan.BLOCK, 4))
+    reports[:, 3] = world2d.SONAR_MAX
+    reports[-1, 3] = .47
+    walls = np.full((len(return_scan.LOOKS), 7), forage2d.WALL_REACH)
+    goal = np.array([1., 0.])
+    expected, _ = cause_report.replay(reports, walls, goal, rank_routes.Scan(None, elapsed=len(walls)))
+    scan = policy.Scan(None, policy.Rule("retry", "magnitude", 0., "spinhold", "hold+36"), None)
+    scan.ranges.extend(walls)
+    _, bend = cause_report.replay(reports, walls, goal, scan)
+    np.testing.assert_array_equal(scan.inputs, expected.inputs)
+    assert scan.original == expected.original != 0.
+    assert not scan.answer and scan.choice == "hold+36" and bend == .36
+
+
 def test_a_cancelled_request_uses_the_turn_history_without_claiming_a_step():
     from robot import paired_question_lock as lock, rank_routes
 
@@ -74,3 +92,36 @@ def test_a_cancelled_request_uses_the_turn_history_without_claiming_a_step():
     scan.gaps = {1: .2}
     assert scan.select_step(None, None, None) is None
     assert scan.select(None) == "straight"
+
+
+def test_full_replay_checks_the_last_command_even_when_a_fall_prevents_the_next_poll():
+    from types import SimpleNamespace
+
+    from robot import branch_audit, echo_clock, return_body, return_walk
+    from spider import forage2d, mat_slam, world2d
+
+    class Teacher:
+        def __init__(self, n):
+            self.previous, self.command = np.zeros((n, 3)), np.zeros((n, 4))
+            self.memory = SimpleNamespace(pos=np.zeros((n, 2)), heading=np.zeros(n), now=0.,
+                                          mat_slam=mat_slam.MatSlam(n, 1))
+
+        def __call__(self, observation):
+            return self.command
+
+    ticks = return_body.HZ + echo_clock.EVERY
+    reports = np.zeros((ticks // echo_clock.EVERY, 4))
+    reports[:, 3] = world2d.SONAR_MAX
+    views = np.array([[return_body.HZ, 0, 0, 0, *([forage2d.WALL_REACH] * 7), np.inf, np.inf]])
+    commands = np.zeros((ticks, 3))
+
+    def replay(fell):
+        scan = policy.Scan(return_walk.SPEEDS, policy.Rule("turn", "", None, "spinhold", ""), None)
+        return branch_audit.replay_scan(Teacher, (reports, views, commands), scan, fell=fell)
+
+    assert replay(True).choice is None
+    with pytest.raises(ValueError, match="polling clock"):
+        replay(False)
+    commands[-1, 2] = .5
+    with pytest.raises(AssertionError):
+        replay(True)

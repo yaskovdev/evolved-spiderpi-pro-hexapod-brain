@@ -24,9 +24,9 @@ def starts(seeds):
         yield room, (early_trial.CONDITION, f"{flank}-{stream}", seed)
 
 
-def draw(room, seed, layout):
+def draw(room, seed, layout, *, population=SEEDS, pilot=PILOT):
     flank, stream = layout.split("-")
-    if (seed not in SEEDS and seed not in PILOT or room not in ROOMS
+    if (seed not in population and seed not in pilot or room not in ROOMS
             or flank not in gate.ROOMS or stream not in gate.STREAMS):
         raise ValueError((room, seed, layout))
     start, posts, mask, ghost = gate.gate(seed, flank)
@@ -35,8 +35,8 @@ def draw(room, seed, layout):
     return start, posts, mask, ghost
 
 
-def scene(directory, room):
-    return partial(gate.scene, directory=directory, sample=partial(draw, room))
+def scene(directory, room, *, sample=draw):
+    return partial(gate.scene, directory=directory, sample=partial(sample, room))
 
 
 def fingerprint(history):
@@ -80,15 +80,15 @@ def offers(make, track):
     return checks
 
 
-def controls(directory, room, key):
+def controls(directory, room, key, *, sample=draw):
     make = leg_trial.controller(directory)
     from robot.mat_replay import write
 
-    sample = partial(draw, room)
+    make_scene = scene(directory, room, sample=sample)
+    sample = partial(sample, room)
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        rows = early_trial.run((directory, out, key), make_scene=scene(directory, room),
-                               reference=None, alternatives=False)
+        rows = early_trial.run((directory, out, key), make_scene=make_scene, reference=None, alternatives=False)
         write(out / "returns.tsv", rows)
         group = early_report.index(out, schedule=lambda: [key], draw=sample, alternatives=lambda k: False)[key]
         frames = sector_blocks.sequences(directory, key[2], gate.SECONDS)["block"]
@@ -149,17 +149,17 @@ def survey(directory, out, seeds, workers):
         write(out / "offers.tsv", checks)
 
 
-def arguments(description):
+def arguments(description, *, population=SEEDS, pilot=PILOT):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("directory", type=Path, help="exp297 alongside exp347, exp420 and exp421")
     parser.add_argument("out", type=Path, help="one directory per shard")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--pilot", action="store_true")
-    parser.add_argument("--first", type=int, default=SEEDS.start)
-    parser.add_argument("--count", type=int, default=len(SEEDS))
+    parser.add_argument("--first", type=int, default=population.start)
+    parser.add_argument("--count", type=int, default=len(population))
     args = parser.parse_args()
-    seeds = PILOT if args.pilot else range(args.first, args.first + args.count)
-    if not seeds or not args.pilot and (seeds[0] not in SEEDS or seeds[-1] not in SEEDS):
+    seeds = pilot if args.pilot else range(args.first, args.first + args.count)
+    if not seeds or not args.pilot and (seeds[0] not in population or seeds[-1] not in population):
         parser.error("draws outside the registered set")
     return args.directory, args.out, seeds, args.workers
 

@@ -32,11 +32,11 @@ def survey(out, seeds):
         raise ValueError("extra control or search check")
 
 
-def motion(directory, room, key):
+def motion(directory, room, key, *, sample=trial.draw):
     make = leg_trial.controller(directory)
     delays, _ = transport_trial.clocks(transport_trial.ages(directory), key[2], "mid", seconds=gate.SECONDS)
     run = partial(frozen_sweep_trial.motion, make, key, delays, "spinhold", None, seconds=gate.SECONDS,
-                  make_scene=trial.scene(directory, room))
+                  make_scene=trial.scene(directory, room, sample=sample))
     return run, delays
 
 
@@ -58,14 +58,18 @@ def check_search(track, scan, schedule, checks):
 
 
 def judge(directory, room, key, rows, tracks, delays, tick, side):
-    from robot import blank_turn_audit, sector_audit
-
     def compare(rows, tracks, arm, _tick):
         ref = rows["spinhold"]
         if any(ref[k] != rows[arm][k] for k in ("mark_tick", "trigger_tick", "scan_s", "used", "goal",
                                                 "gap", "intrusion_cm")):
             raise ValueError("different search, scan or endpoint")
         return recheck_trial.check_route(tracks["spinhold"], tracks[arm], rows[arm], arm)
+
+    yield from audit(directory, room, key, rows, tracks, delays, tick, dict.fromkeys(rows, side), compare)
+
+
+def audit(directory, room, key, rows, tracks, delays, tick, sides, compare, *, sample=trial.draw):
+    from robot import blank_turn_audit, sector_audit
 
     stream = key[1].split("-")[1]
     frames = sector_blocks.sequences(directory, key[2], gate.SECONDS)
@@ -74,8 +78,8 @@ def judge(directory, room, key, rows, tracks, delays, tick, side):
         fields = ("q", "action", "decision", "touch", "belly", "initial")
         np.savez(out / mirror_trial.filename(key), **{f"{a}_{k}": t[k] for a, t in tracks.items() for k in fields})
         yield from blank_turn_audit.audit_traces(
-            out, rows, tracks, delays, tick, dict.fromkeys(rows, side), compare=compare,
-            draw=partial(trial.draw, room), seconds=gate.SECONDS,
+            out, rows, tracks, delays, tick, sides, compare=compare,
+            draw=partial(sample, room), seconds=gate.SECONDS,
             sectors=lambda x: sector_audit.expected(x, stream, frames))
 
 

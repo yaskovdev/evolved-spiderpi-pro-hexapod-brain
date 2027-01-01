@@ -17,7 +17,7 @@ def replay(make, history):
     return replay_scan(make, history, scan, finished=lambda: scan.observation is not None)
 
 
-def replay_scan(make, history, scan, *, finished=None):
+def replay_scan(make, history, scan, *, finished=None, fell=False):
     from robot import echo_clock, return_scan, return_walk
     from spider import belief_return, belief_step, forage2d
 
@@ -27,7 +27,8 @@ def replay_scan(make, history, scan, *, finished=None):
     pose = return_walk.live_brain.Pose()
     battery = np.array([.60])
     sent = np.zeros(3)
-    if len(reports) != len(commands) // echo_clock.EVERY + 1:
+    # A fall ends the walk just after its last command, before the next poll.
+    if len(reports) != (len(commands) - int(fell)) // echo_clock.EVERY + 1:
         raise ValueError("incomplete polling clock")
     positions = []
     targets = []

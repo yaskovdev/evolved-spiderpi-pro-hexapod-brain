@@ -66,18 +66,18 @@ class Scan(search_menu.Scan):
         super().__init__(speeds, "turn" if reactive else rule.search, predict)
         if reactive:
             self.recovery = rule.search
-        self.rule = rule
+        self.policy = rule
         self.answer = self.request = None
 
     def select_step(self, samples, camera, arcs):
-        if self.rule.search in REACTIVE:
+        if self.policy.search in REACTIVE:
             self.offers.append(self.gaps)
             return recheck_search.Scan.select_step(self, samples, camera, arcs)
         return super().select_step(samples, camera, arcs)
 
     def select(self, scores):
         x = features(self.inputs, bool(self.checks), self.side is not None)
-        self.answer, self.request = self.rule.decide(x)
+        self.answer, self.request = self.policy.decide(x)
         if self.request == "gain":
             if scores is None:
                 raise ValueError("missing Gain forecast")
