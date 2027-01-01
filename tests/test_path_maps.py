@@ -19,6 +19,27 @@ def test_reflections_preserve_the_landmark_visibility_and_number_of_obstacles():
     assert np.linalg.norm(xy[:, :5] - xy[:, -1:], axis=2)[active].min() >= landing.DISC + bank.POST
 
 
+def test_smaller_bank_is_a_fresh_draw_at_lower_resolution_not_half_the_survivors(monkeypatch):
+    full = bank.maps(1.3)
+    half = full[-1]
+    small = bank.qmc.Sobol(19, scramble=True, seed=442).random_base2(11)
+    monkeypatch.setattr(bank, "samples", lambda: small)
+    for large, fresh in zip(full[:3], bank.maps(1.3)[:3], strict=True):
+        np.testing.assert_array_equal(large[:half], fresh)
+
+
+def test_unconfirmed_search_remains_a_whole_walk_and_cannot_be_given_a_route():
+    from robot.path_maps_report import join
+
+    walk = dict(schedule="turn", departure="", inputs="", room="centre", layout="left-block", seed="1")
+    case = dict(retry=walk, menus={"turn": {"spinhold": walk}})
+    choice = dict(walk, many="")
+    row = join(case, choice, None, ("many",), bank.ROUTES)
+    assert case["many"] is walk and row["many"] is None and not row["pairs"]
+    with pytest.raises(ValueError, match="unmatched refusal"):
+        join(case, dict(choice, many="straight"), None, ("many",), bank.ROUTES)
+
+
 def test_return_can_be_from_the_side_of_a_post_outside_the_centre_ray():
     half = math.radians(8)
     c, s = math.cos(half), math.sin(half)
