@@ -69,7 +69,7 @@ def views(room, track, ages, first, furniture, tape=None):
         np.testing.assert_array_equal(d[0, 1:11], [first["seen"][0], first["bearing"][0], first["distance"][0],
                                                    *first["walls"][0]])
         np.testing.assert_array_equal(s[0, :4], [*first["pos"][0], first["heading"][0], first["reading"][0]])
-    wall_noise, usable, noise = passage_audit.clocks(room.seed, trial.SECONDS + 1 - start)
+    wall_noise, usable, noise = passage_audit.clocks(room.seed, len(ages) - start)
     np.testing.assert_array_equal(s[start:, 5], usable[start:len(s)])
     raw = s[start:, 4]
     if len(raw):
@@ -103,7 +103,7 @@ def views(room, track, ages, first, furniture, tape=None):
 
 
 def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=None, tape=None, old_echo=False,
-           check_route=None):
+           check_route=None, limit=trial.SECONDS + 1):
     from robot import apartment, centre_audit, echo_clock, leg_report, speed_loop_trial, staged_audit
     from spider import forage2d
 
@@ -130,7 +130,7 @@ def replay(out, key, clock, rows, inputs, ages, logged, *, delay=0, room_type=No
         n, stop = len(track["action"]), row["stop"]
         np.testing.assert_array_equal(track["initial"], room.initial_disc)
         boundary(track["q"][:n + 1], stop, disc, scale, track["initial"], key[1], delay)
-        requested = late_audit.queue(trial.CLOCKS[clock], row, track, first_view=first is not None)
+        requested = late_audit.queue(trial.CLOCKS[clock], row, track, first_view=first is not None, seconds=limit)
         if a == "still":
             if any(track[k].any() for k in ("touch", "belly", "action", "decision", "signal")):
                 raise ValueError("nonzero standing control")

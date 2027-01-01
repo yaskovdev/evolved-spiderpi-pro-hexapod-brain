@@ -2,7 +2,7 @@
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
-from itertools import combinations, islice, product
+from itertools import combinations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,13 +15,12 @@ CELLS = tuple(product(("last", "old"), ("native", "block")))
 CHUNK = 16
 
 
-def blocks(bank, walk, seed):
+def blocks(bank, walk, seed, seconds=watch_trial.SECONDS + 1):
     others = {k: v for k, v in bank.items() if k[1:] != walk[1:]}
     if set(bank) - others.keys() != {"a" + walk[1:], "b" + walk[1:]}:
         raise ValueError("missing donor exclusion")
-    seconds = watch_trial.SECONDS + 1
     samples, sources = [], []
-    for name, start, _ in islice(sector_blocks.blocks(seed, others), seconds // sector_blocks.WIDTH):
+    for name, start, _ in sector_blocks.blocks(seed, others, seconds):
         samples.extend(others[name][start:start + sector_blocks.WIDTH])
         sources.append(dict(seed=seed, reference=walk, block=len(sources), walk=name, first=start + 1))
     tape = np.array(samples)
@@ -30,7 +29,8 @@ def blocks(bank, walk, seed):
     return tape, sources
 
 
-def simulate(directory, folder, seed, cell, tape, watches=WATCHES, *, arms=grid.ARMS, scans=None):
+def simulate(directory, folder, seed, cell, tape, watches=WATCHES, *, arms=grid.ARMS, scans=None,
+             limit=watch_trial.SECONDS + 1, search_limit=None):
     clock, stream = cell
 
     def scene(*args):
@@ -42,7 +42,8 @@ def simulate(directory, folder, seed, cell, tape, watches=WATCHES, *, arms=grid.
 
     folder.mkdir(exist_ok=True)
     return watch_trial.run((directory, folder, seed), cells=[("current", w) for w in watches],
-                           room_type=scene, sample=grid.inputs, arms=arms, scans=scans)
+                           room_type=scene, sample=grid.inputs, arms=arms, scans=scans,
+                           limit=limit, search_limit=search_limit)
 
 
 def prefix(a, b, left, right):
@@ -71,7 +72,7 @@ def prefix(a, b, left, right):
     return tick
 
 
-def audit(folder, seed, cell, rows, inputs, ages, tape, *, check_route=None):
+def audit(folder, seed, cell, rows, inputs, ages, tape, *, check_route=None, limit=watch_trial.SECONDS + 1):
     from robot import watch_audit, window_audit
 
     start, disc, scale, _, _ = inputs
@@ -81,7 +82,7 @@ def audit(folder, seed, cell, rows, inputs, ages, tape, *, check_route=None):
         key = grid.CONDITION, w, seed
         traces, records = watch_audit.replay(folder, key, "current", rows[w], inputs, ages, None,
                                              room_type=grid.scene, tape=tape if stream == "block" else None,
-                                             old_echo=clock == "old", check_route=check_route)
+                                             old_echo=clock == "old", check_route=check_route, limit=limit)
         digest = sha256((folder / mirror_trial.filename(key)).read_bytes()).hexdigest()
         tracks[w] = traces
         for r in records:

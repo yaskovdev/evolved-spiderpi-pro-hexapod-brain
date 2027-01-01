@@ -44,7 +44,7 @@ def replay(folder, start, seed):
 
 
 def drive(make, room, body, arm, *, first=None, check=None, correction=None, scan=None, extra_rest=None, regulate=None,
-          transport=None, observe=None, dispatch=None):
+          transport=None, observe=None, dispatch=None, search_limit=None):
     if dispatch is not None and (regulate is not None or correction is not None):
         raise ValueError("delayed dispatch requires unmodified demands")
     teacher = make(1)
@@ -63,6 +63,8 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
     old_echo = getattr(room, "old_echo", False)
     received = []
     scanning = False
+    confirmed = False
+    search_tick = None if search_limit is None else search_limit * HZ
     signals, actions, decisions, demands = [], [], [], []
     for k in range(HZ * body.seconds + 1):
         if k % echo_clock.EVERY == 0:
@@ -120,6 +122,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
                 if extra_rest is not None:
                     rest = extra_rest(k, options) or rest
             target = belief_step.confirmed(teacher.memory)[0][0]
+            confirmed = confirmed or math.isfinite(target[0])
             if dispatch is not None:
                 dispatch.post(k, action[0], rest)
             accepted = rest and (dispatch is None or dispatch.due == k)
@@ -131,7 +134,7 @@ def drive(make, room, body, arm, *, first=None, check=None, correction=None, sca
             if (arm == "decline" and scan.veto()) or (check is not None and check.declined):
                 stop = "decline"
                 break
-            if k == HZ * body.seconds:
+            if k == HZ * body.seconds or (k == search_tick and not confirmed):
                 stop = "timeout"
                 break
             if correction is not None:
@@ -185,7 +188,7 @@ def approach(make, start, seed, layout, condition, arm, *, seconds=LIMIT):
 
 
 def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=None, scan=None, body=None,
-        extra_rest=None, regulate=None, transport=None, observe=None, dispatch=None):
+        extra_rest=None, regulate=None, transport=None, observe=None, dispatch=None, search_limit=None):
     if body is None:
         body = Body(room, seconds)
     if arm == "still":
@@ -196,7 +199,7 @@ def run(make, room, walk, arm, seconds, *, first=None, check=None, correction=No
     else:
         stop, scan, track = drive(make, room, body, arm, first=first, check=check, correction=correction, scan=scan,
                                   extra_rest=extra_rest, regulate=regulate, transport=transport, observe=observe,
-                                  dispatch=dispatch)
+                                  dispatch=dispatch, search_limit=search_limit)
     end = body.tick
     loaded = body.settle()
     q = np.asarray(body.frames)

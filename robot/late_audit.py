@@ -57,11 +57,11 @@ def odometry(track):
     np.testing.assert_allclose(points, signal[:, :2], atol=1e-13, rtol=0.)
 
 
-def queue(clock, row, track, *, first_view=False):
+def queue(clock, row, track, *, first_view=False, seconds=trial.SECONDS):
     from robot.echo_clock import EVERY, HZ
 
     q, action, decision = track["queue"], track["action"], track["decision"]
-    n, limit = len(action), (trial.SECONDS - int(first_view)) * HZ
+    n, limit = len(action), (seconds - int(first_view)) * HZ
     if n > limit or row["stop"] in ("still", "timeout") and n != limit:
         raise ValueError("wrong deadline")
     if row["stop"] == "still":

@@ -47,10 +47,42 @@ def test_previous_poll_is_not_previous_good_echo_and_never_delays_braking(monkey
 def test_sector_tape_keeps_whole_frames_and_holds_out_both_walks():
     bank = {name: np.arange(56).reshape(8, 7) + 100 * j for j, name in enumerate(("a1", "b1", "a2", "b2"))}
     tape, sources = client_trial.blocks(bank, "b1", 12)
+    extended, more = client_trial.blocks(bank, "b1", 12, seconds=40)
+    np.testing.assert_array_equal(tape, extended[:24])
+    assert sources == more[:6] and len(more) == 10
     for r, chunk in zip(sources, np.split(tape, 6), strict=True):
         assert r["walk"] in ("a2", "b2")
         first = r["first"] - 1
         np.testing.assert_array_equal(chunk, bank[r["walk"]][first:first + 4])
+
+
+@pytest.mark.parametrize("mark, end", [(1, 40), (24, 40), (25, 24), (None, 24)])
+def test_extend_only_for_a_confirmation_by_the_last_search_decision(monkeypatch, mark, end):
+    monkeypatch.setattr(return_walk.return_scan, "clock", lambda *_: (np.ones(201, bool), np.zeros(201)))
+    monkeypatch.setattr(return_walk.belief_rest, "options", lambda *_: {"choice": [False]})
+    monkeypatch.setattr(return_walk.belief_return, "sent", lambda *_: None)
+    monkeypatch.setattr(return_walk.belief_step, "confirmed",
+                        lambda t: (np.full((1, 2), .4 if t == mark else np.nan), None))
+    body = SimpleNamespace(seconds=40, echo=lambda: 1., walk=lambda _: 0., frames=[],
+                           m=SimpleNamespace(body=lambda _: SimpleNamespace(id=0)),
+                           d=SimpleNamespace(qpos=np.array([0., 0., .15]), xmat=np.eye(3).reshape(1, 9)))
+    room = SimpleNamespace(seed=1, capture=lambda *_: (np.ones((1, 7)), np.ones(1, bool), np.zeros(1), np.ones(1)))
+
+    class Teacher:
+        previous = np.zeros((1, 3))
+        memory = 0
+
+        def __call__(self, observation):
+            self.memory += 1
+            return np.zeros((1, 4))
+
+    scan = SimpleNamespace(decide=lambda *args: (args[-1][:, :3], None), records=[{"scan": [False]}])
+    dispatch = late_command.Dispatch("usual")
+    stop, _, track = return_walk.drive(lambda n: Teacher(), room, body, "region", scan=scan,
+                                       dispatch=dispatch, search_limit=24)
+    assert stop == "timeout" and len(track["action"]) == end * return_walk.HZ
+    assert len(dispatch.log) == len(track["decision"]) == end
+    assert track["decision"][:, 1].all()
 
 
 def test_a_changed_report_allows_a_new_demand_but_not_a_different_exposure():
