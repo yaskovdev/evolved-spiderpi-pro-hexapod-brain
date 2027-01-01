@@ -2,7 +2,7 @@
 
 ## The aim
 
-The robot is to become a continuous evolutionary experiment: it lives on a bench power supply (no battery wear),
+The robot is to become a continuous evolutionary experiment: it is to live on a bench power supply (no battery wear),
 watched by the agent, which closes the loop on its own: runs brains on the real robot, compares what it did with the
 model (captures, IMU, an overhead camera), refits the model, evolves on in simulation (the home PC's GPU) and, where the
 model is not enough, on the robot itself. The goal (the wiki's Goals and plan) is an artificial animal that lives in a
@@ -162,21 +162,13 @@ and a long experiment can overheat them. During any experiment longer than a few
 
 Improve the stand when it becomes the bottleneck, not before. So far:
 
-- A Logitech Brio 305 (1080p at 30 fps, 70° diagonal, fixed focus, no infrared) on the Mac: OpenCV index 0 with
-  `cv2.CAP_AVFOUNDATION`. With the dimmest floor lamp on it sees the robot well; in the dark it sees nothing, so night
-  runs need a lamp. Still to do: mount it high, looking down (from 2.5 m it covers about 3.0 × 1.7 m), clear about
-  1.5 × 1.5 m of floor of cables, and print ArUco markers for the robot's back and the corners of the floor.
-- The overhead camera (since 2026-12-09) is the Canyon CNS-CWC5, hung at its highest (the lens 1522 mm above the floor), looking down: about 1.04 mm per
-  pixel in the middle of the frame (measured on an A4 sheet), so 1920 × 1080 covers about 2.0 × 1.1 m of floor; the
-  robot, 0.47 m across, is about 450 px. Daylight from a window. Grab frames by the device's name
-  (`-f avfoundation -pixel_format nv12 -framerate 30 -video_size 1920x1080 -i "Canyon CNS-CWC5 Webcam:none"`): the
-  indices change, and index 1 once gave another camera. The first 2–3 s are dark while the exposure settles.
-- A Canyon CNS-CWC5 (1080p, a 1/4" tripod thread). Uncompressed it gives 1080p at only 5 fps over USB 2.0, and ffmpeg
-  picks that format; AVFoundation's `420v` format (decoded on the Mac) gives 1080p at up to 30 fps (19 fps in dim
-  light), recorded with an `AVCaptureMovieFileOutput`.
-- An iPhone as a Continuity Camera (1920 × 1440 at 60 fps through ffmpeg's avfoundation with
-  `-use_wallclock_as_timestamps 1`); only its 1× lens is available on the Mac.
-- A bench power supply is to replace the battery for long experiments.
+- The overhead camera is an iPhone (Continuity Camera, locked) on a tripod high above the floor the robot walks on,
+  its widest lens (Apple's 0.5x): 1920 × 1440 at about 24 fps; from about 1.3 m it sees about 3.5 × 2.7 m of floor.
+  Record with `robot/overhead_rec.swift` (CAMERA iPhone). An AprilTag (tag36h11, id 1, 64 mm) on the claw gives the
+  body's true heading in each frame (the wiki's Robot sessions). The webcams (a Logitech Brio 305, a Canyon CNS-CWC5)
+  are no longer used: the iPhone's picture is better.
+- A bench power supply (OWON SPE3103, issue #2, the wiki's Power-supply) is bought but not connected yet: the robot
+  still runs on its battery.
 
 ## Filming walks
 
