@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from robot import search_trial, target_search as search
 from spider import forage2d, mat_slam, sonar_route
@@ -37,6 +38,21 @@ def test_tentative_target_follows_odometry_and_switches_back_to_information_afte
     assert angle < 0. and probabilities.max() > .5 and probabilities[0] < .1
     np.testing.assert_allclose(rule.choose(11)[1], search.information(probabilities / search.DETECT), atol=1e-12)
     np.testing.assert_allclose(search.CENTRES[np.argmax(rule.log_weight)], [1.15, 0.])
+
+
+@pytest.mark.parametrize("pos,yaw", [(np.array([2., 0.]), 0.), (np.zeros(2), np.pi)])
+def test_incompatible_sighting_neither_erases_the_grid_nor_refreshes_the_last_fix(pos, yaw):
+    rule = search.Belief(True)
+    rule.observe(0, np.zeros(2), 0., True, 0., 1.05)
+    prior = rule.log_weight.copy()
+    assert not rule.observe(11, pos, yaw, True, 0., 1.05)
+    np.testing.assert_array_equal(rule.log_weight, prior)
+    assert rule.last == 0 and rule.unsupported == [11] and not rule.blank
+    assert np.isfinite(rule.choose(11)[1]).all()
+    rule.observe(12, np.zeros(2), 0., True, .1, 1.13)
+    assert rule.last == 12 and not np.array_equal(prior, rule.log_weight)
+    with pytest.raises(ValueError, match="invalid sighting"):
+        rule.observe(13, pos, yaw, True, np.nan, 1.05)
 
 
 def test_waits_for_a_translation_then_releases_on_the_actual_mark():

@@ -143,6 +143,7 @@ def run(job):
                     first = feedback_audit.prefix(reference[key], trace)
                     if copy:
                         row["origin_cm"] = error["origin"][estimate]
+                        row["unsupported"] = feedback_audit.unsupported(trace) if key[1] == "joint" else ""
                         if estimate == "intent" and key[1] == "stock":
                             if blank_turn_trial.digest(reference[key]) != blank_turn_trial.digest(trace):
                                 raise ValueError("Stock did not send its own proposal")

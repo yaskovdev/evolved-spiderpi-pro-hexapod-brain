@@ -37,6 +37,18 @@ def positions(track, when, estimate="copy"):
     return late_audit.positions(track, commands[np.searchsorted(when, steps, side="right")])
 
 
+def unsupported(track):
+    """Replay only Joint's pre-confirmation search. Report decision ticks, not inferred contacts."""
+    from robot.target_search import Belief
+
+    belief = Belief(True)
+    for d in track["decision"][:len(track["views"])]:
+        tick = int(d[0])
+        sample = track["signal"][tick // echo_clock.EVERY]
+        belief.observe(tick, sample[:2], sample[2], bool(d[1]), d[2], d[3])
+    return ",".join(map(str, belief.unsupported))
+
+
 def verify(row, track, *, tape, delays, estimate):
     times, event = clocks(track["queue"], tape, delays)
     effective = times["reply" if estimate in command_feedback.SOURCES else estimate]

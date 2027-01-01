@@ -38,6 +38,7 @@ class Belief:
         self.blank = set()
         self.log_weight = np.zeros(len(CENTRES))
         self.last = -np.inf
+        self.unsupported = []
         self.origin = None
 
     def observe(self, t, pos, yaw, seen, bearing, distance):
@@ -52,6 +53,14 @@ class Belief:
         if seen or added:
             visible, angle, depth = view(self.points, self.yaw)
             if seen:
+                if not (np.isfinite(self.points).all() and math.isfinite(self.yaw)
+                        and math.isfinite(bearing) and 0. < distance < math.inf):
+                    raise ValueError("invalid sighting or pose")
+                # A bad pose can put every surviving centre outside the view. This is
+                # neither a blank nor evidence for any particular cell on this grid.
+                if not np.isfinite(self.log_weight[visible]).any():
+                    self.unsupported.append(t)
+                    return False
                 self.last = t
                 self.log_weight[~visible] = -np.inf
                 sd = .08 * depth[visible]
