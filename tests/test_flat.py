@@ -202,8 +202,9 @@ def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
                        seconds=10.0)
     legs = np.flatnonzero(np.isclose(body.radii[0], flat.CHAIR_LEG))
     assert len(legs) == 4 and set(legs) <= set(body.posts)
-    # Every other post stands in one of the flat's boxes, already solid.
-    assert len(body.posts) == 4
+    # Every other post stands in one of the flat's boxes, already solid, but the furniture's legs (tables'), solid too.
+    tables = sum(len(x.get("posts", [])) for x in flat.load("worlds/flat.json")["fixtures"] if x.get("furniture"))
+    assert tables > 0 and len(body.posts) == 4 + tables
     m, d = body.walker.model, body.walker.data
     body.until = np.inf
     leg = body.centres[0, legs[0]]
@@ -219,3 +220,33 @@ def test_a_chairs_leg_is_solid_in_mujoco(monkeypatch):
         assert any(geom in (d.contact[i].geom1, d.contact[i].geom2) for i in range(d.ncon))
         assert body.contact
         assert body.speed == pytest.approx(max(speed, 0.0), abs=0.03)
+
+
+def test_furniture_the_robot_fits_under_is_its_legs_and_the_rest_boxes():
+    # A table's legs are posts outside every box (cylinders in MuJoCo, legs_deaths's furniture, not chairs); a bed or
+    # a wardrobe is a box, solid in both worlds.
+    from spider import body3d, flat, legs_deaths
+    path = "worlds/train/3.json"
+    f = flat.load(path)
+    furniture = [x for x in f["fixtures"] if x.get("furniture")]
+    legs = np.array([p for x in furniture if "posts" in x for p in x["posts"]])
+    assert len(legs) >= 8 and any("box" in x for x in furniture)
+    assert flat.UNDER > flat.ROBOT_TOP
+    boxes, fixture = flat.boxes(f)
+    assert sum(fixture) == len(flat.fixture_boxes(f)) == sum("box" in x for x in f["fixtures"])
+    assert not body3d.in_boxes(legs[:, :2], np.array(boxes, float)).any()
+    centres, radii = flat.posts(f, flat.closed_doors())
+    at = [np.flatnonzero(np.all(np.isclose(centres, leg[:2]), axis=1) & np.isclose(radii, leg[2]))[0] for leg in legs]
+    assert set(legs_deaths.kinds(centres, radii, path)[at]) == {"furniture"}
+    assert not np.isclose(legs[:, 2], flat.CHAIR_LEG).any()
+
+
+def test_the_test_flats_load_and_place_their_arenas_as_the_judge_does():
+    # Only loaded, drawn and checked: no brain runs on them (AGENTS.md).
+    from spider import flat
+    train, test = flat.files("train"), flat.files("test")
+    assert len(train) == 10 and len(test) >= 10 and not set(train) & set(test)
+    assert all(os.path.basename(os.path.dirname(p)) == "test" for p in test)
+    f = flat.load(test[0])
+    assert any(x.get("furniture") for x in f["fixtures"]) and "held out" in f["about"]
+    flat.check(test[0], arenas=2)

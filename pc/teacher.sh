@@ -51,7 +51,8 @@
 #           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
 #           deaths. SEED=N runs the arenas from seed N instead (3000000 on: arenas no run was tuned on,
 #           task-and-progress.md's test).
-# FLAT is home, 1 to 9, or all (home and 1 to 9). DRY=1 prints the commands; P sets the pueue priority.
+# FLAT is home, 1 to 9, or all (home and 1 to 9); a test flat (worlds/test, held out: the verdict only) is t1, t2, ...,
+# or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
 #            ARM:FLAT:ARENA...
@@ -75,7 +76,9 @@ mode=$1 host=$2 group=$3; shift 3
 world_tags "$TAGS"
 xs=()
 for x in "$@"; do
-  if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done; else xs+=("$x"); fi
+  if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done
+  elif [[ $x == *:test ]]; then for f in worlds/test/*.json; do f=${f##*/}; xs+=("${x%:test}:t${f%.json}"); done
+  else xs+=("$x"); fi
 done
 # All checked before any is queued: in "$A{v10:1,v40:1}" bash expands the braces first, and the arms come out empty.
 # An arena is one of score's, as 133 or as its seed 2000133 (planner2d.EPISODE_BASE): a film of 133 fails at the start,
@@ -85,7 +88,7 @@ BASE=2000000
 [[ $SCORE =~ --episodes\ ([0-9]+) ]] && episodes=${BASH_REMATCH[1]}
 for x in "${xs[@]}"; do
   IFS=: read -r arm f a <<< "$x"
-  [[ -n $arm && ($f == home || -f worlds/train/$f.json) ]] ||
+  [[ -n $arm && ($f == home || -f worlds/train/$f.json || ($f == t* && -f worlds/test/${f#t}.json)) ]] ||
     { echo "not ARM:FLAT (an empty arm or no such flat): $x" >&2; exit 1; }
   if [[ $mode == films || ($mode == deaths && -n $a) ]]; then
     [[ $a =~ ^[0-9]+$ ]] && (( 10#$a % BASE >= first && 10#$a % BASE < first + episodes )) ||
@@ -103,6 +106,7 @@ for x in "${xs[@]}"; do
   [[ $mode != cells && $mode != legs && -n $a ]] && a=$((10#$a % BASE))
   flat=worlds/train/$f.json
   [[ $f == home ]] && flat=worlds/flat.json
+  [[ $f == t* ]] && flat=worlds/test/${f#t}.json
   case $mode in
     deaths)
       d=X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}${a:+-a$a}

@@ -1,5 +1,5 @@
 {
- "about": "A flat of two rooms (51.4 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm); furniture that moves is left out. Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall.",
+ "about": "A flat of two rooms (51.4 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm). Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall. Furniture by spider.furnish (its SIZES: catalogue sizes, as IKEA's PAX wardrobe 100 x 58 cm, beds for 160 x 200 and 90 x 200 cm mattresses, KIVIK sofa 228 x 95 cm, BILLY bookcase 80 x 28 cm, a 140 x 80 cm dining table, a 120 x 60 cm desk, a 90 x 55 cm coffee table); tables and desks are their four legs, the robot fits under them (flat.TABLE_RULE), the rest boxes; chairs are drawn anew each arena (SPIDER_CHAIRS).",
  "outline": [
   [
    0,
@@ -189,6 +189,138 @@
     3.96,
     0.63,
     4.54
+   ]
+  },
+  {
+   "name": "sofa",
+   "furniture": true,
+   "box": [
+    3.735,
+    7.1,
+    6.015,
+    8.05
+   ]
+  },
+  {
+   "name": "coffee table",
+   "furniture": true,
+   "posts": [
+    [
+     4.485,
+     6.21,
+     0.025
+    ],
+    [
+     4.485,
+     6.64,
+     0.025
+    ],
+    [
+     5.265,
+     6.21,
+     0.025
+    ],
+    [
+     5.265,
+     6.64,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "dining table",
+   "furniture": true,
+   "posts": [
+    [
+     5.435,
+     1.535,
+     0.025
+    ],
+    [
+     5.435,
+     2.815,
+     0.025
+    ],
+    [
+     6.115,
+     1.535,
+     0.025
+    ],
+    [
+     6.115,
+     2.815,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "bookcase",
+   "furniture": true,
+   "box": [
+    3.65,
+    5.925,
+    3.93,
+    6.725
+   ]
+  },
+  {
+   "name": "armchair",
+   "furniture": true,
+   "box": [
+    3.65,
+    4.95,
+    4.5,
+    5.8
+   ]
+  },
+  {
+   "name": "double bed",
+   "furniture": true,
+   "box": [
+    1.35,
+    5.725,
+    3.45,
+    7.425
+   ]
+  },
+  {
+   "name": "bedside table",
+   "furniture": true,
+   "box": [
+    3.05,
+    7.445,
+    3.45,
+    7.895
+   ]
+  },
+  {
+   "name": "bedside table",
+   "furniture": true,
+   "box": [
+    3.05,
+    5.255,
+    3.45,
+    5.705
+   ]
+  },
+  {
+   "name": "wardrobe",
+   "furniture": true,
+   "box": [
+    0.125,
+    7.5,
+    1.125,
+    8.1
+   ]
+  },
+  {
+   "name": "shoe cabinet",
+   "furniture": true,
+   "box": [
+    1.85,
+    1.775,
+    2.15,
+    2.675
    ]
   }
  ],

@@ -1,7 +1,9 @@
 """The flat (worlds/flat.json): the robot's home as a held-out test arena (issue 38). Loads it and draws it, to check it
 against the floor plan:
 
-    python -m spider.flat --png flat.png
+    python -m spider.flat [FLAT] --png flat.png [--check ARENAS]
+
+(--check: the starts and mats placed as the judge places them, in each room and in ARENAS arenas; see check).
 
 With SPIDER_FLAT set to a flat's file (or several, see worlds), forage2d.world gives the flat instead of its square arenas (see arena): its
 walls, built-in fixtures and closed doors (the doors named in SPIDER_FLAT_CLOSED, comma-separated; the balcony's if
@@ -29,8 +31,28 @@ FLAT = Path(__file__).resolve().parent.parent / "worlds" / "flat.json"
 
 def load(path=FLAT):
     """The flat as saved: outline (the floor's edge, a polygon), walls (boxes inside it), doors (each a box that is a
-    wall when closed), fixtures (built-in boxes), rooms."""
+    wall when closed), fixtures, rooms. A fixture is a box (built in, or furniture the robot does not fit under: a
+    wardrobe, a sofa, a bed) or posts [x, y, radius] (the legs of furniture it fits under: a table); furniture is marked
+    "furniture". What goes in as legs: TABLE_RULE."""
     return json.loads(Path(path).read_text())
+
+
+# The rule for furniture on legs (a table, a desk): its legs alone if the underside of its top (or apron, or lowest
+# shelf) is at least UNDER m off the floor, else a box. The robot's highest point walking omni5 in MuJoCo is 0.231 m
+# (its arm on the body; body3d's model, 2027-01-01) and 5 cm are left for the bumps and the tilt.
+ROBOT_TOP = 0.231
+UNDER = ROBOT_TOP + 0.05
+TABLE_RULE = f"legs if the underside is at least {UNDER:.2f} m up (the robot's top {ROBOT_TOP} m + 0.05), else a box"
+
+# The sets of flats (FLATS, pc/teacher.sh's FLAT=): the training flats, the home among them, and the test ones,
+# held out (AGENTS.md).
+WORLDS = FLAT.parent
+FLATS = {"train": [str(FLAT), str(WORLDS / "train")], "test": [str(WORLDS / "test")]}
+
+
+def fixture_boxes(flat):
+    """The boxes of the flat's fixtures (those not on legs)."""
+    return [f["box"] for f in flat["fixtures"] if "box" in f]
 
 
 # The posts: those behind the outline's edges (m, radius and spacing); walls and fixtures are filled with rows of posts
@@ -51,7 +73,8 @@ def closed_doors():
 
 
 def posts(flat, closed=()):
-    """Centres and radii of the posts making the flat's outline, walls, fixtures and the doors named in closed."""
+    """Centres and radii of the posts making the flat's outline, walls, fixtures (their boxes filled, their legs as
+    they are) and the doors named in closed, in that order."""
     centres, radii = [], []
     o = np.array(flat["outline"], float)
     ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
@@ -59,8 +82,14 @@ def posts(flat, closed=()):
         d = (b - a) / np.linalg.norm(b - a)
         out = np.array([d[1], -d[0]]) * (1 if ccw else -1) * OUTLINE_POST
         row(centres, radii, a + out, b + out, OUTLINE_POST)
-    boxes = flat["walls"] + [f["box"] for f in flat["fixtures"]] + [d["box"] for d in flat["doors"] if d["name"] in closed]
-    fill(centres, radii, boxes)
+    fill(centres, radii, flat["walls"])
+    for f in flat["fixtures"]:
+        if "box" in f:
+            fill(centres, radii, [f["box"]])
+        else:
+            centres.extend(np.array(p[:2], float) for p in f["posts"])
+            radii.extend(float(p[2]) for p in f["posts"])
+    fill(centres, radii, [d["box"] for d in flat["doors"] if d["name"] in closed])
     return np.array(centres), np.array(radii)
 
 
@@ -282,7 +311,9 @@ def places(flat, closed=None, dock=0.42):
 
 
 def files(paths):
-    """The flats' files paths names (SPIDER_FLAT): comma-separated files, globs or folders of them."""
+    """The flats' files paths names (SPIDER_FLAT): comma-separated files, globs or folders of them, or a set's name in
+    FLATS (train, test)."""
+    paths = ",".join(q for p in paths.split(",") for q in FLATS.get(p, [p]))
     return sorted({f for p in paths.split(",") for f in (glob.glob(os.path.join(p, "*.json")) if os.path.isdir(p) else
                                                          glob.glob(p) if any(c in p for c in "*?[") else [p])})
 
@@ -384,7 +415,7 @@ def worlds(paths, seeds, foods, apart=None, area=None, doors=False):
 
 def boxes(flat, closed=None, wall=0.1):
     """The flat's solid parts as boxes [x0, y0, x1, y1] for MuJoCo, and which are fixtures: the outline's edges (wall
-    thick, outside the floor), the walls, the closed doors and the fixtures."""
+    thick, outside the floor), the walls, the closed doors and the fixtures' boxes (legs are posts, cylinders there)."""
     closed = closed_doors() if closed is None else closed
     o = np.array(flat["outline"], float)
     ccw = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]) > 0
@@ -395,7 +426,7 @@ def boxes(flat, closed=None, wall=0.1):
         corners = np.array([a, b, a + out, b + out])
         solid.append([*corners.min(axis=0), *corners.max(axis=0)])
     solid += flat["walls"] + [d["box"] for d in flat["doors"] if d["name"] in closed]
-    fixtures = [f["box"] for f in flat["fixtures"]]
+    fixtures = fixture_boxes(flat)
     return solid + fixtures, [False] * len(solid) + [True] * len(fixtures)
 
 
@@ -423,7 +454,13 @@ def draw(flat, png, scale=100, closed=()):
     for wall in flat["walls"]:
         box(wall, (60, 60, 60))
     for fixture in flat["fixtures"]:
-        box(fixture["box"], (170, 150, 120))
+        colour = (205, 140, 80) if fixture.get("furniture") else (170, 150, 120)
+        if "box" in fixture:
+            box(fixture["box"], colour)
+        else:
+            for x, y, r in fixture["posts"]:
+                (x0, y0), (x1, y1) = at(x - r, y + r), at(x + r, y - r)
+                pen.ellipse((x0, y0, x1, y1), fill=colour)
     for door in flat["doors"]:
         box(door["box"], (60, 60, 60) if door["name"] in closed else (120, 200, 120))
     for room in flat["rooms"]:
@@ -431,13 +468,63 @@ def draw(flat, png, scale=100, closed=()):
     image.save(png)
 
 
+def rooms_reached(flat):
+    """For each room (its "at" and what lies inside its walls and shut doors, the furniture left out), the floor (m²)
+    without the furniture and with it: the robot's centre can get to from the living room ("reach", the doors as
+    closed_doors says), and a start or a mat may be on (places, START_CLEAR clear). A room furniture cuts off, or a
+    doorway it blocks, shows 0 reach; a room it fills may keep its reach and lose its starts (a bedroom with its
+    bed)."""
+    bare = dict(flat, fixtures=[f for f in flat["fixtures"] if not f.get("furniture")])
+    shut = posts(bare, [d["name"] for d in flat["doors"]])
+    living = next(r["at"] for r in flat["rooms"] if r["name"] == "living room")
+    seen = {id(f): reachable(f, *posts(f, closed_doors()), living) for f in (bare, flat)}
+    out = {}
+    for room in flat["rooms"]:
+        low, _, inside = reachable(flat, *shut, room["at"])
+        counts = {}
+        for key, f in (("bare", bare), ("furnished", flat)):
+            cells = places(f)[2]
+            index = np.floor((cells - low) / CHECK).astype(int)
+            counts[key + " starts"] = inside[index[:, 0], index[:, 1]].sum() * CHECK ** 2
+            counts[key + " reach"] = (inside & seen[id(f)][2]).sum() * CHECK ** 2
+        out[room["name"]] = counts
+    return out
+
+
+def check(path, arenas=16, first=2000100):
+    """The flat at path checked as the judge places it (mats, SPIDER_CHAIRS=4, a charger per 12 m², out of sight where
+    they can be): the floor left to starts and mats in each room (rooms_reached), and arenas arenas drawn from first;
+    raises if a room lost all its floor or an arena cannot be placed (flat.arena's and chairs' errors)."""
+    from spider import forage2d
+    f = load(path)
+    for name, c in rooms_reached(f).items():
+        print(f"{path}: {name}: reach {c['furnished reach']:.1f} of {c['bare reach']:.1f} m2, free for starts and mats"
+              f" {c['furnished starts']:.1f} of {c['bare starts']:.1f} m2")
+        if c["bare reach"] > 0 and c["furnished reach"] == 0:
+            raise ValueError(f"{path}: the furniture cuts {name} off")
+    saved = {k: os.environ.get(k) for k in ("SPIDER_MATS", "SPIDER_CHAIRS")}
+    os.environ.update(SPIDER_MATS="1", SPIDER_CHAIRS="4")
+    try:
+        _, tags, _ = worlds(path, list(range(first, first + arenas)), 4, forage2d.in_sight, area=12.0)
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+    print(f"{path}: {arenas} arenas from {first} placed, {present(tags[0]).sum()} mats each")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--png", default="flat.png")
+    parser.add_argument("flat", nargs="?", default=str(FLAT), help="the flat's file (default the home)")
+    parser.add_argument("--png", default=None, help="draw it here (default flat.png unless --check)")
     parser.add_argument("--scale", type=float, default=100, help="pixels a metre")
     parser.add_argument("--closed", nargs="*", default=(), help="doors drawn shut")
+    parser.add_argument("--check", type=int, default=0, metavar="ARENAS",
+                        help="check the starts and mats in this many of the judge's arenas (check)")
     args = parser.parse_args()
-    draw(load(), args.png, args.scale, args.closed)
+    if args.check:
+        check(args.flat, args.check)
+    if args.png or not args.check:
+        draw(load(args.flat), args.png or "flat.png", args.scale, args.closed)
 
 
 if __name__ == "__main__":

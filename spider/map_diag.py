@@ -145,7 +145,7 @@ def kinds(goals, centres):
         return None
     f, start = found
     from spider import flat
-    boxes = [(x["name"], x["box"]) for x in f["fixtures"]] + [("a wall", w) for w in f["walls"]] + [
+    boxes = [(x["name"], x["box"]) for x in f["fixtures"] if "box" in x] + [("a wall", w) for w in f["walls"]] + [
         ("a closed door", d["box"]) for d in f["doors"] if d["name"] in flat.closed_doors()]
     g, dt = timed(goals)
     past = past_outline(g[:, 2:4], f, start)

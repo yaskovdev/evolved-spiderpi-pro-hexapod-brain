@@ -1,0 +1,705 @@
+{
+ "about": "A flat of four rooms (84.6 m2 + balcony 5.7 m2) from a real floor plan, a test world, held out (AGENTS.md). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm). Source: the Estonian building register (ehr.ee), the architectural design (eelprojekt) of a 5-storey block of flats in Tallinn, 2018, sheet ARG-5-1003. Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall. Furniture by spider.furnish (its SIZES: catalogue sizes, as IKEA's PAX wardrobe 100 x 58 cm, beds for 160 x 200 and 90 x 200 cm mattresses, KIVIK sofa 228 x 95 cm, BILLY bookcase 80 x 28 cm, a 140 x 80 cm dining table, a 120 x 60 cm desk, a 90 x 55 cm coffee table); tables and desks are their four legs, the robot fits under them (flat.TABLE_RULE), the rest boxes; chairs are drawn anew each arena (SPIDER_CHAIRS).",
+ "outline": [
+  [
+   1.5,
+   15.0
+  ],
+  [
+   8.84,
+   15.0
+  ],
+  [
+   8.84,
+   14.91
+  ],
+  [
+   9.16,
+   14.91
+  ],
+  [
+   9.16,
+   12.39
+  ],
+  [
+   8.84,
+   12.39
+  ],
+  [
+   8.84,
+   10.68
+  ],
+  [
+   9.16,
+   10.68
+  ],
+  [
+   9.16,
+   10.01
+  ],
+  [
+   8.84,
+   10.01
+  ],
+  [
+   8.84,
+   8.57
+  ],
+  [
+   7.92,
+   7.3
+  ],
+  [
+   8.17,
+   6.8
+  ],
+  [
+   5.3,
+   2.81
+  ],
+  [
+   4.8,
+   2.97
+  ],
+  [
+   4.33,
+   2.32
+  ],
+  [
+   4.58,
+   2.05
+  ],
+  [
+   3.05,
+   0.0
+  ],
+  [
+   1.53,
+   0.84
+  ],
+  [
+   1.71,
+   1.15
+  ],
+  [
+   0.09,
+   2.1
+  ],
+  [
+   0.09,
+   7.29
+  ],
+  [
+   0.0,
+   7.29
+  ],
+  [
+   0.0,
+   9.7
+  ],
+  [
+   1.5,
+   9.7
+  ]
+ ],
+ "walls": [
+  [
+   1.5,
+   13.1,
+   3.7,
+   13.22
+  ],
+  [
+   3.59,
+   13.1,
+   3.7,
+   13.86
+  ],
+  [
+   1.5,
+   11.48,
+   3.7,
+   11.59
+  ],
+  [
+   3.59,
+   11.39,
+   3.7,
+   12.3
+  ],
+  [
+   1.5,
+   9.7,
+   3.7,
+   10.48
+  ],
+  [
+   0.0,
+   9.18,
+   1.3,
+   9.7
+  ],
+  [
+   3.59,
+   9.08,
+   3.7,
+   9.7
+  ],
+  [
+   0.9,
+   8.08,
+   3.7,
+   8.19
+  ],
+  [
+   0.0,
+   7.29,
+   0.9,
+   8.19
+  ],
+  [
+   3.59,
+   7.48,
+   3.7,
+   8.08
+  ],
+  [
+   4.8,
+   12.99,
+   5.0,
+   15.0
+  ],
+  [
+   4.8,
+   10.59,
+   5.0,
+   12.3
+  ],
+  [
+   4.8,
+   8.28,
+   5.0,
+   9.79
+  ],
+  [
+   5.0,
+   12.18,
+   8.84,
+   12.3
+  ],
+  [
+   5.0,
+   9.66,
+   8.84,
+   9.78
+  ],
+  [
+   4.8,
+   6.2,
+   5.3,
+   7.3
+  ],
+  [
+   5.3,
+   6.8,
+   5.68,
+   7.3
+  ],
+  [
+   5.68,
+   6.8,
+   7.28,
+   6.97
+  ],
+  [
+   7.28,
+   6.8,
+   8.17,
+   7.3
+  ],
+  [
+   5.09,
+   3.5,
+   5.3,
+   5.36
+  ],
+  [
+   4.8,
+   2.81,
+   5.3,
+   3.5
+  ]
+ ],
+ "doors": [
+  {
+   "name": "storage",
+   "box": [
+    3.59,
+    12.3,
+    3.7,
+    13.1
+   ]
+  },
+  {
+   "name": "WC",
+   "box": [
+    3.59,
+    10.48,
+    3.7,
+    11.39
+   ]
+  },
+  {
+   "name": "bathroom",
+   "box": [
+    3.59,
+    8.19,
+    3.7,
+    9.08
+   ]
+  },
+  {
+   "name": "bedroom",
+   "box": [
+    4.8,
+    12.3,
+    5.0,
+    12.99
+   ]
+  },
+  {
+   "name": "bedroom 2",
+   "box": [
+    4.8,
+    9.79,
+    5.0,
+    10.59
+   ]
+  },
+  {
+   "name": "bedroom 3",
+   "box": [
+    4.8,
+    7.3,
+    5.0,
+    8.28
+   ]
+  },
+  {
+   "name": "balcony",
+   "box": [
+    5.09,
+    5.36,
+    5.3,
+    6.2
+   ]
+  }
+ ],
+ "fixtures": [
+  {
+   "name": "wardrobe",
+   "box": [
+    1.5,
+    13.22,
+    3.59,
+    13.86
+   ]
+  },
+  {
+   "name": "washing machine",
+   "box": [
+    1.5,
+    11.59,
+    2.1,
+    12.19
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    2.7,
+    11.59,
+    3.59,
+    12.19
+   ]
+  },
+  {
+   "name": "installation shelf",
+   "box": [
+    1.5,
+    10.48,
+    1.7,
+    11.48
+   ]
+  },
+  {
+   "name": "toilet",
+   "box": [
+    1.7,
+    10.81,
+    2.07,
+    11.17
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    2.67,
+    10.48,
+    3.12,
+    10.74
+   ]
+  },
+  {
+   "name": "installation shelf",
+   "box": [
+    1.3,
+    9.49,
+    3.59,
+    9.7
+   ]
+  },
+  {
+   "name": "toilet",
+   "box": [
+    1.56,
+    8.93,
+    1.93,
+    9.49
+   ]
+  },
+  {
+   "name": "washbasin",
+   "box": [
+    2.3,
+    9.1,
+    3.3,
+    9.49
+   ]
+  },
+  {
+   "name": "shower",
+   "box": [
+    0.0,
+    8.19,
+    1.0,
+    9.18
+   ]
+  },
+  {
+   "name": "kitchen counter",
+   "box": [
+    0.9,
+    7.48,
+    3.58,
+    8.08
+   ]
+  },
+  {
+   "name": "sofa",
+   "furniture": true,
+   "box": [
+    0.1,
+    3.985,
+    1.05,
+    6.265
+   ]
+  },
+  {
+   "name": "coffee table",
+   "furniture": true,
+   "posts": [
+    [
+     1.51,
+     4.735,
+     0.025
+    ],
+    [
+     1.51,
+     5.515,
+     0.025
+    ],
+    [
+     1.94,
+     4.735,
+     0.025
+    ],
+    [
+     1.94,
+     5.515,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "dining table",
+   "furniture": true,
+   "posts": [
+    [
+     2.985,
+     2.985,
+     0.025
+    ],
+    [
+     2.985,
+     4.265,
+     0.025
+    ],
+    [
+     3.665,
+     2.985,
+     0.025
+    ],
+    [
+     3.665,
+     4.265,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "bookcase",
+   "furniture": true,
+   "box": [
+    4.77,
+    4.075,
+    5.05,
+    4.875
+   ]
+  },
+  {
+   "name": "armchair",
+   "furniture": true,
+   "box": [
+    0.1,
+    3.15,
+    0.95,
+    4.0
+   ]
+  },
+  {
+   "name": "shoe cabinet",
+   "furniture": true,
+   "box": [
+    2.375,
+    13.9,
+    3.275,
+    14.2
+   ]
+  },
+  {
+   "name": "double bed",
+   "furniture": true,
+   "box": [
+    6.625,
+    12.85,
+    8.325,
+    14.95
+   ]
+  },
+  {
+   "name": "bedside table",
+   "furniture": true,
+   "box": [
+    8.345,
+    14.55,
+    8.795,
+    14.95
+   ]
+  },
+  {
+   "name": "bedside table",
+   "furniture": true,
+   "box": [
+    6.155,
+    14.55,
+    6.605,
+    14.95
+   ]
+  },
+  {
+   "name": "wardrobe",
+   "furniture": true,
+   "box": [
+    5.05,
+    13.875,
+    5.65,
+    14.875
+   ]
+  },
+  {
+   "name": "single bed",
+   "furniture": true,
+   "box": [
+    5.05,
+    11.125,
+    7.13,
+    12.125
+   ]
+  },
+  {
+   "name": "wardrobe",
+   "furniture": true,
+   "box": [
+    6.075,
+    9.85,
+    7.075,
+    10.45
+   ]
+  },
+  {
+   "name": "desk",
+   "furniture": true,
+   "posts": [
+    [
+     7.585,
+     11.61,
+     0.025
+    ],
+    [
+     7.585,
+     12.09,
+     0.025
+    ],
+    [
+     8.665,
+     11.61,
+     0.025
+    ],
+    [
+     8.665,
+     12.09,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "single bed",
+   "furniture": true,
+   "box": [
+    5.05,
+    8.575,
+    7.13,
+    9.575
+   ]
+  },
+  {
+   "name": "wardrobe",
+   "furniture": true,
+   "box": [
+    7.575,
+    9.0,
+    8.575,
+    9.6
+   ]
+  },
+  {
+   "name": "desk",
+   "furniture": true,
+   "posts": [
+    [
+     6.035,
+     7.06,
+     0.025
+    ],
+    [
+     6.035,
+     7.54,
+     0.025
+    ],
+    [
+     7.115,
+     7.06,
+     0.025
+    ],
+    [
+     7.115,
+     7.54,
+     0.025
+    ]
+   ]
+  }
+ ],
+ "rooms": [
+  {
+   "name": "living room",
+   "area": 31.9,
+   "at": [
+    1.78,
+    4.34
+   ]
+  },
+  {
+   "name": "hall",
+   "area": 5.1,
+   "at": [
+    2.49,
+    14.39
+   ]
+  },
+  {
+   "name": "corridor",
+   "area": 7.4,
+   "at": [
+    4.25,
+    9.63
+   ]
+  },
+  {
+   "name": "storage",
+   "area": 3.2,
+   "at": [
+    2.49,
+    12.81
+   ]
+  },
+  {
+   "name": "WC",
+   "area": 2.1,
+   "at": [
+    2.84,
+    11.22
+   ]
+  },
+  {
+   "name": "bathroom",
+   "area": 4.8,
+   "at": [
+    2.49,
+    8.68
+   ]
+  },
+  {
+   "name": "bedroom",
+   "area": 11.2,
+   "at": [
+    7.08,
+    13.86
+   ]
+  },
+  {
+   "name": "bedroom 2",
+   "area": 9.6,
+   "at": [
+    7.08,
+    11.39
+   ]
+  },
+  {
+   "name": "bedroom 3",
+   "area": 9.3,
+   "at": [
+    7.08,
+    8.93
+   ]
+  },
+  {
+   "name": "balcony",
+   "area": 5.7,
+   "at": [
+    6.02,
+    5.4
+   ]
+  }
+ ]
+}

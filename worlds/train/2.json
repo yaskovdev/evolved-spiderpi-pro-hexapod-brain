@@ -1,5 +1,5 @@
 {
- "about": "A flat of one room (33.5 m2 + balcony 7.4 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm); furniture that moves is left out. Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall. It has one room: the living room with the kitchen.",
+ "about": "A flat of one room (33.5 m2 + balcony 7.4 m2) from a real floor plan, a training world (issue 38). Walls, doorways and built-in fixtures were read from the architect's floor plan at 1:100 (to about 3 cm). Metres; x to the right, y up; the origin is the lower left corner of the box round the outline. Boxes are [x0, y0, x1, y1]; the front door is a wall. It has one room: the living room with the kitchen. Furniture by spider.furnish (its SIZES: catalogue sizes, as IKEA's PAX wardrobe 100 x 58 cm, beds for 160 x 200 and 90 x 200 cm mattresses, KIVIK sofa 228 x 95 cm, BILLY bookcase 80 x 28 cm, a 140 x 80 cm dining table, a 120 x 60 cm desk, a 90 x 55 cm coffee table); tables and desks are their four legs, the robot fits under them (flat.TABLE_RULE), the rest boxes; chairs are drawn anew each arena (SPIDER_CHAIRS).",
  "outline": [
   [
    0,
@@ -208,6 +208,118 @@
     5.89,
     2.13,
     6.5
+   ]
+  },
+  {
+   "name": "double bed",
+   "furniture": true,
+   "box": [
+    0.05,
+    2.125,
+    2.15,
+    3.825
+   ]
+  },
+  {
+   "name": "bedside table",
+   "furniture": true,
+   "box": [
+    0.05,
+    3.845,
+    0.45,
+    4.295
+   ]
+  },
+  {
+   "name": "wardrobe",
+   "furniture": true,
+   "box": [
+    2.475,
+    2.1,
+    3.475,
+    2.7
+   ]
+  },
+  {
+   "name": "small sofa",
+   "furniture": true,
+   "box": [
+    0.125,
+    4.8,
+    2.025,
+    5.75
+   ]
+  },
+  {
+   "name": "coffee table",
+   "furniture": true,
+   "posts": [
+    [
+     0.685,
+     3.91,
+     0.025
+    ],
+    [
+     0.685,
+     4.34,
+     0.025
+    ],
+    [
+     1.465,
+     3.91,
+     0.025
+    ],
+    [
+     1.465,
+     4.34,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "small dining table",
+   "furniture": true,
+   "posts": [
+    [
+     2.935,
+     4.01,
+     0.025
+    ],
+    [
+     2.935,
+     4.64,
+     0.025
+    ],
+    [
+     4.015,
+     4.01,
+     0.025
+    ],
+    [
+     4.015,
+     4.64,
+     0.025
+    ]
+   ]
+  },
+  {
+   "name": "bookcase",
+   "furniture": true,
+   "box": [
+    5.07,
+    2.975,
+    5.35,
+    3.775
+   ]
+  },
+  {
+   "name": "shoe cabinet",
+   "furniture": true,
+   "box": [
+    4.225,
+    8.5,
+    5.125,
+    8.8
    ]
   }
  ],

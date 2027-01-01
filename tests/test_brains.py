@@ -14,6 +14,8 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+# The home before its furniture: the pinned numbers are the brains', not the flat's.
+BARE = "tests/worlds/flat.json"
 FLAT = "tests/brains/flat-reflex/champion.npz"
 SQUARE = "tests/brains/square-reflex/champion.npz"
 
@@ -31,12 +33,12 @@ def run(flat, **job):
 
 def test_flat_reflex_is_pinned():
     # exp73 seed 1 in the home flat.
-    fitness = run("worlds/flat.json", what="fitness", brain=FLAT, seconds=900, seeds=[2000000, 2000001])
+    fitness = run(BARE, what="fitness", brain=FLAT, seconds=900, seeds=[2000000, 2000001])
     assert fitness == pytest.approx(FLAT_PIN, abs=1e-6)
 
 
 def test_oracle_seen_is_pinned():
-    fitness = run("worlds/flat.json", what="fitness", brain="oracle-seen", world=FLAT, seconds=600, seeds=[2000001])
+    fitness = run(BARE, what="fitness", brain="oracle-seen", world=FLAT, seconds=600, seeds=[2000001])
     assert fitness == pytest.approx(ORACLE_PIN, abs=1e-6)
 
 
@@ -100,7 +102,7 @@ def test_map_follows_path():
 def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     # Alone an arena draws other noise than in score's batch: film ran it alone and showed another episode than the
     # one scored (exp101's death in flat 5's 2000004 lived 77 s longer in the film). Its trace is that episode too.
-    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT=BARE)
     args = ["--seconds", "120", "--fitness", "energy", "--episodes", "3"]
     each, trace, maps = tmp_path / "each.tsv", tmp_path / "trace.csv", tmp_path / "maps.npz"
     for command in (["score", FLAT, *args, "--threads", "1", "--each", str(each)],
@@ -146,13 +148,13 @@ def test_film_shows_the_arena_as_score_ran_it(tmp_path):
     assert 0 < (held["looked"][0] != 0).sum() < (held["looked"][1] != 0).sum()
     # Its figures (spider.trace_plot), the map with the meals at the arena's plates.
     for command in (["panels", str(tmp_path / "panels.png"), str(trace), "--seconds", "120"],
-                    ["map", str(tmp_path / "map.png"), "worlds/flat.json", "2000001", str(trace)]):
+                    ["map", str(tmp_path / "map.png"), BARE, "2000001", str(trace)]):
         done = subprocess.run([sys.executable, "-m", "spider.trace_plot", *command], cwd=ROOT, env=env,
                               capture_output=True, text=True)
         assert done.returncode == 0 and "warning" not in done.stderr, done.stderr[-3000:]
     awake = sum(step["aim"] == "frontier" and step["asleep"] == "0" for step in steps)
     assert f"trace: {awake} decisions awake went for the frontier" in done.stdout
-    done = subprocess.run([sys.executable, "-m", "spider.trace_plot", "aims", "worlds/flat.json", "2000001",
+    done = subprocess.run([sys.executable, "-m", "spider.trace_plot", "aims", BARE, "2000001",
                            str(trace)], cwd=ROOT, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-3000:]
     assert f", frontier {awake}, " in done.stdout and f"each: [{awake}]" in done.stdout

@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+# The home before its furniture: the pinned numbers are the brains', not the flat's.
+BARE = "tests/worlds/flat.json"
 
 # In a process of its own: the flat and the mats are fixed when spider is imported (SPIDER_FLAT, SPIDER_MATS).
 CODE = r"""
@@ -59,7 +61,7 @@ def score_flags():
 
 def test_still_and_lie_as_in_the_old_world():
     flags = [f for f in score_flags() if f not in ("--episodes", "64")]
-    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json", SPIDER_MATS="1")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT=BARE, SPIDER_MATS="1")
     done = subprocess.run([sys.executable, "-c", CODE, "runs/exp93-memory/champion.npz", *flags, "--episodes", "8",
                            "--seconds", "900", "--threads", "1"], cwd=ROOT, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-3000:]
@@ -117,7 +119,7 @@ print(json.dumps(out))
 
 def test_options_rewards_are_the_judges():
     flags = [f for f in score_flags() if f not in ("--episodes", "64")]
-    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT="worlds/flat.json", SPIDER_MATS="1")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SPIDER_FLAT=BARE, SPIDER_MATS="1")
     done = subprocess.run([sys.executable, "-c", OPTIONS, "runs/exp93-memory/champion.npz", *flags, "--episodes",
                            "8", "--seconds", "1800", "--threads", "1"], cwd=ROOT, env=env, capture_output=True,
                           text=True)

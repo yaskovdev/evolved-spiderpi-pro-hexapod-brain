@@ -205,7 +205,7 @@ def places_in(f, points):
     from matplotlib.path import Path as Polygon
 
     outside = ~Polygon(f["outline"]).contains_points(points)
-    boxes = np.array(f["walls"] + [x["box"] for x in f["fixtures"]], float).reshape(-1, 4)
+    boxes = np.array(f["walls"] + [x["box"] for x in f["fixtures"] if "box" in x], float).reshape(-1, 4)
     p = points[:, None]
     solid = ((p[..., 0] >= boxes[:, 0]) & (p[..., 0] <= boxes[:, 2]) & (p[..., 1] >= boxes[:, 1])
              & (p[..., 1] <= boxes[:, 3])).any(axis=1) & ~outside

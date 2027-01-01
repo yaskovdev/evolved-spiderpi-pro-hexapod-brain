@@ -12,7 +12,7 @@ def test_posts_are_told_apart_as_walls_furniture_and_chairs(monkeypatch):
     (_, centres, radii), _, _, _ = flat.arena(flat.load("worlds/flat.json"), 2000000, 4)
     kind = legs_deaths.kinds(centres, radii, "worlds/flat.json")
     assert (kind == "chairs").sum() == 12 and (kind[-12:] == "chairs").all()
-    assert (kind == "furniture").sum() > 0 and (kind == "walls").sum() > (kind == "furniture").sum()
+    assert (kind == "furniture").sum() > 0 and (kind == "walls").sum() > 0
     assert not (kind == "other").any()
 
 
