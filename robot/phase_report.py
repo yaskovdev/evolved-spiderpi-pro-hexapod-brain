@@ -51,13 +51,13 @@ def comparisons():
             yield (a, arm), (b, arm)
 
 
-def intervals(batch, a, b, weights):
+def intervals(batch, a, b, weights, *, extra=()):
     from robot import client_report
 
     def values(r):
-        return [*client_report.values(r), float(r["seconds"])]
+        return [*client_report.values(r), float(r["seconds"]), *(float(r[k]) for k in extra)]
 
-    metrics = (*client_report.METRICS, "seconds")
+    metrics = (*client_report.METRICS, "seconds", *extra)
     delta = np.zeros((len(grid.CELLS), len(metrics)))
     for g in batch:
         delta[int(g[a]["cell"])] += np.subtract(values(g[b]), values(g[a]))

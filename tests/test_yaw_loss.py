@@ -36,3 +36,19 @@ def test_only_modify_search_between_refused_translation_and_confirmation(monkeyp
     policy = yaw_loss.Scan(arm, None)
     turns = [policy.decide(i, None, None, np.zeros((1, 4)))[0][0, 0] for i in range(5)]
     assert turns == expected
+
+
+def test_report_resamples_both_noise_draws_of_a_placement_together():
+    from robot import client_report, phase_report, placement_trial
+
+    def pair(cell, old, new):
+        row = dict.fromkeys(client_report.METRICS, "0")
+        row.update(stop="near", cell=str(cell), seconds="5")
+        return dict(spin=dict(row, confirmed=old), pause=dict(row, confirmed=new))
+
+    batch = [pair(0, "1", "0"), pair(0, "0", "1"), pair(1, "0", "1"), pair(1, "0", "1")]
+    weights = np.eye(2, len(placement_trial.CELLS)) * 2
+    rows = phase_report.intervals(batch, "spin", "pause", weights, extra=("confirmed",))
+    result, = [r for r in rows if r["metric"] == "confirmed"]
+    assert result["net"] == 2
+    assert (result["low"], result["high"]) == pytest.approx((.1, 3.9))
