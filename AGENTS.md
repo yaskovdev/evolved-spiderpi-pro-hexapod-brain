@@ -94,19 +94,17 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   where it shows (written in advance) on new training arenas. A change to accumulated state (odometry, memory, pose)
   also gets a short paired long run, its length, budget and stopping signal written before; at the signal one
   bounded paired recheck, and if it does not settle it, the owner decides.
-- The week (16 arenas a flat and world, about a day, exp465; on the 20 training flats 8 a cell keep the day, the
-  owner, 2.01: fewer lives a cell, not fewer flats; whether that holds the document's bounds is his) runs rarely, by
-  steps. The screen, on 2 h lives on
-  validation: in every flat and world the measure's 95 % lower bound above 0 and no death; blows a day pooled over all
-  cells (all blows over all time lived) at most 1. If the screen fails only by the measure in a cell and a paired long
-  run on training seeds shows the start's deficit pays back (the brain, having learnt the flat, gains more), one week on
-  validation is allowed, its budget written in advance. Lives a cell set before the first screen so a system at the goal
-  passes all cells with a reasonable chance, never changed after; an unchanged version is not screened again. If no size
-  gives such a system a fair chance on both measure and deaths, the owner sets the screen's death threshold ("solved"
-  stays deathless). Then a week on validation; if "solved" holds there, a verdict attempt on the test. A failed week is
-  run again only for a system that fixed the failed condition and showed it paired on new training arenas at the life's
-  length where it showed; if the cause cannot be reproduced there within the written budget, one confirming week of the
-  same system on new validation seeds.
+- The week (16 arenas a flat and world; on the 20 training flats about two days of pc1 and pc2, exp465) runs rarely,
+  by steps. The screen, on 2 h lives on validation: in every flat and world the measure's 95 % lower bound above 0 and
+  no death; blows a day pooled over all cells (all blows over all time lived) at most 1. If the screen fails only by
+  the measure in a cell and a paired long run on training seeds shows the start's deficit pays back (the brain, having
+  learnt the flat, gains more), one week on validation is allowed, its budget written in advance. Lives a cell set
+  before the first screen so a system at the goal passes all cells with a reasonable chance, never changed after; an
+  unchanged version is not screened again. If no size gives such a system a fair chance on both measure and deaths,
+  the owner sets the screen's death threshold ("solved" stays deathless). Then a week on validation; if "solved" holds
+  there, a verdict attempt on the test. A failed week is run again only for a system that fixed the failed condition
+  and showed it paired on new training arenas at the life's length where it showed; if the cause cannot be reproduced
+  there within the written budget, one confirming week of the same system on new validation seeds.
 - Solved: on the test flats over a week, in every flat and world apart, each with all its 16 arenas as whole weeks on
   one pinned judge: no death; the measure's 95 % lower bound above 0; blows a day at most 1 by both one-sided 95 %
   bounds, the exact Poisson bound over the cell's lives together (0 blows in 16 weeks gives about 0.027 a day) and a
@@ -117,14 +115,14 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
 - The judge is pinned below; changing it starts a new baseline (the best system measured again before any
   comparison).
 - Before the first cycle: the task is shown solvable on the pinned judge: an oracle, a brain of its own that knows the
-  map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the same
-  bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in a day of pc1 and pc2 is a
-  pilot, so written. The oracle that knows the mats proves only reachability; a second oracle, knowing the map and its
-  pose but not the mats, checks the first search: from 10 % charge it reaches its first charge on the screen's starts,
-  or the owner decides (start charge, number of mats). If it fails, first why: energy, passage with the robot's size or
-  following the route; a poor oracle planner is the agent's to fix within the oracle's budget (2 days of pc1 and pc2,
-  the owner, 2.01). The stage ends with a full pass or the owner's decision; short of energy or passage, the owner
-  decides.
+  map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the
+  same bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in two days of pc1 and
+  pc2 is a pilot, so written. The oracle that knows the mats proves only reachability; a second oracle, knowing the
+  map and its pose but not the mats, checks the first search: from 10 % charge it reaches its first charge on the
+  screen's starts, or the owner decides (start charge, number of mats). If it fails, first why: energy, passage with
+  the robot's size or following the route; a poor oracle planner is the agent's to fix within the oracle's budget (2
+  days of pc1 and pc2, the owner, 2.01). The stage ends with a full pass or the owner's decision; short of energy or
+  passage, the owner decides.
 - Each cycle starts with the best system's failures by cause, each priced in the measure's units. Work only on the
   largest, or on what blocks a cell or condition from the next step even if cheaper on average (analysed on that
   cell's training arenas). The measure's items (blows, touches, deaths) are accounts, not causes: a cause is the
@@ -226,11 +224,11 @@ Pinned on 1.01.2027; a change here is a new baseline.
   before, the brain told its belly is on a mat, not whether it charges (`SPIDER_STOCK_UNSEEN`). The parts of one
   object (a table's top and legs, a chair's four legs) are one obstacle for the blows; slanted outline walls are turned
   boxes in MuJoCo.
-- Flats and arenas: the training flats home and `worlds/train/1` to `19` (10 to 19 from ten other buildings,
-  b36b525, added 2.01 before the baseline: the test's narrow doors and slanted walls were unseen in training), 40 cells
-  with the two worlds, weighted equally (`pc/teacher.sh` `:all`, `pc/cells.sh`); flat 16's utility room, behind a door
-  0.58 m wide, is out of reach (its widest line 0.19 m from the posts, the way takes 0.235), so no mat, start or way
-  goes there. Seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
+- Flats and arenas: the training flats home and `worlds/train/1` to `19` (10 to 19 from ten other buildings, b36b525,
+  added 2.01 before the baseline: the test's narrow doors and slanted walls were unseen in training), 40 cells with
+  the two worlds, weighted equally (`pc/teacher.sh` `:all`, `pc/cells.sh`), the week 16 arenas each; flat 16's utility
+  room, behind a door 0.58 m wide, is out of reach (its widest line 0.19 m from the posts, the way takes 0.235), so no
+  mat, start or way goes there. Seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
   `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
   ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
