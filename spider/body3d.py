@@ -131,6 +131,7 @@ class Body(world2d.Discs):
         self.seconds = seconds
         self.command = np.zeros(3)
         self.poses = []
+        self.keep_poses = True  # a film's; a week's would hold gigabytes (the addendum, item 19)
         self.fell = self.toppled = False
         self.error = None
         self.contact, self.speed = False, 0.0
@@ -200,7 +201,8 @@ class Body(world2d.Discs):
         self.tally += self.contacts.step(touching, d.time + self.paused, m.opt.timestep)
 
     def _step(self, d):
-        self.poses.append(d.qpos.copy())
+        if self.keep_poses:
+            self.poses.append(d.qpos.copy())
         for i in range(d.ncon):
             c = d.contact[i]
             if c.geom1 in self.solid or c.geom2 in self.solid:
@@ -228,7 +230,8 @@ class Body(world2d.Discs):
         steps = round((self.clock + forage2d.DT) * CONTROL_HZ) - round(self.clock * CONTROL_HZ)
         self.clock += forage2d.DT
         if self.still[0] and self.thread is not None:
-            self.poses += [self.poses[-1]] * steps
+            if self.keep_poses:
+                self.poses += [self.poses[-1]] * steps
             self.paused += steps / CONTROL_HZ
         elif not self.fell:
             self.command = self.gait_command(np.asarray(command, float)[0, :3])
@@ -532,6 +535,13 @@ def teacher(argv):
                      "TSV")
     own.add_argument("--arenas", type=int, help="with --each: this many arenas from the seed on, a process each")
     own.add_argument("--workers", type=int, default=4, help="with --arenas: processes at once")
+    own.add_argument("--journal", help="with --each: the life's journal (forage2d.run's, gzipped TSV) into this "
+                     "directory, its path in the row")
+    own.add_argument("--no-flat", action="store_true", help="with --each: no run of the same arena in the flat world "
+                     "beside (its flat_ columns left out; a week's, the addendum, item 19)")
+    own.add_argument("--idle", choices=IDLE, help="instead of the brain, the do-nothing one in the same world and "
+                     "arenas: still stands awake till its battery is empty, lie lies down at once where it starts "
+                     "(the addendum, item 7)")
     mine, rest = own.parse_known_args(argv)
     if mine.arenas:
         if not mine.each:
@@ -545,20 +555,28 @@ def teacher(argv):
         args = planner2d.settings(args.brain, args)
         bodies, stats = [], {}
 
+        # The step by step record and the body's poses only for a film or its trace: a 2-hour life's full record
+        # holds about 2 GB, a week's poses alone about 9 (the addendum, item 19); the numbers come from stats.
+        filming = args.gif != "-" or bool(args.trace)
+
         def body(*a):
             bodies.append(Body(*a, walking=mine.walking, seconds=args.seconds))
+            bodies[-1].keep_poses = filming
             return bodies[-1]
 
         model = planner2d.Model(args.model, "cpu")
-        # Score's light record when no film or trace needs the rest: a 2-hour life's full one holds about 2 GB.
-        record = True if args.gif != "-" or args.trace else "light"
-        fitness, track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=record,
-                                       robust=not args.nominal, device="cpu", stats=stats, body=body)
-        track = {k: np.asarray(v[0]) for k, v in track.items()}
+        agent = Idle(mine.idle) if mine.idle else None
+        journal = [] if mine.journal else None
+        got = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record=filming,
+                            robust=not args.nominal, device="cpu", stats=stats, body=body, agent=agent,
+                            journal=journal)
+        fitness, track = got if filming else (got, None)
         score = float(np.ravel(fitness)[0])
-        print(f"six legs{' (fell)' if bodies[0].toppled else ''}: score {score:.6g}, lived "
-              f"{(track['battery'] > 0).sum() * forage2d.DT:.0f} s, {track['ate'].sum()} dockings, touching "
-              f"{track['touched'].sum() * forage2d.DT:.0f} s, asleep {track['asleep'].sum() * forage2d.DT:.0f} s")
+        one = lambda key: float(np.ravel(stats[key])[0])  # noqa: E731
+        print(f"six legs{' (fell)' if bodies[0].toppled else ''}: score {score:.6g}, lived {one('lived'):.0f} s, "
+              f"{one('meals'):.0f} dockings, touching {one('contact'):.0f} s, asleep {one('asleep'):.0f} s")
+        if filming:
+            track = {k: np.asarray(v[0]) for k, v in track.items()}
         if args.trace:
             planner2d.write_trace(track, args.trace)
         if mine.each:
@@ -568,24 +586,30 @@ def teacher(argv):
             prices = dict(seconds=args.seconds, blow_price=hit, touch_price=collision * (
                 forage2d.walking_drain(args.life) if args.fitness == "energy" else 1.0))
 
-            def numbers(score, track, stats):
+            def numbers(score, stats):
                 # end: 0 lived to its end, 1 the battery ran flat, 2 it fell (forage2d.run's end_cause).
                 end = int(np.ravel(stats["end_cause"])[0])
                 return dict(score=score, lived=float(np.ravel(stats["lived"])[0]), died=int(end == 1), end=end,
-                            dockings=int(track["ate"].sum()),
-                            touching=track["touched"].sum() * forage2d.DT, asleep=track["asleep"].sum() * forage2d.DT,
+                            dockings=int(np.ravel(stats["meals"])[0]), touching=float(np.ravel(stats["contact"])[0]),
+                            asleep=float(np.ravel(stats.get("asleep", [0.0]))[0]),
                             blows=float(np.ravel(stats.get("blows", [np.nan]))[0]),
                             paid=float(np.ravel(stats.get("paid", [np.nan]))[0]),
                             touching_awake=float(np.ravel(stats.get("contact_awake", [np.nan]))[0]), **prices)
 
-            flat_stats = {}
-            flat, flat_track = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, record="light",
-                                             robust=not args.nominal, device="cpu", stats=flat_stats)
-            flat_track = {k: np.asarray(v[0]) for k, v in flat_track.items()}
-            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""),
-                       world="nominal" if args.nominal else "robust", fell=int(bodies[0].toppled),
-                       **numbers(score, track, stats),
-                       **{f"flat_{k}": v for k, v in numbers(float(np.ravel(flat)[0]), flat_track, flat_stats).items()})
+            world = "nominal" if args.nominal else "robust"
+            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), brain=mine.idle or "teacher",
+                       config=config(mine, rest), commit=commit(), world=world, fell=int(bodies[0].toppled),
+                       **numbers(score, stats))
+            if journal is not None:
+                Path(mine.journal).mkdir(parents=True, exist_ok=True)
+                flat_name = Path(row["flat"]).stem or "square"
+                row["journal"] = str(Path(mine.journal) / f"{flat_name}-{world}-{args.seed}.tsv.gz")
+                forage2d.write_journal(journal, row["journal"])
+            if not mine.no_flat:
+                flat_stats = {}
+                flat = planner2d.run(model, planner2d.brain_params(args), [args.seed], args, robust=not args.nominal,
+                                     device="cpu", stats=flat_stats, agent=agent)
+                row.update({f"flat_{k}": v for k, v in numbers(float(np.ravel(flat)[0]), flat_stats).items()})
             new = not Path(mine.each).exists()
             with open(mine.each, "a") as f:
                 if new:
@@ -602,6 +626,45 @@ def teacher(argv):
     planner2d.main()
 
 
+IDLE = ("still", "lie")
+
+
+def config(mine, rest):
+    """The judge's and the brain's settings an --each row ran by, the same for every arena of a set (legs_report checks
+    it): the world's SPIDER_ settings but the flat, the gait, --idle and film's arguments but the seed and the GIF."""
+    env = sorted(f"{k}={v}" for k, v in os.environ.items() if k.startswith("SPIDER_") and k != "SPIDER_FLAT")
+    return " ".join([*env, f"--walking={mine.walking}", f"--idle={mine.idle or ''}", rest[0], *rest[3:]])
+
+
+def commit():
+    """The code's commit ("" outside git), with + when it has changes not committed."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", "."], cwd=here.parent,
+                               capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return head + ("+" if dirty else "")
+
+
+class Idle:
+    """The do-nothing brains (IDLE) as forage2d.run's agent: no walk, and the wish to lie (its fourth command) never
+    (still) or always (lie)."""
+
+    copies = 1
+
+    def __init__(self, kind):
+        self.wish = 1.0 if kind == "lie" else -1.0
+
+    def __call__(self, o):
+        command = np.zeros((len(o["battery"]), 4))
+        command[:, 3] = self.wish
+        return command
+
+
 def arenas(mine, rest):
     """body3d teacher --each on mine.arenas arenas from the seed (rest[1]) on, mine.workers at once, their rows into
     mine.each in the seeds' order."""
@@ -612,8 +675,10 @@ def arenas(mine, rest):
     with tempfile.TemporaryDirectory() as tmp:
         def one(seed):
             out = os.path.join(tmp, f"{seed}.tsv")
-            done = subprocess.run([sys.executable, "-m", "spider.body3d", "teacher", "--each", out, rest[0], str(seed),
-                                   *rest[2:]], capture_output=True, text=True)
+            idle = (["--idle", mine.idle] if mine.idle else []) + (["--journal", mine.journal] if mine.journal else []) \
+                + (["--no-flat"] if mine.no_flat else [])
+            done = subprocess.run([sys.executable, "-m", "spider.body3d", "teacher", "--walking", mine.walking, *idle,
+                                   "--each", out, rest[0], str(seed), *rest[2:]], capture_output=True, text=True)
             print(f"{seed}: {(done.stdout.strip().splitlines() or [''])[-1]}"
                   f"{'' if done.returncode == 0 else ' FAILED ' + done.stderr.strip()[-500:]}", flush=True)
             return out if done.returncode == 0 else None

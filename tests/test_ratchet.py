@@ -56,3 +56,34 @@ def test_an_earlier_death_leaves_a_measure_gain_undetermined():
     change[0].update(end="1", lived="3600")
     decision, found = ratchet.judge(best, change, "measure", resamples=200)
     assert found["earlier"] == 1 and decision == "undetermined"
+
+
+def test_an_earlier_death_is_judged_against_the_best_system_cut_at_it(tmp_path):
+    from spider import forage2d
+    best = rows(CELLS, 600, seed=3)
+    change = rows(CELLS, 600, score=1.0, seed=3)
+    change[0].update(end="1", lived="3600")
+    decisions = []
+    for then in (float(best[0]["score"]) - 1.0, 2000.0):
+        path = tmp_path / f"{then}.tsv.gz"
+        forage2d.write_journal([(0, 3590.0, "tick", then - 5.0, 0.5, 0.0, 0.0, 0.0, False, True),
+                                (0, 3600.0, "tick", then, 0.5, 0.0, 0.0, 0.0, False, True),
+                                (0, 3610.0, "tick", then + 5.0, 0.5, 0.0, 0.0, 0.0, False, True)], path)
+        best[0]["journal"] = str(path)
+        decision, found = ratchet.judge(best, change, "measure", resamples=200)
+        assert found["earlier"] == 1
+        decisions.append(decision)
+    # Cut where it had less than the change: the gain holds; where it had far more: the early death paid.
+    assert decisions == ["accepted", "rejected"]
+
+
+def test_only_the_ratchets_seeds_in_one_world_are_compared():
+    best = [dict(r, seed=str(2_000_000 + int(r["seed"])), config="SPIDER_A=1 --teach x", commit="a1")
+            for r in rows(CELLS, 3)]
+    change = [dict(r, config="SPIDER_A=1 --teach y", commit="b2") for r in best]
+    assert ratchet.provenance(best, change) == []
+    assert any("outside the ratchet's" in p for p in ratchet.provenance(rows(CELLS, 3), rows(CELLS, 3)))
+    assert "the two ran different arenas" in ratchet.provenance(best, change[1:])
+    other = [dict(r, config="SPIDER_A=2 --teach y") for r in change]
+    assert "the two ran in different worlds or lengths of life" in ratchet.provenance(best, other)
+    assert "change: more than one configuration or commit" in ratchet.provenance(best, change[:-1] + [other[-1]])

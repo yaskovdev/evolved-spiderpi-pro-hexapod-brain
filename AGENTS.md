@@ -240,12 +240,25 @@ Pinned on 1.01.2027; a change here is a new baseline.
   the two worlds, weighted equally (`pc/teacher.sh` `:all`, `pc/cells.sh`), the week 16 arenas each; flat 16's utility
   room, behind a door 0.58 m wide, is out of reach (its widest line 0.19 m from the posts, the way takes 0.235), so no
   mat, start or way goes there. Seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
-  `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
+  `SEEDS=ratchet|validation`, a test flat `FLAT=test` in the ratchet's range): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
   ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
 - The ratchet's rule: `python -m spider.ratchet BEST.tsv CHANGE.tsv --basis measure|deaths|blows [--cell F:W]
   [--screened F:W,...]` on six legs' rows, every bound one-sided 95 % (the deaths' tolerance then needs at least 268
-  pairs), the blows' bootstrap and permutation seed pinned (`ratchet.SEED`).
+  pairs), the blows' bootstrap and permutation seed pinned (`ratchet.SEED`). It refuses rows of mixed config,
+  commit or world, seeds out of its range or arenas not the same on both sides; where the change died earlier, its
+  gain must hold also against the best system cut at that time from its journal (undetermined without one).
+- Each life writes its journal (`--journal DIR`, `forage2d.run`'s `journal`): a line every `forage2d.JOURNAL` s
+  and at each blow, lying down, rising and the end, with energy, measure, blows and lying; its last measure is the
+  life's. A week runs without the flat-world double (`--no-flat`, `pc/teacher.sh` at `LEN=604800`).
+- The report: `python -m spider.legs_report ROWS...` refuses an incomplete or mixed set (a missing cell or arena,
+  a repeated or training seed, mixed config or commit, uncommitted code) unless `--partial`; the verdict a cell
+  needs no death, the measure's lower bound above 0 and blows a day at most 1 by both Poisson's exact bound and a
+  bootstrap over weeks; the screening (validation, 2 h) every cell's lower bound above 0 with no death and the pooled
+  blows a day at most 1. Each look at the test is appended to `runs/test-uses.tsv`.
+- `still` and `lie` in MuJoCo: `IDLE=still|lie pc/teacher.sh legs` (`body3d teacher --idle`) on the same arenas.
+  On six legs `still` treads in place and drifts into the furniture (tens to hundreds of blows on half the arenas of
+  2000100 on), so `lie` is the do-nothing line to beat.
 - Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
   chairs' traps grow that into other lives.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts

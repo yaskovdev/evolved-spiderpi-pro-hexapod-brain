@@ -185,6 +185,10 @@ COLLISION = 1.0
 # TOUCH times the drain of walking forward at full speed (walking_drain), on top of that drain: energy_of's defaults.
 HIT_SPEED = 0.05
 BLOW_APART = 1.0
+# run's journal (with energy; the addendum, items 19 and 38): a line each JOURNAL s and at each event of a life, to cut
+# a life at a time (as the ratchet cuts the best system at the change's earlier death) without its track.
+JOURNAL = 10.0
+JOURNAL_COLUMNS = ("robot", "time", "event", "measure", "battery", "offspring", "blows", "touching", "asleep", "alive")
 BLOW = 1.0
 TOUCH = 2.0
 NEAR = 1.0
@@ -833,6 +837,24 @@ def fitness_of(lived, contact, blows, meals, close, visited, collision, hit, mea
             + (explore * visited.sum(axis=1) if explore else 0.0))
 
 
+def write_journal(journal, path):
+    """forage2d.run's journal (one robot's) to a gzipped TSV."""
+    import gzip
+    with gzip.open(path, "wt") as f:
+        f.write("\t".join(JOURNAL_COLUMNS[1:]) + "\n")
+        for line in journal:
+            f.write("\t".join(f"{v:.6g}" if isinstance(v, float) else str(int(v) if isinstance(v, bool) else v)
+                              for v in line[1:]) + "\n")
+
+
+def read_journal(path):
+    """write_journal's lines as dicts of floats (event a string)."""
+    import csv
+    import gzip
+    with gzip.open(path, "rt") as f:
+        return [{k: (v if k == "event" else float(v)) for k, v in r.items()} for r in csv.DictReader(f, delimiter="\t")]
+
+
 def energy_of(offspring, battery, start, contact, blows, collision, hit, life):
     """run's fitness with energy, from its totals so far: the batteries' worth of energy gained (what went to the
     offspring, plus the battery's gain) less the touching, collision times walking_drain a second, and the blows, hit
@@ -929,7 +951,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         camera_lag=0.0, plate_clear=0.0, hit=None, sleep=False, delay=SIT, wake=WAKE, reliability=1.0, real=False,
         reserve=None, refill=(600.0, 1200.0), body=None, apart=False, camera_walls=False,
         camera_near=False, sight=False, energy=False, known=0.0, keep=None, camera_measured=False, area=None,
-        touch_awake=False, start_charge=(0.6, 1.0), net_charge=False):
+        touch_awake=False, start_charge=(0.6, 1.0), net_charge=False, journal=None):
     """Every brain (rows of params) in every seed's episode: their fitness, brains x seeds; with record, also the
     episodes step by step (record "light": without the posts, which a flat's thousand make tens of GB; keep, a slice:
     only those robots' episodes, as spider.planner2d's film, which runs score's batch to film one of it). regrow: how long a tag eaten is gone (s); margin: closer than that to anything (m) counts
@@ -947,7 +969,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     wall's middle) then (tag and along may be lists); restore and move may also be lists, one for each seed; grow: every arena that many times
     larger; gap: the barriers' gap (m, see barrier); collision: the fitness lost for every second touching (minutes;
     with energy, times walking_drain: batteries; default COLLISION, with energy TOUCH, the judge's); stats, a
-    dict if given, gets each episode's seconds touching ("contact", brains x seeds; asleep too) and those of them up and
+    dict if given, gets each episode's meals ("meals"), seconds touching ("contact", brains x seeds; asleep too) and those of them up and
     awake ("contact_awake": lying, its servos released, it rubs nothing; the world audit); standoff: the food out in the
     room, every tag on a thin post (not an obstacle) that far (m) from its wall, still facing the room, so the robot
     can eat without coming near the wall; pad: the food a dock instead (a charging plate on the floor in front of each
@@ -988,7 +1010,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     energy (with reserve, no hints): the fitness is the energy gained instead of the time awake (issue 45): a sleep's
     charging goes on with the battery full, the charger giving as much as ever, and what the battery cannot hold goes
     to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
-    battery counting 0), in batteries, less the touching and the blows (see energy_of). stats then gets "taken" (from
+    battery counting 0), in batteries, less the touching and the blows (see energy_of); journal, a list, then gets a
+    tuple (JOURNAL_COLUMNS) each JOURNAL s of a robot's life and at each of its events: a blow, lying down, getting up,
+    the life's end, by its battery or a fall ("tick", "blow", "lie", "rise", "end"; measure the fitness so far). stats then gets "taken" (from
     the chargers), "spent" (the drain), "offspring", "start" and "end" (the battery's), all in batteries.
     known: the agent knows each tag from the start with this chance, drawn for each arena, as a robot that has lived
     there would (where its plate is, not whether it is lit; experiment 90): it gets "known" (n x foods) every decision.
@@ -1160,6 +1184,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     contact_awake = np.zeros(n)
     blows = np.zeros(n)
     paid = np.zeros(n)  # the starts' price: the blows in the flat world, Contacts' in MuJoCo
+    if journal is not None and not energy:
+        raise ValueError("the journal's measure is the energy's (energy)")
+    last_paid, last_lying = paid.copy(), np.zeros(n, bool)
     blowing = Blows(n)
     stopped = np.zeros(n, bool)
     asleep = np.zeros(n, bool)
@@ -1443,7 +1470,22 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
         lived += alive * DT
         if reserve is not None and (dying := alive & (battery <= 0)).any():
             left_life[dying] = stock[dying].sum(axis=1)
+        was_alive = alive.copy()
         alive &= (battery > 0) & ~fell
+        if journal is not None:
+            lying = asleep | (getting_up > 0)
+            event = np.where(was_alive & ~alive, "end", np.where(paid > last_paid, "blow", np.where(
+                lying & ~last_lying, "lie", np.where(~lying & last_lying, "rise", np.where(
+                    (step + 1) % round(JOURNAL / DT) == 0, "tick", ""))))).astype(object)
+            event[~was_alive] = ""
+            if (wrote := np.flatnonzero(event != "")).size:
+                priced = contact_awake if touch_awake else contact
+                so_far = energy_of(offspring, battery, start, priced, paid, collision, hit, life)
+                for i in wrote:
+                    journal.append((int(i), round((step + 1) * DT, 3), event[i], float(so_far[i]),
+                                    float(max(battery[i], 0.0)), float(offspring[i]), float(paid[i]),
+                                    float(priced[i]), bool(lying[i]), bool(alive[i])))
+            last_paid, last_lying = paid.copy(), lying
         if record and step >= skip:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,
                                           overheated, np.where(dark, np.inf, gone), tags, discs.centres, discs.radii, command,
@@ -1464,6 +1506,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                fitness_of(awake if sleep else lived, priced, blows, meals, close, visited, collision, hit, meal, near,
                           explore)).reshape(b, s)
     if stats is not None:
+        stats["meals"] = meals.reshape(b, s)
         stats["contact"] = contact.reshape(b, s)
         stats["contact_awake"] = contact_awake.reshape(b, s)
         stats["hits"] = blows.reshape(b, s)

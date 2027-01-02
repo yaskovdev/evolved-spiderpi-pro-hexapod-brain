@@ -1042,13 +1042,13 @@ class Aiming:
 
 
 def run(model, params, seeds, args, record=False, robust=False, device="cpu", hints=False, stats=None, share=0.5,
-        standoff=None, dock=None, body=None, agent=None, sight=False, keep=None, aims=None, maps=None):
+        standoff=None, dock=None, body=None, agent=None, sight=False, keep=None, aims=None, maps=None, journal=None):
     """The episodes of the brains (rows of params): planners, or with args.agent "reflex" the reflex with memory, or
     agent (one made by the caller, e.g. spider.distil's recorder; params are then unused);
     with hints, evolution's hints (args.meal, args.near, args.explore) count in the fitness; stats, share and body: see
     forage2d.run; keep: forage2d.run's; standoff: forage2d.run's, if not args.standoff; dock: forage2d.run's (pad, still, charge), if not
     args' (--pad, --rest, --charge); aims, a list: takes the reflex's aim (fast_reflex.step's) after each decision;
-    maps (seconds, a list), with aims: takes its memory's maps at those seconds (Aiming's)."""
+    maps (seconds, a list), with aims: takes its memory's maps at those seconds (Aiming's); journal: forage2d.run's."""
     kind = getattr(args, "agent", "planner")
     if agent is None and getattr(args, "know_walls", False) and kind not in ("reflex", "hand"):
         raise NotImplementedError("the walls known from the start (--know-walls) are only the reflex's")
@@ -1111,7 +1111,7 @@ def run(model, params, seeds, args, record=False, robust=False, device="cpu", hi
                         area=getattr(args, "charger_area", None),
                         touch_awake=bool(getattr(args, "touch_awake", False)),
                         start_charge=tuple(getattr(args, "start_charge", None) or (0.6, 1.0)),
-                        net_charge=bool(getattr(args, "net_charge", False)),
+                        net_charge=bool(getattr(args, "net_charge", False)), journal=journal,
                         **dict(zip(("pad", "still", "charge"), dock or docking(args, 1.0))))
 
 

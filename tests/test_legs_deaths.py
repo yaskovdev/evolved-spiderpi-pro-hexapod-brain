@@ -17,22 +17,37 @@ def test_posts_are_told_apart_as_walls_furniture_and_chairs(monkeypatch):
     assert not (kind == "other").any()
 
 
+@pytest.fixture(autouse=True)
+def test_uses_apart(tmp_path, monkeypatch):
+    from spider import legs_report
+    monkeypatch.setattr(legs_report, "TEST_USES", tmp_path / "test-uses.tsv")
+
+
+def verdict(out):
+    return [l for l in out.strip().splitlines() if not l.startswith("use ")][-1]
+
+
 def judged_rows(path, seconds, score, blows, kind="test", lived=None, died=0, arenas=16):
-    """A legs table (body3d teacher --each's columns) of 16 arenas a flat and world in two flats."""
+    """A whole legs table (body3d teacher --each's columns): every flat of the kind in both worlds, the cell's seeds."""
     import csv
+    from spider import legs_report, seeds
     columns = ("seed", "flat", "world", "fell", "score", "lived", "died", "dockings", "touching", "asleep", "blows",
                "touching_awake", "seconds", "blow_price", "touch_price")
+    if kind == "test":
+        flats = [(f"worlds/test/{f}.json", f"t{f}") for f in legs_report.test_flats()]
+    else:
+        flats = [("worlds/flat.json" if f == "home" else f"worlds/train/{f}.json", f) for f in legs_report.TRAINING_FLATS]
+    use = "validation" if kind == "validation" else "ratchet"
     with open(path, "w", newline="") as f:
         w = csv.writer(f, delimiter="\t")
-        w.writerow(list(columns) + [f"flat_{c}" for c in columns[4:]])
-        for flat in (("worlds/test/1.json", "worlds/test/2.json") if kind == "test" else
-                     ("worlds/flat.json", "worlds/train/1.json")):
-            for world in ("nominal", "robust"):
+        w.writerow(list(columns) + [f"flat_{c}" for c in columns[4:]] + ["brain", "config", "commit"])
+        for flat, name in flats:
+            for world in seeds.WORLDS:
                 for k in range(arenas):
-                    seed = (3000000 if kind == "validation" else 2000100) + k
                     b, t = blows(k) if callable(blows) else blows, seconds if lived is None else lived(k)
                     one = [score + 0.1 * (k % 4), t, int(k < died), 10, 5.0, 100.0, b, 5.0, seconds, 1.0, 0.006]
-                    w.writerow([seed, flat, world, 0] + one + one)
+                    w.writerow([seeds.cell_seed(use, name, world, k), flat, world, 0] + one + one
+                               + ["teacher", "--seconds", "abc1234"])
 
 
 def test_legs_report_gives_no_verdict_on_2_hour_lives(tmp_path, capsys):
@@ -53,7 +68,7 @@ def test_legs_report_solves_only_a_weeks_lives_clear_of_0_and_of_a_blow_a_day(tm
                                      (3.0, 0, "validation", "no verdict: no test arenas")):
         judged_rows(tmp_path / "week.tsv", week, score, blows, kind)
         legs_report.main([str(tmp_path / "week.tsv")])
-        assert capsys.readouterr().out.strip().splitlines()[-1].startswith(said)
+        assert verdict(capsys.readouterr().out).startswith(said)
 
 
 def test_legs_report_pools_the_blows_over_all_the_lives(tmp_path, capsys):
@@ -66,8 +81,8 @@ def test_legs_report_pools_the_blows_over_all_the_lives(tmp_path, capsys):
     legs_report.main([str(tmp_path / "week.tsv")])
     out = capsys.readouterr().out
     line = next(l for l in out.splitlines() if l.startswith("test") and "nominal" in l and " 1 " in l)
-    assert float(line.split("]")[1].split()[0]) == pytest.approx(8 / (1 + 15 * 7), abs=0.05)
-    assert out.strip().splitlines()[-1].startswith("solved")
+    assert float(line.split("]")[1].split()[1]) == pytest.approx(8 / (1 + 15 * 7), abs=0.05)
+    assert verdict(out).startswith("solved")
 
 
 def test_legs_report_fails_a_single_death_and_wants_all_16_arenas(tmp_path, capsys):
@@ -76,7 +91,7 @@ def test_legs_report_fails_a_single_death_and_wants_all_16_arenas(tmp_path, caps
     for died, arenas, said in ((1, 16, "not solved"), (0, 15, "no verdict: fewer than 16 arenas")):
         judged_rows(tmp_path / "week.tsv", week, 3.0, 0, died=died, arenas=arenas)
         legs_report.main([str(tmp_path / "week.tsv")])
-        assert capsys.readouterr().out.strip().splitlines()[-1].startswith(said)
+        assert verdict(capsys.readouterr().out).startswith(said)
 
 
 def test_the_blows_upper_bound_is_poissons_exact_one():

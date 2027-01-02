@@ -51,6 +51,13 @@
 #           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
 #           deaths. Each flat and world has its own arenas (spider/seeds.py), the ratchet's (SEEDS=validation: the
 #           validation's); SEED=N runs the arenas from seed N instead (the judge's test is worlds/test, FLAT test).
+#           For the judge the modes are given, not defaulted (the addendum, item 8): LEN 7200 (2 h) or 604800 (a week),
+#           ARENAS, and K, the first of each cell's arenas (spider.seeds' k), a new block for each comparison
+#           (the Measure page records the blocks used); DIAG=1 lets them default (LEN 6 h, ARENAS 64, K score's
+#           --first), a diagnosis legs_report judges only with --partial.
+#           Each life's journal (forage2d.run's) goes to runs/OUT/journals; a week has no flat-world run beside.
+#           IDLE=still|lie runs the do-nothing brain instead (body3d teacher --idle), in the same world and arenas,
+#           the name then has -IDLE after the flat.
 # FLAT is home, 1 to 19, or all (home and 1 to 19, the judge's training flats, 2.01); a test flat (worlds/test, held
 # out: the verdict only) is t1, t2, ..., or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
@@ -96,12 +103,16 @@ for x in "${xs[@]}"; do
   fi
 done
 if [[ $mode == legs ]]; then
+  if [[ -z $DIAG && -z $SEED ]]; then
+    [[ ($LEN == 7200 || $LEN == 604800) && -n $ARENAS && -n $K ]] ||
+      { echo "legs for the judge: give LEN=7200|604800, ARENAS and K (or DIAG=1 for a diagnosis)" >&2; exit 1; }
+  fi
   ys=()
   for x in "${xs[@]}"; do
     IFS=: read -r arm f a <<< "$x"
     for w in ${WORLDS:-nominal robust}; do
       # Each flat and world its own arenas (spider/seeds.py): SEEDS=ratchet (default) or validation.
-      ys+=("$x:${SEED:-$(.venv/bin/python -m spider.seeds ${SEEDS:-ratchet} $f $w $first)}:$w")
+      ys+=("$x:${SEED:-$(.venv/bin/python -m spider.seeds ${SEEDS:-ratchet} $f $w ${K:-$first})}:$w")
     done
   done
   xs=("${ys[@]}")
@@ -134,11 +145,12 @@ for x in "${xs[@]}"; do
       t=1 ;;
     legs)
       seed=$a
-      n=$OUT-X0U3WF8DKCR$arm-$f-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
+      n=$OUT-X0U3WF8DKCR$arm-$f${IDLE:+-$IDLE}-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
       F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
       nom=; [[ $w == nominal ]] && nom=--nominal
       cmd=(SPIDER_FLAT=$flat "${tags[@]}" OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
-           OPENBLAS_NUM_THREADS=1 spider.body3d teacher --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
+           OPENBLAS_NUM_THREADS=1 spider.body3d teacher ${IDLE:+--idle $IDLE} --journal runs/$OUT/journals
+           $([[ $LEN -ge 604800 ]] && echo --no-flat) --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
            --workers ${WORKERS:-8} runs/exp93-memory/champion.npz $seed -
            --teach $(teacher $arm) $F --seconds $LEN --know-chargers $KNOW $nom)
       t=${WORKERS:-8} ;;

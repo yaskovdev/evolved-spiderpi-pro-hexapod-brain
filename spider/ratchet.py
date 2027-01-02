@@ -18,11 +18,16 @@ The basis (measure: its lower bound above 0; deaths or blows: the upper bound be
 test's p below 0.05 too), or with --cell the basis in one cell (a cell that blocks the screen or failed the week).
 Then the tolerances over all cells (deaths +1 point, blows +0.2 a day, the measure -0.2, time lived -1 % of the
 life), and no cell's measure significantly lower, nor its deaths in a screened cell (Holm over the
-cells). An early death must not pay: where the change dies earlier than the best system, the gain needs the best
-system cut at that death, which these rows cannot give: such pairs leave a measure or blows basis undetermined.
+cells). An early death must not pay: where the change dies earlier than the best system, a measure or blows basis
+must hold also with the best system cut at that death (its measure, blows and time lived then, from its journal,
+forage2d.run's; deaths are judged on the whole lives); without the journals such pairs leave it undetermined.
 Too little data for a tolerance (its bound beyond it, its estimate within): undetermined, not accepted. Every bound
 is one-sided 95 % (so the deaths' tolerance needs at least 268 pairs even with none dying: Tango's bound at no
-discordant pair is z^2 / (n + z^2))."""
+discordant pair is z^2 / (n + z^2)).
+
+Before it judges, the runs' provenance (the addendum, items 8 and 37): every seed the ratchet's (seeds.RATCHET to
+seeds.VALIDATION), the same arenas on both sides, no arena twice, and each side one configuration and commit, the
+two in the same world (its SPIDER_ settings) and length of life."""
 import argparse
 import csv
 import math
@@ -61,6 +66,59 @@ def pairs(best, change):
             a.append(index[key])
             b.append(r)
     return out
+
+
+def world_of(row):
+    return tuple(t for t in row.get("config", "").split() if t.startswith("SPIDER_")), row.get("seconds", "")
+
+
+def provenance(best, change):
+    """What keeps the two runs from being compared (the module's doc), as sentences; none: they can be."""
+    from spider import seeds
+    out = []
+    for name, rows in (("best", best), ("change", change)):
+        keys = [(cell_of(r), r["seed"]) for r in rows]
+        if len(set(keys)) < len(keys):
+            out.append(f"{name}: an arena twice")
+        if len({(r.get("config", ""), r.get("commit", "")) for r in rows}) > 1:
+            out.append(f"{name}: more than one configuration or commit")
+        if any(seeds.use_of(int(r["seed"])) != "ratchet" for r in rows):
+            out.append(f"{name}: seeds outside the ratchet's ({seeds.RATCHET} to {seeds.VALIDATION - 1})")
+    if {(cell_of(r), r["seed"]) for r in best} != {(cell_of(r), r["seed"]) for r in change}:
+        out.append("the two ran different arenas")
+    if {world_of(r) for r in best} != {world_of(r) for r in change}:
+        out.append("the two ran in different worlds or lengths of life")
+    return out
+
+
+def cut(row, time):
+    """The row as its life stood at time, from its journal (None without one)."""
+    from pathlib import Path
+
+    from spider import forage2d
+    if not row.get("journal") or not Path(row["journal"]).exists():
+        return None
+    lines = [x for x in forage2d.read_journal(row["journal"]) if x["time"] <= time + 1e-9]
+    last = lines[-1] if lines else dict(measure=0.0, blows=0.0)
+    return dict(row, score=str(last["measure"]), blows=str(last["blows"]), lived=str(time))
+
+
+def cut_earlier(cells):
+    """cells with the best system cut where the change died earlier (cut), the number of such pairs, and whether each
+    had a journal."""
+    out, earlier, whole = {}, 0, True
+    for key, (best, change) in cells.items():
+        mine = []
+        for x, y in zip(best, change):
+            if float(y["lived"]) < float(x["lived"]) and died([y])[0]:
+                earlier += 1
+                c = cut(x, float(y["lived"]))
+                whole &= c is not None
+                mine.append(c or x)
+            else:
+                mine.append(x)
+        out[key] = (mine, change)
+    return out, earlier, whole
 
 
 def column(rows, name):
@@ -206,20 +264,27 @@ def judge(best, change, basis, screened=(), cell=None, resamples=RESAMPLES, seed
         found["basis"] = dict(measure=measure, deaths=deaths, blows=lambda c: blows(c, resamples, seed))[basis](one)
     else:
         found["basis"] = found[basis]
-    b = found["basis"]
-    met = b[1] > 0 if basis == "measure" else (b[2] < 0 and (basis != "blows" or b[3] < 0.05))
+    def meets(b):
+        return b[1] > 0 if basis == "measure" else (b[2] < 0 and (basis != "blows" or b[3] < 0.05))
+
+    met = meets(found["basis"])
+    cut_cells, earlier, journals = cut_earlier(cells)
+    if earlier and basis in ("measure", "blows") and journals:
+        on = {cell: cut_cells[cell]} if cell is not None else cut_cells
+        found["cut"] = dict(measure=measure, blows=lambda c: blows(c, resamples, seed))[basis](on)
+        met &= meets(found["cut"])
     # Each tolerance: (its bound within, its estimate beyond).
     checks = dict(deaths=(found["deaths"][2] <= TOLERANCE["deaths"], found["deaths"][0] > TOLERANCE["deaths"]),
                   blows=(found["blows"][2] <= TOLERANCE["blows"], found["blows"][0] > TOLERANCE["blows"]),
                   measure=(found["measure"][1] >= TOLERANCE["measure"], found["measure"][0] < TOLERANCE["measure"]),
                   lived=(found["lived"][1] >= TOLERANCE["lived"], found["lived"][0] < TOLERANCE["lived"]))
     lower, more = vetoes(cells, set(screened))
-    earlier = sum(int(((column(y, "lived") < column(x, "lived")) & died(y)).sum()) for x, y in cells.values())
     found.update(met=met, checks=checks, lower=lower, more_deaths=more, earlier=earlier,
                  pairs=sum(len(x) for x, _ in cells.values()))
     if not met or lower or more or any(beyond for _, beyond in checks.values()):
         decision = "rejected"
-    elif not all(within for within, _ in checks.values()) or (earlier and basis in ("measure", "blows")):
+    elif not all(within for within, _ in checks.values()) or (earlier and basis in ("measure", "blows")
+                                                               and not journals):
         decision = "undetermined"
     else:
         decision = "accepted"
@@ -236,8 +301,12 @@ def main(argv=None):
     p.add_argument("--resamples", type=int, default=RESAMPLES)
     args = p.parse_args(argv)
     screened = [tuple(c.split(":")) for c in args.screened.split(",") if c]
-    decision, found = judge(read(args.best), read(args.change), args.basis, screened,
-                            tuple(args.cell.split(":")) if args.cell else None, args.resamples)
+    best, change = read(args.best), read(args.change)
+    wrong = provenance(best, change)
+    if wrong:
+        sys.exit("cannot compare: " + "; ".join(wrong))
+    decision, found = judge(best, change, args.basis, screened, tuple(args.cell.split(":")) if args.cell else None,
+                            args.resamples)
     print(f"pairs {found['pairs']}, basis {args.basis}{' in ' + args.cell if args.cell else ''}: "
           + " ".join(f"{x:+.4f}" for x in found["basis"]))
     for name in ("measure", "deaths", "blows", "lived"):
@@ -246,6 +315,8 @@ def main(argv=None):
     print(f"blows' permutation p (fewer, more): {found['blows'][3]:.4f} {found['blows'][4]:.4f}")
     print(f"cells significantly lower: {found['lower']}; screened cells with more deaths: {found['more_deaths']}; "
           f"pairs where the change died earlier: {found['earlier']}")
+    if "cut" in found:
+        print(f"basis with the best system cut at those deaths: " + " ".join(f"{x:+.4f}" for x in found["cut"]))
     print(decision)
 
 

@@ -113,6 +113,19 @@ def test_a_blow_costs_one_battery_whatever_its_speed():
         assert np.allclose(fitness[speed, 0.0] - fitness[speed, None], forage2d.BLOW * blows[speed, None])
 
 
+def test_the_journal_follows_the_measure_to_the_end_and_notes_each_blow():
+    # A line each JOURNAL s and at each event (the addendum, item 38): its last measure is the life's, its blows the
+    # life's, each blow a line, so the ratchet can cut a life at any time.
+    journal, stats = [], {}
+    fitness = forage2d.run(None, 0, [2000003, 2000004], agent=Ram(1.0), sleep=True, pad=0.15, seconds=60.0,
+                           life=600.0, reserve=0.5, energy=True, touch_awake=True, stats=stats, journal=journal)
+    for robot in (0, 1):
+        mine = [line for line in journal if line[0] == robot]
+        assert [line[1] for line in mine if line[2] == "tick"] == pytest.approx(np.arange(10.0, 61.0, 10.0))
+        assert sum(line[2] == "blow" for line in mine) == stats["blows"].ravel()[robot] >= 2
+        assert mine[-1][3] == pytest.approx(fitness.ravel()[robot])
+
+
 def test_the_touching_price_is_twice_walking_forward_in_the_world(monkeypatch):
     # A second touching awake costs TOUCH (2) times the drain of walking forward at full speed, from the world's DRAIN
     # (SPIDER_BATTERY's) and the battery's life: about 0.006 a battery with the default DRAIN and a 600 s life.
