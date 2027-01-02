@@ -271,8 +271,9 @@ class Oracle:
         i, j = np.unravel_index(np.argmax(score), score.shape)
         return np.array([-half + GRID * i, -half + GRID * j])
 
-    # A way this long (m) or more goes through something.
+    # A way this long (m) or more goes through something, and to a plate it gives that plate up.
     FAR = BLOCKED * GRID
+    GIVE_UP = FAR
 
     @staticmethod
     def costs(gap, clear):
@@ -455,10 +456,10 @@ class Oracle:
             length, target, dist, size, i, j, normal = best
             face = math.atan2(-normal[1], -normal[0])
             limit = 0.9 * still
-            if length >= self.FAR and self.seen_only:
+            if length >= self.GIVE_UP and self.seen_only:
                 command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
                 continue
-            if length >= self.FAR:
+            if length >= self.GIVE_UP:
                 # Every way to a plate goes through something: no charging here, so it waits somewhere roomy.
                 world = (k, float(half), truth["centres"][k].tobytes(), truth["radii"][k].tobytes())
                 if world not in self.waits:
@@ -731,14 +732,17 @@ class LegsOracle(Oracle):
     """The oracle that knows the flat, the mats and whether each gives charge, harvesting (Oracle's harvest), its way
     and speed kept for six legs (the constants above)."""
 
-    def __init__(self, copies=1, model=None):
-        super().__init__(copies, sleep=True, knows="all", model=model, harvest=True)
+    def __init__(self, copies=1, model=None, seen_only=False):
+        # seen_only: the second oracle (exp466, addendum 64), the map and its pose known, the mats only once seen.
+        super().__init__(copies, seen_only=seen_only, sleep=True, knows="all", model=model, harvest=True)
         self.uncharged = None
 
+    # Its costs run far above BLOCKED: a cell it cannot pass costs LEGS_BLOCKED instead.
+    FAR = LEGS_BLOCKED * GRID
     # It never gives up a mat whose way crosses a cell too narrow for the legs: the judge's mats are reachable
     # WAY_HALF_WIDTH clear on flat's lattice, which its own grid can miss by a hair, and waiting instead ran its battery
     # out (exp466, flat 8).
-    FAR = np.inf
+    GIVE_UP = np.inf
 
     @staticmethod
     def costs(gap, clear):
@@ -806,15 +810,20 @@ class LegsOracle(Oracle):
         if self.uncharged is None:
             self.uncharged = np.zeros(n)
         lit = truth["gone"] <= 0
-        dist = np.where(lit, np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2), np.inf).min(axis=1)
+        apart = np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2)
+        if self.seen_only:
+            lit &= self.known
+        dist = np.where(lit, apart, np.inf).min(axis=1)
         asleep = np.asarray(s["asleep"]) > 0
         moved = np.linalg.norm(self.trail[-1] - self.trail[-2], axis=1) if len(self.trail) > 1 else np.zeros(n)
         charging = np.asarray(s.get("charging", np.ones(n))) > 0
         self.uncharged = np.where(asleep & (dist < np.inf) & ~charging, self.uncharged + world2d.DECIDE, 0.0)
         off = self.uncharged > LEGS_UNCHARGED
-        # Lying on a lit mat it stays; it gets down only settled on it; every mat dark, it waits where it is.
-        wish = (asleep & (dist < ON * truth["pad"]) | (dist < LEGS_ON) & (moved < LEGS_SETTLED)
-                | ~lit.any(axis=1)) & ~off
+        # Lying on a lit mat it stays; it gets down only settled on it; every mat dark, it waits where it is (seen_only:
+        # every mat it knows dark, on the one it has walked to, Oracle's waiting).
+        idle = (self.waiting & (np.where(self.known, apart, np.inf).min(axis=1) < ON * truth["pad"])
+                if self.seen_only else ~lit.any(axis=1))
+        wish = (asleep & (dist < ON * truth["pad"]) | (dist < LEGS_ON) & (moved < LEGS_SETTLED) | idle) & ~off
         self.uncharged[off] = 0.0
         command[wish] = 0.0
         return np.concatenate([command, np.where(wish, 1.0, -1.0)[:, None]], axis=1)
