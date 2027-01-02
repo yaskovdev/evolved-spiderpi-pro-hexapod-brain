@@ -123,6 +123,7 @@ def test_the_journal_follows_the_measure_to_the_end_and_notes_each_blow():
         mine = [line for line in journal if line[0] == robot]
         assert [line[1] for line in mine if line[2] == "tick"] == pytest.approx(np.arange(10.0, 61.0, 10.0))
         assert sum(line[2] == "blow" for line in mine) == stats["blows"].ravel()[robot] >= 2
+        assert mine[-1][7] == stats["blows"].ravel()[robot]
         assert mine[-1][3] == pytest.approx(fitness.ravel()[robot])
 
 

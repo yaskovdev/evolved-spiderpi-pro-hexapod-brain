@@ -249,8 +249,8 @@ Pinned on 1.01.2027; a change here is a new baseline.
   commit or world, seeds out of its range or arenas not the same on both sides; where the change died earlier, its
   gain must hold also against the best system cut at that time from its journal (undetermined without one).
 - Each life writes its journal (`--journal DIR`, `forage2d.run`'s `journal`): a line every `forage2d.JOURNAL` s
-  and at each blow, lying down, rising and the end, with energy, measure, blows and lying; its last measure is the
-  life's. A week runs without the flat-world double (`--no-flat`, `pc/teacher.sh` at `LEN=604800`).
+  and at each blow, lying down, rising and the end, with energy, measure, the contacts' price paid, the blows' count
+  and lying; its last measure is the life's. A week runs without the flat-world double (`--no-flat`, `pc/teacher.sh` at `LEN=604800`).
 - The report: `python -m spider.legs_report ROWS...` refuses an incomplete or mixed set (a missing cell or arena,
   a repeated or training seed, mixed config or commit, uncommitted code) unless `--partial`; the verdict a cell
   needs no death, the measure's lower bound above 0 and blows a day at most 1 by both Poisson's exact bound and a
@@ -259,6 +259,8 @@ Pinned on 1.01.2027; a change here is a new baseline.
 - `still` and `lie` in MuJoCo: `IDLE=still|lie pc/teacher.sh legs` (`body3d teacher --idle`) on the same arenas.
   On six legs `still` treads in place and drifts into the furniture (tens to hundreds of blows on half the arenas of
   2000100 on), so `lie` is the do-nothing line to beat.
+- The first oracle (the ceiling, never judged): `body3d teacher oracle-legs` (`oracle.LegsOracle`) knows the flat,
+  the mats, which give charge and its true pose (not the odometry's, which drifts metres pushing a chair's leg).
 - Machines: only pc1 and pc2 (they match to the last bit); the Mac differs in the last bit of a sine, and the
   chairs' traps grow that into other lives.
 - Code: 1c72bbb (`forage2d.Blows`: a blow the start of a contact at 0.05 m/s or more along its normal, contacts

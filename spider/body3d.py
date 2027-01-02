@@ -597,7 +597,8 @@ def teacher(argv):
                             touching_awake=float(np.ravel(stats.get("contact_awake", [np.nan]))[0]), **prices)
 
             world = "nominal" if args.nominal else "robust"
-            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), brain=mine.idle or "teacher",
+            row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), brain=mine.idle or (
+                args.brain if args.brain in planner2d.ORACLES else "teacher"),
                        config=config(mine, rest), commit=commit(), world=world, fell=int(bodies[0].toppled),
                        **numbers(score, stats))
             if journal is not None:

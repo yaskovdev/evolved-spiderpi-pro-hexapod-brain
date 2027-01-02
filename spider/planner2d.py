@@ -1006,6 +1006,8 @@ def make_planner(model, params, seeds, life, device="cpu", horizon=HORIZON, forg
 def make_oracle(model, params, args):
     """The teacher args.agent names (ORACLES) for every brain (rows of params)."""
     from spider import oracle
+    if args.agent == "oracle-legs":
+        return oracle.LegsOracle(len(np.atleast_2d(params)), model=model)
     explorer = args.agent.endswith(("-explorer", "-settled"))
     above = getattr(args, "explore_above", None)
     return oracle.Oracle(len(np.atleast_2d(params)), seen_only=args.agent.startswith("oracle-seen"),
@@ -1348,7 +1350,8 @@ def brain_params(args):
     '-explorer' after these three, it explores also while it has charge to spare (--explore-above, issue 40); with
     '-settled', the explorer's control: all the explorer's habits but that one (spider/oracle.py, EXPLORE_ABOVE);
     'oracle-sonar-map': oracle-sonar whose walls and posts are the reflex brain's own map (experiment 87);
-    'oracle-camp': the oracle that lies down on the first plate it gets to and never gets up (issue 45's baseline)."""
+    'oracle-camp': the oracle that lies down on the first plate it gets to and never gets up (issue 45's baseline);
+    'oracle-legs': the harvesting oracle with its way and speed kept for six legs (oracle.LegsOracle, exp466)."""
     if args.brain in ORACLES:
         args.agent = args.brain
         return np.zeros(1)
@@ -1362,7 +1365,7 @@ def brain_params(args):
 ORACLES = {"oracle": "all", "oracle-seen": "all", "oracle-camera": "camera", "oracle-sonar": "sonar",
            "oracle-seen-explorer": "all", "oracle-camera-explorer": "camera", "oracle-sonar-explorer": "sonar",
            "oracle-seen-settled": "all", "oracle-camera-settled": "camera", "oracle-sonar-settled": "sonar",
-           "oracle-sonar-map": "map", "oracle-camp": "all"}
+           "oracle-sonar-map": "map", "oracle-camp": "all", "oracle-legs": "all"}
 # score's arenas: apart from TEST_SEEDS (evolution draws its training seeds below spider.seeds.TRAIN_END, never these).
 EPISODE_BASE = 2_000_000
 # Arenas run (and recorded) at once by score.

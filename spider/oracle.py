@@ -267,9 +267,21 @@ class Oracle:
         size, gap = self.gaps(half, centres, radii)
         dist, _, _ = self.field(half, centres, radii, pos)
         score = np.minimum(gap, ROOMY) - 0.01 * dist
-        score[dist >= BLOCKED * GRID] = -np.inf
+        score[dist >= self.FAR] = -np.inf
         i, j = np.unravel_index(np.argmax(score), score.shape)
         return np.array([-half + GRID * i, -half + GRID * j])
+
+    # A way this long (m) or more goes through something.
+    FAR = BLOCKED * GRID
+
+    @staticmethod
+    def costs(gap, clear):
+        """A cell's cost a metre by its room (m): near something PENALTY, where the body would be inside it BLOCKED."""
+        return np.where(gap >= clear, 1.0, np.where(gap >= world2d.RADIUS, PENALTY, BLOCKED))
+
+    def back_off(self, k, truth, pos, heading):
+        """The command while backing off (stuck): back and turn."""
+        return (0.5, -1.0, 0.0)
 
     def field(self, half, centres, radii, target, clear=CLEAR, k=None):
         """The way's length (m) from every cell to target over a grid of the arena, cells near something PENALTY
@@ -280,7 +292,7 @@ class Oracle:
         if key in self.fields:
             return self.fields[key]
         size, gap = self.gaps(half, centres, radii)
-        cost = np.where(gap >= clear, 1.0, np.where(gap >= world2d.RADIUS, PENALTY, BLOCKED))
+        cost = self.costs(gap, clear)
         if swept is not None and swept.shape == cost.shape:
             cost = np.where(~swept & (cost < BLOCKED), cost * UNSEEN_COST, cost)
         goal = (min(max(int(round((target[0] + half) / GRID)), 0), size - 1),
@@ -369,7 +381,8 @@ class Oracle:
         if self.trail is None:
             self.trail, self.backing, self.since = [], np.zeros(len(pos), int), np.zeros(len(pos), int)
         self.trail = (self.trail + [pos.copy()])[-STUCK:]
-        self.since += 1
+        # Lying still is not being stuck: getting up, it would back off at once (into the wall behind its mat).
+        self.since = np.where(np.asarray(s.get("asleep", np.zeros(len(pos)))) > 0, 0, self.since + 1)
         stuck = (self.since >= STUCK) & (np.linalg.norm(self.trail[-1] - self.trail[0], axis=1) < 0.03)
         now = float(s.get("time", 0.0))
         if self.knows != "all":
@@ -399,7 +412,7 @@ class Oracle:
                 self.roaming[k] = battery >= self.above and (self.roaming[k] or woke or battery >= HIGH)
             if self.backing[k] > 0:
                 self.backing[k] -= 1
-                command[k] = (0.5, -1.0, 0.0)
+                command[k] = self.back_off(k, truth, pos[k], heading[k])
                 continue
             half = float(truth["half"][k])
             if self.seen_only and self.harvest:
@@ -442,10 +455,10 @@ class Oracle:
             length, target, dist, size, i, j, normal = best
             face = math.atan2(-normal[1], -normal[0])
             limit = 0.9 * still
-            if length >= BLOCKED * GRID and self.seen_only:
+            if length >= self.FAR and self.seen_only:
                 command[k] = self.explore(k, half, truth, pos[k], heading[k], stuck[k])
                 continue
-            if length >= BLOCKED * GRID:
+            if length >= self.FAR:
                 # Every way to a plate goes through something: no charging here, so it waits somewhere roomy.
                 world = (k, float(half), truth["centres"][k].tobytes(), truth["radii"][k].tobytes())
                 if world not in self.waits:
@@ -497,7 +510,7 @@ class Oracle:
                 i, j = free[np.argmin(np.hypot(free[:, 0] - i, free[:, 1] - j))]
                 pos = np.array([-half + GRID * i, -half + GRID * j])
         dist, _, _ = self.field(half, centres, radii, pos)
-        reach = dist < BLOCKED * GRID
+        reach = dist < self.FAR
         gx, gy = np.gradient(gap, GRID)
         xs = -half + GRID * np.arange(size)
         x, y = np.meshgrid(xs, xs, indexing="ij")
@@ -650,7 +663,7 @@ class Oracle:
                 i, j = min(((dist[a, b], a, b) for a in range(max(i - SNAP, 0), min(i + SNAP + 1, size))
                             for b in range(max(j - SNAP, 0), min(j + SNAP + 1, size)) if not inside[a, b]),
                            default=(0, i, j))[1:]
-            if dist[i, j] >= BLOCKED * GRID:
+            if dist[i, j] >= self.FAR:
                 bad.add(goal[1])
                 self.goal[k] = None
                 continue
@@ -691,3 +704,111 @@ class Oracle:
         return (np.clip(err / (world2d.TURN * world2d.DECIDE), -1, 1),
                 max(0.0, math.cos(err)) if abs(err) < TURN_FIRST else 0.0,
                 np.clip(math.sin(err) * world2d.FORWARD / world2d.SIDE, -1, 1) if abs(err) < 1.0 else 0.0)
+
+
+# The oracle on six legs (exp466, item 16): the way the mat rule keeps (flat.WAY_HALF_WIDTH) is the least room it walks
+# through, a cell's cost rising as the square of how far it is inside LEGS_ROOM (m) of something, LEGS_PENALTY times at
+# the way's edge, so it keeps to the middle of a passage, and LEGS_SQUEEZE more below LEGS_TIGHT (m, the legs' reach, as
+# between a chair's legs), LEGS_BLOCKED where the body would be inside something; it walks (and turns) at LEGS_SLOWEST
+# of full speed at the way's edge, full speed from LEGS_SLOW m of room, and below LEGS_TIGHT steps sideways up the room,
+# LEGS_CENTRE of the way to LEGS_TIGHT in a decision; it lies down only within LEGS_ON (m) of its spot and having moved
+# less than LEGS_SETTLED (m) in a decision, and gets up after LEGS_UNCHARGED s lying on a lit mat without charge (off
+# it).
+LEGS_ROOM = 0.5
+LEGS_PENALTY = 20.0
+LEGS_TIGHT = 0.3
+LEGS_SQUEEZE = 200.0
+LEGS_BLOCKED = 1e6
+LEGS_CENTRE = 0.5
+LEGS_SLOW = 0.45
+LEGS_SLOWEST = 0.3
+LEGS_ON = 0.1
+LEGS_SETTLED = 0.01
+LEGS_UNCHARGED = 20.0
+
+
+class LegsOracle(Oracle):
+    """The oracle that knows the flat, the mats and whether each gives charge, harvesting (Oracle's harvest), its way
+    and speed kept for six legs (the constants above)."""
+
+    def __init__(self, copies=1, model=None):
+        super().__init__(copies, sleep=True, knows="all", model=model, harvest=True)
+        self.uncharged = None
+
+    # Its costs run far above BLOCKED: a cell it cannot pass costs LEGS_BLOCKED instead.
+    FAR = LEGS_BLOCKED * GRID
+
+    @staticmethod
+    def costs(gap, clear):
+        from spider import flat
+        way = flat.WAY_HALF_WIDTH
+        inside = np.clip((LEGS_ROOM - gap) / (LEGS_ROOM - way), 0.0, None)
+        # Narrower than the legs' reach (between a chair's legs), a cell is taken only where there is no other way.
+        return np.where(gap >= way, 1.0 + LEGS_PENALTY * inside ** 2 + np.where(gap < LEGS_TIGHT, LEGS_SQUEEZE, 0.0),
+                        LEGS_BLOCKED)
+
+    def room(self, truth, k, pos):
+        half = float(truth["half"][k])
+        size, gap = self.gaps(half, *self.world(k, truth))
+        i, j = (min(max(int(round((v + half) / GRID)), 0), size - 1) for v in pos)
+        return gap, size, half, i, j
+
+    def back_off(self, k, truth, pos, heading):
+        # Away from what is nearest, no turning: turning there, the legs sweep it.
+        gap, size, half, i, j = self.room(truth, k, pos)
+        a0, a1, b0, b1 = max(i - 1, 0), min(i + 1, size - 1), max(j - 1, 0), min(j + 1, size - 1)
+        away = np.array([gap[a1, j] - gap[a0, j], gap[i, b1] - gap[i, b0]])
+        if not np.hypot(*away):
+            return (0.0, -1.0, 0.0)
+        away /= np.hypot(*away)
+        c, si = math.cos(heading), math.sin(heading)
+        ahead, side = c * away[0] + si * away[1], -si * away[0] + c * away[1]
+        scale = max(abs(ahead) * world2d.SIDE / world2d.FORWARD, abs(side), 1e-9)
+        return (0.0, ahead * world2d.SIDE / world2d.FORWARD / scale * LEGS_SLOWEST,
+                side / scale * LEGS_SLOWEST)
+
+    def walk(self, s):
+        command = super().walk(s)
+        truth = s["truth"]
+        from spider import flat
+        for k in range(len(command)):
+            if not s["alive"][k] or self.backing[k] > 0:
+                continue
+            gap, size, _, i, j = self.room(truth, k, s["pos"][k])
+            speed = np.clip(LEGS_SLOWEST + (1 - LEGS_SLOWEST) * (gap[i, j] - flat.WAY_HALF_WIDTH)
+                            / (LEGS_SLOW - flat.WAY_HALF_WIDTH), LEGS_SLOWEST, 1.0)
+            # Turning sweeps the legs round: as slow as the walk.
+            command[k] = np.clip(command[k], -speed, speed)
+            if gap[i, j] < LEGS_TIGHT:
+                # Within the legs' reach of something: step sideways up the room towards the passage's middle.
+                a0, a1, b0, b1 = max(i - 1, 0), min(i + 1, size - 1), max(j - 1, 0), min(j + 1, size - 1)
+                up = np.array([gap[a1, j] - gap[a0, j], gap[i, b1] - gap[i, b0]])
+                if np.hypot(*up):
+                    up /= np.hypot(*up)
+                    heading = s["heading"][k]
+                    lateral = -math.sin(heading) * up[0] + math.cos(heading) * up[1]
+                    command[k, 2] = np.clip(command[k, 2] + LEGS_CENTRE * lateral * (LEGS_TIGHT - gap[i, j])
+                                            / (world2d.SIDE * world2d.DECIDE), -1.0, 1.0)
+        return command
+
+    def decide(self, s):
+        # The true pose, not the odometry's (SPIDER_ODOMETRY): pushing a chair's leg, that drifts metres.
+        truth = s["truth"]
+        s = dict(s, pos=truth["pos"], heading=truth["heading"])
+        command = self.walk(s)
+        n = len(command)
+        if self.uncharged is None:
+            self.uncharged = np.zeros(n)
+        lit = truth["gone"] <= 0
+        dist = np.where(lit, np.linalg.norm(s["pos"][:, None] - truth["dock"], axis=2), np.inf).min(axis=1)
+        asleep = np.asarray(s["asleep"]) > 0
+        moved = np.linalg.norm(self.trail[-1] - self.trail[-2], axis=1) if len(self.trail) > 1 else np.zeros(n)
+        charging = np.asarray(s.get("charging", np.ones(n))) > 0
+        self.uncharged = np.where(asleep & (dist < np.inf) & ~charging, self.uncharged + world2d.DECIDE, 0.0)
+        off = self.uncharged > LEGS_UNCHARGED
+        # Lying on a lit mat it stays; it gets down only settled on it; every mat dark, it waits where it is.
+        wish = (asleep & (dist < ON * truth["pad"]) | (dist < LEGS_ON) & (moved < LEGS_SETTLED)
+                | ~lit.any(axis=1)) & ~off
+        self.uncharged[off] = 0.0
+        command[wish] = 0.0
+        return np.concatenate([command, np.where(wish, 1.0, -1.0)[:, None]], axis=1)

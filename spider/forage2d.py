@@ -188,7 +188,8 @@ BLOW_APART = 1.0
 # run's journal (with energy; the addendum, items 19 and 38): a line each JOURNAL s and at each event of a life, to cut
 # a life at a time (as the ratchet cuts the best system at the change's earlier death) without its track.
 JOURNAL = 10.0
-JOURNAL_COLUMNS = ("robot", "time", "event", "measure", "battery", "offspring", "blows", "touching", "asleep", "alive")
+JOURNAL_COLUMNS = ("robot", "time", "event", "measure", "battery", "offspring", "paid", "blows", "touching", "asleep",
+                   "alive")
 BLOW = 1.0
 TOUCH = 2.0
 NEAR = 1.0
@@ -1012,7 +1013,8 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     to the offspring (an unbounded store); the fitness is that plus the battery's gain over the episode (an empty
     battery counting 0), in batteries, less the touching and the blows (see energy_of); journal, a list, then gets a
     tuple (JOURNAL_COLUMNS) each JOURNAL s of a robot's life and at each of its events: a blow, lying down, getting up,
-    the life's end, by its battery or a fall ("tick", "blow", "lie", "rise", "end"; measure the fitness so far). stats then gets "taken" (from
+    the life's end, by its battery or a fall ("tick", "blow", "lie", "rise", "end"; measure the fitness so far, paid
+    the starts' price so far, blows their number; a "blow" line at each start that costs, a blow or not). stats then gets "taken" (from
     the chargers), "spent" (the drain), "offspring", "start" and "end" (the battery's), all in batteries.
     known: the agent knows each tag from the start with this chance, drawn for each arena, as a robot that has lived
     there would (where its plate is, not whether it is lit; experiment 90): it gets "known" (n x foods) every decision.
@@ -1484,7 +1486,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                 for i in wrote:
                     journal.append((int(i), round((step + 1) * DT, 3), event[i], float(so_far[i]),
                                     float(max(battery[i], 0.0)), float(offspring[i]), float(paid[i]),
-                                    float(priced[i]), bool(lying[i]), bool(alive[i])))
+                                    float(blows[i]), float(priced[i]), bool(lying[i]), bool(alive[i])))
             last_paid, last_lying = paid.copy(), lying
         if record and step >= skip:
             for key, value in zip(track, (discs.pos, discs.heading, reading, touched, battery, seen, ate, temperature,

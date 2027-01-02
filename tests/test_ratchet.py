@@ -66,9 +66,9 @@ def test_an_earlier_death_is_judged_against_the_best_system_cut_at_it(tmp_path):
     decisions = []
     for then in (float(best[0]["score"]) - 1.0, 2000.0):
         path = tmp_path / f"{then}.tsv.gz"
-        forage2d.write_journal([(0, 3590.0, "tick", then - 5.0, 0.5, 0.0, 0.0, 0.0, False, True),
-                                (0, 3600.0, "tick", then, 0.5, 0.0, 0.0, 0.0, False, True),
-                                (0, 3610.0, "tick", then + 5.0, 0.5, 0.0, 0.0, 0.0, False, True)], path)
+        forage2d.write_journal([(0, 3590.0, "tick", then - 5.0, 0.5, 0.0, 0.0, 0.0, 0.0, False, True),
+                                (0, 3600.0, "tick", then, 0.5, 0.0, 0.0, 0.0, 0.0, False, True),
+                                (0, 3610.0, "tick", then + 5.0, 0.5, 0.0, 0.0, 0.0, 0.0, False, True)], path)
         best[0]["journal"] = str(path)
         decision, found = ratchet.judge(best, change, "measure", resamples=200)
         assert found["earlier"] == 1
