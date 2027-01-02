@@ -274,6 +274,8 @@ class Oracle:
     # A way this long (m) or more goes through something, and to a plate it gives that plate up.
     FAR = BLOCKED * GRID
     GIVE_UP = FAR
+    # Seen_only, the decisions it spends at the start looking round (explore's spin) before it sets off.
+    LOOK_FIRST = 0
 
     @staticmethod
     def costs(gap, clear):
@@ -393,7 +395,7 @@ class Oracle:
             # when it has found each dark (-inf: lit as far as it knows), and whether it waits for one to light up.
             self.known = np.array(s["known"], bool) if "known" in s else np.zeros(truth["gone"].shape, bool)
             self.dark, self.waiting = np.full(self.known.shape, -np.inf), np.zeros(len(pos), bool)
-            self.spin = np.zeros(len(pos), int)
+            self.spin = np.full(len(pos), self.LOOK_FIRST, int)
         if self.above is not None and self.roaming is None:
             self.roaming, self.misses = np.asarray(s["battery"]) >= self.above, np.zeros(truth["gone"].shape, int)
             self.lying = np.zeros(len(pos), bool)
@@ -746,6 +748,8 @@ class LegsOracle(Oracle):
     # WAY_HALF_WIDTH clear on flat's lattice, which its own grid can miss by a hair, and waiting instead ran its battery
     # out (exp466, flat 8).
     GIVE_UP = np.inf
+    # From 10 % charge it set off to explore facing away from a mat a metre behind it, and died (exp466, flat 5).
+    LOOK_FIRST = SPIN
 
     @staticmethod
     def costs(gap, clear):
