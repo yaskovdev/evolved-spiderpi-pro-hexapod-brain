@@ -178,6 +178,12 @@ report to the owner; a checkpoint not met: stop until the owner decides.
 A short status to the owner once a day and at any block: what is closed, what blocks, what is needed from him, what
 is done until he answers.
 
+The agent runs the series on its own, woken by a schedule, and its context is compacted often, so what it is doing
+lives in the wiki, not in its memory: on every waking, read the Plan page (items running and next) and Measure's
+series state, check the queues of pc1 and pc2 (`ssh pcN 'wsl -d Ubuntu-22.04 --cd ~ -- bash -lc "~/spider-status"'`),
+gather what finished into the wiki and start the next Plan item so that neither machine idles. Write a run's
+command, machine and output folder into its Plan row when it starts, so that another waking can pick it up.
+
 ### Assumptions of the soft judge (the owner, item 61 of his addendum, 1.01-2.01)
 
 The task is first solved in simulation only; all not yet measured on the robot is soft, as in today's world. These are
