@@ -57,13 +57,15 @@
 #           --first), a diagnosis legs_report judges only with --partial.
 #           Each life's journal (forage2d.run's) goes to runs/OUT/journals; a week has no flat-world run beside.
 #           IDLE=still|lie runs the do-nothing brain instead (body3d teacher --idle), in the same world and arenas,
-#           the name then has -IDLE after the flat.
+#           the name then has -IDLE after the flat. ORACLE=1 runs the first oracle (oracle-legs: knows the flat, the
+#           mats and its pose; the ceiling, never judged) instead, the name then has -oracle after the flat.
 # FLAT is home, 1 to 19, or all (home and 1 to 19, the judge's training flats, 2.01); a test flat (worlds/test, held
 # out: the verdict only) is t1, t2, ..., or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
 #            ARM:FLAT:ARENA...
-#        OUT=.. [LEN=..] [TAGS=..] [ARENAS=..] [WORLDS=..] [SEEDS=..|SEED=..] pc/teacher.sh legs HOST GROUP ARM:FLAT...
+#        OUT=.. [LEN=..] [TAGS=..] [ARENAS=..] [WORLDS=..] [SEEDS=..|SEED=..] [IDLE=..|ORACLE=1] pc/teacher.sh legs \
+#            HOST GROUP ARM:FLAT...
 #        OUT=.. [KS=..] pc/teacher.sh cells HOST GROUP ARM:FLAT...
 #        OUT=.. [LEN=..] [TAGS=..] pc/teacher.sh maps HOST GROUP ARM:FLAT...
 # e.g. OUT=exp175 P=3 pc/teacher.sh deaths pc2 "" MIFOD5KG35B50L05Z60U4PC30b0rw05:1
@@ -145,14 +147,20 @@ for x in "${xs[@]}"; do
       t=1 ;;
     legs)
       seed=$a
-      n=$OUT-X0U3WF8DKCR$arm-$f${IDLE:+-$IDLE}-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
+      n=$OUT-X0U3WF8DKCR$arm-$f${IDLE:+-$IDLE}${ORACLE:+-oracle}-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
       F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
       nom=; [[ $w == nominal ]] && nom=--nominal
-      cmd=(SPIDER_FLAT=$flat "${tags[@]}" OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
+      brain=(runs/exp93-memory/champion.npz $seed - --teach $(teacher $arm) $F --know-chargers $KNOW) t_=("${tags[@]}")
+      if [[ -n $ORACLE ]]; then
+        # The oracle (a ceiling, never judged) is told the truth, and the reflex's own flags are not its.
+        F=$(sed -E 's/--(episodes|first|way-margin|wall-cost|unknown-cost|frontier-turn|dark-after) [0-9]+//g;
+          s/--(dark-when-emptied|frontier-reach)//g' <<< "$F")
+        brain=(oracle-legs $seed - $F) t_=("${tags[@]/SPIDER_SENSORS_ONLY=1}")
+      fi
+      cmd=(SPIDER_FLAT=$flat ${t_[@]} OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
            OPENBLAS_NUM_THREADS=1 spider.body3d teacher ${IDLE:+--idle $IDLE} --journal runs/$OUT/journals
            $([[ $LEN -ge 604800 ]] && echo --no-flat) --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
-           --workers ${WORKERS:-8} runs/exp93-memory/champion.npz $seed -
-           --teach $(teacher $arm) $F --seconds $LEN --know-chargers $KNOW $nom)
+           --workers ${WORKERS:-8} "${brain[@]}" --seconds $LEN $nom)
       t=${WORKERS:-8} ;;
     cells)
       kc=0; [[ $a == 05 ]] && kc=0.5
