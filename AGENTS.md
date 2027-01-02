@@ -367,7 +367,9 @@ Long runs go through a pueue queue on the Mac, pc1 and pc2 (the wiki's Computing
 queues one, `pc/status.sh` shows the queues, `pc/pull.sh HOST...` brings a PC to the Mac's HEAD (push it first), and
 `pc/gate.py` starts a run only when its threads and memory fit. Give every run the threads it really takes; MuJoCo,
 numba and torch start a thread per core unless `OMP_NUM_THREADS`, `NUMBA_NUM_THREADS` and `--threads` say otherwise
-(a full-life MuJoCo check once ran 55 threads a worker and had to be stopped, exp239).
+(a full-life MuJoCo check once ran 55 threads a worker and had to be stopped, exp239). A PC with no work and nobody at
+it sleeps after 30 minutes (`pc/awake.ps1`), and ssh wakes it (`pc/wake.sh`, about 15 s): work outside pueue that uses
+under 2 cores and 60 W of GPU needs `%USERPROFILE%\spider\awake.hold` to keep the PC awake.
 
 ## Documentation and GitHub
 
