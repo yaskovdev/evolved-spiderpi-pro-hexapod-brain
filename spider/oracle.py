@@ -716,7 +716,7 @@ class Oracle:
 # it).
 LEGS_ROOM = 0.5
 LEGS_PENALTY = 20.0
-LEGS_TIGHT = 0.3
+LEGS_TIGHT = 0.35
 LEGS_SQUEEZE = 200.0
 LEGS_BLOCKED = 1e6
 LEGS_CENTRE = 0.5
@@ -735,8 +735,10 @@ class LegsOracle(Oracle):
         super().__init__(copies, sleep=True, knows="all", model=model, harvest=True)
         self.uncharged = None
 
-    # Its costs run far above BLOCKED: a cell it cannot pass costs LEGS_BLOCKED instead.
-    FAR = LEGS_BLOCKED * GRID
+    # It never gives up a mat whose way crosses a cell too narrow for the legs: the judge's mats are reachable
+    # WAY_HALF_WIDTH clear on flat's lattice, which its own grid can miss by a hair, and waiting instead ran its battery
+    # out (exp466, flat 8).
+    FAR = np.inf
 
     @staticmethod
     def costs(gap, clear):
@@ -795,6 +797,10 @@ class LegsOracle(Oracle):
         # The true pose, not the odometry's (SPIDER_ODOMETRY): pushing a chair's leg, that drifts metres.
         truth = s["truth"]
         s = dict(s, pos=truth["pos"], heading=truth["heading"])
+        if self.backing is not None:
+            # Struck something awake: away from it at once, not on (a door's jamb struck again and again, exp466).
+            bumped = (np.asarray(s["bumped"]) > 0) & ~(np.asarray(s["asleep"]) > 0) & (self.backing == 0)
+            self.backing[bumped], self.since[bumped] = BACK, -BACK
         command = self.walk(s)
         n = len(command)
         if self.uncharged is None:
