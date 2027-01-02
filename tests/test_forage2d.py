@@ -694,3 +694,42 @@ def test_an_emptied_mat_stays_in_sight_and_the_contact_signal_is_the_belly_on_it
         told[unseen] = np.mean(agent.contact), np.mean(agent.seen)
     assert told[True][0] == 1.0 and told[True][1] > 0.8  # the camera misses a tenth (MISS)
     assert told[False][0] < 0.5 and told[False][1] == 0.0
+
+
+class Told:
+    """Stands turning slowly, keeping what it is told."""
+    copies = 1
+
+    def __init__(self):
+        self.told = []
+
+    def __call__(self, o):
+        self.told.append(o)
+        return np.array([[0.3, 0.0, 0.0]])
+
+
+def test_the_judged_brain_is_told_only_its_sensors(monkeypatch):
+    # SPIDER_SENSORS_ONLY (the judge's; task-and-progress.md): no truth, score or mats known from the start; a mat's
+    # normal is its told bearing's line (one noisy measurement), none when none is seen; SPIDER_VOLTAGE_NOISE: the
+    # battery read off by a normal error.
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/flat.json")
+    monkeypatch.setenv("SPIDER_MATS", "1")
+    monkeypatch.setattr(forage2d, "MATS", True)
+    monkeypatch.setattr(forage2d, "SLANT", math.pi)
+    monkeypatch.setattr(forage2d, "MAT_NOISE", (4.0, 0.08))
+    monkeypatch.setattr(forage2d, "SENSORS_ONLY", True)
+    monkeypatch.setattr(forage2d, "VOLTAGE_NOISE", 0.0106)
+    agent = Told()
+    forage2d.run(None, 0, [2000001], agent=agent, seconds=120.0, life=2388.0, foods=2, start_charge=(0.5, 0.5))
+    assert not any("truth" in o or "score" in o or "known" in o for o in agent.told)
+    seen = [o for o in agent.told if o["which"][0] >= 0]
+    unseen = [o for o in agent.told if o["which"][0] < 0]
+    assert seen and unseen
+    assert all(np.all(o["normal"][0] == 0.0) for o in unseen)
+    for o in seen:
+        angle = o["heading"][0] + o["bearing"][0]
+        assert np.allclose(o["normal"][0], [-math.cos(angle), -math.sin(angle)])
+    readings = np.array([o["battery"][0] for o in agent.told])
+    assert 0.007 < np.diff(readings).std() / math.sqrt(2) < 0.015
+    with pytest.raises(ValueError, match="oracle"):
+        forage2d.run(None, 0, [2000001], agent=Told(), seconds=10.0, foods=2, known=1.0)

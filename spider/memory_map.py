@@ -41,6 +41,52 @@ STICKY_WALLS = bool(os.environ.get("SPIDER_STICKY_WALLS"))
 WAY_SIGHT = os.environ.get("SPIDER_WAY_SIGHT", "1") != "0"
 # With map_forget the map fades at most this often (s), all its cells at once.
 FORGET_EVERY = 60.0
+# The battery as a noisy voltage tells it (forage2d.VOLTAGE_NOISE, 0.0106 a reading on the robot): the brain takes an
+# exponential mean over SMOOTH s, as with the true charge a rise of 0.01 in a decision (remember's ate) never comes
+# from the noise (its sd 0.0014 so, not 0.015 reading to reading).
+SMOOTH = 30.0
+# With forage2d.STOCK_UNSEEN the world's "charging" is only the belly's contact with a mat, empty or not; the brain
+# tells whether energy comes in by the voltage's history (EnergyFlow), and its "charging" is the two together.
+# Lying on a mat, the mean reading of each FLOW_BLOCK s against the block before: a rise under FLOW_RISE, below
+# FLOW_FULL (full, the rest of a charge goes to offspring and the reading cannot rise), means the mat is empty. On
+# the judge's battery a full mat raises a block's mean by 0.0070 and an empty one drops it by 0.0021 (lying's drain
+# 4.6e-5 a s, a charge 9.3e-5, a mat's refill 3.2e-5), the difference of two means sd 0.0012 at 0.0106 a reading:
+# each is 3.7 sd from FLOW_RISE.
+FLOW_BLOCK, FLOW_RISE, FLOW_FULL = 150.0, 0.0024, 0.97
+
+
+class EnergyFlow:
+    """Whether energy comes in to each of n robots lying on a mat, from the battery's readings alone (see
+    FLOW_BLOCK): once a block's mean rises too little it holds none comes in till the contact ends."""
+
+    def __init__(self, n):
+        self.touching, self.flowing = np.zeros(n, bool), np.ones(n, bool)
+        self.start, self.total, self.count = np.zeros(n), np.zeros(n), np.zeros(n)
+        self.last = np.full(n, np.nan)
+
+    def __call__(self, now, battery, contact):
+        """The contact (n, above 0 touching) where energy comes in, as floats."""
+        on = np.asarray(contact) > 0
+        fresh = on & ~self.touching
+        self.start[fresh], self.total[fresh], self.count[fresh] = now, 0.0, 0.0
+        self.last[fresh], self.flowing[fresh] = np.nan, True
+        self.total[on] += np.asarray(battery, float)[on]
+        self.count[on] += 1
+        done = on & (now - self.start >= FLOW_BLOCK) & (self.count > 0)
+        mean = self.total / np.maximum(self.count, 1)
+        empty = done & np.isfinite(self.last) & (mean - self.last < FLOW_RISE) & (mean < FLOW_FULL)
+        self.flowing[empty] = False
+        self.last[done], self.start[done], self.total[done], self.count[done] = mean[done], now, 0.0, 0.0
+        self.touching = on
+        return (on & self.flowing).astype(float)
+
+
+def truth_of(o, what):
+    """The world's truth (forage2d.run's) for an oracle's flag (what), which the judge (SPIDER_SENSORS_ONLY) does not
+    give: a judged brain with one fails here."""
+    if "truth" not in o:
+        raise ValueError(f"{what} is an oracle's: the judge (SPIDER_SENSORS_ONLY) tells the brain only its sensors")
+    return o["truth"]
 SONAR_STEPS = len(np.arange(0.0, SONAR_MAX, CELL / 2))
 # The frontier's look (look) and face_walls go out to the assumed reach, read or not (forage2d.TAG_REACH).
 CAMERA_STEPS = len(np.arange(0.0, forage2d.TAG_REACH, CELL / 2))
@@ -801,12 +847,15 @@ class MemoryMap:
         self.true_walls, self.clean = walls, clean
         self.pose_fix = None
         self.mat_slam = None
+        self.smooth, self.flow = None, EnergyFlow(n)
         self.pos, self.heading, self.now = np.zeros((n, 2)), np.zeros(n), 0.0
 
     def prepare(self, o):
         """What comes before remember at a decision: the pose mended (SPIDER_POSE_FIX; returns the senses with it),
         a dark mat seen marked again, the truths given at the first decision (--know-walls, --clean-map, the tags
-        known from the start) and the map faded (map_forget)."""
+        known from the start) and the map faded (map_forget); with a noisy voltage the battery smoothed (SMOOTH), and
+        with the contact signal for "charging" (forage2d.STOCK_UNSEEN) the contact where energy comes in (EnergyFlow)."""
+        raw = np.asarray(o["battery"], float).copy()
         if POSE_FIX:
             if self.pose_fix is None:
                 from spider.pose_fix import PoseFix
@@ -817,14 +866,16 @@ class MemoryMap:
         if "mat_which" in o and not MAT_SLAM:
             self.remark(o)
         if not self.flags[1] and self.true_walls:
-            know_walls(self.cells, np.ascontiguousarray(o["truth"]["centres"], float),
-                       np.ascontiguousarray(o["truth"]["radii"], float))
+            truth = truth_of(o, "--know-walls")
+            know_walls(self.cells, np.ascontiguousarray(truth["centres"], float),
+                       np.ascontiguousarray(truth["radii"], float))
         if not self.flags[1] and self.clean:
-            self.surface = on_surfaces(np.ascontiguousarray(o["truth"]["centres"], float),
-                                       np.ascontiguousarray(o["truth"]["radii"], float))
+            truth = truth_of(o, "--clean-map")
+            self.surface = on_surfaces(np.ascontiguousarray(truth["centres"], float),
+                                       np.ascontiguousarray(truth["radii"], float))
         if not self.flags[1] and "known" in o:
             # The tags it knows from the start (forage2d.run's known): their plates, as if it had just seen them.
-            truth, known = o["truth"], np.asarray(o["known"], bool)
+            truth, known = truth_of(o, "--know-chargers"), np.asarray(o["known"], bool)
             for t in range(known.shape[1]):
                 k, rows = min(t, TAG_LIMIT - 1), known[:, t]
                 self.food[rows, k, :2] = truth["dock"][rows, t]
@@ -840,6 +891,16 @@ class MemoryMap:
                 self.mat_slam = MatSlam(self.n, TAG_LIMIT)
             fix = self.pose_fix
             o = self.mat_slam(o, self, np.sqrt(fix.p[:, 0, 0]) if fix is not None and fix.kalman else None)
+        if forage2d.VOLTAGE_NOISE:
+            o = dict(o)
+            battery = np.asarray(o["battery"], float)
+            self.smooth = battery.copy() if self.smooth is None else \
+                self.smooth + (battery - self.smooth) * (world2d.DECIDE / SMOOTH)
+            o["battery"] = self.smooth.copy()
+        if forage2d.STOCK_UNSEEN and "charging" in o:
+            # After the mat filter, which takes the contact's start for lying on a mat.
+            o = dict(o)
+            o["charging"] = self.flow(float(o["time"]), raw, o["charging"])
         if self.map_forget is not None:
             self.forget(float(o["time"]))
         self.now = float(o["time"])
@@ -872,7 +933,7 @@ class MemoryMap:
         """The plates' true relight times (--know-relight's oracle, flags[51]; else n x 0)."""
         if self.flags[51] != 1:
             return np.zeros((self.n, 0))
-        truth = np.asarray(o["truth"]["relight"], float)
+        truth = np.asarray(truth_of(o, "--know-relight")["relight"], float)
         relight = np.zeros((self.n, TAG_LIMIT))
         relight[:, :min(truth.shape[1], TAG_LIMIT)] = truth[:, :TAG_LIMIT]
         return relight

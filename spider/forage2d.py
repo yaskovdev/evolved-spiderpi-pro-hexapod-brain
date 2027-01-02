@@ -96,6 +96,15 @@ MATS_DARK = MATS and bool(os.environ.get("SPIDER_MATS_DARK"))
 # emptied (dark, run's reserve) stays in the camera's sight, and the brain's contact signal (its "charging") is its
 # belly on a mat (within the pad, lying, --mat's flicker and reliability), empty or not; it charges only from stock.
 STOCK_UNSEEN = bool(os.environ.get("SPIDER_STOCK_UNSEEN"))
+# SPIDER_SENSORS_ONLY=1 (the judge's; task-and-progress.md: the judged brain sees only the robot's sensors): the brain
+# is not told the world's truth, its score so far or the mats known from the start (run's truth, score, known; run
+# refuses --know-chargers), so a brain that reads them fails; ceiling analysis runs without it.
+SENSORS_ONLY = bool(os.environ.get("SPIDER_SENSORS_ONLY"))
+# SPIDER_VOLTAGE_NOISE=SD: the brain is told its battery as the voltage reads it, the true charge plus a normal error
+# of SD batteries a decision, independent, no sag under load (AGENTS.md's soft judge). runs/battery1: 0.019 V a reading
+# (second differences over the session, pooled) over 1.83 V from full to empty at rest, 0.0106. Its own generator, so
+# the rest of the world draws as without it. Unset: the true charge.
+VOLTAGE_NOISE = float(os.environ.get("SPIDER_VOLTAGE_NOISE") or 0)
 # SPIDER_MATS_MOVE="NEAR,FAR[,EARLY,LATE]": each arena's owner moves one mat once, NEAR to FAR m, at a time between
 # EARLY and LATE s (default 3600 and 18000; spider.flat.mat_moves). Owners move them weekly to monthly (the user's
 # guess): one move in an episode of hours is a stress.
@@ -461,10 +470,19 @@ def told_sight(sight, rng):
             np.maximum(distance * (1.0 + MAT_NOISE[1] * e[1] * seen), 0.0), which)
 
 
-def sight_normal(discs, tags, normals, which, pan=None):
+def sight_normal(discs, tags, normals, which, pan=None, bearing=None):
     """The normal the brain is told of the tag seen (which; any for none): its wall's, or a mat's (MATS) the line of
-    sight from the mat to the camera as it looked (pan: its turn off the heading)."""
+    sight from the mat to the camera as it looked (pan: its turn off the heading). With SENSORS_ONLY a mat's is the
+    line of the bearing told (bearing: off the body's heading, pan in it), its one noisy measurement, and none seen
+    gives 0."""
     rows = np.arange(len(which))
+    if SENSORS_ONLY:
+        if MATS:
+            angle = np.asarray(discs.heading, float) + bearing
+            v = -np.stack([np.cos(angle), np.sin(angle)], -1)
+        else:
+            v = normals[rows, np.maximum(which, 0)]
+        return v * (which >= 0)[:, None]
     if not MATS:
         return normals[rows, np.maximum(which, 0)]
     heading = np.asarray(discs.heading, float) + (0.0 if pan is None else pan)
@@ -1085,6 +1103,9 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
     rng = np.random.default_rng([seeds[0], len(seeds), 19])
     mat_rng = np.random.default_rng([seeds[0], len(seeds), 83])
     noise_rng = np.random.default_rng([seeds[0], len(seeds), 103])
+    volt_rng = np.random.default_rng([seeds[0], len(seeds), 107])
+    if SENSORS_ONLY and known:
+        raise ValueError("the mats known from the start (--know-chargers) are an oracle's: not with SPIDER_SENSORS_ONLY")
     if MAT is not None:
         if pad is not None and abs(pad - MAT[0]) > 1e-9:
             raise ValueError(f"two mat tolerances: pad {pad} and SPIDER_MAT's {MAT[0]} (the judge has one)")
@@ -1269,11 +1290,13 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
             else:
                 # The tag's pose as the AprilTag detector gives it; the robot's own pose as perfect odometry would.
                 _, told_bearing, told_distance, _ = told_sight((seen, bearing, distance, which), noise_rng)
-                command = np.asarray(agent(dict(
-                    time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=battery.copy(),
+                told_battery = battery.copy() if not VOLTAGE_NOISE else \
+                    battery + VOLTAGE_NOISE * volt_rng.normal(size=n)
+                normal = sight_normal(discs, tags, normals, which, looked, told_bearing)
+                o = dict(
+                    time=step * DT, vanishes=pad is None, dock_out=dock_out, reading=reading, battery=told_battery,
                     seen=seen, bearing=told_bearing, distance=told_distance, which=which,
-                    normal=sight_normal(discs, tags, normals, which, looked) if ODOMETRY is None else
-                    turned(sight_normal(discs, tags, normals, which, looked), odo_heading - discs.heading),
+                    normal=normal if ODOMETRY is None else turned(normal, odo_heading - discs.heading),
                     temperature=sensed(temperature, heat), overheated=overheated.copy(), bumped=bumped.copy(),
                     alive=alive.copy(), pos=discs.pos.copy() if ODOMETRY is None else odo_pos.copy(),
                     heading=discs.heading.copy() if ODOMETRY is None else odo_heading.copy(),
@@ -1284,7 +1307,7 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                     **({} if walls is None else {"walls": walls, "walls_near": camera_near}),
                     **(dict(zip(("mat_seen", "mat_bearing", "mat_distance", "mat_which"),
                                 told_sight(camera(discs, tags, normals, (gone > 0) | ~dark, mat_rng, pan),
-                                           noise_rng))) if MATS_DARK else {}),
+                                           noise_rng))) if MATS_DARK and not STOCK_UNSEEN else {}),
                     **({"known": remembered} if known else {}),
                     # The fitness so far, as returned at the end: a learner's reward (spider/ppo.py); no brain reads it.
                     score=energy_of(offspring, battery, start, contact_awake if touch_awake else contact, paid,
@@ -1301,7 +1324,11 @@ def run(params, hidden, seeds, record=False, robust=False, meal=0.0, near=0.0, e
                                relit=REAPPEAR * refill[1] if reserve is not None else np.inf,
                                relight=np.where(dark, step * DT + (REAPPEAR * reserve - stock)
                                                 / np.maximum(fill, 1e-12), 0.0)
-                               if reserve is not None else np.zeros(dark.shape)))), float)
+                               if reserve is not None else np.zeros(dark.shape)))
+                if SENSORS_ONLY:
+                    # The judged brain: only what the robot's sensors tell it (task-and-progress.md).
+                    del o["truth"], o["score"]
+                command = np.asarray(agent(o), float)
                 if command.shape[1] > 4:
                     pan = np.clip(command[:, 4], -PAN_LIMIT, PAN_LIMIT)
             bumped[:] = False

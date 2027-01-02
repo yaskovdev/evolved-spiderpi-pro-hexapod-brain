@@ -241,6 +241,9 @@ class Body(world2d.Discs):
             self.done.get()
             if self.error is not None:
                 raise self.error
+        # The flat world's disc's velocity at the command: what the gait walks free, for forage2d.run's SPIDER_STALL
+        # (the real robot's dead reckoning walks on at it while pushing on something); lying, run sets it 0.
+        self.walk_free(np.asarray(command, float)[:, :3])
         self.impact = np.array([self.speed if self.contact else -1.0])
         self.ledger = self.tally[:, None]
         self.still = np.zeros(1, bool)

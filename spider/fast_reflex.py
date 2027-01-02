@@ -1340,7 +1340,8 @@ class FastReflex:
         f = lambda key, kind=float: np.ascontiguousarray(o[key], kind)
         if not self.flags[1] and self.flags[36] >= 0:
             from spider import flat
-            self.renew[:, 0] = flat.present(np.asarray(o["truth"]["tags"], float)).sum(axis=1)
+            from spider.memory_map import truth_of
+            self.renew[:, 0] = flat.present(np.asarray(truth_of(o, "--frontier-renew")["tags"], float)).sum(axis=1)
         relight = self.memory.relight(o)
         step(float(o["time"]), f("pos"), f("heading"), f("temperature"), f("overheated"), f("reading"),
              f("battery"), f("seen"), f("bearing"), f("distance"), f("which", np.int64), f("normal"),

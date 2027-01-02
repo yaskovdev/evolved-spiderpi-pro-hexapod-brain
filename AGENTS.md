@@ -194,7 +194,8 @@ assumptions, not blockers; tightening one is a change of the judge by the owner'
   the teacher's camera pan kept (the real client drops it).
 - Furniture, overhangs (table tops, seats), the arm's collision size and the mat's visibility as today; the home's
   bathroom threshold passable as by default.
-- The battery's voltage: the true charge plus noise (no sag under load).
+- The battery's voltage: the true charge plus a normal error of 0.0106 a reading, each reading apart (runs/battery1,
+  pooled over walking and lying), linear in the charge, no sag under load.
 - The battery's scale: the measured 40 min of treading in place (2388 treading-seconds of runs/battery1, down to
   10.4 V at rest), not the client's 11.1 V stop, which under load trips with about a third of the battery left (the
   owner, 2.01). Where the robot stops (the client's threshold) is for later.
@@ -224,6 +225,16 @@ Pinned on 1.01.2027; a change here is a new baseline.
   before, the brain told its belly is on a mat, not whether it charges (`SPIDER_STOCK_UNSEEN`). The parts of one
   object (a table's top and legs, a chair's four legs) are one obstacle for the blows; slanted outline walls are turned
   boxes in MuJoCo.
+- The brain sees only the robot's sensors (`SPIDER_SENSORS_ONLY`): no truth, score so far or mats known from the
+  start, so an oracle's flag (`--know-chargers`, `--know-walls`, `--clean-map`, `--know-relight`, `--frontier-renew`)
+  fails, and ceiling analysis runs without it. A mat seen is anonymous to it (the honest world's mat filter,
+  `SPIDER_MAT_SLAM`, finds which one it is; under `SPIDER_STOCK_UNSEEN` the dark mats are not told apart), its normal
+  the line of the noisy bearing told, none when none is seen. Its battery is the voltage's reading
+  (`SPIDER_VOLTAGE_NOISE=0.0106`, the sd of a reading: runs/battery1's 0.019 V over 1.83 V from full to empty);
+  whether a mat gives charge it tells by the voltage's history alone (`memory_map.EnergyFlow`: a 150 s block's mean
+  rising less than 0.0024, below 0.97), the contact being only the belly on a mat. A stall on six legs as in the flat
+  world (`Body.velocity` the gait's free walk, for `SPIDER_STALL`); odometry as before (item 61). The brain runs in
+  the judge's process, with only the observation to read.
 - Flats and arenas: the training flats home and `worlds/train/1` to `19` (10 to 19 from ten other buildings, b36b525,
   added 2.01 before the baseline: the test's narrow doors and slanted walls were unseen in training), 40 cells with
   the two worlds, weighted equally (`pc/teacher.sh` `:all`, `pc/cells.sh`), the week 16 arenas each; flat 16's utility

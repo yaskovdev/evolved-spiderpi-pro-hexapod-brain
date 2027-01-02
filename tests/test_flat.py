@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from spider import forage2d
+from spider import forage2d, world2d
 
 # Every flat of the training set in the order of its number, and the batch tests' set: flats 1 to 9, whose seeds
 # pick the flats the comments name (a seed's flat is its index among the set's files: flat.chosen).
@@ -374,3 +374,20 @@ def test_a_slanted_outline_edge_is_a_turned_wall_in_mujoco_not_its_bounding_box(
     centres, _ = flat.posts(home)
     owner = flat.owners(home)
     assert body3d.in_boxes(centres[(owner >= 0) & (owner < len(o))], edges, 0.03).all()
+
+
+def test_the_body_on_six_legs_keeps_the_gaits_free_velocity_for_the_stall(monkeypatch):
+    # forage2d.run's SPIDER_STALL compares the step walked with the gait's free walk (discs.velocity): MuJoCo's body
+    # keeps the flat world's disc's at the command, else no contact is ever a stall on six legs (the addendum, item 5).
+    from spider import body3d, flat
+    monkeypatch.setenv("SPIDER_FLAT", "worlds/flat.json")
+    seed = 2000100
+    body = body3d.Body([seed], 1, arena=flat.worlds("worlds/flat.json", [seed], 4)[0], walking="gaits/omni5.npz",
+                       seconds=10.0)
+    disc = world2d.Discs([seed], 1, arena=flat.worlds("worlds/flat.json", [seed], 4)[0])
+    command = np.array([[0.0, 1.0, 0.0]])
+    for _ in range(20):
+        body.move(command)
+        disc.walk_free(command)
+    assert body.velocity[0, 1] > 0.1
+    assert np.allclose(body.velocity, disc.velocity)

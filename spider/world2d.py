@@ -254,6 +254,17 @@ class Discs:
     def sense(self):
         return sonar(self.pos, self.heading, self.half, self.centres, self.radii, self.rng, self.sensor, self.grid)
 
+    def walk_free(self, command):
+        """The velocity (turn, forward, sideways) one step of DT with the commands takes the discs to walking free, as
+        move's, lean and all, without moving them: the gait's model, as a robot dead-reckons it."""
+        turn, forward, side = np.asarray(command, float).T
+        target = np.stack([turn * TURN, np.where(forward > 0, FORWARD, BACK) * forward, side * SIDE], -1)
+        lean = self.skew[:, 0] * np.abs(turn) + self.skew[:, 1] * np.maximum(forward, 0.0)
+        cross = np.stack([1 + TURN_DRIFT_SIDE * np.abs(side), np.ones_like(side), 1 + SIDE_DRIFT_TURN * np.abs(turn)], -1)
+        lag = np.ravel(np.broadcast_to(self.lag, (len(self.pos), 1)))
+        self.velocity += (target * self.gains + self.drift * cross - self.velocity) * (DT / lag[:, None])
+        self.velocity[:, 0] += lean * (DT / lag)
+
     def move(self, command):
         """One step of DT with the commands (n x 3: turn, forward, sideways); returns which discs touched something.
         Sets impact: each disc's speed (m/s) into what stopped it this step (a wall or an obstacle), -1 if nothing did."""

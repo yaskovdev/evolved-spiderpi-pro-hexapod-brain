@@ -51,7 +51,10 @@
 # and refills from empty in --refill s (exp466); an emptied mat is still seen and lain on, only its charge stops till it
 # is half full again (SPIDER_STOCK_UNSEEN: the brain is told the belly on a mat, not the charge).
 # Lying down and getting up are the robot's scripts (SPIDER_LYING: 1.7 s and 1.5 s at standing's drain, no fall).
-JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63 SPIDER_STOCK_UNSEEN=1)
+# The brain sees only the robot's sensors (SPIDER_SENSORS_ONLY: no truth, score or mats known), its battery as the
+# voltage reads it (SPIDER_VOLTAGE_NOISE: sd 0.0106 a reading, runs/battery1).
+JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63 SPIDER_STOCK_UNSEEN=1
+  SPIDER_SENSORS_ONLY=1 SPIDER_VOLTAGE_NOISE=0.0106)
 WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 2388 --charge 10800 --net-charge
   --start-charge 0.1 0.3"
 SCORE="--reserve 0.218 --apart --gap 1 --sleep --real --collision 2 --hit 1

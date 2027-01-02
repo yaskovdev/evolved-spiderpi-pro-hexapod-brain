@@ -47,3 +47,38 @@ def test_the_way_goes_round_a_wall_the_map_holds():
     assert memory.occupied(1.0, 0.0)
     length, direction, crossed = memory.path((2.0, 0.0))
     assert crossed == 0 and length > 2.4 and abs(direction) > 0.3
+
+
+def lie(flow, rate, seconds, start=0.5, switch=None, after=None, rng=None, contact=1.0, t0=0.0):
+    """Lying on a mat seconds s (a decision a second), the battery rising at rate a s (after, from switch s on) and
+    read with the judge's noise (forage2d.VOLTAGE_NOISE's 0.0106); returns EnergyFlow's verdicts."""
+    told = []
+    for t in range(int(seconds)):
+        battery = start + rate * min(t, switch or t) + (after or 0.0) * max(t - (switch or t), 0)
+        noise = 0.0106 * rng.normal() if rng is not None else 0.0
+        told.append(flow(t0 + t, np.array([battery + noise]), np.array([contact]))[0])
+    return np.array(told)
+
+
+def test_energy_flow_holds_a_full_mat_charging_and_finds_an_emptied_one_by_the_voltage_alone():
+    # The judge's rates (memory_map.FLOW_BLOCK): a full mat +4.65e-5 a s net of lying's drain, an emptied one -1.4e-5.
+    held, found = 0, []
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        held += lie(memory_map.EnergyFlow(1), 4.65e-5, 3 * 3600, start=0.3, rng=rng).all()
+        told = lie(memory_map.EnergyFlow(1), 4.65e-5, 1800, start=0.3, switch=900, after=-1.4e-5, rng=rng)
+        assert told[:900].all()
+        found.append(np.argmin(told) - 900)
+        assert not told[900 + found[-1]:].any()  # held empty till the contact ends
+    assert held == 20 and max(found) <= 2 * memory_map.FLOW_BLOCK
+
+
+def test_energy_flow_is_none_off_a_mat_and_a_full_battery_that_cannot_rise_is_no_empty_mat():
+    flow = memory_map.EnergyFlow(1)
+    assert not lie(flow, 0.0, 60, contact=0.0).any()
+    assert lie(flow, 0.0, 1200, start=0.99, t0=60).all()
+    # A new contact starts afresh: the verdict is of the mat lain on now.
+    flow = memory_map.EnergyFlow(1)
+    assert not lie(flow, -1.4e-5, 600)[-1]
+    lie(flow, 0.0, 5, contact=0.0, t0=600)
+    assert lie(flow, 4.65e-5, 600, t0=605).all()
