@@ -122,6 +122,7 @@ class Body(world2d.Discs):
         for g, p in zip(self.obstacles, self.posts):
             self.label[g] = (("part", int(owner[p])) if owner[p] >= 0 else ("furniture", int(-1 - owner[p]))) \
                 if p < len(owner) else ("chair", int((p - len(owner)) // 4)) if home else ("post", int(p))
+        self.fixture = flat.boxes(self.home)[1] if home else []
         self.contacts = forage2d.Contacts()
         self.paused = 0.0  # the seconds the physics stood still (lying), for Contacts' clock
         self.tally = np.zeros(3)  # this DT's starts' price, blows and seconds touching awake (forage2d.run's ledger)
@@ -139,6 +140,16 @@ class Body(world2d.Discs):
         self.still = np.zeros(1, bool)
         self.go, self.done = queue.Queue(), queue.Queue()
         self.velocity = np.zeros((1, 3))
+
+    def blow_kinds(self):
+        """The life's blows by what was struck: a wall (a closed door too), a fixture (its box or a post of it),
+        furniture standing apart (a table's legs), a chair's legs, or anything else."""
+        kinds = dict.fromkeys(BLOW_KINDS, 0)
+        for (kind, i), n in self.contacts.struck.items():
+            if kind == "part":
+                kind = "fixture" if i < len(self.fixture) and self.fixture[i] else "wall"
+            kinds[kind if kind in kinds else "other"] += n
+        return kinds
 
     @property
     def fallen(self):
@@ -600,7 +611,8 @@ def teacher(argv):
             row = dict(seed=args.seed, flat=os.environ.get("SPIDER_FLAT", ""), brain=mine.idle or (
                 args.brain if args.brain in planner2d.ORACLES else "teacher"),
                        config=config(mine, rest), commit=commit(), world=world, fell=int(bodies[0].toppled),
-                       **numbers(score, stats))
+                       **numbers(score, stats),
+                       **{f"blows_{k}": n for k, n in bodies[0].blow_kinds().items()})
             if journal is not None:
                 Path(mine.journal).mkdir(parents=True, exist_ok=True)
                 flat_name = Path(row["flat"]).stem or "square"
@@ -628,6 +640,7 @@ def teacher(argv):
 
 
 IDLE = ("still", "lie")
+BLOW_KINDS = ("wall", "fixture", "furniture", "chair", "other")
 
 
 def config(mine, rest):

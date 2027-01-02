@@ -25,6 +25,7 @@ it lies with its servos released: asleep, and while overheated, from MEASURED_HO
     python -m spider.forage2d show runs/forage2d-1/champion.npz forage.svg
 """
 import argparse
+import collections
 import json
 import math
 import os
@@ -893,12 +894,13 @@ class Contacts:
     start on the same obstacle, each fading linearly to 0 over BLOW_APART from its own start (so a blow costs 1
     whatever its speed). A start at HIT_SPEED or faster is a blow if BLOW_APART has passed since the last blow on that
     obstacle (weak touches do not extend the window). Different obstacles count apart; starts in one step go in the
-    order of their pairs."""
+    order of their pairs. struck counts the blows by obstacle (a report's causes)."""
 
     def __init__(self):
         self.active = set()
         self.starts = {}
         self.blown = {}
+        self.struck = collections.Counter()
 
     def step(self, touching, t, dt, awake=True):
         paid, blows = 0.0, 0
@@ -913,6 +915,7 @@ class Contacts:
             self.starts[obstacle] = kept + [(t, price)]
             if v >= HIT_SPEED and t - self.blown.get(obstacle, -math.inf) >= BLOW_APART - 1e-9:
                 self.blown[obstacle] = t
+                self.struck[obstacle] += 1
                 blows += 1
         self.active = set(touching)
         return paid, blows, dt if touching and awake else 0.0

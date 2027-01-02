@@ -654,6 +654,14 @@ def test_contacts_price_starts_and_count_blows_per_obstacle():
     assert _ledger([(0, 0.1, "foot", 1, hard / 2)])[:2] == pytest.approx([0.5, 0])
 
 
+def test_contacts_count_blows_by_obstacle():
+    hard, ledger = forage2d.HIT_SPEED, forage2d.Contacts()
+    for t, touching in [(0.0, {("foot", "chair"): hard}), (0.5, {}), (0.6, {("body", "chair"): hard}),
+                        (1.2, {("foot", "chair"): hard, ("body", "wall"): hard / 2})]:
+        ledger.step(touching, t, 0.1)
+    assert ledger.struck == {"chair": 2}
+
+
 def turn_of(v, h):
     return (math.atan2(v[1], v[0]) - h + math.pi) % (2 * math.pi) - math.pi
 
