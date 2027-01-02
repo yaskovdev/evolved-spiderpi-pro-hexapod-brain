@@ -1,5 +1,5 @@
 #!/bin/bash
-# Queue a brain's 20 cells (exp149's score with --each tables: home and flats 1 to 9, at k0 and k0.5, over LEN s,
+# Queue a brain's 40 cells (exp149's score with --each tables: home and flats 1 to 19, at k0 and k0.5, over LEN s,
 # default 21600) on HOST from the Mac (pc/submit.sh), as exp163 and exp165 scored the grafted pupils, to
 # runs/EXP/EXP-NAME-<flat>-k<k>-s<LEN>.{txt,tsv}. BRAIN/champion.npz must be there, or be made by task AFTER there.
 # NAME defaults to BRAIN's name without its experiment (runs/exp169-PWF8...-s1: PWF8...-s1). FLATS and KS (default
@@ -13,7 +13,7 @@ host=$1 group=$2
 [[ -n $EXP && -n $BRAIN && -n $host ]] || { sed -n 2,8p pc/cells.sh >&2; exit 1; }
 LEN=${LEN:-21600}
 name=${NAME:-$(basename "$BRAIN" | sed 's/^exp[0-9]*[a-z]*-//')}
-for f in ${FLATS:-home 1 2 3 4 5 6 7 8 9}; do
+for f in ${FLATS:-home $(seq 1 19)}; do
   flat=worlds/train/$f.json
   [[ $f == home ]] && flat=worlds/flat.json
   for k in ${KS:-0 05}; do

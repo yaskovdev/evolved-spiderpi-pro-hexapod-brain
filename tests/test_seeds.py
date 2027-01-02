@@ -2,7 +2,7 @@ import pytest
 
 from spider import seeds
 
-FLATS = ["worlds/flat.json", *(f"worlds/train/{n}.json" for n in range(1, 10)),
+FLATS = ["worlds/flat.json", *(f"worlds/train/{n}.json" for n in range(1, 20)),
          *(f"worlds/test/{n}.json" for n in range(1, 11))]
 
 
@@ -18,4 +18,8 @@ def test_each_flat_and_world_has_its_own_arenas_in_each_range():
                                                                               "robust", 100)
     with pytest.raises(ValueError):
         seeds.cell_seed("ratchet", "home", "nominal", seeds.CELL)
+    # Training flats 11 to 19 came after the test's: the seeds drawn before (home, 1 to 10, t1 to t10) stay.
+    assert seeds.cell_seed("ratchet", "10", "robust", 0) == 2_210_000
+    assert seeds.cell_seed("ratchet", "t1", "nominal", 0) == 2_220_000
+    assert seeds.cell_seed("ratchet", "11", "nominal", 0) == 2_420_000
 

@@ -51,8 +51,8 @@
 #           runs/OUT/OUT-X0U3WF8DKCR<arm>-<flat>-k<KNOW>[-TAGS]-a<first seed>[-robust].tsv. TAGS and KNOW as in
 #           deaths. Each flat and world has its own arenas (spider/seeds.py), the ratchet's (SEEDS=validation: the
 #           validation's); SEED=N runs the arenas from seed N instead (the judge's test is worlds/test, FLAT test).
-# FLAT is home, 1 to 9, or all (home and 1 to 9); a test flat (worlds/test, held out: the verdict only) is t1, t2, ...,
-# or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
+# FLAT is home, 1 to 19, or all (home and 1 to 19, the judge's training flats, 2.01); a test flat (worlds/test, held
+# out: the verdict only) is t1, t2, ..., or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
 #        OUT=.. [FLEN=..] [GIF=1] [FILM_WORLD=robust] [MAP_AT="S..."] [KNOW=..] pc/teacher.sh films HOST GROUP \
 #            ARM:FLAT:ARENA...
@@ -76,7 +76,7 @@ mode=$1 host=$2 group=$3; shift 3
 world_tags "$TAGS"
 xs=()
 for x in "$@"; do
-  if [[ $x == *:all ]]; then for f in home 1 2 3 4 5 6 7 8 9; do xs+=("${x%:all}:$f"); done
+  if [[ $x == *:all ]]; then for f in home $(seq 1 19); do xs+=("${x%:all}:$f"); done
   elif [[ $x == *:test ]]; then for f in worlds/test/*.json; do f=${f##*/}; xs+=("${x%:test}:t${f%.json}"); done
   else xs+=("$x"); fi
 done

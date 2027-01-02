@@ -14,20 +14,23 @@ RATCHET = 2_000_000
 VALIDATION = 3_000_000
 CELL = 10_000
 WORLDS = ("nominal", "robust")
+TRAIN_FLATS = 19
+TEST_FLATS = 10
 
 
 def flat_index(flat):
-    """A flat's number among the cells: the home (worlds/flat.json) 0, training flat N N, test flat N 10 + N (N 1 to
-    10)."""
+    """A flat's number among the cells: the home (worlds/flat.json) 0, training flat N N (N 1 to 10) or 10 + N (N 11 to
+    TRAIN_FLATS, added 2.01 after the test's, so no seed drawn before moves), test flat N 10 + N (N 1 to TEST_FLATS)."""
     if flat.rstrip("/").endswith("worlds/flat.json") or flat == "home":
         return 0
     found = re.search(r"worlds/(train|test)/(\d+)\.json$", flat) or re.fullmatch(r"(t?)(\d+)", flat)
     if not found:
         raise ValueError(f"not a flat of the task: {flat}")
-    number = int(found.group(2))
-    if not 1 <= number <= 10:
-        raise ValueError(f"flat {number}: the cells hold flats 1 to 10 in each set")
-    return number + (10 if found.group(1) in ("test", "t") else 0)
+    number, test = int(found.group(2)), found.group(1) in ("test", "t")
+    if not 1 <= number <= (TEST_FLATS if test else TRAIN_FLATS):
+        raise ValueError(f"flat {number}: the cells hold training flats 1 to {TRAIN_FLATS} and test flats 1 to "
+                         f"{TEST_FLATS}")
+    return number + 10 if test or number > 10 else number
 
 
 def cell_seed(use, flat, world, k):

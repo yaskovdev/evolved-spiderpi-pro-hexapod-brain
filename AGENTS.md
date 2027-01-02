@@ -94,7 +94,9 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   where it shows (written in advance) on new training arenas. A change to accumulated state (odometry, memory, pose)
   also gets a short paired long run, its length, budget and stopping signal written before; at the signal one
   bounded paired recheck, and if it does not settle it, the owner decides.
-- The week (16 arenas a flat and world, about a day, exp465) runs rarely, by steps. The screen, on 2 h lives on
+- The week (16 arenas a flat and world, about a day, exp465; on the 20 training flats 8 a cell keep the day, the
+  owner, 2.01: fewer lives a cell, not fewer flats; whether that holds the document's bounds is his) runs rarely, by
+  steps. The screen, on 2 h lives on
   validation: in every flat and world the measure's 95 % lower bound above 0 and no death; blows a day pooled over all
   cells (all blows over all time lived) at most 1. If the screen fails only by the measure in a cell and a paired long
   run on training seeds shows the start's deficit pays back (the brain, having learnt the flat, gains more), one week on
@@ -224,7 +226,11 @@ Pinned on 1.01.2027; a change here is a new baseline.
   before, the brain told its belly is on a mat, not whether it charges (`SPIDER_STOCK_UNSEEN`). The parts of one
   object (a table's top and legs, a chair's four legs) are one obstacle for the blows; slanted outline walls are turned
   boxes in MuJoCo.
-- Flats and arenas: seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
+- Flats and arenas: the training flats home and `worlds/train/1` to `19` (10 to 19 from ten other buildings,
+  b36b525, added 2.01 before the baseline: the test's narrow doors and slanted walls were unseen in training), 40 cells
+  with the two worlds, weighted equally (`pc/teacher.sh` `:all`, `pc/cells.sh`); flat 16's utility room, behind a door
+  0.58 m wide, is out of reach (its widest line 0.19 m from the posts, the way takes 0.235), so no mat, start or way
+  goes there. Seeds by use, flat and world from `spider.seeds` (`cell_seed`, `pc/teacher.sh` legs'
   `SEEDS=ratchet|validation|test`): training below 2000000 (every training draw below `seeds.TRAIN_END`), the
   ratchet's from 2000000, validation from 3000000, each cell its own 10000; test flats `worlds/test` (`FLAT=test`).
 - Lives: 7200 s to iterate, 604800 s for the verdict.
