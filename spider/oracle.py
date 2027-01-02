@@ -712,15 +712,18 @@ class Oracle:
 # the way's edge, so it keeps to the middle of a passage, and LEGS_SQUEEZE more below LEGS_TIGHT (m, the legs' reach, as
 # between a chair's legs), LEGS_BLOCKED where the body would be inside something; it walks (and turns) at LEGS_SLOWEST
 # of full speed at the way's edge, full speed from LEGS_SLOW m of room, and below LEGS_TIGHT steps sideways up the room,
-# LEGS_CENTRE of the way to LEGS_TIGHT in a decision; it lies down only within LEGS_ON (m) of its spot and having moved
-# less than LEGS_SETTLED (m) in a decision, and gets up after LEGS_UNCHARGED s lying on a lit mat without charge (off
-# it).
+# LEGS_CENTRE of the way to LEGS_TIGHT in a decision, less within LEGS_MIDDLE (m) of the most room LEGS_LOOK (m) up it,
+# and not within LEGS_DOCKING (m) of a lit mat; it lies down only within LEGS_ON (m) of its spot and having moved less
+# than LEGS_SETTLED (m) in a decision, and gets up after LEGS_UNCHARGED s lying on a lit mat without charge (off it).
 LEGS_ROOM = 0.5
 LEGS_PENALTY = 20.0
 LEGS_TIGHT = 0.35
 LEGS_SQUEEZE = 200.0
 LEGS_BLOCKED = 1e6
 LEGS_CENTRE = 0.5
+LEGS_LOOK = 0.15
+LEGS_MIDDLE = 0.05
+LEGS_DOCKING = 0.3
 LEGS_SLOW = 0.45
 LEGS_SLOWEST = 0.3
 LEGS_ON = 0.1
@@ -794,20 +797,27 @@ class LegsOracle(Oracle):
                             / (LEGS_SLOW - flat.WAY_HALF_WIDTH), LEGS_SLOWEST, 1.0)
             # Turning sweeps the legs round: as slow as the walk.
             command[k] = np.clip(command[k], -speed, speed)
-            if gap[i, j] < LEGS_TIGHT:
-                # Within the legs' reach of something: step sideways up the room, by the way left to the passage's
-                # middle (the roomiest cell near, against the room where it is), not by how tight it is, which
-                # zigzagged it from side to side of a passage narrower than LEGS_TIGHT (exp466, flat 12).
+            lit = truth["gone"][k] <= 0
+            if self.seen_only:
+                lit = lit & self.known[k]
+            near = lit.any() and np.hypot(*(truth["dock"][k][lit] - s["pos"][k]).T).min() < LEGS_DOCKING
+            if gap[i, j] < LEGS_TIGHT and not near:
+                # Within the legs' reach of something: step sideways up the room by how tight it is, fading within
+                # LEGS_MIDDLE of the passage's middle (the most room up the slope within LEGS_LOOK), else it zigzagged
+                # from side to side of a passage narrower than LEGS_TIGHT (exp466, flat 12). Not by a mat it goes to:
+                # mats are MAT_CLEAR from the posts, and centring there kept it from settling (flat 1).
                 a0, a1, b0, b1 = max(i - 1, 0), min(i + 1, size - 1), max(j - 1, 0), min(j + 1, size - 1)
                 up = np.array([gap[a1, j] - gap[a0, j], gap[i, b1] - gap[i, b0]])
                 if np.hypot(*up):
                     up /= np.hypot(*up)
                     heading = s["heading"][k]
                     lateral = -math.sin(heading) * up[0] + math.cos(heading) * up[1]
-                    middle = gap[max(i - 2, 0):i + 3, max(j - 2, 0):j + 3].max() - self.room_at(gap, size, half,
-                                                                                                  s["pos"][k])
-                    command[k, 2] = np.clip(command[k, 2] + LEGS_CENTRE * lateral * max(middle, 0.0)
-                                            / (world2d.SIDE * world2d.DECIDE), -speed, speed)
+                    here = self.room_at(gap, size, half, s["pos"][k])
+                    middle = max(self.room_at(gap, size, half, s["pos"][k] + t * up)
+                                 for t in np.linspace(0.0, LEGS_LOOK, 7)) - here
+                    step = (LEGS_TIGHT - gap[i, j]) * min(1.0, max(middle, 0.0) / LEGS_MIDDLE)
+                    command[k, 2] = np.clip(command[k, 2] + LEGS_CENTRE * lateral * step
+                                            / (world2d.SIDE * world2d.DECIDE), -1.0, 1.0)
         return command
 
     def decide(self, s):
