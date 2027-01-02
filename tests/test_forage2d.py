@@ -146,16 +146,16 @@ def test_the_touching_price_is_twice_walking_forward_in_the_world(monkeypatch):
 
 
 def test_a_life_starts_with_its_battery_drawn_from_start_charge():
-    # The judge's lives start at 0.1 to 0.3 of the battery (task-and-progress.md); the same draw for a seed.
+    # The judge's lives start at 0.15 to 0.3 of the battery (task-and-progress.md); the same draw for a seed.
     seeds = list(range(2000100, 2000116))
     start = {}
-    for low, high in ((0.6, 1.0), (0.1, 0.3)):
+    for low, high in ((0.6, 1.0), (0.15, 0.3)):
         stats = {}
         forage2d.run(None, 0, seeds, agent=WalkThenStop(False), sleep=True, pad=0.15, seconds=1.0, life=600.0,
                      reserve=0.5, energy=True, stats=stats, start_charge=(low, high))
         start[low] = stats["start"].ravel()
         assert ((start[low] >= low) & (start[low] <= high)).all()
-    assert np.allclose((start[0.1] - 0.1) / 0.2, (start[0.6] - 0.6) / 0.4)
+    assert np.allclose((start[0.15] - 0.15) / 0.15, (start[0.6] - 0.6) / 0.4)
 
 
 class Knowing(WalkThenStop):

@@ -16,7 +16,7 @@ best brains that current research and the available computing power allow.
 A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapod-brain-architecture/blob/master/task-and-progress.md)
 (Russian; the owner's, it wins where they differ; change both together). It governs what to run next.
 
-- Task: the robot is born in a flat in MuJoCo at 10 to 30 % charge (of the capacity down to the threshold where it
+- Task: the robot is born in a flat in MuJoCo at 15 to 30 % charge (of the capacity down to the threshold where it
   stops walking, "empty"), finds the mats (not all seen at first) and rests on them, avoids walls, furniture and
   chair legs. The battery is the robot's measured one (treading about 40 min, walking forward 1.35 times treading,
   lying 0.11 of it), full from empty in about 3 h net lying on a mat (lying's drain already in). Charge flows only
@@ -24,10 +24,11 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   simulation (the real Ø250 mm mat's is about 3 cm, later). Energy over the capacity is offspring. A fall is death.
 - Mats: one rule in training and test flats, as a person would lay them: a mat per 20 m² of rooms (balconies out),
   rounded up, at least 2; anywhere on the floor the robot can stand on; 1.5 m apart and out of each other's direct
-  sight; no floor the robot can reach farther than 8 m of way from one (a rule of geometry, not of energy: the oracle
-  checks that the energy suffices). A chair may stand between. The rule is the judge's. Stock and refill are the
-  task's own, set once before the baseline (one mat is not enough even lying, a full one empties in about an hour
-  lying on it, two are enough for a brain that knows where they are) and pinned. Mats do not move, appear or vanish.
+  sight; no floor the robot can reach farther than 8 m of way from one (a rule of geometry, not of energy: from the
+  lowest start, 15 %, the robot walks forward about 4 min, at the battery's end about 45 m, and the oracle checks that
+  it suffices). A chair may stand between. The rule is the judge's. Stock and refill are the task's own, set once
+  before the baseline (one mat is not enough even lying, a full one empties in about an hour lying on it, two are
+  enough for a brain that knows where they are) and pinned. Mats do not move, appear or vanish.
 - Fixed: physics, the robot's firmware, gait, sensors and their measured noise. Only the brain changes. Learn
   anywhere (the flat world too); only MuJoCo judges, the sensors by the flat world's rules from MuJoCo's pose,
   contacts only MuJoCo's (all the task's obstacles, chair legs too, are in MuJoCo), closeness is not a contact. Of
@@ -118,11 +119,11 @@ A summary of [task-and-progress.md](https://github.com/yaskovdev/adaptive-hexapo
   map and the mats (not a teacher with a hint), meets "solved" over a week in MuJoCo on the training flats with the
   same bounds, and passes the 2 h screen on separate training seeds. Fewer than 16 weeks a cell in two days of pc1 and
   pc2 is a pilot, so written. The oracle that knows the mats proves only reachability; a second oracle, knowing the
-  map and its pose but not the mats, checks the first search: from 10 % charge it reaches its first charge on the
-  screen's starts, or the owner decides (start charge, number of mats). If it fails, first why: energy, passage with
-  the robot's size or following the route; a poor oracle planner is the agent's to fix within the oracle's budget (2
-  days of pc1 and pc2, the owner, 2.01). The stage ends with a full pass or the owner's decision; short of energy or
-  passage, the owner decides.
+  map and its pose but not the mats, checks the first search: from the lowest start's charge (15 %; 10 % till the
+  owner, 2.01, when it did not reach a mat on flat 5) it reaches its first charge on the screen's starts, or the owner
+  decides (start charge, number of mats). If it fails, first why: energy, passage with the robot's size or following
+  the route; a poor oracle planner is the agent's to fix within the oracle's budget (2 days of pc1 and pc2, the owner,
+  2.01). The stage ends with a full pass or the owner's decision; short of energy or passage, the owner decides.
 - Each cycle starts with the best system's failures by cause, each priced in the measure's units. Work only on the
   largest, or on what blocks a cell or condition from the next step even if cheaper on average (analysed on that
   cell's training arenas). The measure's items (blows, touches, deaths) are accounts, not causes: a cause is the
@@ -217,7 +218,7 @@ Pinned on 1.01.2027; a change here is a new baseline.
   score's settings (`SCORE` and `JUDGE` in `pc/teacher_flags.sh`) with the prices above: the measured battery
   (`SPIDER_BATTERY=0.07,0.35,0.20,0.11`, `--life 2388`: 40 min of treading in place from full,
   runs/battery1; a touching second 0.0011), `--charge 10800 --net-charge` (the charge net of lying's drain),
-  `--start-charge 0.1 0.3`, scripted lying `SPIDER_LYING=1.7,1.5,0.63` (down 1.7 s, up 1.5 s, at standing's drain),
+  `--start-charge 0.15 0.3`, scripted lying `SPIDER_LYING=1.7,1.5,0.63` (down 1.7 s, up 1.5 s, at standing's drain),
   a fall ends the life (`stats["end_cause"]`), one mat tolerance for charge and contact; touches priced and blows
   counted by `forage2d.Contacts` on every physics step, each part of the body and obstacle (geom) apart, the speed
   the part's at the contact's point into it just before the step (`body3d.Body._substep`, `stats["paid"]`);

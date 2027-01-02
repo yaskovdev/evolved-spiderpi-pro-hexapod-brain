@@ -45,18 +45,19 @@
 
 # The judge's world (AGENTS.md, The judge; task-and-progress.md): the battery measured on the robot (exp241, JUDGE's
 # SPIDER_BATTERY the drains), full to empty in the 40 min of treading in place the robot walked (the battery session
-# of 2026-12-26, runs/battery1: 2388 s of treading, --life 2388; the owner, 2.01), full from
-# empty in 3 h net of lying's drain (--charge 10800 --net-charge), each life starting at 0.1 to 0.3 of it; a mat per 20 m² of rooms, at least 2, rounded up, anywhere the robot can lie
-# and no floor farther than 8 m of way from one (JUDGE's SPIDER_MAT_COVER, spider/flat.py); each mat holds --reserve
-# and refills from empty in --refill s (exp466); an emptied mat is still seen and lain on, only its charge stops till it
-# is half full again (SPIDER_STOCK_UNSEEN: the brain is told the belly on a mat, not the charge).
+# of 2026-12-26, runs/battery1: 2388 s of treading, --life 2388; the owner, 2.01), full from empty in 3 h net of
+# lying's drain (--charge 10800 --net-charge), each life starting at 0.15 to 0.3 of it (0.1 till the owner, 2.01: from
+# 0.1 the second oracle did not reach a mat on flat 5); a mat per 20 m² of rooms, at least 2, rounded up, anywhere the
+# robot can lie and no floor farther than 8 m of way from one (JUDGE's SPIDER_MAT_COVER, spider/flat.py); each mat
+# holds --reserve and refills from empty in --refill s (exp466); an emptied mat is still seen and lain on, only its
+# charge stops till it is half full again (SPIDER_STOCK_UNSEEN: the brain is told the belly on a mat, not the charge).
 # Lying down and getting up are the robot's scripts (SPIDER_LYING: 1.7 s and 1.5 s at standing's drain, no fall).
 # The brain sees only the robot's sensors (SPIDER_SENSORS_ONLY: no truth, score or mats known), its battery as the
 # voltage reads it (SPIDER_VOLTAGE_NOISE: sd 0.0106 a reading, runs/battery1).
 JUDGE=(SPIDER_BATTERY=0.07,0.35,0.20,0.11 SPIDER_MAT_COVER=8 SPIDER_LYING=1.7,1.5,0.63 SPIDER_STOCK_UNSEEN=1
   SPIDER_SENSORS_ONLY=1 SPIDER_VOLTAGE_NOISE=0.0106)
 WORLD="--charger-area 20 --foods 2 --touch-awake --camera-measured --life 2388 --charge 10800 --net-charge
-  --start-charge 0.1 0.3"
+  --start-charge 0.15 0.3"
 SCORE="--reserve 0.218 --apart --gap 1 --sleep --real --collision 2 --hit 1
   --model gaits/self-model1.npz --device cpu --pad 0.15 --fitness energy --refill 6790 6790 --threads 4 --episodes 64
   --first 100 --dark-after 4 --dark-when-emptied --way-margin 2 --wall-cost 200 --unknown-cost 3 --frontier-turn 1

@@ -60,7 +60,7 @@
 #           the name then has -IDLE after the flat. ORACLE=1 runs the first oracle (oracle-legs: knows the flat, the
 #           mats and its pose; the ceiling, never judged) instead, the name then has -oracle after the flat; ORACLE=2
 #           the second (oracle-legs-seen: the flat and its pose, a mat only once seen), -oracle2. START="LO HI" sets
-#           the start's charge (the judge's 0.1 0.3; the second oracle's test 0.1 0.1).
+#           the start's charge (the judge's 0.15 0.3; the second oracle's test 0.15 0.15).
 # FLAT is home, 1 to 19, or all (home and 1 to 19, the judge's training flats, 2.01); a test flat (worlds/test, held
 # out: the verdict only) is t1, t2, ..., or test (all of them). DRY=1 prints the commands; P sets the pueue priority.
 # Usage: OUT=.. [DRY=1] [P=..] pc/teacher.sh deaths HOST GROUP ARM:FLAT[:ARENA]...
@@ -151,7 +151,7 @@ for x in "${xs[@]}"; do
       seed=$a
       n=$OUT-X0U3WF8DKCR$arm-$f${IDLE:+-$IDLE}${ORACLE:+-oracle}${ORACLE/1}-k$KNOW${TAGS:+-$TAGS}-a$seed$([[ $w == robust ]] && echo -robust || true)
       F=$(score_of $arm); F="${F/--threads 4/--threads 1}"
-      [[ -n $START ]] && F="${F/--start-charge 0.1 0.3/--start-charge $START}"
+      [[ -n $START ]] && F="${F/--start-charge 0.15 0.3/--start-charge $START}"
       nom=; [[ $w == nominal ]] && nom=--nominal
       brain=(runs/exp93-memory/champion.npz $seed - --teach $(teacher $arm) $F --know-chargers $KNOW) t_=("${tags[@]}")
       if [[ -n $ORACLE ]]; then
