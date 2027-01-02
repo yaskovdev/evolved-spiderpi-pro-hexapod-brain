@@ -159,7 +159,7 @@ for x in "${xs[@]}"; do
       fi
       cmd=(SPIDER_FLAT=$flat ${t_[@]} OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 MKL_NUM_THREADS=1
            OPENBLAS_NUM_THREADS=1 spider.body3d teacher ${IDLE:+--idle $IDLE} --journal runs/$OUT/journals
-           $([[ $LEN -ge 604800 ]] && echo --no-flat) --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
+           $([[ $LEN -ge 604800 ]] && echo --no-flat || true) --each runs/$OUT/$n.tsv --arenas ${ARENAS:-64}
            --workers ${WORKERS:-8} "${brain[@]}" --seconds $LEN $nom)
       t=${WORKERS:-8} ;;
     cells)
